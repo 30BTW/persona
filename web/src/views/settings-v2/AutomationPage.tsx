@@ -3,7 +3,7 @@
 // task dispatch & trust rules, agent follow-up, flat supervision & orchestration, session triage,
 // and consolidated session compaction & idle release.
 import { placementAction } from "../../lib/ui-placement-menu";
-import { Suspense, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import { Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { moduleById, moduleOn, useModuleStates } from "../../core/module-host";
 import { moduleSwitchedOff } from "../../core/module-switch";
 import { currentLanguage, t } from "../../i18n";
@@ -65,6 +65,7 @@ import { AutonomousConfirmDialog, OrchestrationPolicyRow, type OrchestrationPoli
 import { hasPromptSlim, PromptSlimRows, type PromptSlimInfo } from "../settings/PromptSlimSwitches";
 import { resolveWorkspaceCleanupRetention, WorkspaceCleanupRetentionRow, type WorkspaceCleanupPolicyPatch } from "../settings/WorkspaceCleanupRetention";
 import { ParkWatchAutoApprove } from "../settings/ParkWatchAutoApprove";
+import { useWriteFence } from "../settings/inbox-twin";
 import { WatchStallSettings } from "../settings/WatchStallSettings";
 import { ReworkEscalationCard } from "../settings/ReworkEscalationCard";
 import {
@@ -83,9 +84,13 @@ import { plainErrorText } from "./plain-error-text";
 export function automationProfileReadAllowed(
   readSeq: number,
   mutationSeq: number,
-  state: { aborted: boolean; mounted: boolean },
+  state: { aborted: boolean; mounted: boolean; ownerMatches?: boolean; managerMatches?: boolean },
 ): boolean {
-  return state.mounted && !state.aborted && readSeq === mutationSeq;
+  return state.mounted
+    && !state.aborted
+    && readSeq === mutationSeq
+    && (state.ownerMatches ?? true)
+    && (state.managerMatches ?? true);
 }
 
 const InboxTwinSettings = lazyPage(() => import("../settings/InboxTwinSettings").then((m) => m.InboxTwinSettings));
@@ -138,6 +143,11 @@ interface AutomationProfile extends AgentAutoNamingState, AutoCompactProfile, To
   orchestration_policy_notice?: string;
   /** Unified three-tier permission level ("default" | "auto" | "bypassPermissions"). Present on unified managers. */
   permission_tier?: string;
+  park_watch_auto_approve?: boolean;
+  watch_stall_guard?: boolean;
+  watch_max_wait_minutes?: number;
+  watch_stall_after_minutes?: number;
+  watch_stall_escalate_minutes?: number;
   task_lessons?: boolean;
   wait_until?: boolean;
   accept_goal_landing_check?: boolean;
@@ -168,6 +178,27 @@ const ROTATION_LIMITS = [
   { field: "idle_auto_rotate_days", max: 365 },
 ] as const;
 type RotationField = "idle_auto_rotate" | (typeof ROTATION_LIMITS)[number]["field"];
+
+function pickProfileFields(source: object, fields: readonly string[]): Partial<AutomationProfile> {
+  const record = source as Record<string, unknown>;
+  const picked: Record<string, unknown> = {};
+  for (const field of fields) {
+    if (Object.prototype.hasOwnProperty.call(record, field) && record[field] !== undefined) {
+      picked[field] = record[field];
+    }
+  }
+  return picked as Partial<AutomationProfile>;
+}
+
+function mergeAcceptedProfileFields(
+  current: AutomationProfile | null,
+  response: AutomationProfile,
+  fields: readonly string[],
+): AutomationProfile | null {
+  if (!current) return response;
+  const patch = pickProfileFields(response, fields);
+  return Object.keys(patch).length > 0 ? { ...current, ...patch } : current;
+}
 
 function supervisionModeOf(info: Pick<AutomationProfile, "auto_supervision_mode" | "auto_supervision_messages"> | null | undefined): string | undefined {
   if (typeof info?.auto_supervision_mode === "string") return info.auto_supervision_mode;
@@ -238,6 +269,9 @@ function AutomationPageInner({
     profileMutationSeqRef.current += 1;
   }, []);
   const [inboxTwinEnabled, setInboxTwinEnabled] = useState<boolean>();
+  const fence = useWriteFence(manager);
+  const activeManagerRef = useRef(manager);
+  activeManagerRef.current = manager;
   const inboxSignalsHintId = useId();
   const triageHintId = useId();
 
@@ -250,27 +284,33 @@ function AutomationPageInner({
   useEffect(() => {
     const controller = new AbortController();
     const readSeq = profileMutationSeqRef.current;
+    const readTicket = fence.stamp();
+    const readSnapshot = fence.snapshotAuthorities();
+    const readAllowed = () => automationProfileReadAllowed(readSeq, profileMutationSeqRef.current, {
+      aborted: controller.signal.aborted,
+      mounted: mountedRef.current,
+      ownerMatches: readTicket.owner === credentialOwner(),
+      managerMatches: readTicket.manager === manager,
+    }) && fence.accepts(readTicket);
     setLoading(true);
     // Keep a previous error banner mounted while a retry is in flight; the Retry button shows busy state.
     scopedApi<AutomationProfile>("/assistant", { signal: controller.signal }).then(
       (r) => {
-        if (!automationProfileReadAllowed(readSeq, profileMutationSeqRef.current, {
-          aborted: controller.signal.aborted,
-          mounted: mountedRef.current,
-        })) {
-          if (mountedRef.current && !controller.signal.aborted) setLoading(false);
+        if (!readAllowed()) {
+          if (!controller.signal.aborted && mountedRef.current
+            && readTicket.owner === credentialOwner() && readTicket.manager === manager) setLoading(false);
           return;
         }
-        setInfo(r);
+        const accepted = fence.filterAuthoritativeFields(readSnapshot, Object.keys(r));
+        fence.confirmFields(accepted);
+        setInfo((cur) => mergeAcceptedProfileFields(cur, r, accepted));
         setError("");
         setLoading(false);
       },
       (e) => {
-        if (!automationProfileReadAllowed(readSeq, profileMutationSeqRef.current, {
-          aborted: controller.signal.aborted,
-          mounted: mountedRef.current,
-        })) {
-          if (mountedRef.current && !controller.signal.aborted) setLoading(false);
+        if (!readAllowed()) {
+          if (!controller.signal.aborted && mountedRef.current
+            && readTicket.owner === credentialOwner() && readTicket.manager === manager) setLoading(false);
           return;
         }
         setError(plainErrorText(e));
@@ -278,11 +318,11 @@ function AutomationPageInner({
       },
     );
     scopedApi<{ tasks: Task[] }>("/assistant/tasks", { signal: controller.signal }).then(
-      (r) => { if (!controller.signal.aborted) setTasks(r.tasks ?? []); },
-      () => { if (!controller.signal.aborted) setTasks([]); },
+      (r) => { if (!controller.signal.aborted && fence.accepts(readTicket)) setTasks(r.tasks ?? []); },
+      () => { if (!controller.signal.aborted && fence.accepts(readTicket)) setTasks([]); },
     );
     return () => controller.abort();
-  }, [scopedApi, reload]);
+  }, [scopedApi, reload, fence, manager]);
 
   const patchOptimistic = useCallback(
     async (
@@ -291,37 +331,56 @@ function AutomationPageInner({
       opts?: { refresh?: boolean; confirmKey?: keyof AutomationProfile; unconfirmedKey?: string },
     ) => {
       if (busyField) return;
+      const snapshot = fence.snapshotAuthorities();
+      const fields = Object.keys(body);
+      const ticket = fence.begin("automation", fields);
+      if (!ticket) return;
       const before = info;
       setBusyField(field);
       bumpProfileMutation();
       setInfo((cur) => (cur ? { ...cur, ...body } : cur));
       try {
         const r = await scopedApi<AutomationProfile>("/assistant", { method: "PUT", json: body });
+        if (!fence.accepts(ticket)) return;
         if (opts?.confirmKey) {
           const expected = body[opts.confirmKey];
-          if ((r.manager && r.manager !== manager) || r[opts.confirmKey] !== expected) {
+          if ((r.manager && r.manager !== ticket.manager) || r[opts.confirmKey] !== expected) {
             throw new Error(t(opts.unconfirmedKey ?? "settings-assistantsettings.save_failed", { error: "" }));
           }
         }
-        if (owner === credentialOwner()) clearCompactionWriteRefused(manager);
-        setInfo((cur) => (cur ? { ...cur, ...r } : r));
+        if (owner === credentialOwner()) clearCompactionWriteRefused(ticket.manager);
+        const accepted = fence.filterAuthoritativeFields(snapshot, Object.keys(r), ticket);
+        fence.confirmFields(accepted);
+        setInfo((cur) => mergeAcceptedProfileFields(cur, r, accepted));
         if (opts?.refresh) void Promise.resolve(refreshAssistant()).catch(() => {});
       } catch (e) {
+        if (!fence.accepts(ticket)) return;
         if (before) {
-          const rollback = Object.fromEntries(
-            Object.keys(body).map((k) => [k, before[k as keyof AutomationProfile]]),
-          );
-          setInfo((cur) => (cur ? { ...cur, ...rollback } : before));
+          setInfo((cur) => {
+            if (!cur) return before;
+            let next = cur;
+            let changed = false;
+            for (const [key, optimisticValue] of Object.entries(body)) {
+              const profileKey = key as keyof AutomationProfile;
+              if (fence.shouldRollback(next[profileKey], optimisticValue, ticket, key)) {
+                if (!changed) next = { ...cur };
+                (next as Record<string, unknown>)[key] = before[profileKey];
+                changed = true;
+              }
+            }
+            return changed ? next : cur;
+          });
         } else {
           setInfo(before);
         }
         toast(t("settings-assistantsettings.save_failed", { error: plainErrorText(e) }), "error");
       } finally {
         bumpProfileMutation();
-        setBusyField(null);
+        if (fence.accepts(ticket)) setBusyField(null);
+        fence.finish(ticket);
       }
     },
-    [busyField, info, manager, scopedApi],
+    [busyField, info, manager, owner, scopedApi, fence],
   );
 
   const patchConfirmed = useCallback(
@@ -331,24 +390,35 @@ function AutomationPageInner({
       isConfirmed: (r: AutomationProfile) => boolean,
       unconfirmedKey: string,
       opts?: { refresh?: boolean },
-    ) => {
-      if (busyField) return;
+    ): Promise<boolean> => {
+      if (busyField) return false;
+      const snapshot = fence.snapshotAuthorities();
+      const fields = Object.keys(body);
+      const ticket = fence.begin("automation", fields);
+      if (!ticket) return false;
       setBusyField(field);
       bumpProfileMutation();
       try {
         const r = await scopedApi<AutomationProfile>("/assistant", { method: "PUT", json: body });
-        if (r.manager !== manager || !isConfirmed(r)) throw new Error(t(unconfirmedKey));
-        if (owner === credentialOwner()) clearCompactionWriteRefused(manager);
-        setInfo((cur) => (cur ? { ...cur, ...r } : r));
+        if (!fence.accepts(ticket)) return false;
+        if (r.manager !== ticket.manager || !isConfirmed(r)) throw new Error(t(unconfirmedKey));
+        if (owner === credentialOwner()) clearCompactionWriteRefused(ticket.manager);
+        const accepted = fence.filterAuthoritativeFields(snapshot, Object.keys(r), ticket);
+        fence.confirmFields(accepted);
+        setInfo((cur) => mergeAcceptedProfileFields(cur, r, accepted));
         if (opts?.refresh) void Promise.resolve(refreshAssistant()).catch(() => {});
+        return true;
       } catch (e) {
+        if (!fence.accepts(ticket)) return false;
         toast(t("settings-assistantsettings.save_failed", { error: plainErrorText(e) }), "error");
+        return false;
       } finally {
         bumpProfileMutation();
-        setBusyField(null);
+        if (fence.accepts(ticket)) setBusyField(null);
+        fence.finish(ticket);
       }
     },
-    [busyField, manager, scopedApi],
+    [busyField, manager, owner, scopedApi, fence],
   );
 
   const saveRotation = async (field: RotationField, value: boolean | number) => {
@@ -361,28 +431,39 @@ function AutomationPageInner({
   };
 
   const saveAutoCompact = async (patch: AutoCompactProfile) => {
+    const snapshot = fence.snapshotAuthorities();
+    const ticket = fence.begin("automation", Object.keys(patch));
+    if (!ticket) return null as unknown as AutoCompactProfile;
     bumpProfileMutation();
     try {
       const saved = await scopedApi<AutomationProfile>("/assistant", { method: "PUT", json: patch });
       if (!saved || typeof saved !== "object" || Array.isArray(saved)) {
         return saved as unknown as AutoCompactProfile;
       }
-      if (saved.manager !== manager) throw new Error(t("settings-autocompact.wrong_assistant"));
+      if (saved.manager !== ticket.manager) throw new Error(t("settings-autocompact.wrong_assistant"));
       const confirmed = extractConfirmedCompactionFields(patch, saved);
-      if (mountedRef.current && owner === credentialOwner() && Object.keys(confirmed).length > 0) {
-        setInfo((cur) => (cur ? { ...cur, ...confirmed } : cur));
+      const accepted = fence.filterAuthoritativeFields(snapshot, Object.keys(confirmed), ticket);
+      if (fence.accepts(ticket) && accepted.length > 0) {
+        const acceptedPatch = pickProfileFields(confirmed, accepted);
+        fence.confirmFields(accepted);
+        setInfo((cur) => (cur ? { ...cur, ...acceptedPatch } : cur));
       }
       return saved;
     } finally {
       bumpProfileMutation();
+      fence.finish(ticket);
     }
   };
 
   const saveWorkspaceCleanupRetention = async (value: string) => {
     if (readOnly || busyField || !info) return;
     if (value === resolveWorkspaceCleanupRetention(info.workspace_cleanup_retention)) return;
+    const field = "workspace_cleanup_retention";
+    const snapshot = fence.snapshotAuthorities();
+    const ticket = fence.begin("automation", [field]);
+    if (!ticket) return;
     const previous = info.workspace_cleanup_retention;
-    setBusyField("workspace_cleanup_retention");
+    setBusyField(field);
     bumpProfileMutation();
     setInfo((cur) => (cur ? { ...cur, workspace_cleanup_retention: value } : cur));
     try {
@@ -390,18 +471,25 @@ function AutomationPageInner({
         method: "PUT",
         json: { workspace_cleanup_retention: value },
       });
-      if (!mountedRef.current) return;
-      if (r.manager !== manager || r.workspace_cleanup_retention !== value) {
+      if (!fence.accepts(ticket)) return;
+      if (r.manager !== ticket.manager || r.workspace_cleanup_retention !== value) {
         throw new Error(t("settings-assistantsettings.workspace_cleanup_retention_unconfirmed"));
       }
-      setInfo((cur) => (cur ? { ...cur, workspace_cleanup_retention: r.workspace_cleanup_retention } : cur));
+      const accepted = fence.filterAuthoritativeFields(snapshot, [field], ticket);
+      if (accepted.includes(field)) {
+        fence.confirmFields(accepted);
+        setInfo((cur) => (cur ? { ...cur, workspace_cleanup_retention: r.workspace_cleanup_retention } : cur));
+      }
     } catch (e) {
-      if (!mountedRef.current) return;
-      setInfo((cur) => (cur ? { ...cur, workspace_cleanup_retention: previous } : cur));
+      if (!fence.accepts(ticket)) return;
+      setInfo((cur) => (cur && fence.shouldRollback(cur.workspace_cleanup_retention, value, ticket, field)
+        ? { ...cur, workspace_cleanup_retention: previous }
+        : cur));
       toast(t("settings-assistantsettings.save_failed", { error: plainErrorText(e) }), "error");
     } finally {
       bumpProfileMutation();
-      if (mountedRef.current) setBusyField(null);
+      if (fence.accepts(ticket)) setBusyField(null);
+      fence.finish(ticket);
     }
   };
 
@@ -409,6 +497,9 @@ function AutomationPageInner({
     if (readOnly || busyField || !info) return;
     const key = "workspace_reclaim_on_pr_merged" in patch ? "workspace_reclaim_on_pr_merged" : "workspace_reclaim_on_archive";
     const value = patch[key as keyof WorkspaceCleanupPolicyPatch];
+    const snapshot = fence.snapshotAuthorities();
+    const ticket = fence.begin("automation", [key]);
+    if (!ticket) return;
     const previous = info[key];
     setBusyField(key);
     bumpProfileMutation();
@@ -418,59 +509,102 @@ function AutomationPageInner({
         method: "PUT",
         json: patch,
       });
-      if (!mountedRef.current) return;
-      if (r.manager !== manager || r[key] !== value) {
+      if (!fence.accepts(ticket)) return;
+      if (r.manager !== ticket.manager || r[key] !== value) {
         throw new Error(t("settings-assistantsettings.workspace_reclaim_policy_unconfirmed"));
       }
-      setInfo((cur) => (cur ? { ...cur, [key]: r[key] } : cur));
+      const accepted = fence.filterAuthoritativeFields(snapshot, [key], ticket);
+      if (accepted.includes(key)) {
+        fence.confirmFields(accepted);
+        setInfo((cur) => (cur ? { ...cur, [key]: r[key] } : cur));
+      }
     } catch (e) {
-      if (!mountedRef.current) return;
-      setInfo((cur) => (cur ? { ...cur, [key]: previous } : cur));
+      if (!fence.accepts(ticket)) return;
+      setInfo((cur) => (cur && fence.shouldRollback(cur[key], value, ticket, key) ? { ...cur, [key]: previous } : cur));
       toast(t("settings-assistantsettings.save_failed", { error: plainErrorText(e) }), "error");
     } finally {
       bumpProfileMutation();
-      if (mountedRef.current) setBusyField(null);
+      if (fence.accepts(ticket)) setBusyField(null);
+      fence.finish(ticket);
     }
   };
 
   const saveDigest = async (patch: SupervisionDigestPatch) => {
     if (readOnly || busyField || !info) return;
+    const snapshot = fence.snapshotAuthorities();
+    const fields = Object.keys(patch);
+    const ticket = fence.begin("automation", fields);
+    if (!ticket) return;
     const previous = info;
     setBusyField("supervision_digest");
     bumpProfileMutation();
     setInfo((cur) => (cur ? { ...cur, ...patch } : cur));
     try {
       const r = await scopedApi<AutomationProfile>("/assistant", { method: "PUT", json: patch });
-      if (!mountedRef.current) return;
-      if (r.manager !== manager || Object.entries(patch).some(([key, value]) => r[key as keyof AutomationProfile] !== value)) {
+      if (!fence.accepts(ticket)) return;
+      if (r.manager !== ticket.manager || Object.entries(patch).some(([key, value]) => r[key as keyof AutomationProfile] !== value)) {
         throw new Error(t("settings-assistantsettings.supervision_digest_unconfirmed"));
       }
-      setInfo((cur) => (cur ? { ...cur, ...r } : r));
+      const accepted = fence.filterAuthoritativeFields(snapshot, Object.keys(r), ticket);
+      fence.confirmFields(accepted);
+      setInfo((cur) => mergeAcceptedProfileFields(cur, r, accepted));
     } catch (e) {
-      if (!mountedRef.current) return;
-      setInfo(previous);
+      if (!fence.accepts(ticket)) return;
+      setInfo((cur) => {
+        if (!cur) return previous;
+        let next = cur;
+        let changed = false;
+        for (const [key, optimisticValue] of Object.entries(patch)) {
+          const profileKey = key as keyof AutomationProfile;
+          if (fence.shouldRollback(next[profileKey], optimisticValue, ticket, key)) {
+            if (!changed) next = { ...cur };
+            (next as Record<string, unknown>)[key] = previous[profileKey];
+            changed = true;
+          }
+        }
+        return changed ? next : cur;
+      });
       toast(t("settings-assistantsettings.save_failed", { error: plainErrorText(e) }), "error");
     } finally {
       bumpProfileMutation();
-      if (mountedRef.current) setBusyField(null);
+      if (fence.accepts(ticket)) setBusyField(null);
+      fence.finish(ticket);
     }
   };
 
   const [autonomousConfirmOpen, setAutonomousConfirmOpen] = useState(false);
   const mountedRef = useRef(true);
-  useEffect(() => {
+  useLayoutEffect(() => {
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
   }, []);
 
+  const applyChildSaved = useCallback((
+    targetManager: string,
+    targetOwner: string,
+    fields: readonly string[],
+    saved: Record<string, unknown>,
+  ) => {
+    if (!mountedRef.current) return;
+    if (targetOwner !== credentialOwner()) return;
+    if (targetManager !== activeManagerRef.current || targetManager !== manager) return;
+    if (typeof saved.manager === "string" && saved.manager !== targetManager) return;
+    const patch = pickProfileFields(saved, fields);
+    const written = Object.keys(patch);
+    if (written.length === 0) return;
+    fence.confirmFields(written);
+    bumpProfileMutation();
+    setInfo((current) => (current && (current.manager === undefined || current.manager === targetManager)
+      ? { ...current, ...patch }
+      : current));
+  }, [bumpProfileMutation, fence, manager]);
+
   // Apply confirmed compaction writes settled by a previous unmounted instance for the same credential + assistant.
   useEffect(() => {
     return subscribeCompactionConfirmed(manager, (confirmed) => {
-      if (!mountedRef.current || owner !== credentialOwner()) return;
-      bumpProfileMutation();
-      setInfo((cur) => (cur ? { ...cur, ...confirmed } : cur));
+      applyChildSaved(manager, owner, Object.keys(confirmed), confirmed as unknown as Record<string, unknown>);
     });
-  }, [manager, owner, bumpProfileMutation]);
+  }, [manager, owner, applyChildSaved]);
 
   // Share the verified target-assistant profile with SettingsV2Shell ("Modified only" filter) and clear stale 403s
   // only when the Hub explicitly reports writable again.
@@ -499,13 +633,13 @@ function AutomationPageInner({
 
   const confirmAutonomousPolicy = async () => {
     if (busyField) return;
-    await patchConfirmed(
+    const saved = await patchConfirmed(
       "orchestration_policy",
       { orchestration_policy: "autonomous", confirm_autonomous: true },
       (r) => r.orchestration_policy === "autonomous",
       "settings-assistantsettings.orchestration_policy_unconfirmed",
     );
-    if (mountedRef.current) setAutonomousConfirmOpen(false);
+    if (saved && mountedRef.current && owner === credentialOwner()) setAutonomousConfirmOpen(false);
   };
 
   const onCount = tasks?.filter((tk) => tk.enabled).length ?? 0;
@@ -603,7 +737,10 @@ function AutomationPageInner({
         />
         <PageBoundary page="inbox-twin">
           <Suspense fallback={<div className="px-4 py-3"><Loading /></div>}>
-            <InboxTwinSettings manager={manager} bare onEnabledChange={setInboxTwinEnabled} />
+            <InboxTwinSettings manager={manager} bare onEnabledChange={(enabled) => {
+              if (!mountedRef.current || owner !== credentialOwner() || manager !== activeManagerRef.current) return;
+              setInboxTwinEnabled(enabled);
+            }} />
           </Suspense>
         </PageBoundary>
       </Group>
@@ -622,9 +759,18 @@ function AutomationPageInner({
           </Row>
         </Group>
       ) : (
-        <ParkWatchAutoApprove manager={manager} profile={info} onSaved={(saved) => { bumpProfileMutation(); setInfo((current) => current ? { ...current, ...saved } : current); }} />
+        <ParkWatchAutoApprove manager={manager} profile={info} onSaved={(saved) => {
+          applyChildSaved(manager, owner, ["park_watch_auto_approve"], saved as unknown as Record<string, unknown>);
+        }} />
       )}
-      <WatchStallSettings manager={manager} profile={info} onSaved={(saved) => { bumpProfileMutation(); setInfo((current) => current ? { ...current, ...saved } : current); }} />
+      <WatchStallSettings manager={manager} profile={info} onSaved={(saved) => {
+        applyChildSaved(manager, owner, [
+          "watch_stall_guard",
+          "watch_max_wait_minutes",
+          "watch_stall_after_minutes",
+          "watch_stall_escalate_minutes",
+        ], saved as unknown as Record<string, unknown>);
+      }} />
 
       {/* 2. Conversation & follow-up flow: consolidates legacy single-switch cards & footers */}
       {loading && !info && !error ? (
@@ -804,7 +950,9 @@ function AutomationPageInner({
           )}
           {info.auto_fresh_segment && (
             <AutoFreshSegmentControl key={manager} manager={manager} value={info.auto_fresh_segment} disabled={readOnlySession || readOnly}
-              onSaved={(setting) => { bumpProfileMutation(); setInfo((current) => current && { ...current, auto_fresh_segment: setting }); }} />
+              onSaved={(setting) => {
+                applyChildSaved(manager, owner, ["auto_fresh_segment"], { auto_fresh_segment: setting });
+              }} />
           )}
         </Group>
       )}
@@ -949,7 +1097,9 @@ function AutomationPageInner({
         <TaskAttentionSettingsCard
           manager={manager}
           initialSettings={info}
-          onPrefsSaved={(patch) => { bumpProfileMutation(); setInfo((cur) => (cur ? { ...cur, ...patch } : cur)); }}
+          onPrefsSaved={(patch) => {
+            applyChildSaved(manager, owner, Object.keys(patch), patch as unknown as Record<string, unknown>);
+          }}
         />
       )}
 
@@ -961,7 +1111,13 @@ function AutomationPageInner({
               info={info}
               manager={manager}
               owner={owner}
-              onSaved={(p) => { bumpProfileMutation(); setInfo((cur) => (cur ? { ...cur, ...p } : cur)); }}
+              onSaved={(p) => {
+                applyChildSaved(manager, owner, [
+                  "agent_auto_naming",
+                  "agent_auto_naming_max",
+                  "agent_auto_naming_interval_hours",
+                ], p as unknown as Record<string, unknown>);
+              }}
             />
           )}
           {typeof info.agent_tasks === "boolean" && (

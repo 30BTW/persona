@@ -2,11 +2,16 @@
 // @vitest-environment jsdom
 // Unit tests for Settings v2 AutomationPage and PermissionsPage (#23508).
 import { readFileSync } from "node:fs";
-import { act, Suspense } from "react";
+import { act, Suspense, useCallback, useMemo, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 const mediaState = vi.hoisted(() => ({ phone: false }));
+const toastCalls = vi.hoisted(() => ({ calls: [] as { text: string; tone?: string }[] }));
+vi.mock("../../ui/atoms", async (original) => ({
+  ...await original<typeof import("../../ui/atoms")>(),
+  toast: (text: string, tone?: string) => { toastCalls.calls.push({ text, tone }); },
+}));
 vi.hoisted(() => {
   window.matchMedia = ((query: string) => ({
     get matches() {
@@ -26,11 +31,14 @@ vi.hoisted(() => {
 import { connectModuleHub, MODULES_FEATURE, registerModule, resetModulesForTest } from "../../core/module-host";
 import { forgetModuleSwitches, setModuleSwitchedOff } from "../../core/module-switch";
 import { initI18n, t } from "../../i18n";
-import { setToken } from "../../lib/api";
+import { credentialOwner, setToken } from "../../lib/api";
+import { createPrng } from "../../test/mbt-engine";
 import { loadPages } from "../../lib/lazy-page";
 import { resetManagerChoice, setRosterDefault } from "../../lib/manager-choice";
 import { navigate } from "../../lib/router";
 import {
+  beginCompactionSave,
+  finishCompactionSave,
   readCompactionDraft,
   resetCompactionDraftMemoryForTest,
   resetCompactionDraftsForTest,
@@ -39,6 +47,7 @@ import {
 import { writeCompactionSingleEditorLab } from "../../lib/settings/compaction-single-editor-lab";
 import { writeSettingsScrollMode } from "../../lib/settings/scroll-mode";
 import { getState, reset as resetStore, subscribe } from "../../lib/store";
+import { productionWriteFencePolicy, useWriteFence, WriteFencePolicyProvider, type WriteFencePolicy } from "../settings/inbox-twin";
 import * as AutomationPageModule from "./AutomationPage";
 import { SettingsV2Shell } from "./SettingsV2Shell";
 
@@ -225,7 +234,14 @@ function installApiMock(
     onGet,
   }: {
     inboxTwinEnabled?: boolean;
-    profile?: Partial<typeof fullAssistantProfile> & { agent_cards_to_owner?: boolean };
+    profile?: Partial<typeof fullAssistantProfile> & {
+      agent_cards_to_owner?: boolean;
+      park_watch_auto_approve?: boolean;
+      watch_stall_guard?: boolean;
+      watch_max_wait_minutes?: number;
+      watch_stall_after_minutes?: number;
+      watch_stall_escalate_minutes?: number;
+    };
     onGet?: () => unknown;
   } = {},
 ) {
@@ -275,6 +291,7 @@ beforeEach(async () => {
   mediaState.phone = false;
   authAnswer = undefined;
   authReads = [];
+  toastCalls.calls.length = 0;
   localStorage.clear();
   connectModuleHub(getState, subscribe);
   forgetModuleSwitches();
@@ -2338,4 +2355,1072 @@ describe("Settings v2 Automation compaction robustness, permissions, and draft r
     expect(host.querySelector("[data-compaction-draft-recovered]")).not.toBeNull();
     expect(puts).toHaveLength(0);
   });
+});
+
+
+describe("Settings v2 Automation write fencing regressions", () => {
+  it("rejects a same-tick double quiet-tasks toggle with one PUT", async () => {
+    let finishPut!: (response: Response) => void;
+    const puts: Record<string, unknown>[] = [];
+    const baseFetch = installApiMock();
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).split("?")[0];
+      if ((init?.method ?? "GET").toUpperCase() === "PUT" && path.endsWith("/assistant")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        puts.push(body);
+        return new Promise<Response>((resolve) => { finishPut = resolve; });
+      }
+      return baseFetch(input, init);
+    }));
+    await renderAutomation();
+    const toggle = host.querySelector<HTMLButtonElement>('[data-settings-row="quiet-tasks"] [role="switch"]')!;
+    await act(async () => {
+      toggle.click();
+      toggle.click();
+    });
+    await flush();
+    expect(puts).toHaveLength(1);
+    expect(puts[0]).toEqual({ main_tasks_quiet: false });
+    await act(async () => finishPut(json({ ...fullAssistantProfile, main_tasks_quiet: false })));
+    await flush();
+    expect(host.querySelector('[data-settings-row="quiet-tasks"] [role="switch"]')!.getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("shows no late error toast after switching assistants while a write is in flight", async () => {
+    let rejectPut!: (error: unknown) => void;
+    const baseFetch = installApiMock();
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).split("?")[0];
+      if ((init?.method ?? "GET").toUpperCase() === "PUT" && path.endsWith("/assistant")) {
+        return new Promise<Response>((_resolve, reject) => { rejectPut = reject; });
+      }
+      return baseFetch(input, init);
+    }));
+    await renderAutomation();
+    const toggle = host.querySelector<HTMLButtonElement>('[data-settings-row="quiet-tasks"] [role="switch"]')!;
+    await act(async () => toggle.click());
+    await flush(2);
+    await act(async () => navigate("/settings?tab=automation&manager=work"));
+    await flush();
+    await act(async () => { rejectPut(new Error("late failure")); });
+    await flush();
+    expect(toastCalls.calls).toHaveLength(0);
+  });
+
+  it("keeps an authoritative retention update when an earlier optimistic write fails", async () => {
+    let rejectPut!: (error: unknown) => void;
+    const baseFetch = installApiMock();
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).split("?")[0];
+      if ((init?.method ?? "GET").toUpperCase() === "PUT" && path.endsWith("/assistant")) {
+        return new Promise<Response>((_resolve, reject) => { rejectPut = reject; });
+      }
+      return baseFetch(input, init);
+    }));
+    await renderAutomation();
+    const select = host.querySelector<HTMLSelectElement>('[data-settings-row="workspace-cleanup-retention"] select')!;
+    expect(select.value).toBe("24h");
+    await act(async () => {
+      select.value = "off";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flush(2);
+    expect(select.value).toBe("off");
+    let lease!: NonNullable<ReturnType<typeof beginCompactionSave>>;
+    await act(async () => {
+      lease = beginCompactionSave("assistant", ["idle_release_minutes"], "automation")!;
+      finishCompactionSave(lease, {
+        confirmed: { workspace_cleanup_retention: "168h" } as unknown as { idle_release_minutes?: number },
+      });
+    });
+    await flush();
+    expect(select.value).toBe("168h");
+    await act(async () => { rejectPut(new Error("late failure")); });
+    await flush();
+    expect(select.value).toBe("168h");
+  });
+
+  it("merges only owned fields from a late child save so a newer quiet-tasks confirmation stays authoritative", async () => {
+    let finishPark!: (response: Response) => void;
+    let finishQuiet!: (response: Response) => void;
+    const puts: Record<string, unknown>[] = [];
+    const baseFetch = installApiMock(undefined, {
+      profile: { ...fullAssistantProfile, park_watch_auto_approve: true },
+    });
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).split("?")[0];
+      if ((init?.method ?? "GET").toUpperCase() === "PUT" && path.endsWith("/assistant")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        puts.push(body);
+        if ("park_watch_auto_approve" in body) {
+          return new Promise<Response>((resolve) => { finishPark = resolve; });
+        }
+        if ("main_tasks_quiet" in body) {
+          return new Promise<Response>((resolve) => { finishQuiet = resolve; });
+        }
+      }
+      return baseFetch(input, init);
+    }));
+    await renderAutomation("/settings?tab=automation&manager=assistant");
+    const park = host.querySelector<HTMLButtonElement>('[data-settings-row="park-watch-auto-approve"] [role="switch"]')!;
+    const quiet = host.querySelector<HTMLButtonElement>('[data-settings-row="quiet-tasks"] [role="switch"]')!;
+    expect(park.getAttribute("aria-checked")).toBe("true");
+    expect(quiet.getAttribute("aria-checked")).toBe("true");
+    await act(async () => park.click());
+    await flush(2);
+    await act(async () => quiet.click());
+    await flush(2);
+    expect(puts).toEqual([{ park_watch_auto_approve: false }, { main_tasks_quiet: false }]);
+    await act(async () => finishQuiet(json({
+      ...fullAssistantProfile,
+      park_watch_auto_approve: true,
+      main_tasks_quiet: false,
+    })));
+    await flush();
+    expect(quiet.getAttribute("aria-checked")).toBe("false");
+    await act(async () => finishPark(json({
+      ...fullAssistantProfile,
+      park_watch_auto_approve: false,
+      main_tasks_quiet: true,
+    })));
+    await flush();
+    expect(quiet.getAttribute("aria-checked")).toBe("false");
+    expect(park.getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("merges only watch-stall owned fields from a late child save without overwriting quiet tasks", async () => {
+    let finishWatch!: (response: Response) => void;
+    let finishQuiet!: (response: Response) => void;
+    const baseFetch = installApiMock(undefined, {
+      profile: { ...fullAssistantProfile, watch_stall_guard: true },
+    });
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).split("?")[0];
+      if ((init?.method ?? "GET").toUpperCase() === "PUT" && path.endsWith("/assistant")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        if ("watch_stall_guard" in body) {
+          return new Promise<Response>((resolve) => { finishWatch = resolve; });
+        }
+        if ("main_tasks_quiet" in body) {
+          return new Promise<Response>((resolve) => { finishQuiet = resolve; });
+        }
+      }
+      return baseFetch(input, init);
+    }));
+    await renderAutomation("/settings?tab=automation&manager=assistant");
+    const watch = host.querySelector<HTMLButtonElement>('[data-settings-row="watch-stall-guard"] [role="switch"]')!;
+    const quiet = host.querySelector<HTMLButtonElement>('[data-settings-row="quiet-tasks"] [role="switch"]')!;
+    expect(watch.getAttribute("aria-checked")).toBe("true");
+    await act(async () => watch.click());
+    await flush(2);
+    await act(async () => quiet.click());
+    await flush(2);
+    await act(async () => finishQuiet(json({ ...fullAssistantProfile, watch_stall_guard: true, main_tasks_quiet: false })));
+    await flush();
+    expect(quiet.getAttribute("aria-checked")).toBe("false");
+    await act(async () => finishWatch(json({ ...fullAssistantProfile, watch_stall_guard: false, main_tasks_quiet: true })));
+    await flush();
+    expect(quiet.getAttribute("aria-checked")).toBe("false");
+    expect(watch.getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("keeps a child-confirmed park-watch value when an earlier parent quiet-tasks PUT returns a stale full profile", async () => {
+    let finishQuiet!: (response: Response) => void;
+    let finishPark!: (response: Response) => void;
+    const puts: Record<string, unknown>[] = [];
+    const baseFetch = installApiMock(undefined, {
+      profile: { ...fullAssistantProfile, park_watch_auto_approve: true },
+    });
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).split("?")[0];
+      if ((init?.method ?? "GET").toUpperCase() === "PUT" && path.endsWith("/assistant")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        puts.push(body);
+        if ("main_tasks_quiet" in body) {
+          return new Promise<Response>((resolve) => { finishQuiet = resolve; });
+        }
+        if ("park_watch_auto_approve" in body) {
+          return new Promise<Response>((resolve) => { finishPark = resolve; });
+        }
+      }
+      return baseFetch(input, init);
+    }));
+    await renderAutomation("/settings?tab=automation&manager=assistant");
+    const park = host.querySelector<HTMLButtonElement>('[data-settings-row="park-watch-auto-approve"] [role="switch"]')!;
+    const quiet = host.querySelector<HTMLButtonElement>('[data-settings-row="quiet-tasks"] [role="switch"]')!;
+    expect(park.getAttribute("aria-checked")).toBe("true");
+    expect(quiet.getAttribute("aria-checked")).toBe("true");
+    await act(async () => quiet.click());
+    await flush(2);
+    await act(async () => park.click());
+    await flush(2);
+    expect(puts).toEqual([{ main_tasks_quiet: false }, { park_watch_auto_approve: false }]);
+    await act(async () => finishPark(json({
+      ...fullAssistantProfile,
+      park_watch_auto_approve: false,
+      main_tasks_quiet: true,
+    })));
+    await flush();
+    expect(park.getAttribute("aria-checked")).toBe("false");
+    expect(quiet.getAttribute("aria-checked")).toBe("false");
+    await act(async () => finishQuiet(json({
+      ...fullAssistantProfile,
+      park_watch_auto_approve: true,
+      main_tasks_quiet: false,
+    })));
+    await flush();
+    expect(quiet.getAttribute("aria-checked")).toBe("false");
+    expect(park.getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("keeps child-confirmed watch-stall values when an earlier parent quiet-tasks PUT returns stale watch fields", async () => {
+    let finishQuiet!: (response: Response) => void;
+    let finishWatch!: (response: Response) => void;
+    const puts: Record<string, unknown>[] = [];
+    const baseFetch = installApiMock(undefined, {
+      profile: {
+        ...fullAssistantProfile,
+        watch_stall_guard: true,
+        watch_max_wait_minutes: 240,
+        watch_stall_after_minutes: 90,
+        watch_stall_escalate_minutes: 30,
+      },
+    });
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).split("?")[0];
+      if ((init?.method ?? "GET").toUpperCase() === "PUT" && path.endsWith("/assistant")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        puts.push(body);
+        if ("main_tasks_quiet" in body) {
+          return new Promise<Response>((resolve) => { finishQuiet = resolve; });
+        }
+        if ("watch_stall_guard" in body) {
+          return new Promise<Response>((resolve) => { finishWatch = resolve; });
+        }
+      }
+      return baseFetch(input, init);
+    }));
+    await renderAutomation("/settings?tab=automation&manager=assistant");
+    const watch = host.querySelector<HTMLButtonElement>('[data-settings-row="watch-stall-guard"] [role="switch"]')!;
+    const quiet = host.querySelector<HTMLButtonElement>('[data-settings-row="quiet-tasks"] [role="switch"]')!;
+    const maxWait = () => host.querySelector<HTMLInputElement>(`input[aria-label="${t("settings-watch-stall.max_wait")}"]`)!;
+    expect(watch.getAttribute("aria-checked")).toBe("true");
+    expect(maxWait().value).toBe("240");
+    await act(async () => quiet.click());
+    await flush(2);
+    await act(async () => watch.click());
+    await flush(2);
+    expect(puts).toEqual([{ main_tasks_quiet: false }, { watch_stall_guard: false }]);
+    await act(async () => finishWatch(json({
+      ...fullAssistantProfile,
+      watch_stall_guard: false,
+      watch_max_wait_minutes: 180,
+      watch_stall_after_minutes: 45,
+      watch_stall_escalate_minutes: 15,
+      main_tasks_quiet: true,
+    })));
+    await flush();
+    expect(watch.getAttribute("aria-checked")).toBe("false");
+    expect(maxWait().value).toBe("180");
+    expect(quiet.getAttribute("aria-checked")).toBe("false");
+    await act(async () => finishQuiet(json({
+      ...fullAssistantProfile,
+      watch_stall_guard: true,
+      watch_max_wait_minutes: 240,
+      watch_stall_after_minutes: 90,
+      watch_stall_escalate_minutes: 30,
+      main_tasks_quiet: false,
+    })));
+    await flush();
+    expect(quiet.getAttribute("aria-checked")).toBe("false");
+    expect(watch.getAttribute("aria-checked")).toBe("false");
+    expect(maxWait().value).toBe("180");
+  });
+
+  it("drops a late child save after manager, owner, or unmount scope changes", async () => {
+    const pending: Array<(response: Response) => void> = [];
+    const baseFetch = installApiMock(undefined, {
+      profile: { ...fullAssistantProfile, park_watch_auto_approve: true },
+    });
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).split("?")[0];
+      if ((init?.method ?? "GET").toUpperCase() === "PUT" && path.endsWith("/assistant")) {
+        return new Promise<Response>((resolve) => { pending.push(resolve); });
+      }
+      return baseFetch(input, init);
+    }));
+    const lateProfile = json({
+      ...fullAssistantProfile,
+      park_watch_auto_approve: false,
+      main_tasks_quiet: false,
+    });
+
+    // Manager switch: old assistant's late child save must not write into the new manager view.
+    await renderAutomation("/settings?tab=automation&manager=assistant");
+    const park = () => host.querySelector<HTMLButtonElement>('[data-settings-row="park-watch-auto-approve"] [role="switch"]');
+    await act(async () => park()!.click());
+    await flush(2);
+    await act(async () => navigate("/settings?tab=automation&manager=work"));
+    await flush();
+    await act(async () => pending.shift()!(lateProfile.clone()));
+    await flush();
+    expect(toastCalls.calls).toHaveLength(0);
+    const managerPark = park();
+    expect(managerPark).not.toBeNull();
+    expect(managerPark!.getAttribute("aria-checked")).toBe("true");
+
+    // Owner switch: old credential's late child save must not write after owner changes.
+    await act(async () => navigate("/settings?tab=automation&manager=assistant"));
+    await flush();
+    await act(async () => park()!.click());
+    await flush(2);
+    await act(async () => { setToken("other-owner-token"); });
+    await flush();
+    await act(async () => pending.shift()!(lateProfile.clone()));
+    await flush();
+    expect(toastCalls.calls).toHaveLength(0);
+    const ownerPark = park();
+    expect(ownerPark).not.toBeNull();
+    expect(ownerPark!.getAttribute("aria-checked")).toBe("true");
+    await act(async () => { setToken(""); });
+    await flush();
+
+    // Unmount: late child save must not write after the page is gone.
+    await act(async () => park()!.click());
+    await flush(2);
+    act(() => root.unmount());
+    await act(async () => pending.shift()!(lateProfile.clone()));
+    await flush();
+    expect(toastCalls.calls).toHaveLength(0);
+    root = createRoot(host);
+  });
+
+  it("keeps an authoritative same-value snapshot when an earlier optimistic retention write fails", async () => {
+    let rejectPut!: (error: unknown) => void;
+    const baseFetch = installApiMock();
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).split("?")[0];
+      if ((init?.method ?? "GET").toUpperCase() === "PUT" && path.endsWith("/assistant")) {
+        return new Promise<Response>((_resolve, reject) => { rejectPut = reject; });
+      }
+      return baseFetch(input, init);
+    }));
+    await renderAutomation();
+    const select = host.querySelector<HTMLSelectElement>('[data-settings-row="workspace-cleanup-retention"] select')!;
+    expect(select.value).toBe("24h");
+    await act(async () => {
+      select.value = "off";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flush(2);
+    expect(select.value).toBe("off");
+    let lease!: NonNullable<ReturnType<typeof beginCompactionSave>>;
+    await act(async () => {
+      lease = beginCompactionSave("assistant", ["idle_release_minutes"], "automation")!;
+      finishCompactionSave(lease, {
+        confirmed: { workspace_cleanup_retention: "off" } as unknown as { idle_release_minutes?: number },
+      });
+    });
+    await flush();
+    expect(select.value).toBe("off");
+    await act(async () => { rejectPut(new Error("late failure")); });
+    await flush();
+    expect(select.value).toBe("off");
+  });
+});
+
+
+type OptimisticProfile = {
+  manager: string;
+  main_tasks_quiet: boolean;
+  workspace_cleanup_retention: string;
+};
+
+type OptimisticField = "main_tasks_quiet" | "workspace_cleanup_retention";
+
+function assignOptimisticField(profile: OptimisticProfile, field: OptimisticField, value: boolean | string) {
+  if (field === "main_tasks_quiet") profile.main_tasks_quiet = value as boolean;
+  else profile.workspace_cleanup_retention = value as string;
+}
+
+type OptimisticProbeApi = {
+  profile: OptimisticProfile;
+  busy: OptimisticField | null;
+  save: (field: OptimisticField, optimistic: boolean | string) => { done: Promise<void> } | null;
+  authoritative: (field: OptimisticField, value: boolean | string) => void;
+};
+
+function OptimisticFieldProbe({
+  manager,
+  policy,
+  initial,
+  onProbe,
+}: {
+  manager: string;
+  policy: WriteFencePolicy;
+  initial: OptimisticProfile;
+  onProbe: (probe: OptimisticProbeApi) => void;
+}) {
+  const fence = useWriteFence(manager, policy);
+  const [profile, setProfile] = useState<OptimisticProfile>(initial);
+  const [busy, setBusy] = useState<OptimisticField | null>(null);
+  const profileRef = useRef(profile);
+  profileRef.current = profile;
+
+  const save = useCallback((field: OptimisticField, optimistic: boolean | string) => {
+    const snapshot = fence.snapshotAuthorities();
+    const ticket = fence.begin("automation", [field]);
+    if (!ticket) return null;
+    const before = profileRef.current;
+    setBusy(field);
+    setProfile((cur) => ({ ...cur, [field]: optimistic }));
+    const done = (async () => {
+      try {
+        const response = await fetch("/api/v1/assistant", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json", "X-Persona-Manager": ticket.manager },
+          body: JSON.stringify({ [field]: optimistic }),
+        });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const reply = await response.json() as OptimisticProfile;
+        if (!fence.accepts(ticket)) return;
+        if (reply.manager !== ticket.manager) throw new Error("wrong assistant");
+        const accepted = fence.filterAuthoritativeFields(snapshot, Object.keys(reply), ticket);
+        fence.confirmFields(accepted);
+        setProfile((cur) => {
+          const record = reply as unknown as Record<string, unknown>;
+          let next = cur;
+          for (const key of accepted) {
+            if (!Object.prototype.hasOwnProperty.call(record, key)) continue;
+            if (next === cur) next = { ...cur };
+            (next as unknown as Record<string, unknown>)[key] = record[key];
+          }
+          return next;
+        });
+      } catch {
+        if (!fence.accepts(ticket)) return;
+        setProfile((cur) => (fence.shouldRollback(cur[field], optimistic, ticket, field)
+          ? { ...cur, [field]: before[field] }
+          : cur));
+      } finally {
+        if (fence.accepts(ticket)) setBusy(null);
+        fence.finish(ticket);
+      }
+    })();
+    return { done };
+  }, [fence]);
+
+  const authoritative = useCallback((field: OptimisticField, value: boolean | string) => {
+    fence.confirmFields([field]);
+    setProfile((cur) => ({ ...cur, [field]: value }));
+  }, [fence]);
+
+  const value = useMemo(() => ({ profile, busy, save, authoritative }), [profile, busy, save, authoritative]);
+  onProbe(value);
+  return null;
+}
+
+function automationMutantPolicies(): Record<string, WriteFencePolicy> {
+  return {
+    "no-lock": {
+      ...productionWriteFencePolicy,
+      tryAcquire: (_lock, ticket) => ticket,
+    },
+    "no-mounted": {
+      ...productionWriteFencePolicy,
+      accepts: (ticket, stamp) => ticket.owner === stamp.owner
+        && ticket.manager === stamp.manager
+        && ticket.seq === stamp.seq,
+    },
+    "no-owner": {
+      ...productionWriteFencePolicy,
+      accepts: (ticket, stamp) => stamp.mounted
+        && ticket.manager === stamp.manager
+        && ticket.seq === stamp.seq,
+    },
+    "no-manager": {
+      ...productionWriteFencePolicy,
+      accepts: (ticket, stamp) => stamp.mounted
+        && ticket.owner === stamp.owner
+        && ticket.seq === stamp.seq,
+    },
+    "no-seq": {
+      ...productionWriteFencePolicy,
+      accepts: (ticket, stamp) => stamp.mounted
+        && ticket.owner === stamp.owner
+        && ticket.manager === stamp.manager,
+    },
+    "no-rollback-guard": {
+      ...productionWriteFencePolicy,
+      shouldRollback: () => true,
+    },
+    "value-only-rollback": {
+      ...productionWriteFencePolicy,
+      shouldRollback: (current, optimistic) => Object.is(current, optimistic),
+    },
+    "ignore-authority-revision": {
+      ...productionWriteFencePolicy,
+      shouldRollback: (current, optimistic, check) => Boolean(check?.claim)
+        && check!.state.ownerToken === check!.claim!.token
+        && Object.is(current, optimistic),
+    },
+    "ignore-owner-token": {
+      ...productionWriteFencePolicy,
+      shouldRollback: (current, optimistic, check) => Boolean(check?.claim)
+        && check!.state.revision === check!.claim!.revision
+        && Object.is(current, optimistic),
+    },
+    "ignore-claim": {
+      ...productionWriteFencePolicy,
+      shouldRollback: (current, optimistic, check) => check !== null && Object.is(current, optimistic),
+    },
+    "merge-full-response": {
+      ...productionWriteFencePolicy,
+      shouldMergeField: () => true,
+    },
+    "merge-unowned-fields-blindly": {
+      ...productionWriteFencePolicy,
+      shouldMergeField: ({ baseRevision, currentRevision, ownedByRequest }) =>
+        !ownedByRequest || baseRevision === currentRevision,
+    },
+  };
+}
+
+type OptimisticPendingPut = {
+  manager: string;
+  resolve: (response: Response) => void;
+  reject: (error: unknown) => void;
+  field: OptimisticField;
+  optimistic: boolean | string;
+  before: boolean | string;
+  oracle: {
+    token: number;
+    gen: number;
+    mountId: number;
+    owner: string;
+    manager: string;
+  };
+  authoritativeTouched?: boolean;
+  authoritativeFields: Set<OptimisticField>;
+  requestSnapshot: OptimisticProfile;
+};
+
+async function runAutomationOptimisticModel(policy: WriteFencePolicy, seed: number, steps: number) {
+  const rng = createPrng(seed);
+  const violations: string[] = [];
+  const stats = {
+    saves: 0,
+    duplicateBlocked: 0,
+    liveSuccess: 0,
+    liveError: 0,
+    staleSuccessIgnored: 0,
+    staleErrorIgnored: 0,
+    authoritativeUpdates: 0,
+    authoritativeWhilePending: 0,
+    authoritativeSameValueWhilePending: 0,
+    authoritativeOtherFieldWhilePending: 0,
+    staleFullResponseFiltered: 0,
+    liveRejectTouched: 0,
+    liveRejectAuthoritativeSameValue: 0,
+    rollbackProtected: 0,
+    managerSwitches: 0,
+    ownerSwitches: 0,
+    unmounts: 0,
+    mounts: 0,
+    gateRejects: 0,
+    rollbackChecks: 0,
+  };
+  const fail = (message: string) => {
+    if (violations.length < 6) violations.push(`seed ${seed}: ${message}`);
+  };
+  const managers = ["assistant", "work"];
+  const retentionValues = ["24h", "off", "168h"];
+  const server: Record<string, OptimisticProfile> = {
+    assistant: { manager: "assistant", main_tasks_quiet: false, workspace_cleanup_retention: "24h" },
+    work: { manager: "work", main_tasks_quiet: true, workspace_cleanup_retention: "72h" },
+  };
+  const pendingPuts: OptimisticPendingPut[] = [];
+  setToken("token-a");
+  const world = {
+    mounted: false,
+    manager: managers[0]!,
+    owner: credentialOwner(),
+    token: "token-a",
+    gen: 0,
+    mountId: 0,
+    lockHeld: false,
+    lockToken: 0,
+    nextToken: 0,
+    profile: { ...server.assistant } as OptimisticProfile,
+    busy: null as OptimisticField | null,
+  };
+  let probe: OptimisticProbeApi | undefined;
+  let localHost: HTMLDivElement | undefined;
+  let localRoot: Root | undefined;
+
+  const fetchStub = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input).split("?")[0];
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (method === "PUT" && path.endsWith("/assistant")) {
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      const field = Object.keys(body)[0] as OptimisticField;
+      const manager = new Headers(init?.headers).get("X-Persona-Manager") ?? managers[0]!;
+      return new Promise<Response>((resolve, reject) => {
+        pendingPuts.push({
+          manager,
+          resolve,
+          reject,
+          field,
+          optimistic: body[field] as boolean | string,
+          before: world.profile[field],
+          oracle: {
+            token: world.nextToken,
+            gen: world.gen,
+            mountId: world.mountId,
+            owner: world.owner,
+            manager: world.manager,
+          },
+          authoritativeFields: new Set<OptimisticField>(),
+          requestSnapshot: { ...world.profile },
+        });
+      });
+    }
+    return json(server[world.manager] ?? server.assistant);
+  });
+  vi.stubGlobal("fetch", fetchStub);
+
+  const mount = async () => {
+    localHost = document.createElement("div");
+    document.body.append(localHost);
+    localRoot = createRoot(localHost);
+    world.mounted = true;
+    world.mountId += 1;
+    world.gen += 1;
+    world.lockHeld = false;
+    world.lockToken = 0;
+    world.profile = { ...server[world.manager]! };
+    world.busy = null;
+    const initial = { ...server[world.manager]! };
+    await act(async () => {
+      localRoot!.render(
+        <WriteFencePolicyProvider policy={policy}>
+          <OptimisticFieldProbe
+            manager={world.manager}
+            policy={policy}
+            initial={initial}
+            onProbe={(next) => { probe = next; }}
+          />
+        </WriteFencePolicyProvider>,
+      );
+    });
+    await flush(4);
+    stats.mounts += 1;
+  };
+
+  const unmount = async () => {
+    if (!localRoot) return;
+    await act(async () => { localRoot!.unmount(); });
+    localHost?.remove();
+    localHost = undefined;
+    localRoot = undefined;
+    world.mounted = false;
+    world.gen += 1;
+    world.lockHeld = false;
+    world.lockToken = 0;
+    world.mountId += 1;
+    world.busy = null;
+    stats.unmounts += 1;
+  };
+
+  const checkVisible = () => {
+    if (!world.mounted || !probe) return;
+    if (probe.profile.manager !== world.profile.manager
+      || probe.profile.main_tasks_quiet !== world.profile.main_tasks_quiet
+      || probe.profile.workspace_cleanup_retention !== world.profile.workspace_cleanup_retention) {
+      fail(`visible profile ${JSON.stringify(probe.profile)} != oracle ${JSON.stringify(world.profile)}`);
+    }
+    if (probe.busy !== world.busy) {
+      fail(`visible busy ${probe.busy} != oracle ${world.busy}`);
+    }
+  };
+
+  const beginOracleSave = (operation: { done: Promise<void> } | null, label: string) => {
+    const expectedAccepted = world.mounted && !world.lockHeld;
+    if ((operation !== null) !== expectedAccepted) {
+      fail(`${label}: accepted=${operation !== null}, oracle expected ${expectedAccepted}`);
+      return false;
+    }
+    if (!operation) return false;
+    world.nextToken += 1;
+    world.gen += 1;
+    world.lockHeld = true;
+    world.lockToken = world.nextToken;
+    return true;
+  };
+
+  await mount();
+
+  const actionNames = [
+    "save", "save", "double-save",
+    "resolve", "reject",
+    "authoritative", "authoritative", "authoritative",
+    "switch-manager", "switch-owner", "unmount", "mount",
+  ] as const;
+  let reverseSeen = false;
+  let sameValueSeen = false;
+  let staleResolved = false;
+  for (let step = 0; step < steps && violations.length === 0; step++) {
+    let action = rng.pick(actionNames);
+    const hasLivePending = pendingPuts.some((put) => world.mounted
+      && put.oracle.mountId === world.mountId
+      && put.oracle.owner === world.owner
+      && put.oracle.manager === world.manager
+      && put.oracle.gen === world.gen);
+    if (!staleResolved) {
+      if (!reverseSeen || !sameValueSeen) {
+        action = hasLivePending ? "authoritative" : "save";
+      } else {
+        action = hasLivePending ? "resolve" : "save";
+      }
+    } else if (hasLivePending && rng.bool(0.5)) {
+      action = rng.pick(["resolve", "resolve", "reject", "reject", "reject", "authoritative"] as const);
+    }
+    if (action === "save" || action === "double-save") {
+      if (!world.mounted || !probe) continue;
+      const before = pendingPuts.length;
+      const field: OptimisticField = rng.bool() ? "main_tasks_quiet" : "workspace_cleanup_retention";
+      const current = world.profile[field];
+      const optimistic: boolean | string = field === "main_tasks_quiet"
+        ? !(current as boolean)
+        : retentionValues.find((value) => value !== current) ?? "off";
+      const beforeValue = current;
+      const requestSnapshot = { ...world.profile };
+      if (action === "save") {
+        let operation: { done: Promise<void> } | null = null;
+        await act(async () => { operation = probe!.save(field, optimistic); });
+        const started = beginOracleSave(operation, "save");
+        stats.saves += 1;
+        if (!started) stats.duplicateBlocked += 1;
+        if (started) {
+          assignOptimisticField(world.profile, field, optimistic);
+          world.busy = field;
+        }
+        await flush(4);
+        const expectedPuts = before + (started ? 1 : 0);
+        if (pendingPuts.length !== expectedPuts) {
+          fail(`save should send ${started ? "one" : "no"} PUT, got ${pendingPuts.length - before}`);
+          break;
+        }
+        if (started) {
+          const put = pendingPuts[pendingPuts.length - 1]!;
+          put.oracle.token = world.nextToken;
+          put.oracle.gen = world.gen;
+          put.oracle.mountId = world.mountId;
+          put.oracle.owner = world.owner;
+          put.oracle.manager = world.manager;
+          put.before = beforeValue;
+          put.field = field;
+          put.optimistic = optimistic;
+          put.requestSnapshot = requestSnapshot;
+          put.authoritativeFields.clear();
+        }
+      } else {
+        let first: { done: Promise<void> } | null = null;
+        let second: { done: Promise<void> } | null = null;
+        const secondField: OptimisticField = field === "main_tasks_quiet" ? "workspace_cleanup_retention" : "main_tasks_quiet";
+        const secondValue: boolean | string = secondField === "main_tasks_quiet"
+          ? !world.profile.main_tasks_quiet
+          : retentionValues.find((value) => value !== world.profile.workspace_cleanup_retention) ?? "off";
+        await act(async () => {
+          first = probe!.save(field, optimistic);
+          second = probe!.save(secondField, secondValue);
+        });
+        const started = beginOracleSave(first, "double-save first");
+        if (second !== null) fail("double-save second call must be rejected synchronously");
+        if (world.mounted && !world.lockHeld) fail("double-save oracle expected first lock");
+        if (second === null) stats.duplicateBlocked += 1;
+        stats.saves += 1;
+        if (started) {
+          assignOptimisticField(world.profile, field, optimistic);
+          world.busy = field;
+        }
+        await flush(4);
+        const expectedPuts = before + (started ? 1 : 0);
+        if (pendingPuts.length !== expectedPuts) {
+          fail(`double-save should send ${started ? "one" : "no"} PUT, got ${pendingPuts.length - before}`);
+          break;
+        }
+        if (started) {
+          const put = pendingPuts[pendingPuts.length - 1]!;
+          put.oracle.token = world.nextToken;
+          put.oracle.gen = world.gen;
+          put.oracle.mountId = world.mountId;
+          put.oracle.owner = world.owner;
+          put.oracle.manager = world.manager;
+          put.before = beforeValue;
+          put.field = field;
+          put.optimistic = optimistic;
+          put.requestSnapshot = requestSnapshot;
+          put.authoritativeFields.clear();
+        }
+      }
+    } else if (action === "resolve" || action === "reject") {
+      if (pendingPuts.length === 0) continue;
+      const isLivePut = (candidate: OptimisticPendingPut) => world.mounted
+        && candidate.oracle.mountId === world.mountId
+        && candidate.oracle.owner === world.owner
+        && candidate.oracle.manager === world.manager
+        && candidate.oracle.gen === world.gen;
+      let index = rng.int(pendingPuts.length);
+      const liveIndex = pendingPuts.findIndex(isLivePut);
+      if (!staleResolved && liveIndex >= 0) index = liveIndex;
+      else if (liveIndex >= 0 && rng.bool(0.65)) index = liveIndex;
+      const put = pendingPuts.splice(index, 1)[0]!;
+      const live = isLivePut(put);
+      if (action === "resolve") {
+        const response = { ...put.requestSnapshot };
+        if (!put.authoritativeFields.has(put.field)) {
+          assignOptimisticField(response, put.field, put.optimistic);
+          assignOptimisticField(server[put.manager]!, put.field, put.optimistic);
+        }
+        for (const touched of put.authoritativeFields) {
+          assignOptimisticField(response, touched, put.requestSnapshot[touched]);
+        }
+        await act(async () => { put.resolve(json(response)); });
+        await flush(4);
+        if (live) {
+          const expected = { ...world.profile };
+          for (const field of ["main_tasks_quiet", "workspace_cleanup_retention"] as const) {
+            if (!put.authoritativeFields.has(field)) {
+              assignOptimisticField(expected, field, response[field]);
+            } else {
+              stats.staleFullResponseFiltered += 1;
+            }
+          }
+          world.profile = expected;
+          world.busy = null;
+          stats.liveSuccess += 1;
+          staleResolved = true;
+        } else {
+          stats.staleSuccessIgnored += 1;
+        }
+      } else {
+        await act(async () => { put.reject(new Error("network failure")); });
+        await flush(4);
+        if (live) {
+          const current = world.profile[put.field];
+          if (put.authoritativeTouched) {
+            stats.liveRejectTouched += 1;
+            if (Object.is(current, put.optimistic)) stats.liveRejectAuthoritativeSameValue += 1;
+            stats.rollbackProtected += 1;
+          } else if (Object.is(current, put.optimistic)) {
+            assignOptimisticField(world.profile, put.field, put.before);
+          } else {
+            stats.rollbackProtected += 1;
+          }
+          world.busy = null;
+          stats.liveError += 1;
+        } else {
+          stats.staleErrorIgnored += 1;
+        }
+      }
+      if (world.lockToken === put.oracle.token) {
+        world.lockHeld = false;
+        world.gen += 1;
+      }
+    } else if (action === "authoritative") {
+      if (!world.mounted || !probe) continue;
+      const livePending = pendingPuts.find((put) => put.oracle.mountId === world.mountId
+        && put.oracle.owner === world.owner
+        && put.oracle.manager === world.manager
+        && put.oracle.gen === world.gen);
+      let field: OptimisticField;
+      if (livePending) {
+        stats.authoritativeWhilePending += 1;
+        const other: OptimisticField = livePending.field === "main_tasks_quiet"
+          ? "workspace_cleanup_retention"
+          : "main_tasks_quiet";
+        if (!reverseSeen) {
+          field = other;
+          reverseSeen = true;
+          stats.authoritativeOtherFieldWhilePending += 1;
+        } else if (!sameValueSeen) {
+          field = livePending.field;
+          livePending.authoritativeTouched = true;
+        } else if (rng.bool(0.5)) {
+          field = other;
+          stats.authoritativeOtherFieldWhilePending += 1;
+        } else {
+          field = livePending.field;
+          livePending.authoritativeTouched = true;
+        }
+        livePending.authoritativeFields.add(field);
+      } else {
+        field = rng.bool() ? "main_tasks_quiet" : "workspace_cleanup_retention";
+      }
+      const current = world.profile[field];
+      let nextValue: boolean | string;
+      if (livePending && field === livePending.field && (!sameValueSeen || rng.bool(0.5))) {
+        nextValue = livePending.optimistic;
+        sameValueSeen = true;
+        stats.authoritativeSameValueWhilePending += 1;
+      } else if (field === "main_tasks_quiet") {
+        nextValue = !(current as boolean);
+      } else {
+        const choices = retentionValues.filter((value) => value !== current);
+        nextValue = rng.pick(choices);
+      }
+      assignOptimisticField(server[world.manager]!, field, nextValue);
+      await act(async () => { probe!.authoritative(field, nextValue); });
+      assignOptimisticField(world.profile, field, nextValue);
+      await flush(4);
+      stats.authoritativeUpdates += 1;
+    } else if (action === "switch-manager") {
+      if (!world.mounted || !localRoot) continue;
+      await unmount();
+      world.manager = managers.find((name) => name !== world.manager) ?? managers[0]!;
+      await mount();
+      stats.managerSwitches += 1;
+    } else if (action === "switch-owner") {
+      if (!world.mounted || !localRoot) continue;
+      await unmount();
+      const nextToken = world.token === "token-a" ? "token-b" : "token-a";
+      await act(async () => { setToken(nextToken); });
+      world.token = nextToken;
+      world.owner = credentialOwner();
+      world.gen += 1;
+      await mount();
+      stats.ownerSwitches += 1;
+    } else if (action === "unmount") {
+      if (!world.mounted) continue;
+      await unmount();
+    } else if (action === "mount") {
+      if (world.mounted) continue;
+      await mount();
+    }
+    checkVisible();
+  }
+
+  for (let i = 0; i < 24; i++) {
+    const baseTicket = { owner: "owner-a", manager: "manager-a", seq: 7 };
+    const baseStamp = { mounted: true, ...baseTicket };
+    const kind = rng.pick(["match", "mounted", "owner", "manager", "seq"] as const);
+    const ticket = { ...baseTicket };
+    const stamp = { ...baseStamp };
+    if (kind === "mounted") stamp.mounted = false;
+    if (kind === "owner") ticket.owner = "owner-b";
+    if (kind === "manager") ticket.manager = "manager-b";
+    if (kind === "seq") ticket.seq = 8;
+    const expected = stamp.mounted
+      && ticket.owner === stamp.owner
+      && ticket.manager === stamp.manager
+      && ticket.seq === stamp.seq;
+    if (!expected) stats.gateRejects += 1;
+    if (policy.accepts(ticket, stamp) !== expected) {
+      fail(`gate ${kind}: accepts=${policy.accepts(ticket, stamp)}, expected ${expected}`);
+    }
+  }
+  const rollbackCases = [
+    { label: "match", check: { claim: { token: 1, revision: 2 }, state: { ownerToken: 1, revision: 2 } }, current: "next", optimistic: "next" },
+    { label: "value-mismatch", check: { claim: { token: 1, revision: 2 }, state: { ownerToken: 1, revision: 2 } }, current: "next", optimistic: "stale" },
+    { label: "owner-mismatch", check: { claim: { token: 1, revision: 2 }, state: { ownerToken: 2, revision: 2 } }, current: "next", optimistic: "next" },
+    { label: "revision-mismatch", check: { claim: { token: 1, revision: 2 }, state: { ownerToken: 1, revision: 3 } }, current: "next", optimistic: "next" },
+    { label: "no-claim", check: null, current: "next", optimistic: "next" },
+  ] as const;
+  for (const rollbackCase of rollbackCases) {
+    const expectedRollback = Boolean(rollbackCase.check?.claim)
+      && rollbackCase.check!.state.ownerToken === rollbackCase.check!.claim!.token
+      && rollbackCase.check!.state.revision === rollbackCase.check!.claim!.revision
+      && Object.is(rollbackCase.current, rollbackCase.optimistic);
+    stats.rollbackChecks += 1;
+    if (policy.shouldRollback(rollbackCase.current, rollbackCase.optimistic, rollbackCase.check) !== expectedRollback) {
+      fail(`rollback guard ${rollbackCase.label}`);
+    }
+  }
+  for (let i = 0; i < 16; i++) {
+    const hasClaim = rng.bool();
+    const claimToken = rng.bool() ? 1 : 2;
+    const stateOwner = rng.pick([null, 1, 2] as const);
+    const claimRevision = rng.int(3);
+    const stateRevision = rng.int(3);
+    const check = hasClaim
+      ? { claim: { token: claimToken, revision: claimRevision }, state: { ownerToken: stateOwner, revision: stateRevision } }
+      : null;
+    const current = rng.bool() ? "next" : "stale";
+    const optimistic = rng.bool() ? "next" : "other";
+    const expectedRollback = Boolean(check?.claim)
+      && check!.state.ownerToken === check!.claim!.token
+      && check!.state.revision === check!.claim!.revision
+      && Object.is(current, optimistic);
+    stats.rollbackChecks += 1;
+    if (policy.shouldRollback(current, optimistic, check) !== expectedRollback) {
+      fail(`rollback guard random claim=${JSON.stringify(check)} current=${current} optimistic=${optimistic}`);
+    }
+  }
+
+  await unmount();
+  for (const put of pendingPuts) {
+    put.resolve(json(server[put.manager] ?? server.assistant));
+  }
+  await flush(2);
+  setToken("");
+  return { violations, stats };
+}
+
+describe("Settings v2 Automation bounded seeded optimistic write-fence property test", () => {
+  afterEach(() => { setToken(""); });
+
+  it("preserves single-flight locking, fourfold generation fencing, out-of-order isolation, and guarded rollback across seeded interleavings", async () => {
+    const seeds = [11, 23, 37, 53, 71, 89];
+    const totals = {
+      duplicateBlocked: 0,
+      liveSuccess: 0,
+      liveError: 0,
+      staleSuccessIgnored: 0,
+      staleErrorIgnored: 0,
+      authoritativeUpdates: 0,
+      authoritativeWhilePending: 0,
+      authoritativeSameValueWhilePending: 0,
+      authoritativeOtherFieldWhilePending: 0,
+      staleFullResponseFiltered: 0,
+      liveRejectTouched: 0,
+      liveRejectAuthoritativeSameValue: 0,
+      rollbackProtected: 0,
+      managerSwitches: 0,
+      ownerSwitches: 0,
+      unmounts: 0,
+      mounts: 0,
+      gateRejects: 0,
+      rollbackChecks: 0,
+    };
+    for (const seed of seeds) {
+      const result = await runAutomationOptimisticModel(productionWriteFencePolicy, seed, 50);
+      expect(result.violations, `production policy seed ${seed}`).toEqual([]);
+      for (const key of Object.keys(totals) as (keyof typeof totals)[]) totals[key] += result.stats[key];
+    }
+    expect(totals.duplicateBlocked).toBeGreaterThan(0);
+    expect(totals.liveSuccess).toBeGreaterThan(0);
+    expect(totals.liveError).toBeGreaterThan(0);
+    expect(totals.staleSuccessIgnored).toBeGreaterThan(0);
+    expect(totals.staleErrorIgnored).toBeGreaterThan(0);
+    expect(totals.authoritativeUpdates).toBeGreaterThan(0);
+    expect(totals.authoritativeWhilePending).toBeGreaterThan(0);
+    expect(totals.authoritativeSameValueWhilePending).toBeGreaterThan(0);
+    expect(totals.authoritativeOtherFieldWhilePending).toBeGreaterThan(0);
+    expect(totals.staleFullResponseFiltered).toBeGreaterThan(0);
+    expect(totals.liveRejectTouched).toBeGreaterThan(0);
+    expect(totals.liveRejectAuthoritativeSameValue).toBeGreaterThan(0);
+    expect(totals.rollbackProtected).toBeGreaterThan(0);
+    expect(totals.managerSwitches).toBeGreaterThan(0);
+    expect(totals.ownerSwitches).toBeGreaterThan(0);
+    expect(totals.unmounts).toBeGreaterThan(0);
+    expect(totals.mounts).toBeGreaterThan(0);
+    expect(totals.gateRejects).toBeGreaterThan(0);
+    expect(totals.rollbackChecks).toBeGreaterThan(0);
+
+    for (const [name, policy] of Object.entries(automationMutantPolicies())) {
+      const result = await runAutomationOptimisticModel(policy, 23, 28);
+      expect(result.violations.length, `mutant ${name} must be killed`).toBeGreaterThan(0);
+    }
+  }, 60000);
 });
