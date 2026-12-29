@@ -55,6 +55,7 @@ export const taskStoryPlacementBinding = {
     [TASK_STORY_JOURNEY_BODY]: { defaultVisibility: "hidden" },
     [TASK_STORY_SCENE_JOURNEY]: { defaultVisibility: "hidden" },
     [TASK_STORY_SHARED_JOURNEY]: { defaultVisibility: "hidden" },
+    "core/tasks.agent-steps": { defaultVisibility: "hidden" },
   },
 } as const;
 

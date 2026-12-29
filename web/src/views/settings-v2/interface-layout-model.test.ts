@@ -125,10 +125,11 @@ describe("workbench catalog order", () => {
     ["core/usage.popover", "core/usage.pinned-bar", "core/usage.refresh", "core/usage.scale-toggle"],
     ["core/conversation.task-tray", "core/conversation.task-tray-bar", "core/conversation.task-tray-needs", "core/conversation.task-tray-review"],
     ["core/message.process-blocks", "core/message.background-activity", "core/message.thinking-block", "core/message.turn-changes"],
+    ["core/tasks.detail-toolbar", "core/tasks.agent-steps", "core/tasks.done-check", "core/tasks.refresh"],
   ])("only permutes the independently ordered controls of %s", (region, fixed, first, last) => {
     const { ids, resolved } = resolve(region, [last, fixed, first]);
     expect(ids).toEqual(resolved.region.items.map(({ id }) => id === first ? last : id === last ? first : id));
-    if (region === "core/message.process-blocks") {
+    if (region === "core/message.process-blocks" || region === "core/tasks.detail-toolbar") {
       expect(reorderableOrderOf(resolved).order).not.toContain(fixed);
     }
   });

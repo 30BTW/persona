@@ -39,7 +39,7 @@ import { DEFAULT_SIDEBAR_CONVERSATION_INDENT } from "../../sidebar-placements";
 import { COMPOSER_ACTIONS_REGION } from "../../chat/composer-actions-placements";
 import { COMPOSER_SAVED_PROMPTS_REGION } from "../../chat/composer-saved-prompt-placements";
 import { MESSAGE_BACKGROUND_ACTIVITY, MESSAGE_PROCESS_BLOCKS_REGION } from "../../chat/message-process-blocks-placements";
-import { OVERVIEW_SECTION_BY_PLACEMENT_ID, type WorkbenchRegionDef } from "../interface-layout-catalog";
+import { orderedEntries, OVERVIEW_SECTION_BY_PLACEMENT_ID, type WorkbenchRegionDef } from "../interface-layout-catalog";
 import { captureTargetBeforeCopy, layoutHistoryStore } from "../interface-layout-history";
 import {
   buildAdoptAndReorderOps,
@@ -237,7 +237,7 @@ export function useWorkbenchController(props: InterfaceLayoutPageProps = {}) {
       const undoLabel = entry
         ? t("settings-ui-layout.undo_reordered_item", { item: t(entry.item.titleKey) })
         : t("settings-ui-layout.undo_saved_generic");
-      const liveIds = resolved.liveEntryIds;
+      const liveIds = orderedEntries(resolved.liveEntryIds);
       const liveIdx = liveIds.indexOf(targetId);
       const liveNextIdx = stepFrom(liveIds, liveIdx);
       // When moving a live entry within live entries, emit pure move_before without adopting unrelated entries.
@@ -276,8 +276,9 @@ export function useWorkbenchController(props: InterfaceLayoutPageProps = {}) {
       const undoLabel = entry
         ? t("settings-ui-layout.undo_reordered_item", { item: t(entry.item.titleKey) })
         : t("settings-ui-layout.undo_saved_generic");
-      if (resolved.liveEntryIds.includes(fromPid) && resolved.liveEntryIds.includes(toPid)) {
-        const ops = buildReorderOps(regionId, resolved.liveEntryIds, fromPid, toPid, pos);
+      const liveIds = orderedEntries(resolved.liveEntryIds);
+      if (liveIds.includes(fromPid) && liveIds.includes(toPid)) {
+        const ops = buildReorderOps(regionId, liveIds, fromPid, toPid, pos);
         if (ops.length) void runPlacementPatch(ops, { undoLabel, singleEdit: true });
         return;
       }

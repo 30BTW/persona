@@ -101,7 +101,7 @@ func TestPublicRecommendationProjectsWebSecondaryPages(t *testing.T) {
 				core/tasks.story-recorded-claim=hidden core/tasks.story-reported-claim=hidden core/tasks.story-summary-change=hidden
 				core/tasks.story-scene-change=hidden core/tasks.story-event-evidence=hidden
 				core/tasks.story-history-events=hidden core/tasks.story-origin-event=hidden core/tasks.story-prior-decisions=hidden
-				core/tasks.story-journey-body=hidden core/tasks.story-scene-journey=hidden core/tasks.story-shared-journey=hidden`, ""},
+				core/tasks.story-journey-body=hidden core/tasks.story-scene-journey=hidden core/tasks.story-shared-journey=hidden core/tasks.agent-steps=hidden`, ""},
 		{"core/schedules.automation-toolbar", `
 			core/schedules.new-routine=pinned core/schedules.run-routine=more core/schedules.skip-next=more
 			core/schedules.edit-routine=more core/schedules.delete-routine=more core/schedules.remove-watch=pinned

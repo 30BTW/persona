@@ -3,20 +3,15 @@
 // ProgressTaskRow (TaskRows.tsx) draws it under an opened row, in the trays' lazy chunk.
 import { useId, useState } from "react";
 import { t } from "../../i18n";
-import type { OverviewStep, RowSteps, StoppedState } from "../../lib/assistant-overview";
+import type { OverviewStep, RowSteps } from "../../lib/assistant-overview";
 import { openTask } from "../../lib/handoff";
 import { stateName } from "../../lib/state-labels";
-import type { PlanStep } from "../../lib/types";
 import { Button, cx, Pill } from "../../ui/atoms";
 import { DisclosureButton } from "../../ui/Disclosure";
 import { Icon } from "../../ui/icons";
 import { StatusMark } from "../../ui/StatusMark";
 import { useClamped } from "../../ui/use-clamped";
-
-/** The mark of a step whose Agent stopped before it was done (interrupted or failed): a red ×, never a turning arc. */
-function StoppedMark() {
-  return <Icon name="x" size={13} stroke={2.4} className="text-red" />;
-}
+import { PlanStepRows, StoppedMark } from "./PlanStepRows";
 
 function StepRow({ step }: { step: OverviewStep }) {
   const done = step.state === "done";
@@ -54,67 +49,6 @@ function StepRow({ step }: { step: OverviewStep }) {
           {step.state === "queued" ? <Pill data-overview-step-queued="">{status}</Pill> : status}
         </span>
       </button>
-    </div>
-  );
-}
-
-function planStepStatusLabel(status: PlanStep["status"]): string {
-  switch (status) {
-    case "done":
-      return t("assistant-tasks.overview_plan_status_done");
-    case "in_progress":
-      return t("assistant-tasks.overview_plan_status_in_progress");
-    case "pending":
-      return t("assistant-tasks.overview_plan_status_pending");
-    case "skipped":
-      return t("assistant-tasks.overview_plan_status_skipped");
-    case "failed":
-      return t("assistant-tasks.overview_plan_status_failed");
-  }
-}
-
-/** `stopped`: the row's own Agent was interrupted or failed, so the step it was on no longer moves: a red ×, not a turning arc. */
-function PlanStepRow({ step, index, stopped }: { step: PlanStep; index: number; stopped?: StoppedState }) {
-  const halted = step.status === "in_progress" && stopped;
-  const statusLabel = halted ? stateName(stopped) : planStepStatusLabel(step.status);
-  return (
-    <div data-overview-plan-step={index} data-overview-plan-step-status={halted ? stopped : step.status} className="flex min-w-0 items-center gap-2 py-1">
-      <span className="flex w-4 shrink-0 justify-center">
-        {step.status === "done" ? (
-          <Icon name="check" size={13} className="text-green" />
-        ) : halted || step.status === "failed" ? (
-          <StoppedMark />
-        ) : step.status === "in_progress" ? (
-          <StatusMark state="working" size="sm" label={false} />
-        ) : step.status === "skipped" ? (
-          <Icon name="minus" size={13} className="text-ink-3" />
-        ) : (
-          <StatusMark state="idle" size="sm" label={false} />
-        )}
-      </span>
-      <span className="sr-only">{statusLabel}</span>
-      <span
-        className={cx(
-          "min-w-0 flex-1 truncate text-xs",
-          step.status === "done"
-            ? "text-ink-2 line-through"
-            : halted
-              ? "text-ink"
-            : step.status === "in_progress"
-              ? "font-medium text-ink"
-              : step.status === "failed"
-                ? "font-medium text-red"
-                : step.status === "skipped"
-                  ? "text-ink-3 line-through"
-                  : "text-ink-2",
-        )}
-        title={step.text}
-      >
-        {step.text}
-      </span>
-      {(step.status === "skipped" || step.status === "failed" || halted) && (
-        <Pill data-overview-plan-step-badge={halted ? stopped : step.status} tone={step.status === "failed" || halted ? "red" : undefined}>{statusLabel}</Pill>
-      )}
     </div>
   );
 }
@@ -179,7 +113,7 @@ export function RowStepsBody({ todoId, steps, original, hasSession = false }: { 
         </p>
       )}
       {steps.steps.map((step) => <StepRow key={step.todoId} step={step} />)}
-      {planItems?.map((step, index) => <PlanStepRow key={`${index}:${step.text}`} step={step} index={index} stopped={steps.stopped} />)}
+      {planItems && <PlanStepRows steps={planItems} stopped={steps.stopped} />}
       {shownOriginal && <RowOriginal key={`${todoId}\0${shownOriginal}`} text={shownOriginal} />}
       <div className="-ml-3 flex flex-wrap items-center gap-1 pt-1">
         <Button tone="quiet" size="sm" className="touch-hit" data-row-open-task={todoId} onClick={() => openTask(todoId)}>

@@ -18,7 +18,7 @@ import {
 import type { IconName } from "../../../ui/icons";
 import { COMPOSER_STATUS_BAR_REGION } from "../../chat/composer-status-bar-placements";
 import { resolveSidebarConversationIndent } from "../../sidebar-placements";
-import type { WorkbenchItemDef } from "../interface-layout-catalog";
+import { orderedEntries, type WorkbenchItemDef } from "../interface-layout-catalog";
 import {
   COMPOSER_TRAILING_ACTIONS_REGION,
   entryChoicesAt,
@@ -483,7 +483,7 @@ export function planCopyScopeDiff(
 
     // 6. Relative order of compatible entries
     if (supportsWorkbenchReorder(regionId) && compatibleEntries.length > 1) {
-      const desiredOrder = compatibleEntries.map(({ id }) => id);
+      const desiredOrder = orderedEntries(compatibleEntries.map(({ id }) => id));
       const common = new Set<UIPlacementID>(desiredOrder);
       const currentOrder = [...targetSupported.keys()].filter((id) => common.has(id));
       const orderOps = placementOrderEdits(regionId, currentOrder, desiredOrder);

@@ -299,6 +299,7 @@
   "session_pane_subtasks": "子任务",
   "session_pane_empty": "还没有 Agent 在做这个任务",
   "agent_show_here": "在右边查看",
+  "agent_steps_partial": "仅显示 {total} 步中的 {shown} 步",
   "session_resize_label": "调整详情和会话的宽度",
   "delivery_pr_auth_badge": "缺 GitHub 认证",
   "delivery_pr_auth_title": "无法读取 PR 状态：Hub 当前缺少 GitHub 认证",

@@ -11,12 +11,14 @@ import {
   uIPlacementScope,
   uIPlacementSlotID,
   uIPlacementVariantID,
+  type UIPlacementID,
   type UIPlacementOwnerRef,
   type UIPlacementTimelineBucket,
   type UIPlacementTimelineClassID,
   type UIPlacementVisibility,
 } from "../../lib/ui-placements-wire";
 import type { PrivatePlacements, PublicPlacements } from "../../lib/ui-placements-client";
+import type { UIPlacementEdit } from "../../lib/ui-placements-edits";
 import {
   COMPOSER_SAVED_PROMPTS_REGION,
   savedPromptPlacementID,
@@ -41,6 +43,7 @@ import {
   type LayoutHistoryPayload,
   type LayoutHistoryTimelineState,
 } from "./interface-layout-history";
+import { extractLeafChangesFromOps } from "./layout-workbench/useWorkbenchPersistence";
 
 function makeMemoryStorage(opts?: { throwOnGet?: boolean; maxBytes?: number; blockSet?: boolean }): Storage {
   const map = new Map<string, string>();
@@ -450,6 +453,67 @@ describe("layout history v2", () => {
     expect(store.sealSession(scope)).toBe(true);
     expect(store.getEntries(scope)).toHaveLength(2);
     store.dispose();
+  });
+});
+
+describe.each(["web:regular", "web:compact"])("an order that already lists the Steps section of task detail (%s, #49376)", (name) => {
+  const scope = uIPlacementScope(name);
+  const region_id = uIPlacementRegionID("core/tasks.detail-toolbar");
+  const [refresh, steps, done, quiet] = ["refresh", "agent-steps", "done-check", "quiet"].map((id) => uIPlacementID(`core/tasks.${id}`)) as [UIPlacementID, UIPlacementID, UIPlacementID, UIPlacementID];
+  const stored = [refresh, steps, done, quiet];
+  const OWNER = { kind: "hub_public" as const, managerId: uIPlacementManagerID("owner") };
+  const inOrder = (order: UIPlacementID[], own = true): PublicPlacements => {
+    const snapshot = makePublicSnapshot(own ? [{ scope, region_id, order, entries: [] }] : []);
+    const bucket = { scope, region_id, entries: order.map((id) => ({ id, visibility: "pinned" as const, binding: { hosts: ["web" as const] } })) };
+    snapshot.layout.baseline = [bucket];
+    snapshot.recommendation.baseline = [bucket];
+    snapshot.effective = [bucket];
+    return snapshot;
+  };
+  /** The hub's move: it stores the whole order it had, with one entry in a new place. */
+  const apply = (order: readonly UIPlacementID[], operations: readonly UIPlacementEdit[]) => {
+    const next = [...order];
+    for (const op of operations) {
+      if (op.op !== "move_before") throw new Error(`unexpected ${op.op}`);
+      next.splice(next.indexOf(op.target.id!), 1);
+      next.splice(next.indexOf(op.before_id), 0, op.target.id!);
+    }
+    return next;
+  };
+  const named = (operations: readonly UIPlacementEdit[]) => operations.flatMap((op) => op.op === "move_before" ? [op.target.id, op.before_id] : []);
+  const withoutSteps = (order: readonly UIPlacementID[]) => order.filter((id) => id !== steps);
+  const moved = [{ op: "move_before" as const, target: { region_id, id: refresh }, before_id: quiet }];
+
+  it("undoes a move of the control beside it without moving the section", () => {
+    const undo = buildSingleEditUndo(scope, OWNER, extractLeafChangesFromOps(inOrder(stored), scope, moved)).operations;
+    expect(named(undo)).not.toContain(steps);
+    expect(undo).toHaveLength(1);
+    expect(withoutSteps(apply(apply(stored, moved), undo))).toEqual(withoutSteps(stored));
+  });
+
+  it("still clears the whole order an undone first move left behind", () => {
+    const undo = buildSingleEditUndo(scope, OWNER, extractLeafChangesFromOps(inOrder(stored, false), scope, moved)).operations;
+    expect(named(undo)).toEqual([]);
+    expect(undo.map((op) => op.op === "clear_override" && op.leaf === "order" && op.target.id).sort()).toEqual([...stored].sort());
+  });
+
+  it("restores an earlier order from history without moving the section", () => {
+    const now = apply(stored, moved);
+    const restore = buildRollbackOps(inOrder(now), scope, [{ region_id, order: stored }]);
+    expect(named(restore)).not.toContain(steps);
+    expect(withoutSteps(apply(now, restore))).toEqual(withoutSteps(stored));
+    // An order that differs in the section's place alone shows the same page: nothing to restore.
+    expect(buildRollbackOps(inOrder([refresh, done, quiet, steps]), scope, [{ region_id, order: stored }])).toEqual([]);
+    // And going back to no order of one's own clears all of it.
+    expect(buildRollbackOps(inOrder(now), scope, [{ region_id }]).map((op) => op.op)).toEqual(stored.map(() => "clear_override"));
+  });
+
+  it("does not adopt the section for the sake of an imported order", () => {
+    const snapshot = inOrder(withoutSteps(stored));
+    snapshot.recommendation.baseline = inOrder(stored).recommendation.baseline;
+    const imported = buildRollbackOps(snapshot, scope, [{ region_id, order: [steps, quiet, refresh, done] }], undefined, { adoptOrderParticipants: true });
+    expect(JSON.stringify(imported)).not.toContain(steps);
+    expect(withoutSteps(apply(withoutSteps(stored), imported))).toEqual([quiet, refresh, done]);
   });
 });
 

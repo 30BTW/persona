@@ -198,7 +198,7 @@ export function reorderableOrderOf(resolved: ResolvedWorkbenchRegion) {
   const adoptable: UIPlacementID[] = [];
   const visibilityById = new Map<UIPlacementID, UIPlacementVisibility>();
   for (const entry of resolved.items) {
-    if (entry.item.hostProtected || entry.item.id === MESSAGE_BACKGROUND_ACTIVITY) continue;
+    if (entry.item.hostProtected || entry.item.unordered || entry.item.id === MESSAGE_BACKGROUND_ACTIVITY) continue;
     // Entries folded from another server region (e.g. module/voice/call) cannot participate in same-region move_before.
     if (entry.item.targetRegionId && entry.item.targetRegionId !== resolved.region.id) continue;
     if (entry.source !== "live" && entry.source !== "adoptable") continue;

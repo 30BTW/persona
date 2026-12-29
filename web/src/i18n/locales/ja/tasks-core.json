@@ -299,6 +299,7 @@
   "session_pane_subtasks": "サブタスク",
   "session_pane_empty": "このタスクを進めている Agent はまだいません",
   "agent_show_here": "右側で表示",
+  "agent_steps_partial": "全{total}ステップ中{shown}件を表示",
   "session_resize_label": "詳細と会話の幅を変更",
   "delivery_pr_auth_badge": "GitHub 認証なし",
   "delivery_pr_auth_title": "PR の状態を読み取れません：Hub に GitHub 認証がありません",

@@ -750,6 +750,7 @@ describe("Web secondary placement projectors (placements = undefined) vs ui-plac
       "core/tasks.open-deliverables",
       "core/tasks.watch-info",
       "core/tasks.story-diagram",
+      "core/tasks.agent-steps",
       ...gen.entries.map((e) => e.id).filter((id) => id.startsWith("core/tasks.story-")),
     ]);
     expect(res.pinnedHeader).toEqual(gen.entries.filter((e) => !nonHeader.has(e.id) && e.visibility === "pinned").map((e) => e.id));

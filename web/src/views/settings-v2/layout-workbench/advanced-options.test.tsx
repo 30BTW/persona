@@ -494,6 +494,53 @@ describe("turning it off", () => {
   });
 });
 
+/** Task detail with the Steps section in the middle of the live order, as after adopting it before other controls. */
+const DETAIL = "core/tasks.detail-toolbar";
+const [REFRESH, STEPS, DONE_CHECK, QUIET] = ["refresh", "agent-steps", "done-check", "quiet"].map((name) => `core/tasks.${name}`) as [string, string, string, string];
+const detailSnapshot = (order: readonly string[], steps: "hidden" | "pinned" = "pinned") => {
+  const state = snapshot([]);
+  const bucket = (ids: readonly string[]): UIPlacementBucket => ({
+    region_id: uIPlacementRegionID(DETAIL), scope: GLOBAL,
+    entries: ids.map((id) => ({ id: uIPlacementID(id), visibility: id === STEPS ? steps : "pinned", binding: { hosts: ["web"] } })),
+  });
+  state.layout.baseline.push(bucket(order));
+  state.recommendation.baseline.push(bucket(WORKBENCH_REGIONS.find((region) => region.id === DETAIL)!.items.filter((item) => !item.hostProtected).map((item) => item.id)));
+  return state;
+};
+
+describe("the Steps section of task detail in the list (#49376)", () => {
+  const row = (id: string) => find(`[data-deck-row="${id}"]`)!;
+  const grip = (id: string) => row(id).querySelector<HTMLButtonElement>(".uil-drag-handle")!;
+
+  it.each([["hidden", "pinned"], ["pinned", "hidden"]] as const)("is only shown or hidden, never moved (from %s to %s)", async (from, to) => {
+    vi.mocked(client.usePublicUIPlacements).mockReturnValue(detailSnapshot([REFRESH, STEPS, DONE_CHECK, QUIET], from));
+    localStorage.setItem(KEY, "1");
+    await mount();
+    // Its neighbor can be dragged, so the list as a whole is one that can be ordered.
+    expect([row(REFRESH).draggable, grip(REFRESH).disabled]).toEqual([true, false]);
+    expect([row(STEPS).draggable, grip(STEPS).disabled]).toEqual([false, true]);
+    for (const key of ["ArrowUp", "ArrowDown"]) await act(async () => grip(STEPS).dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })));
+    // Nor is it a place to drop another control on.
+    const drag = (type: string) => Object.assign(new Event(type, { bubbles: true, cancelable: true }), {
+      clientY: 0, dataTransfer: { setData() {}, getData: () => REFRESH, effectAllowed: "", dropEffect: "" },
+    });
+    await act(async () => { row(REFRESH).dispatchEvent(drag("dragstart")); });
+    await act(async () => { row(STEPS).dispatchEvent(drag("dragover")); });
+    await act(async () => { row(STEPS).dispatchEvent(drag("drop")); });
+    await flush(2);
+    expect(patch).not.toHaveBeenCalled();
+    // A section has no menu to go into.
+    expect(find(`[data-vis-btn="${STEPS}:more"]`)).toBeNull();
+    expect(find(`[data-vis-btn="${REFRESH}:more"]`)).not.toBeNull();
+
+    await click(find(`[data-vis-btn="${STEPS}:${to}"]`));
+    expect(patch).toHaveBeenCalledTimes(1);
+    expect((patch.mock.calls[0] as [{ operations: unknown[] }])[0].operations).toEqual([
+      { op: "set_visibility", target: { region_id: DETAIL, id: STEPS }, visibility: to },
+    ]);
+  });
+});
+
 describe("plans and writes", () => {
   let controller: WorkbenchController;
   function Harness() { controller = useWorkbenchController(); return null; }
@@ -554,6 +601,40 @@ describe("plans and writes", () => {
     const ops = await opsOf(() => controller.edits.handleReorder(shown, direction, -1));
     // Eight advanced controls lie between the two: one step still puts it before the control above it on screen.
     expect(ops).toEqual([expect.objectContaining({ op: "move_before", target: expect.objectContaining({ id: direction }), before_id: recent })]);
+  });
+
+  it.each<[string, readonly string[], readonly string[]]>([
+    ["in the middle", [REFRESH, STEPS, DONE_CHECK, QUIET], [DONE_CHECK, REFRESH, QUIET]],
+    ["last", [REFRESH, DONE_CHECK, QUIET, STEPS], [DONE_CHECK, REFRESH, QUIET]],
+  ])("moving a task detail control never writes to the Steps section beside it (%s)", async (_, order, expected) => {
+    localStorage.setItem(KEY, "1");
+    vi.mocked(client.usePublicUIPlacements).mockReturnValue(detailSnapshot(order));
+    await harness();
+    const shown = controller.layout.shownRegionsById.get(DETAIL)!;
+    const after = async (run: () => void) => {
+      const next = [...order];
+      for (const { op, target, before_id } of await opsOf(run) as { op: string; target: { id: string }; before_id: string }[]) {
+        expect([op, target.id === STEPS, before_id === STEPS]).toEqual(["move_before", false, false]);
+        next.splice(next.indexOf(target.id), 1);
+        next.splice(next.indexOf(before_id), 0, target.id);
+      }
+      return next.filter((id) => id !== STEPS);
+    };
+    // One step is one place among the controls that have a place, and so is a drag, also to the end of the list.
+    expect(await after(() => controller.edits.handleReorder(shown, REFRESH, 1))).toEqual(expected);
+    expect(await after(() => controller.edits.handleReorder(shown, DONE_CHECK, -1))).toEqual(expected);
+    expect(await after(() => controller.edits.handleMoveItem(shown, REFRESH, DONE_CHECK, "after"))).toEqual(expected);
+    expect(await after(() => controller.edits.handleMoveItem(shown, REFRESH, QUIET, "after"))).toEqual([DONE_CHECK, QUIET, REFRESH]);
+    // The section itself does not move, and nothing moves relative to it.
+    patch.mockClear();
+    await act(async () => {
+      controller.edits.handleReorder(shown, STEPS, -1);
+      controller.edits.handleReorder(shown, STEPS, 1);
+      controller.edits.handleMoveItem(shown, STEPS, QUIET, "after");
+      controller.edits.handleMoveItem(shown, REFRESH, STEPS, "after");
+    });
+    await flush(2);
+    expect(patch).not.toHaveBeenCalled();
   });
 
   it("stepping a composer control passes over them too", async () => {

@@ -8,6 +8,7 @@ import {
   buildRowSteps,
   formatWaitingAfter,
   isQueuedTodo,
+  leadPlanSteps,
   partitionRunningDetails,
   sanitizeOneLine,
   unmetPrerequisiteTitles,
@@ -329,6 +330,37 @@ describe("assistant-overview", () => {
       expect(rowSteps.get(stopped.id)).toMatchObject({ stopped: "interrupted", planItems: plan.items });
       expect(rowSteps.get(failed.id)).toMatchObject({ stopped: "failed", planItems: plan.items });
       expect(rowSteps.get(live.id)!.stopped).toBeUndefined();
+    });
+  });
+
+  describe("leadPlanSteps (#49376)", () => {
+    const items = [{ text: "Inspect logs", status: "done" as const }, { text: "Run checks", status: "in_progress" as const }];
+    const plan = { done: 1, total: 2, items };
+    const link = (session_id: string) => ({ machine_id: "m1", session_id, linked_at: "2026-11-29T01:00:00Z" });
+    const cutOff = { turn_error: "The model service stopped answering" };
+    const steps = (lead: Session, other: Session, order: [string, string], task: Partial<Todo> = {}) =>
+      leadPlanSteps(makeTodo({ id: "two", title: "Check the build", agents: order.map(link), ...task }), link(lead.session_id), lead, makeSessionLookup([lead, other]));
+
+    it.each([[["lead", "other"]], [["other", "lead"]]] as [[string, string]][])("takes an interruption from the lead session alone (linked %s)", (order) => {
+      const lead = makeSession({ machine_id: "m1", session_id: "lead", state: "unread", plan });
+      const other = makeSession({ machine_id: "m1", session_id: "other" });
+      expect(todoStatus(makeTodo({ id: "two", title: "", agents: order.map(link) }), makeSessionLookup([lead, { ...other, ...cutOff }]))).toBe("interrupted");
+      expect(steps(lead, { ...other, ...cutOff }, order)).toEqual({ items, done: 1, total: 2 });
+      expect(steps({ ...lead, ...cutOff }, other, order)).toEqual({ items, done: 1, total: 2, stopped: "interrupted" });
+      expect(steps({ ...lead, ...cutOff }, { ...other, state: "working" }, order)!.stopped).toBe("interrupted");
+    });
+
+    it("keeps a failed start of the task, and stops nothing once the task is done", () => {
+      const lead = makeSession({ machine_id: "m1", session_id: "lead", state: "unread", plan });
+      const other = makeSession({ machine_id: "m1", session_id: "other" });
+      expect(steps(lead, other, ["lead", "other"], { failed_start_superseded: false })!.stopped).toBe("failed");
+      expect(steps(lead, other, ["lead", "other"], { phase: "idle", idle: { reason: "start_failed" } } as Partial<Todo>)!.stopped).toBe("failed");
+      expect(steps({ ...lead, ...cutOff }, other, ["lead", "other"], { done_at: "2026-11-29T02:00:00Z" })!.stopped).toBeUndefined();
+    });
+
+    it("counts the whole checklist when the node sent a part of it", () => {
+      const lead = makeSession({ machine_id: "m1", session_id: "lead", state: "working", plan: { done: 19, total: 20, items } });
+      expect(steps(lead, makeSession({ machine_id: "m1", session_id: "other" }), ["lead", "other"])).toEqual({ items, done: 19, total: 20 });
     });
   });
 

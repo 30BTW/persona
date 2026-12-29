@@ -303,6 +303,7 @@
   "session_pane_subtasks": "Subtasks",
   "session_pane_empty": "No Agent is working on this task yet",
   "agent_show_here": "Show here",
+  "agent_steps_partial": "Showing {shown} of {total} steps",
   "session_resize_label": "Resize details and conversation",
   "delivery_pr_auth_badge": "Missing GitHub auth",
   "delivery_pr_auth_title": "Can’t read PR status: Hub is missing GitHub authentication",

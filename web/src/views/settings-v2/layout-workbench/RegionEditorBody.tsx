@@ -577,6 +577,7 @@ export function RegionEditorBody({
       : supportsReorder &&
         !isFoldedCrossRegion &&
         item.id !== MESSAGE_BACKGROUND_ACTIVITY &&
+        !item.unordered &&
         (isLive || isAdoptable) &&
         canWritePlacements &&
         reorderableCount > 1;

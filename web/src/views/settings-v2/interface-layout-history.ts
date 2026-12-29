@@ -41,6 +41,7 @@ import {
   COMPOSER_SAVED_PROMPTS_REGION,
   savedPromptIDFromPlacementID,
 } from "../chat/composer-saved-prompt-placements";
+import { orderedEntries } from "./interface-layout-catalog";
 import { entryChoicesAt } from "./interface-layout-model";
 
 export const LAYOUT_HISTORY_COOLDOWN_MS = 10 * 60 * 1000;
@@ -708,7 +709,7 @@ export function buildRollbackOps(
     // 2. Order overrides. Imports can name recommended entries that are not adopted yet; confirm
     // those bindings in the same batch so the subsequent move operations have real anchors.
     if (opts?.adoptOrderParticipants && tgt?.order?.length) {
-      for (const entryId of tgt.order) {
+      for (const entryId of orderedEntries(tgt.order)) {
         if (liveIds.has(entryId) || adoptedInBatch.has(entryId)) continue;
         const hosts = activeEntries.get(entryId);
         if (!hosts || !matchesHost(scope, hosts)) continue;
@@ -721,7 +722,7 @@ export function buildRollbackOps(
     const liveOrderSet = new Set<string>(currentLiveOrder);
 
     if (tgt?.order?.length) {
-      const targetOrderLive = tgt.order.filter((id) => liveOrderSet.has(id)).map((id) => uIPlacementID(id));
+      const targetOrderLive = orderedEntries(tgt.order).filter((id) => liveOrderSet.has(id)).map((id) => uIPlacementID(id));
       if (targetOrderLive.length >= 2) {
         const targetSet = new Set<string>(targetOrderLive);
         const currentOrderForTarget = currentLiveOrder.filter((id) => targetSet.has(id));
@@ -1005,7 +1006,7 @@ export function buildSingleEditUndo(scope: UIPlacementScope, owner: LayoutHistor
     }
     if (before === after) continue;
     if (leaf === "order") {
-      if (before) operations.push(...placementOrderEdits(target.region_id, after ?? [], before));
+      if (before) operations.push(...placementOrderEdits(target.region_id, orderedEntries(after ?? []), orderedEntries(before)));
       for (const id of after ?? []) {
         if (!before?.includes(id)) operations.push({ op: "clear_override", target: { ...target, id }, leaf });
       }

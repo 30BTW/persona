@@ -634,7 +634,7 @@ function workbenchOrderGroups(regionId: string, ids: string[]): string[][] {
 
 function orderWorkbenchCatalog(regionId: string, items: WorkbenchItemDef[], liveById: ReadonlyMap<string, unknown>) {
   const catalog = new Map<string, WorkbenchItemDef>();
-  for (const item of items) if (!item.hostProtected) catalog.set(item.id, item);
+  for (const item of items) if (!item.hostProtected && !item.unordered) catalog.set(item.id, item);
   const replacements = new Map<string, WorkbenchItemDef>();
   for (const slots of workbenchOrderGroups(regionId, [...catalog.keys()])) {
     const ordered = orderPlacementGroup(slots, liveById);

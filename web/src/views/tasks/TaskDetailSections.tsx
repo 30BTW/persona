@@ -17,6 +17,8 @@ interface Sections {
   glance: ReactNode;
   /** Optional live Task Story flow, using the same keyed Journey as the narrative. */
   storyDiagram?: ReactNode;
+  /** Optional checklist of the lead Agent (#49376), with the current facts above the brief and the tabs. */
+  steps?: ReactNode;
   /** Failures and pending questions, above every tab. */
   attention: ReactNode;
   stage: ReactNode;
@@ -69,7 +71,7 @@ export function TaskDetailSections(s: Sections) {
   </div>;
   if (!s.tab) return (
     <div className="tasks-core-detail-body">
-      {s.header}{s.notes}{s.glance}{s.attention}{s.storyDiagram}{story}{s.progress}{s.wait}{s.blockers}{s.blocks}{s.communication}
+      {s.header}{s.notes}{s.glance}{s.attention}{s.storyDiagram}{s.steps}{story}{s.progress}{s.wait}{s.blockers}{s.blocks}{s.communication}
       {s.sources}{s.agents}{s.externalRun}{s.images}
       {s.quickAdd}{s.relations}{s.history}{s.events}{s.dates}
     </div>
@@ -89,6 +91,7 @@ export function TaskDetailSections(s: Sections) {
       {s.glance}
       {s.attention}
       {s.storyDiagram}
+      {s.steps}
       {story}
       <Tabs<DetailTab> label={t("tasks-core.detail_tabs")} idBase={idBase} value={s.tab} onChange={s.onTab}
         items={[

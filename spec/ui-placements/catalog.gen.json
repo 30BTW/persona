@@ -21997,7 +21997,8 @@
               "core/tasks.story-prior-decisions",
               "core/tasks.story-journey-body",
               "core/tasks.story-scene-journey",
-              "core/tasks.story-shared-journey"
+              "core/tasks.story-shared-journey",
+              "core/tasks.agent-steps"
             ]
           },
           "recommended": {
@@ -22032,7 +22033,8 @@
               "core/tasks.story-prior-decisions",
               "core/tasks.story-journey-body",
               "core/tasks.story-scene-journey",
-              "core/tasks.story-shared-journey"
+              "core/tasks.story-shared-journey",
+              "core/tasks.agent-steps"
             ]
           }
         },
@@ -22069,7 +22071,8 @@
               "core/tasks.story-prior-decisions",
               "core/tasks.story-journey-body",
               "core/tasks.story-scene-journey",
-              "core/tasks.story-shared-journey"
+              "core/tasks.story-shared-journey",
+              "core/tasks.agent-steps"
             ]
           },
           "recommended": {
@@ -22104,7 +22107,8 @@
               "core/tasks.story-prior-decisions",
               "core/tasks.story-journey-body",
               "core/tasks.story-scene-journey",
-              "core/tasks.story-shared-journey"
+              "core/tasks.story-shared-journey",
+              "core/tasks.agent-steps"
             ]
           }
         }
@@ -23205,6 +23209,27 @@
         },
         {
           "id": "core/tasks.story-shared-journey",
+          "scopes": {
+            "web:compact": {
+              "released": {
+                "visibility": "hidden"
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "web:regular": {
+              "released": {
+                "visibility": "hidden"
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            }
+          }
+        },
+        {
+          "id": "core/tasks.agent-steps",
           "scopes": {
             "web:compact": {
               "released": {

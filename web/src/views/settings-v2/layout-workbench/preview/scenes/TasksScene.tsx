@@ -13,6 +13,8 @@ import {
 } from "../../../../tasks/TasksAtoms";
 import {
   createPickItem,
+  entryOf,
+  isEntryShown,
   makeMenuItems,
   PreviewZone,
   realButtonClass,
@@ -33,6 +35,7 @@ export function TasksScene({
   const tasksBoardRegion = regionsById.get("core/tasks.board-toolbar")!;
   const tasksDetailRegion = regionsById.get("core/tasks.detail-toolbar")!;
   const pickItem = createPickItem(onSelectItem);
+  const shown = (entry: ReturnType<typeof entryOf>) => isEntryShown(entry, showHidden);
 
   const allBoardVisible = tasksBoardRegion.items.filter(
     (e) => e.visibility !== "hidden" || showHidden,
@@ -46,6 +49,7 @@ export function TasksScene({
       !e.item.hostProtected &&
       e.item.id !== "core/tasks.open-deliverables" &&
       e.item.id !== "core/tasks.watch-info" &&
+      e.item.id !== "core/tasks.agent-steps" &&
       !e.item.id.startsWith("core/tasks.story-"),
   );
   const tasksDetailSplit = visibleForBar(tasksDetailHeaderCandidates, showHidden, tasksDetailRegion.limit);
@@ -57,6 +61,7 @@ export function TasksScene({
   );
   const tasksDeliverablesEntry = tasksDetailRegion.items.find((e) => e.item.id === "core/tasks.open-deliverables");
   const tasksWatchInfoEntry = tasksDetailRegion.items.find((e) => e.item.id === "core/tasks.watch-info");
+  const tasksAgentStepsEntry = entryOf(tasksDetailRegion, "core/tasks.agent-steps");
   const tasksDoneProtected = tasksDetailRegion.items.find((e) => e.item.id === "protected/tasks.toggle-done");
 
   const tasksBoardCard = (
@@ -219,6 +224,19 @@ export function TasksScene({
           >
             <Icon name={tasksWatchInfoEntry.item.icon} size={13} />
             <span>{t(tasksWatchInfoEntry.item.titleKey)}</span>
+          </button>
+        )}
+        {shown(tasksAgentStepsEntry) && (
+          <button
+            type="button"
+            className={realButtonClass("quiet")}
+            data-ui-placement="core/tasks.agent-steps"
+            data-ui-focused={focusedItemId === "core/tasks.agent-steps" ? "true" : undefined}
+            data-ui-ghost={showHidden && tasksAgentStepsEntry?.visibility === "hidden" ? "true" : undefined}
+            onClick={pickItem("core/tasks.detail-toolbar", "core/tasks.agent-steps")}
+          >
+            <Icon name="checklist" size={13} />
+            <span>{t("settings-ui-layout.item_tasks_agent_steps")}</span>
           </button>
         )}
       </div>

@@ -864,6 +864,8 @@
   "item_tasks_add_decision_desc": "Record a decision about this task.",
   "item_tasks_add_gate": "Add prerequisite",
   "item_tasks_add_gate_desc": "Choose what needs to happen before this task can proceed.",
+  "item_tasks_agent_steps": "Agent steps",
+  "item_tasks_agent_steps_desc": "Show the steps this task's agent is working through and how many are done.",
   "item_tasks_board_find": "Find Tasks",
   "item_tasks_board_find_desc": "Filter tasks on the board by keyword.",
   "item_tasks_direction_okr": "Direction OKR & attribution board",

@@ -195,3 +195,26 @@ func TestReleasedAuditApplePrePlanCorrections(t *testing.T) {
 		}
 	}
 }
+
+func TestTaskDetailAgentStepsIsWebOnlyAndHidden(t *testing.T) {
+	const region, steps = assistantwire.UIPlacementRegionID("core/tasks.detail-toolbar"), assistantwire.UIPlacementID("core/tasks.agent-steps")
+	for _, host := range assistantwire.UIPlacementHosts {
+		found := 0
+		for _, bucket := range ReleasedForHost(host) {
+			if bucket.RegionID != region {
+				continue
+			}
+			visibility, ok := entryVisMap(bucket.Entries)[steps]
+			if !ok {
+				continue
+			}
+			found++
+			if visibility != hidden {
+				t.Errorf("%s %s = %s, want hidden", bucket.Scope, steps, visibility)
+			}
+		}
+		if want := map[bool]int{true: 2}[host == assistantwire.UIPlacementHostWeb]; found != want {
+			t.Errorf("%s lists %s in %d scopes, want %d", host, steps, found, want)
+		}
+	}
+}

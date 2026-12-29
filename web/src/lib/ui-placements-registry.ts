@@ -898,7 +898,7 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
         "core/tasks.story-reported-claim", "core/tasks.story-summary-change", "core/tasks.story-scene-change",
         "core/tasks.story-event-evidence", "core/tasks.story-history-events",
         "core/tasks.story-origin-event", "core/tasks.story-prior-decisions", "core/tasks.story-journey-body",
-        "core/tasks.story-scene-journey", "core/tasks.story-shared-journey"),
+        "core/tasks.story-scene-journey", "core/tasks.story-shared-journey", "core/tasks.agent-steps"),
       migratedHosts: [
         "web/src/views/tasks/TaskDetailView.tsx",
         "web/src/views/tasks/TaskStoryDiagram.tsx",

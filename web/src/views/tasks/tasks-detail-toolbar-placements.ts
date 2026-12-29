@@ -20,6 +20,7 @@ export const TASKS_HANDOFF = "core/tasks.handoff" satisfies WebUIPlacementEntryI
 export const TASKS_WATCH_INFO = "core/tasks.watch-info" satisfies WebUIPlacementEntryID;
 export const TASKS_ROLE_PIPELINE = "core/tasks.role-pipeline" satisfies WebUIPlacementEntryID;
 export const TASKS_STORY_DIAGRAM = "core/tasks.story-diagram" satisfies WebUIPlacementEntryID;
+export const TASKS_AGENT_STEPS = "core/tasks.agent-steps" satisfies WebUIPlacementEntryID;
 
 export const RELEASED_TASK_DETAIL_TOOL_IDS = [
   "core/tasks.split", "core/tasks.merge", "core/tasks.parent", "core/tasks.subtask", "core/tasks.trace",
@@ -62,15 +63,18 @@ export const tasksDetailToolbarPlacementBinding = {
     "core/tasks.story-journey-body": { defaultVisibility: "hidden" },
     "core/tasks.story-scene-journey": { defaultVisibility: "hidden" },
     "core/tasks.story-shared-journey": { defaultVisibility: "hidden" },
+    [TASKS_AGENT_STEPS]: { defaultVisibility: "hidden" as UIPlacementVisibility },
   },
 } as const;
 
 export type TasksDetailToolbarEntryID = keyof typeof tasksDetailToolbarPlacementBinding.entries;
 export type TasksDetailHeaderActionID = Exclude<TasksDetailToolbarEntryID,
-  typeof TASKS_OPEN_DELIVERABLES | typeof TASKS_WATCH_INFO | typeof TASKS_STORY_DIAGRAM | TaskStoryPlacementEntryID>;
+  typeof TASKS_OPEN_DELIVERABLES | typeof TASKS_WATCH_INFO | typeof TASKS_STORY_DIAGRAM | typeof TASKS_AGENT_STEPS | TaskStoryPlacementEntryID>;
 
 export const TASKS_DETAIL_TOOLBAR_ENTRY_IDS = Object.keys(tasksDetailToolbarPlacementBinding.entries) as TasksDetailToolbarEntryID[];
 const KNOWN_IDS = new Set<string>(TASKS_DETAIL_TOOLBAR_ENTRY_IDS);
+// The Steps section has a place of its own: left in the order, it would shift the actions around it even while hidden.
+const ORDERED_IDS = TASKS_DETAIL_TOOLBAR_ENTRY_IDS.filter((id) => id !== TASKS_AGENT_STEPS);
 const STORY_IDS = new Set<string>(TASK_STORY_PLACEMENT_IDS);
 
 export interface ProjectedTasksDetailToolbar {
@@ -86,6 +90,8 @@ export interface ProjectedTasksDetailToolbar {
   showWatchInfo: boolean;
   /** Whether the optional Task Story evidence-filtering diagram is visible. */
   showStoryDiagram: boolean;
+  /** Whether the optional Steps section (the lead Agent's checklist, #49376) is visible. */
+  showAgentSteps: boolean;
   limit?: number;
 }
 
@@ -113,7 +119,7 @@ export function projectTasksDetailToolbar(
     visibility.set(id, entry.visibility);
   }
 
-  const order = orderPlacementGroup(TASKS_DETAIL_TOOLBAR_ENTRY_IDS, adopted);
+  const order = orderPlacementGroup(ORDERED_IDS, adopted);
   const cap = bucket?.limit !== undefined && bucket.limit >= 0 ? bucket.limit : undefined;
   const pinnedHeader: TasksDetailHeaderActionID[] = [];
   const spilledHeader: TasksDetailHeaderActionID[] = [];
@@ -142,6 +148,7 @@ export function projectTasksDetailToolbar(
     showDeliverables: visibility.get(TASKS_OPEN_DELIVERABLES) !== "hidden",
     showWatchInfo: visibility.get(TASKS_WATCH_INFO) !== "hidden",
     showStoryDiagram: visibility.get(TASKS_STORY_DIAGRAM) !== "hidden",
+    showAgentSteps: visibility.get(TASKS_AGENT_STEPS) !== "hidden",
     limit: bucket?.limit,
   };
 }
