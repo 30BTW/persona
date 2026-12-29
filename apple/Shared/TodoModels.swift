@@ -486,7 +486,12 @@ nonisolated enum TodosLogic {
     /// The day of a todo's `due_date` ("yyyy-MM-dd") at its start in `calendar`'s time zone; nil without a readable one.
     public static func dueDay(_ todo: TodoItem, calendar: Calendar = .current) -> Date? {
         guard let s = todo.dueDate else { return nil }
-        let parts = s.split(separator: "-").compactMap { Int($0) }
+        return dayKeyDate(s, calendar: calendar)
+    }
+
+    /// The start of the day named by a `due_date` key ("yyyy-MM-dd") in `calendar`'s time zone; nil when unreadable.
+    public static func dayKeyDate(_ key: String, calendar: Calendar = .current) -> Date? {
+        let parts = key.split(separator: "-").compactMap { Int($0) }
         guard parts.count == 3 else { return nil }
         return calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
     }

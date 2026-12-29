@@ -538,6 +538,8 @@ final class TodoStore {
             var left = left, rightValue = right
             left.usesLegacyTodoRoutes = false
             rightValue.usesLegacyTodoRoutes = false
+            left.usesStrictTaskPlan = false
+            rightValue.usesStrictTaskPlan = false
             if left != rightValue { return false }
         }
         return true
@@ -1564,9 +1566,25 @@ final class TodoStore {
         }
         let res = try await stamped(api.updateTodoPlan(id: id, change, domain: domain), as: owner,
                                     routes: api.taskRouteFeatures)
-        guard generation == targetGeneration else { return res }
-        replace(res)
-        return res
+        var resolved = res
+        // The Core boundary rejects `due_date`, but a `due_at` edit rewrites both stored fields: a new moment replaces
+        // the legacy day and `due_at: null` clears both. The narrow write receipt may omit the day, so fold that local
+        // effect here; a priority-only patch (no `due` field) leaves both untouched. `remind_at` is independent.
+        if domain == .task {
+            switch change.due {
+            case .some(.at(let at)):
+                resolved.dueAt = at
+                resolved.dueDate = nil
+            case .some(.none):
+                resolved.dueAt = nil
+                resolved.dueDate = nil
+            default:
+                break
+            }
+        }
+        guard generation == targetGeneration else { return resolved }
+        replace(resolved)
+        return resolved
     }
 
     private func optimisticPlanEdit(
@@ -1599,10 +1617,27 @@ final class TodoStore {
 
     /// Moves a to-do to another due date (#2045: dragged on the calendar, or its "Change Due Date…"): drawn there at
     /// once, before the hub answers; a failed save puts it back and says why. The task ends with whether it was saved.
+    /// A strict Core Task has no all-day `due_date`: a day drop becomes that day's last second (`due_at`, the same
+    /// convention as Android, PR #49511), the only due field `/api/v1/tasks` accepts. A timed drop already carries
+    /// `.at` and keeps its time. Personal rows and legacy hubs keep the day field.
     @discardableResult
     func reschedule(_ id: String, to due: APIClient.TodoPlanChange.Due, api: APIClient? = nil) -> Task<Bool, Never> {
-        optimisticPlanEdit(id, applyLocal: { $0 = TodoCalendar.moved($0, to: due) },
-                           change: APIClient.TodoPlanChange(due: due), api: api)
+        let effective = Self.taskSafeDue(due, todo: todo(id: id))
+        return optimisticPlanEdit(id, applyLocal: { $0 = TodoCalendar.moved($0, to: effective) },
+                           change: APIClient.TodoPlanChange(due: effective), api: api)
+    }
+
+    /// Map an all-day day key onto the last second of that day, the moment a strict Core Task can store. The day's
+    /// end is the next day's midnight minus one second on the user's calendar, so a DST day still yields its local
+    /// 23:59:59. Other domains and moment edits pass through unchanged.
+    nonisolated static func taskSafeDue(_ due: APIClient.TodoPlanChange.Due, todo: TodoItem?,
+                                        calendar: Calendar = .current) -> APIClient.TodoPlanChange.Due {
+        guard let todo, todo.isStrictCoreTask,
+              case .day(let key) = due, let day = TodosLogic.dayKeyDate(key, calendar: calendar),
+              let nextDay = calendar.date(byAdding: .day, value: 1, to: day) else {
+            return due
+        }
+        return .at(nextDay.addingTimeInterval(-1))
     }
 
     /// Files to-do `id` under a knowledge-base project (its slug, "" for none; the To-dos list's menu, #10465): drawn there

@@ -1322,6 +1322,9 @@ nonisolated struct TodoItem: Codable, Hashable, Identifiable, Sendable {
     /// Whether this row was read through the legacy `/api/v1/todos` routing world, where Project and Someday were not
     /// split by item domain. Unknown stays strict; every actual list/detail read stamps the advertised route.
     var usesLegacyTodoRoutes = false
+    /// Whether the target Manager explicitly advertised `tasks_write_routes_v1`; the strict `/tasks` plan boundary then
+    /// rejects `due_date` / `remind_at` even as null, so schedule fields stay read-only on a Core Task.
+    var usesStrictTaskPlan = false
 
     enum CodingKeys: String, CodingKey {
         case id, title, notes, origin, kind, agents, spaces, quiet, stage, supervision, priority, ask, delivery, lineage, manager, orphaned, project, check, after, wait

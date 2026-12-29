@@ -73,12 +73,29 @@ nonisolated struct TodoPlanDraft: Equatable {
     var hasRemind = false
     var remind = Date()
     var priority = ""
+    /// A strict Core Task row: `/api/v1/tasks` accepts only the moment `due_at` and priority; the day and reminder
+    /// controls are read-only legacy fields there.
+    var strictTask = false
 
     init(_ todo: TodoItem, now: Date = .now, calendar: Calendar = .current) {
         let tomorrow = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? now
         let evening = calendar.date(bySettingHour: 18, minute: 0, second: 0, of: tomorrow) ?? tomorrow
         let nextHour = calendar.nextDate(after: now, matching: DateComponents(minute: 0), matchingPolicy: .nextTime) ?? now
-        if let at = todo.dueAt {
+        strictTask = todo.isStrictCoreTask
+        priority = todo.priority ?? ""
+        if strictTask {
+            // Only `due_at` is editable on a Core Task. A legacy `due_date` stays read-only and does not arm the switch,
+            // but it seeds the moment picker so enabling it keeps the existing day.
+            allDay = false
+            if let at = todo.dueAt {
+                hasDue = true
+                due = at
+            } else if let day = TodosLogic.dueDay(todo, calendar: calendar) {
+                due = calendar.date(bySettingHour: 18, minute: 0, second: 0, of: day) ?? day
+            } else {
+                due = evening
+            }
+        } else if let at = todo.dueAt {
             hasDue = true
             allDay = false
             due = at
@@ -90,7 +107,6 @@ nonisolated struct TodoPlanDraft: Equatable {
         }
         hasRemind = todo.remindAt != nil
         remind = todo.remindAt ?? nextHour
-        priority = todo.priority ?? ""
     }
 
     /// The PATCH that makes `todo` what this draft says.
@@ -99,9 +115,32 @@ nonisolated struct TodoPlanDraft: Equatable {
         return APIClient.TodoPlanChange(due: d, remindAt: .some(hasRemind ? remind : nil), priority: priority)
     }
 
+    /// Whether the due moment/priority intent differs from `base` (the row as the server currently has it).
+    func taskIntentDiffers(from base: TodoPlanDraft) -> Bool {
+        let dueSame = hasDue == base.hasDue && (!hasDue || due == base.due)
+        return !dueSame || priority != base.priority
+    }
+
+    /// The fields a strict Core Task write may carry, only where this draft differs from `base`. `due_date` and
+    /// `remind_at` are never encoded (the Core boundary rejects them even as null); an unchanged legacy day or reminder
+    /// survives.
+    func taskChange(from base: TodoPlanDraft) -> APIClient.TodoPlanChange {
+        var change = APIClient.TodoPlanChange()
+        let dueSame = hasDue == base.hasDue && (!hasDue || due == base.due)
+        if !dueSame {
+            // Explicit `Due.none`: `change.due` is optional, so a bare `.none` would resolve to `Optional.none` and
+            // omit the field instead of encoding `due_at: null` to clear it.
+            change.due = hasDue ? .at(due) : APIClient.TodoPlanChange.Due.none
+        }
+        if priority != base.priority {
+            change.priority = priority
+        }
+        return change
+    }
+
     /// Whether two drafts say the same: the dates of a switch that is off do not count.
     func means(_ other: TodoPlanDraft) -> Bool {
-        change() == other.change()
+        strictTask ? !taskIntentDiffers(from: other) : change() == other.change()
     }
 }
 
@@ -118,6 +157,8 @@ struct TodoPlanSection: View {
     @State private var project: String
     @State private var savingProject: Task<Void, Never>?
 
+    private var calendar: Calendar { .current }
+
     init(todo: TodoItem) {
         self.todo = todo
         _draft = State(initialValue: TodoPlanDraft(todo))
@@ -131,22 +172,37 @@ struct TodoPlanSection: View {
             }
             .accessibilityIdentifier("todo.plan.due")
             if draft.hasDue {
-                Toggle("All Day", isOn: $draft.allDay)
-                    .accessibilityIdentifier("todo.plan.allDay")
-                FormDatePicker("Due", selection: $draft.due, displayedComponents: draft.allDay ? [.date] : [.date, .hourAndMinute],
+                if !draft.strictTask {
+                    Toggle("All Day", isOn: $draft.allDay)
+                        .accessibilityIdentifier("todo.plan.allDay")
+                }
+                FormDatePicker("Due", selection: $draft.due, displayedComponents: draft.strictTask ? [.date, .hourAndMinute] : (draft.allDay ? [.date] : [.date, .hourAndMinute]),
                                identifier: "todo.plan.dueDate")
             }
-            Toggle(isOn: $draft.hasRemind) {
-                Label { Text("Remind Me") } icon: { ThemedIcon(Theme.Icon.reminder) }
-            }
-            .accessibilityIdentifier("todo.plan.remind")
-            if draft.hasRemind {
-                FormDatePicker("Remind At", selection: $draft.remind, in: min(draft.remind, .now)..., displayedComponents: [.date, .hourAndMinute],
-                               identifier: "todo.plan.remindAt")
-                if let sent = todo.remindedAt, todo.remindAt == draft.remind {
-                    Text("Reminded \(TodoPlanText.moment(sent))")
-                        .font(Theme.Font.caption)
-                        .foregroundStyle(.secondary)
+            if draft.strictTask {
+                // A legacy all-day date written before the strict split is read-only on a Core Task: it must stay visible
+                // and a priority or moment edit must not send `due_date` to clear it.
+                if todo.dueAt == nil, let dayText = TodoPlanText.due(todo) {
+                    readOnlyPlanRow("Due Date", value: dayText,
+                                     icon: Theme.Icon.dueDate, identifier: "todo.plan.legacyDue")
+                }
+                if let at = todo.remindAt {
+                    readOnlyPlanRow("Remind At", value: TodoPlanText.moment(at, calendar: calendar),
+                                     icon: Theme.Icon.reminder, identifier: "todo.plan.legacyRemind")
+                }
+            } else {
+                Toggle(isOn: $draft.hasRemind) {
+                    Label { Text("Remind Me") } icon: { ThemedIcon(Theme.Icon.reminder) }
+                }
+                .accessibilityIdentifier("todo.plan.remind")
+                if draft.hasRemind {
+                    FormDatePicker("Remind At", selection: $draft.remind, in: min(draft.remind, .now)..., displayedComponents: [.date, .hourAndMinute],
+                                   identifier: "todo.plan.remindAt")
+                    if let sent = todo.remindedAt, todo.remindAt == draft.remind {
+                        Text("Reminded \(TodoPlanText.moment(sent))")
+                            .font(Theme.Font.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
             Picker(selection: $draft.priority) {
@@ -170,8 +226,9 @@ struct TodoPlanSection: View {
             }
         }
         .onChange(of: draft) { _, new in
-            guard !new.means(TodoPlanDraft(todo)) else { return }
-            save(new)
+            let baseline = TodoPlanDraft(todo)
+            guard !new.means(baseline) else { return }
+            save(new, baseline: baseline)
         }
         .onChange(of: project) { _, new in
             guard todo.allowsProjectEdit, new != (todo.project ?? "") else { return }
@@ -182,6 +239,19 @@ struct TodoPlanSection: View {
             if savingProject == nil { project = now.project ?? "" }
         }
         .task { await projects.load(AppModel.shared.api?.currentAssistantSettings()) }
+    }
+
+    /// A schedule field the Core Task boundary does not edit (a legacy day or reminder): shown, never sent.
+    private func readOnlyPlanRow(_ title: LocalizedStringKey, value: String, icon: String, identifier: String) -> some View {
+        HStack(spacing: Theme.Space.sm) {
+            ThemedIcon(icon)
+            Text(title)
+            Spacer()
+            Text(value)
+                .font(Theme.Font.caption)
+                .foregroundStyle(.secondary)
+        }
+        .accessibilityIdentifier(identifier)
     }
 
     /// The hub refuses a project it does not have (deleted, or not a project any more): the picker goes back.
@@ -202,14 +272,15 @@ struct TodoPlanSection: View {
         }
     }
 
-    private func save(_ new: TodoPlanDraft) {
+    private func save(_ new: TodoPlanDraft, baseline: TodoPlanDraft) {
         saving?.cancel()
         let id = todo.id
         saving = Task {
             try? await Task.sleep(for: .milliseconds(400))
             guard !Task.isCancelled else { return }
             do {
-                try await store.updatePlan(id: id, new.change())
+                let change = new.strictTask ? new.taskChange(from: baseline) : new.change(calendar: calendar)
+                try await store.updatePlan(id: id, change)
             } catch {
                 AppModel.shared.show(error)
             }

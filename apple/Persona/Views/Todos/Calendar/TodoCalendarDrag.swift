@@ -464,13 +464,15 @@ struct TodoRescheduleSheet: View {
     var write: TodoCalendarWrite? = nil
     @State private var allDay: Bool
     @State private var due: Date
+    /// A strict Core Task has no all-day `due_date`: this sheet edits the moment only (`due_at`).
+    private var momentOnly: Bool { !todo.allowsPersonalScheduleFields }
 
     init(todo: TodoItem, write: TodoCalendarWrite? = nil) {
         self.todo = todo
         self.write = write
-        // As the to-do's page starts its due date: an all-day one at 18:00 should it become a moment.
+        // As the to-do's page starts its due date: an all-day one seeds the picker with 18:00 that day.
         let draft = TodoPlanDraft(todo)
-        _allDay = State(initialValue: draft.allDay)
+        _allDay = State(initialValue: draft.allDay && todo.allowsPersonalScheduleFields)
         _due = State(initialValue: draft.due)
     }
 
@@ -478,10 +480,13 @@ struct TodoRescheduleSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    FormDatePicker("Due", selection: $due, displayedComponents: allDay ? [.date] : [.date, .hourAndMinute],
+                    FormDatePicker("Due", selection: $due,
+                                   displayedComponents: (momentOnly || !allDay) ? [.date, .hourAndMinute] : [.date],
                                    identifier: "todo.calendar.rescheduleDue")
-                    Toggle(String(localized: "All Day"), isOn: $allDay)
-                        .accessibilityIdentifier("todo.calendar.rescheduleAllDay")
+                    if !momentOnly {
+                        Toggle(String(localized: "All Day"), isOn: $allDay)
+                            .accessibilityIdentifier("todo.calendar.rescheduleAllDay")
+                    }
                 } header: {
                     Text(verbatim: todo.title)
                         .lineLimit(1)
@@ -495,7 +500,10 @@ struct TodoRescheduleSheet: View {
             .toolbar {
                 SheetClose { dismiss() }
                 SheetConfirm(id: "todo.calendar.rescheduleSave", name: String(localized: "Save")) {
-                    TodoCalendarMove.save(todo, to: allDay ? .day(TodosLogic.dayKey(due)) : .at(due), write: write)
+                    let target: APIClient.TodoPlanChange.Due = (momentOnly || !allDay)
+                        ? .at(due)
+                        : .day(TodosLogic.dayKey(due))
+                    TodoCalendarMove.save(todo, to: target, write: write)
                     dismiss()
                 }
             }

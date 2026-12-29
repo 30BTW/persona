@@ -26,9 +26,17 @@ nonisolated extension TodoItem {
     /// route still allows new deferrals on Agent rows.
     var allowsSomedayAction: Bool { canSetSomeday || hasActiveSomeday() }
     var canSetSomeday: Bool { domain == .personal || usesLegacyTodoRoutes }
+    /// A Core Task row on a Hub that explicitly advertises the strict Task write surface, whose `/tasks` boundary rejects
+    /// `due_date` / `remind_at` / `someday_until` even as null. A legacy or capability-unknown Hub keeps the old fields
+    /// (its writes go to `/todos`, or the unknown-target pre-handler fallback does).
+    var isStrictCoreTask: Bool { domain == .task && usesStrictTaskPlan }
+    /// The schedule-only personal fields (`due_date`, `remind_at`, `someday_until`) belong to Personal To-dos and the
+    /// legacy `/todos` route; a strict Core Task edits only `due_at`, priority and project.
+    var allowsPersonalScheduleFields: Bool { !isStrictCoreTask }
 
     mutating func applyTaskRouteFeatures(_ routes: TaskRouteFeatures) {
         usesLegacyTodoRoutes = routes.personalTodosRoute == .legacy
+        usesStrictTaskPlan = routes.writeRoutes
     }
 
     /// Fold a Core Task list summary (`GET /api/v1/tasks`) onto this row. The summary owns the scalar fields it carries;
