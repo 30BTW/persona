@@ -223,10 +223,18 @@ func (svc *service) saveReview(ctx context.Context, record storedReview, extra .
 		for _, old := range removedBlobs {
 			svc.discardBlob(ctx, old.key, old.handle)
 		}
-	} else if rpcCode(err) == "storage_conflict" || rpcCode(err) == "storage_quota" {
+	} else if canDiscardUncommittedBlob(err) {
 		svc.discardBlob(ctx, key, next.Blob)
 	}
 	return err
+}
+
+func canDiscardUncommittedBlob(err error) bool {
+	switch rpcCode(err) {
+	case "storage_conflict", "storage_quota", "invalid_params", "permission_denied":
+		return true
+	}
+	return false
 }
 
 func (svc *service) keepDigest(ctx context.Context, day time.Time, entry digest) error {
@@ -329,9 +337,11 @@ func (svc *service) discardBlob(ctx context.Context, key, handle string) {
 	if handle == "" {
 		return
 	}
-	request, err := svc.hub.StorageRequest(ctx)
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+	defer cancel()
+	request, err := svc.hub.StorageRequest(cleanup)
 	if err == nil {
-		_, err = svc.hub.StorageBlobDelete(ctx, wire.StorageBlobMutateParams{Key: key, Handle: handle, RequestID: request.RequestID})
+		_, err = svc.hub.StorageBlobDelete(cleanup, wire.StorageBlobMutateParams{Key: key, Handle: handle, RequestID: request.RequestID})
 	}
 	if err != nil {
 		log.Printf("remove obsolete review blob: %v", err)

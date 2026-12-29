@@ -91,3 +91,109 @@ func TestSavedWindowAcceptsOnlyDayBoundaries(t *testing.T) {
 		}
 	}
 }
+
+// A scheduled midnight review (or manual 01:00 review) ending on a midnight DST spring-forward
+// instant (00:00 -> 01:00) spans the preceding seven civil days with cutoff 1440. Preparation,
+// archive extraction, personal-hours classification, and cross-week alignment must all succeed.
+func TestMidnightDSTWindowEndsRemainPreparableAndArchivable(t *testing.T) {
+	zones := []string{"America/Havana", "America/Santiago", "Asia/Beirut", "Africa/Cairo", "America/Asuncion", "Atlantic/Azores", "America/Coyhaique", "America/Scoresbysund"}
+	checked := 0
+	for _, name := range zones {
+		loc, err := time.LoadLocation(name)
+		must(t, err)
+		for year := 2024; year <= 2028; year++ {
+			for month := time.January; month <= time.December; month++ {
+				for day := 1; day <= 31; day++ {
+					civil := time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
+					if civil.Month() != month {
+						break
+					}
+					ds := dayStart(year, month, day, loc)
+					if ds.Hour() == 0 && ds.Day() == day {
+						continue
+					}
+					checked++
+					// Confirm dueIn for midnight on this weekday lands on ds.
+					weekday := (int(civil.Weekday()) + 6)%7 + 1
+					due := dueIn(ds.Add(5*time.Minute), loc, weekday, 0)
+					if !due.Equal(ds) {
+						t.Fatalf("%s %04d-%02d-%02d: dueIn=%s want %s", name, year, month, day, due.Format(time.RFC3339), ds.Format(time.RFC3339))
+					}
+					rev := civilWeekReview(due, loc)
+					w, ok := savedWindow(rev)
+					if !ok || w.cutoff != 1440 || !w.last.Equal(civil.AddDate(0, 0, -1)) {
+						t.Fatalf("%s %s..%s: savedWindow ok=%v w=%+v", name, rev.From, rev.To, ok, w)
+					}
+					pFrom, pTo, moved, pOK := preparedWindow(rev, loc)
+					if !pOK || moved || !pFrom.Equal(w.from) || !pTo.Equal(w.to) {
+						t.Fatalf("%s %s..%s: preparedWindow ok=%v moved=%v from=%s to=%s", name, rev.From, rev.To, pOK, moved, pFrom, pTo)
+					}
+					point := extractPoint(rev)
+					if point.state != "ready" || point.value(activeDays) != observed(7) || point.value(ownerMessages) != observed(28) || point.hours == nil {
+						t.Fatalf("%s window to %s: state=%s active=%v messages=%v hours=%v", name, rev.To, point.state, point.value(activeDays), point.value(ownerMessages), point.hours != nil)
+					}
+					prev := extractPoint(civilWeekReview(dayStart(year, month, day-7, loc), loc))
+					next := extractPoint(civilWeekReview(dayStart(year, month, day+7, loc), loc))
+					if diff := comparePoints(prev, point); diff.alignment != aligned {
+						t.Fatalf("%s prev alignment %v (%+v vs %+v)", name, diff.alignment, prev.window, point.window)
+					}
+					if diff := comparePoints(point, next); diff.alignment != aligned {
+						t.Fatalf("%s next alignment %v (%+v vs %+v)", name, diff.alignment, point.window, next.window)
+					}
+					hrs := analyzeHours([]reviewPoint{prev, point, next}, hourOptions{primary: officeHours()})
+					if hrs.gaps != 0 || hrs.misaligned != 0 || hrs.baseline == nil || hrs.baseline.samples != 2 {
+						t.Fatalf("%s hours report: %+v", name, hrs)
+					}
+				}
+			}
+		}
+	}
+	if checked < 20 {
+		t.Fatalf("too few midnight DST ends checked: %d", checked)
+	}
+
+	// End-to-end schedule + prepare on Havana Sunday 00:00 DST gap must produce a ready review.
+	havana, err := time.LoadLocation("America/Havana")
+	must(t, err)
+	now := time.Date(2026, 3, 8, 1, 5, 0, 0, havana)
+	fixture := testService(t, now)
+	ctx := t.Context()
+	settings := defaultSettings()
+	settings.Enabled = true
+	settings.Weekday = 7
+	settings.Time = "00:00"
+	settings.Sources = reviewSettingsSources{Assistant: true}
+	must(t, fixture.save(ctx, settingKey, settings, ""))
+	must(t, fixture.schedule(ctx))
+	must(t, fixture.prepareWaiting(ctx))
+	record, err := fixture.review(ctx, weekID("2026-W10"))
+	must(t, err)
+	if record.State != reviewStateReady || record.From != "2026-03-01T00:00:00-05:00" || record.To != "2026-03-08T01:00:00-04:00" {
+		t.Fatalf("scheduled midnight-DST review failed: state=%s problem=%q from=%s to=%s", record.State, record.Problem, record.From, record.To)
+	}
+}
+
+func TestSavedWindowRejectsInvalidMidnightDSTEndShapes(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		id       reviewID
+		from, to string
+		want     bool
+	}{
+		{"valid havana midnight dst end", weekID("2026-W10"), "2026-03-01T00:00:00-05:00", "2026-03-08T01:00:00-04:00", true},
+		{"same offset 7d+1h is 8 days", weekID("2026-W10"), "2026-03-01T00:00:00Z", "2026-03-08T01:00:00Z", false},
+		{"offset jumped wrong direction", weekID("2026-W10"), "2026-03-01T00:00:00-04:00", "2026-03-08T01:00:00-05:00", false},
+		{"arbitrary offset jump +8h", weekID("2026-W10"), "2026-03-01T00:00:00-05:00", "2026-03-08T01:00:00+03:00", false},
+		{"both ends at 01:00", weekID("2026-W10"), "2026-03-01T01:00:00-05:00", "2026-03-08T01:00:00-04:00", false},
+		{"end at 01:01 with +1h offset", weekID("2026-W10"), "2026-03-01T00:00:00-05:00", "2026-03-08T01:01:00-04:00", false},
+		{"end at 02:00 with +1h offset", weekID("2026-W10"), "2026-03-01T00:00:00-05:00", "2026-03-08T02:00:00-04:00", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rev := historyReview(friday, "en", 0, 0)
+			rev.ID, rev.From, rev.To = tc.id, tc.from, tc.to
+			if _, ok := savedWindow(rev); ok != tc.want {
+				t.Fatalf("savedWindow(%s %s..%s) = %v, want %v", tc.id, tc.from, tc.to, ok, tc.want)
+			}
+		})
+	}
+}

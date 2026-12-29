@@ -74,7 +74,8 @@ func civilDate(at time.Time) time.Time {
 // Keep the offsets in the stored timestamps. Reinterpreting saved data in
 // today's home zone could move a review to the following day or ISO year.
 // A midnight spring-forward gap starts the civil day at 01:00 local instead
-// of 00:00, so the first instant may be the 01:00 hour boundary.
+// of 00:00, so the first instant may be 01:00, and a week ending at that
+// spring-forward transition closes the preceding civil day at cutoff 1440.
 func savedWindow(data reviewData) (weekWindow, bool) {
 	from, fromErr := time.Parse(time.RFC3339, data.From)
 	to, toErr := time.Parse(time.RFC3339, data.To)
@@ -84,12 +85,19 @@ func savedWindow(data reviewData) (weekWindow, bool) {
 	}
 	first := civilDate(from)
 	last := civilDate(to.Add(-time.Nanosecond))
-	if !first.AddDate(0, 0, windowDays-1).Equal(last) || isoWeek(last) != data.ID {
-		return weekWindow{}, false
-	}
 	cutoff := to.Hour()*60 + to.Minute()
 	if cutoff == 0 {
 		cutoff = 1440
+	} else if from.Hour() == 0 && to.Hour() == 1 && to.Minute() == 0 && first.AddDate(0, 0, windowDays).Equal(last) {
+		_, fromOffset := from.Zone()
+		_, toOffset := to.Zone()
+		if toOffset-fromOffset == 3600 {
+			last = last.AddDate(0, 0, -1)
+			cutoff = 1440
+		}
+	}
+	if !first.AddDate(0, 0, windowDays-1).Equal(last) || isoWeek(last) != data.ID {
+		return weekWindow{}, false
 	}
 	return weekWindow{id: data.ID, from: from, to: to, first: first, last: last, cutoff: cutoff}, true
 }

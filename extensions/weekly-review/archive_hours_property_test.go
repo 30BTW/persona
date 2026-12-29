@@ -348,3 +348,110 @@ func TestWeeklyWindowPropertiesAcrossZonesAndDST(t *testing.T) {
 		t.Fatalf("insufficient generated coverage: gaps=%d crossings=%d overnight=%d reclassified=%d", midnightGaps, dstCrossings, overnightMixed, reclassified)
 	}
 }
+
+func TestScheduleDSTAndWindowEndProperties(t *testing.T) {
+	const seeds = 20
+	midnightZones := []string{"America/Havana", "America/Santiago", "Asia/Beirut", "Africa/Cairo", "Atlantic/Azores"}
+	nonMidnightGapZones := []struct {
+		zone    string
+		minutes int
+	}{
+		{"America/New_York", 2*60 + 30},
+		{"Europe/Berlin", 2*60 + 15},
+		{"Australia/Lord_Howe", 2*60 + 15},
+		{"Pacific/Auckland", 2*60 + 45},
+	}
+	var midnightEnds, nonMidnightGaps, noiseFiltered int
+	for seed := range seeds {
+		r := rand.New(rand.NewPCG(uint64(6101+seed), uint64(3301+seed)))
+		var loc *time.Location
+		var end time.Time
+		if seed%2 == 0 {
+			var err error
+			loc, err = time.LoadLocation(midnightZones[(seed/2)%len(midnightZones)])
+			must(t, err)
+			gap, ok := findMidnightGap(loc, 2024+seed%5)
+			if !ok {
+				t.Fatalf("seed %d: no midnight gap in %s", seed, loc)
+			}
+			weekday := (int(gap.Weekday()) + 6)%7 + 1
+			probe := dayStart(gap.Year(), gap.Month(), gap.Day(), loc).Add(10 * time.Minute)
+			end = dueIn(probe, loc, weekday, 0)
+			if end.In(loc).Day() != gap.Day() || end.In(loc).Hour() != 1 {
+				t.Fatalf("seed %d %s: dueIn midnight gap = %s", seed, loc, end.Format(time.RFC3339))
+			}
+			midnightEnds++
+		} else {
+			spec := nonMidnightGapZones[(seed/2)%len(nonMidnightGapZones)]
+			var err error
+			loc, err = time.LoadLocation(spec.zone)
+			must(t, err)
+			change, ok := findOffsetChange(loc, 2024+seed%5)
+			if !ok {
+				t.Fatalf("seed %d: no offset change in %s", seed, loc)
+			}
+			weekday := (int(change.Weekday()) + 6)%7 + 1
+			end = dueIn(change, loc, weekday, spec.minutes)
+			if end.In(loc).Day() != change.Day() || end.In(loc).Hour()*60+end.In(loc).Minute() < spec.minutes {
+				t.Fatalf("seed %d %s: dueIn fired before scheduled minute: %s", seed, loc, end.Format(time.RFC3339))
+			}
+			nonMidnightGaps++
+		}
+		from, to, id, _ := windowAt(end, loc)
+		lastDay := civilDate(to.Add(-time.Nanosecond).In(loc))
+		cutoff := to.In(loc).Hour()*60 + to.In(loc).Minute()
+		if cutoff == 0 || civilDate(to.In(loc)).After(lastDay) {
+			cutoff = 1440
+		}
+		var msgs []wire.ActivityHour
+		expectedTotal := 0
+		for day := range windowDays {
+			date := civilDate(from.In(loc)).AddDate(0, 0, day)
+			hour := 1 + r.IntN(22)
+			if day == windowDays-1 && hour*60 >= cutoff {
+				hour = 0
+			}
+			if day == 0 && hour < from.In(loc).Hour() {
+				hour = from.In(loc).Hour()
+			}
+			count := 1 + r.IntN(4)
+			msgs = append(msgs, wire.ActivityHour{Date: date.Format(time.DateOnly), Hour: hour, Count: count})
+			expectedTotal += count
+		}
+		// Inject out-of-window noise; pagesOf must keep summary/sources/rhythm consistent and filterWindowMessages must detect it.
+		msgs = append(msgs, wire.ActivityHour{Date: lastDay.AddDate(0, 0, 2).Format(time.DateOnly), Hour: 10, Count: 9})
+		if postHour := (cutoff + 59) / 60; postHour < 24 {
+			msgs = append(msgs, wire.ActivityHour{Date: lastDay.Format(time.DateOnly), Hour: postHour, Count: 7})
+		}
+		kept, outOfWindow := filterWindowMessages(loc, from, to, msgs)
+		if !outOfWindow || messageCount(kept) != expectedTotal {
+			t.Fatalf("seed %d: filterWindowMessages out=%v total=%d want %d", seed, outOfWindow, messageCount(kept), expectedTotal)
+		}
+		noiseFiltered++
+
+		pages, uses := pagesOf("en", loc, from, to, facts{assistantOn: true, messages: msgs})
+		rev := reviewData{
+			ID: id, State: reviewStateReady, Version: 1,
+			From: stamp(from, loc), To: stamp(to, loc), Title: "Week", UpdatedAt: stamp(to, loc),
+			Pages: pages, Sources: uses,
+		}
+		w, ok := savedWindow(rev)
+		if !ok || w.cutoff != cutoff {
+			t.Fatalf("seed %d %s: savedWindow ok=%v cutoff=%d want %d (%s..%s)", seed, loc, ok, w.cutoff, cutoff, rev.From, rev.To)
+		}
+		pFrom, pTo, moved, pOK := preparedWindow(rev, loc)
+		if !pOK || moved || !pFrom.Equal(from) || !pTo.Equal(to) {
+			t.Fatalf("seed %d %s: preparedWindow ok=%v moved=%v", seed, loc, pOK, moved)
+		}
+		point := extractPoint(rev)
+		if point.state != "ready" || point.value(ownerMessages) != observed(expectedTotal) || point.hours == nil {
+			t.Fatalf("seed %d %s: archive inconsistent state=%s msgs=%v want %d", seed, loc, point.state, point.value(ownerMessages), expectedTotal)
+		}
+		if weekOf(rev, time.FixedZone("shifted", 12*3600)) != weekOf(rev, time.UTC) {
+			t.Fatalf("seed %d: weekOf drifted across zones for %s", seed, rev.ID)
+		}
+	}
+	if midnightEnds < 8 || nonMidnightGaps < 8 || noiseFiltered != seeds {
+		t.Fatalf("insufficient coverage: midnightEnds=%d nonMidnightGaps=%d noiseFiltered=%d", midnightEnds, nonMidnightGaps, noiseFiltered)
+	}
+}

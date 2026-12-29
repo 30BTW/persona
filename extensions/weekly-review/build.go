@@ -45,6 +45,9 @@ const (
 
 func pagesOf(lang string, loc *time.Location, from, to time.Time, inputs facts) ([]reviewPage, []reviewSourceUse) {
 	translate := func(key string, args ...arguments) string { return textFor(lang, key, args...) }
+	if inputs.messagesRead() {
+		inputs.messages, _ = filterWindowMessages(loc, from, to, inputs.messages)
+	}
 
 	var done, created, stuck, worked []todo
 	if inputs.todosRead() {
@@ -184,22 +187,57 @@ func effortPage(translate func(string, ...arguments) string, worked []todo) revi
 	return page
 }
 
-func rhythmPage(translate func(string, ...arguments) string, loc *time.Location, from, to time.Time, messages []wire.ActivityHour) reviewPage {
-	page := reviewPage{Kind: reviewPageKindRhythm, Title: translate("page_rhythm")}
+func activityWindowBounds(loc *time.Location, from, to time.Time) (firstDate, lastDate string, firstHour, cutoff int, days []string, index map[string]int) {
 	loc = zoneOrUTC(loc)
 	first := from.In(loc)
-	last := to.In(loc).Add(-time.Nanosecond)
-	index := map[string]int{}
-	lastDay := civilDate(last)
+	end := to.In(loc)
+	lastDay := civilDate(end.Add(-time.Nanosecond))
+	cutoff = end.Hour()*60 + end.Minute()
+	if cutoff == 0 || civilDate(end).After(lastDay) {
+		cutoff = 1440
+	}
+	index = make(map[string]int, windowDays)
 	for day := civilDate(first); !day.After(lastDay); day = day.AddDate(0, 0, 1) {
 		date := day.Format(time.DateOnly)
-		index[date] = len(page.Days)
+		index[date] = len(days)
+		days = append(days, date)
+	}
+	if len(days) > 0 {
+		firstDate, lastDate = days[0], days[len(days)-1]
+	}
+	return firstDate, lastDate, first.Hour(), cutoff, days, index
+}
+
+func filterWindowMessages(loc *time.Location, from, to time.Time, messages []wire.ActivityHour) (kept []wire.ActivityHour, outOfWindow bool) {
+	firstDate, lastDate, firstHour, cutoff, _, index := activityWindowBounds(loc, from, to)
+	for _, message := range messages {
+		if message.Hour < 0 || message.Hour >= 24 || message.Count <= 0 {
+			continue
+		}
+		if _, ok := index[message.Date]; !ok ||
+			(message.Date == firstDate && message.Hour < firstHour) ||
+			(message.Date == lastDate && message.Hour*60 >= cutoff) {
+			outOfWindow = true
+			continue
+		}
+		kept = append(kept, message)
+	}
+	return kept, outOfWindow
+}
+
+func rhythmPage(translate func(string, ...arguments) string, loc *time.Location, from, to time.Time, messages []wire.ActivityHour) reviewPage {
+	page := reviewPage{Kind: reviewPageKindRhythm, Title: translate("page_rhythm")}
+	firstDate, lastDate, firstHour, cutoff, days, index := activityWindowBounds(loc, from, to)
+	for _, date := range days {
 		page.Days = append(page.Days, reviewDay{Date: date, Hours: make([]int, 24)})
 	}
 	var byHour [24]int
 	placed := 0
 	for _, message := range messages {
 		if message.Hour < 0 || message.Hour >= 24 || message.Count <= 0 {
+			continue
+		}
+		if (message.Date == firstDate && message.Hour < firstHour) || (message.Date == lastDate && message.Hour*60 >= cutoff) {
 			continue
 		}
 		if position, ok := index[message.Date]; ok {

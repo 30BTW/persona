@@ -78,7 +78,7 @@ func preparedWindow(data reviewData, loc *time.Location) (from, to time.Time, mo
 	first := civilDate(expectedFrom.In(loc))
 	last := civilDate(expectedTo.Add(-time.Nanosecond).In(loc))
 	cutoff := expectedTo.In(loc).Hour()*60 + expectedTo.In(loc).Minute()
-	if cutoff == 0 {
+	if cutoff == 0 || civilDate(expectedTo.In(loc)).After(last) {
 		cutoff = 1440
 	}
 	if expectedFrom.Equal(from) && first.Equal(stored.first) && last.Equal(stored.last) && cutoff == stored.cutoff {
@@ -93,7 +93,15 @@ func dueIn(now time.Time, loc *time.Location, weekday, minutes int) time.Time {
 	back := (int(local.Weekday()) + 6) % 7
 	day := civilDate(local).AddDate(0, 0, -back+weekday-1)
 	due := time.Date(day.Year(), day.Month(), day.Day(), minutes/60, minutes%60, 0, 0, loc)
-	if due.Year() != day.Year() || due.Month() != day.Month() || due.Day() != day.Day() {
+	if due.Year() != day.Year() || due.Month() != day.Month() || due.Day() != day.Day() || due.Hour()*60+due.Minute() != minutes {
+		start, end := due.ZoneBounds()
+		for _, bound := range []time.Time{end, start} {
+			if !bound.IsZero() {
+				if next := bound.In(loc); next.Year() == day.Year() && next.Month() == day.Month() && next.Day() == day.Day() {
+					return next
+				}
+			}
+		}
 		return dayStart(day.Year(), day.Month(), day.Day(), loc)
 	}
 	return due
