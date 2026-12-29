@@ -477,6 +477,7 @@ extension AppModel {
                 toast = Toast(String(localized: "Queued \(reply.queuedCount) messages for delivery. [Queue Strip]"), style: .success)
             } else {
                 toast = Toast(String(localized: "No messages were waiting for delivery. [Queue Strip]"), style: .info)
+                await refreshSessionDetail(key, force: true)
             }
         } catch {
             guard isSameConversation() else { return }

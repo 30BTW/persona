@@ -1369,7 +1369,7 @@ final class AppModel {
 
     /// A merged page can carry unchanged rows from other managers. Only a
     /// change to this exact key supersedes its outstanding detail request.
-    func invalidateDetails(on ref: MachineRef, from previous: [Session], to rows: [Session]) {
+    func invalidateDetails(on ref: MachineRef, from previous: [Session], to rows: [Session], summaries: Bool = false) {
         if let key = resolvingLink, key.machineRef == ref, rows.contains(where: { $0.key == key }) {
             resolvingLink = nil
         }
@@ -1377,6 +1377,9 @@ final class AppModel {
             if previous.first(where: { $0.key == key }) != rows.first(where: { $0.key == key }) {
                 read.listGeneration &+= 1
                 detailAt[key] = nil
+                if summaries, read.gate.isRunning, read.gate.waiting == .none {
+                    _ = read.gate.start(nil)
+                }
             }
         }
     }
@@ -1669,6 +1672,7 @@ final class AppModel {
         // Paths whose lookup failed while the hub was unreachable are looked up again (#4352).
         filePresence.reconnected(group: group)
         let mine = subscribed.filter { $0.group == group }
+        refreshHeldSessionDetails(group)
         // Updating… until the open chats' backlog and the pending interactions are in (ConnectionStatus); nothing when
         // resumed (an empty catch-up only lets the outbox go).
         connection.startCatchUp(group, plan.refetch ? [Self.interactionsPart(group)] + mine.map(Self.catchUpPart) : [])
@@ -1944,7 +1948,8 @@ final class AppModel {
     /// update once for the lot, and only when a list really changed; the notifications, the watch and the chats kept
     /// current in the background (`AgentSync`) follow them. The one place the lists land (msg-render's SessionStore
     /// replaces its inside, docs/apple/ios-state.md).
-    func applySessions(_ byMachine: [MachineRef: [Session]], complete: Bool = true, observeAgentSwitch: Bool = true) {
+    func applySessions(_ byMachine: [MachineRef: [Session]], complete: Bool = true, observeAgentSwitch: Bool = true,
+                       summaries: Bool = false) {
         let sanitized = byMachine.mapValues { keepingUndeletedConversations($0) }
         if complete { reconcileHeldRetries(sanitized) }
         let marksBefore = seenOutbox.marks.count
@@ -1955,7 +1960,7 @@ final class AppModel {
         for (machineID, list) in byMachine {
             let old = lists[machineID] ?? []
             guard old != list else { continue } // the same rows again: no transition, nothing new for AgentSync (#4683)
-            invalidateDetails(on: machineID, from: old, to: list)
+            invalidateDetails(on: machineID, from: old, to: list, summaries: summaries)
             lists[machineID] = list
             olds.append((old, list))
         }

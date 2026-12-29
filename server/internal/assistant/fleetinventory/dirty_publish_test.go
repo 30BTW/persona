@@ -123,6 +123,36 @@ func TestDirtyBookDetectsQuietUnreadAndInPlaceUndeliveredEdits(t *testing.T) {
 	}
 }
 
+func TestDirtyBookDetectsQueueProjectionChanges(t *testing.T) {
+	var book DirtyBook
+	now := time.Now()
+	ambient := NewPublishAmbient()
+	rows := []proto.Session{{SessionID: "settled", Status: proto.StatusDone, State: proto.StateIdle, Rev: 10}}
+	for index, step := range []struct {
+		name    string
+		queue   []string
+		relayed uint16
+		changed bool
+	}{
+		{"add", []string{"ab", "c"}, 0, true},
+		{"edit", []string{"a", "bc"}, 0, true},
+		{"reorder", []string{"bc", "a"}, 0, true},
+		{"relay", []string{"bc", "a"}, 1, true},
+		{"unchanged", []string{"bc", "a"}, 1, false},
+		{"reset relay", []string{"bc", "a"}, 0, true},
+		{"clear", nil, 0, true},
+		{"empty", []string{}, 0, false},
+	} {
+		book.RecordPublished("box", rows, ambient, time.Time{}, now, false)
+		rows[0].Queued, rows[0].QueuedRelayed = step.queue, step.relayed
+		book.Note("box", devices.NewPatchSessionDelta(uint64(index+2), nil, nil, false))
+		dirty := book.DirtyForPublish("box", rows, book.Consume("box"), ambient, "main", "box", now.Add(time.Second))
+		if _, changed := dirty["settled"]; dirty == nil || changed != step.changed {
+			t.Fatalf("%s: expected incremental changed=%t, got %#v", step.name, step.changed, dirty)
+		}
+	}
+}
+
 func TestDirtyBookDetectsReportedModelsProjectionChanges(t *testing.T) {
 	var book DirtyBook
 	now := time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC)

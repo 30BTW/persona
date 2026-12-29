@@ -273,6 +273,15 @@ extension AppModel {
         return String(localized: "This conversation isn't available")
     }
 
+    func refreshHeldSessionDetails(_ group: String) {
+        for key in heldSessionKeys(group: group) {
+            Task {
+                guard heldSessionKeys(group: group).contains(key), !isDeletedConversation(key) else { return }
+                await refreshSessionDetail(key, force: true)
+            }
+        }
+    }
+
     func refreshSessionDetail(_ key: SessionKey, listHint: String? = nil, force: Bool = false) async {
         forgetRetainedIfUnheld(key)
         // Paged hubs refresh complete metadata for every open chat. Complete hubs fetch when the opened row is missing

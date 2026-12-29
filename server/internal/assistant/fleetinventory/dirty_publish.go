@@ -296,6 +296,8 @@ type rowProjectionSig struct {
 	viewRank           int
 	viewReasonKind     string
 	undeliveredHash    uint64
+	queuedHash         uint64
+	queuedRelayed      uint16
 	reportedModelsHash uint64
 }
 
@@ -306,6 +308,17 @@ func rowProjectionSigOf(r *proto.Session) rowProjectionSig {
 		unseenResult:    r.UnseenResult,
 		archived:        r.Archived,
 		attentionReason: r.AttentionReason,
+		queuedRelayed:   r.QueuedRelayed,
+	}
+	if len(r.Queued) != 0 {
+		digest := fnv.New64a()
+		var size [8]byte
+		for _, message := range r.Queued {
+			binary.LittleEndian.PutUint64(size[:], uint64(len(message)))
+			digest.Write(size[:])
+			digest.Write([]byte(message))
+		}
+		sig.queuedHash = digest.Sum64()
 	}
 	if r.Undelivered != nil {
 		sig.undeliveredHash = hashUndelivered(*r.Undelivered)

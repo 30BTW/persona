@@ -108,10 +108,13 @@ import Observation
                 query.state = "" // all quick-filter counts under the same machine/search scope
                 return try await link.api.sessionListCounts(query)
             }, hintWindow: hintWindow())
+        var wasPaged = false
         list.changed = { [weak model, weak list] rows in
             guard let model, let list else { return }
+            defer { wasPaged = list.paged }
             if list.paged {
                 model.landSessionSummaries(rows, group: group)
+                if !wasPaged { model.refreshHeldSessionDetails(group) }
             } else {
                 // The query's manager filter (empty: every manager). A held other-manager chat is kept only when this
                 // landing filtered it out (#8748); an unfiltered landing still drops a missing row.
@@ -416,7 +419,7 @@ extension AppModel {
         if heldRetryRestoration != nil || !heldRetryReceipts.isEmpty {
             reconcileHeldRetries(Dictionary(grouping: rows.filter { $0.undelivered != nil }, by: \.machineRef))
         }
-        applySessions(Dictionary(grouping: Self.merging(incoming, into: old), by: \.machineRef), complete: false)
+        applySessions(Dictionary(grouping: Self.merging(incoming, into: old), by: \.machineRef), complete: false, summaries: true)
         // The lists' rows changed: a pending card's session they no longer hold is looked up (hidden, or off the page),
         // and the counts read the cards again.
         rememberListedRows(group)
