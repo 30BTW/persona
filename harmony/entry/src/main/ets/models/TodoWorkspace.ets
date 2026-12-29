@@ -232,18 +232,30 @@ function itemWrite(owner: TodoDetachedOwner, method: 'POST' | 'PATCH' | 'DELETE'
       method, body
     };
   }
-  if (owner.source === 'legacy' && workspaceWriteTargetsCanonicalTasks(owner)) {
+  if (owner.source === 'legacy' && workspaceWriteTargetsCanonicalTasks(owner) &&
+    !workspaceWriteHasPersonalScheduleFields(body)) {
     // Capabilities are unknown (offline/missing target or not yet received), not proven old:
     // try the canonical domain first; HubRepository's strict absence retry reaches /todos once
-    // with the same op. The legacy detail read below stays direct because it self-recovers.
+    // with the same op. The Core boundary rejects the personal schedule fields (due_date,
+    // remind_at, someday_until, even null), so those writes stay on the legacy prefix until the
+    // target's capabilities are known. The legacy detail read below stays direct because it self-recovers.
     return {
       path: '/api/v1/tasks' + (id ? '/' + pathPart(id) : '') + managerQuery(owner.managerId),
       method, body
     };
   }
-  // legacy source with an explicit older peer: the wide /todos prefix remains the direct
-  // primary path (no /tasks probe on an old Hub).
+  // legacy source with an explicit older peer, or a schedule write the Core boundary rejects:
+  // the wide /todos prefix remains the direct path.
   return { path: '/api/v1/todos' + (id ? '/' + pathPart(id) : '') + managerQuery(owner.managerId), method, body };
+}
+
+function workspaceWriteHasPersonalScheduleFields(body: Record<string, Object> | undefined): boolean {
+  const fields = body || {};
+  // tododir.RejectPersonalFields rejects due_date/remind_at/someday_until on /tasks; due_at is
+  // accepted there, but the TaskWritten ack omits schedule scalars that the legacy-source due
+  // validation needs, so every schedule edit stays on the wide route while capability is unknown.
+  return ['due_date', 'due_at', 'remind_at', 'someday_until'].some((key: string): boolean =>
+    Object.prototype.hasOwnProperty.call(fields, key));
 }
 
 function workspaceWriteTargetsCanonicalTasks(owner: TodoDetachedOwner): boolean {
