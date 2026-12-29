@@ -174,13 +174,18 @@ func (s *Service) tellAsker(ctx context.Context, a askTodo, title, text string) 
 	return s.relayToAskerMsg(ctx, a, askTodoMsg(a, title, text), s.queueRelaySaved)
 }
 
+// Keep the time of the delivery attempt out of the ID, including after a restart.
+func (msg relayMsg) askDeliveryID(to string) string {
+	return relayMsgIDText(to, relayMsg{From: msg.From, Tool: msg.Tool}, msg.Text)
+}
+
 // relayToAskerMsg keeps one ID across retries after ErrNotSaved so a lost save receipt cannot duplicate an answer.
 func (s *Service) relayToAskerMsg(ctx context.Context, a askTodo, msg relayMsg, queue func(to string, msg relayMsg) bool) error {
 	machine, to, err := s.askTarget(ctx, a)
 	if err != nil {
 		return err
 	}
-	msg.OnceID = relayMsgIDText(to, relayMsg{From: msg.From, Tool: msg.Tool}, msg.Text) // without the time of the try
+	msg.OnceID = msg.askDeliveryID(to)
 	c, ok := s.session(ctx, machine, to)
 	idle := ok && c.Status != proto.StatusWorking && !c.Starting
 	if idle && !s.relayWaits(to, msg) {

@@ -41,35 +41,49 @@ func (c *Component) QuestionRound(ctx context.Context, machine, session string) 
 // QuestionCheckRun binds the report to the scheduled input. Only a verified
 // grant on the same turn also permits a report on a predecessor's question.
 func (c *Component) QuestionCheckRun(ctx context.Context, machine, session string) (runID string, successor bool) {
+	r, turn := c.questionTurn(ctx, machine, session)
+	if r.runID == "" || !c.matchesQuestionRun(r, turn) {
+		return "", false
+	}
+	t, granted := c.taskForRound(ctx, r, true)
+	return r.runID, granted && t.CanCheckQuestions(machine, session) && RoundTurn(turn, r.at, t.Label())
+}
+
+// questionTurn reads the opening input while the round is live. The caller
+// must match it to that round before using its identity.
+func (c *Component) questionTurn(ctx context.Context, machine, session string) (schedRound, []proto.Item) {
 	r, ok := c.LiveRound(machine, session, time.Now())
 	if !ok || r.runID == "" {
-		return "", false
+		return schedRound{}, nil
 	}
 	page, ok := c.readTurnOriginPage(ctx, machine, session)
 	if !ok || page.Partial || page.Fallback || len(page.Items) == 0 {
-		return "", false
+		return schedRound{}, nil
 	}
 	_, turn := splitLastTurn(page.Items)
 	if origin := page.TurnOrigin; origin != nil {
 		if !origin.Complete || origin.Opening == nil || len(origin.UserItems) != 1 || origin.Opening.ID != origin.UserItems[0].ID {
-			return "", false
+			return schedRound{}, nil
 		}
 		turn = []proto.Item{*origin.Opening}
 	}
 	if len(turn) == 0 {
-		return "", false
+		return schedRound{}, nil
 	}
+	return r, turn
+}
+
+func (c *Component) matchesQuestionRun(r schedRound, turn []proto.Item) bool {
 	if runInput(turn) != r.runID {
 		// Older nodes kept the run key but not the ID in the prompt source.
 		// Only a manager-owned draft for this exact dispatch can substitute.
 		key := runKeyIn(turn[0])
 		draft, bound := c.currentTaskStateDraft(key)
 		if !bound || draft.RunID != r.runID || draft.TaskID != r.Task || !matchesRun(turn, ScheduleRun{ID: r.runID}, key) {
-			return "", false
+			return false
 		}
 	}
-	t, granted := c.taskForRound(ctx, r, true)
-	return r.runID, granted && t.CanCheckQuestions(machine, session) && RoundTurn(turn, r.at, t.Label())
+	return true
 }
 
 // Send the IDs in the task input itself. The node can omit identical context

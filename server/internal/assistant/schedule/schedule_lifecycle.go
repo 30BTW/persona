@@ -24,6 +24,7 @@ func historyResponse(runs []ScheduleRun) map[string]any {
 		runs[i].StreakDeferred = false
 		runs[i].ProgressSaved = runs[i].StateClaim.Saved != 0
 		runs[i].StateClaim = runStateClaim{}
+		runs[i].OwnerAnswer = ownerAnswerReceipt{}
 		runs[i].QuestionChecks = checkBatch{}
 		runs[i].ToolRecovery = toolRecovery{}
 		if !runs[i].Phase.Unresolved() && !runs[i].DeliveryUnknown {
@@ -252,7 +253,7 @@ func (c *Component) recoveredRunSuccess(ctx context.Context, run ScheduleRun, it
 		c.sched.Mu.Unlock()
 		// Upstream recovers ordinary one-off receipts even after their task left the list. A recurring/page run carries
 		// a state key and cannot use that exception to bypass its missing postcondition evidence.
-		return key == ""
+		return key == "" && run.OwnerAnswer.Card == ""
 	}
 	task := c.sched.Tasks[i]
 	c.sched.Mu.Unlock()
@@ -313,7 +314,7 @@ func (c *Component) ReconcileRun(ctx context.Context, machine, sid string) {
 	}
 	id = runInput(items)
 	for _, r := range candidates {
-		if r.ID != id {
+		if r.ID != id || r.OwnerAnswer.Card != "" {
 			continue
 		}
 		text := s.TurnError

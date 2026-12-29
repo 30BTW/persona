@@ -50,20 +50,33 @@ func nativeReceiptEnd(ask, answer, end proto.Item) bool {
 	return d.UserItemID != "" && d.ParentUUID == ""
 }
 
-// receiptTurn requires the injected run identity and a matching native end.
-// A newer input owns the current session row.
+// receiptTurn selects the scheduled prompt or the exact answer relay that
+// continues it. A previous turn always needs its own matching native end.
 func receiptTurn(items []proto.Item, r ScheduleRun) (turn []proto.Item, current bool) {
+	card := r.OwnerAnswer.Card != ""
+	if card && (r.OwnerAnswer.Delivery == "" || !r.WaitingAtExit || !r.StateClaim.Bound || r.StateClaim.Saved == 0) {
+		return nil, false
+	}
 	start := -1
 	for i := range items {
 		it := &items[i]
 		if it.Role != "user" || it.Kind != proto.KindText {
 			continue
 		}
-		// ItemSource also recognizes an older node's leading provenance block.
-		if source := prompts.ItemSource(*it); source == nil || source.ScheduleRunID != r.ID {
-			continue
+		if card {
+			if !r.OwnerAnswer.matches(*it) {
+				continue
+			}
+		} else {
+			// ItemSource also recognizes an older node's leading provenance block.
+			if source := prompts.ItemSource(*it); source == nil || source.ScheduleRunID != r.ID {
+				continue
+			}
+			if runInput(items[i:i+1]) != r.ID {
+				return nil, false
+			}
 		}
-		if start >= 0 || it.ID == "" || strings.TrimSpace(it.Text) == "" || it.TS.Before(r.At) || runInput(items[i:i+1]) != r.ID {
+		if start >= 0 || it.ID == "" || strings.TrimSpace(it.Text) == "" || it.TS.Before(r.At) {
 			return nil, false
 		}
 		start = i
@@ -91,21 +104,30 @@ func receiptTurn(items []proto.Item, r ScheduleRun) (turn []proto.Item, current 
 		}
 		proof = proof[:len(proof)-1]
 	}
-	if len(proof) < 3 {
+	if len(proof) < 3 || card && !answerWorkRecorded(turn) {
 		return nil, false
 	}
-	ask, answer, end := proof[0], proof[len(proof)-2], proof[len(proof)-1]
-	if end.Kind != "turn_duration" || !nativeReceiptEnd(ask, answer, end) || end.TS.Before(ask.TS) ||
-		(!answer.TS.IsZero() && (answer.TS.Before(ask.TS) || answer.TS.After(end.TS))) ||
-		answer.Role != "assistant" || answer.Kind != proto.KindText || answer.Narration || strings.TrimSpace(answer.Text) == "" || transcript.ReplyPlaceholder(answer.Text) {
+	ask, end := proof[0], proof[len(proof)-1]
+	native := end.Kind == TurnDurationKind
+	if native {
+		proof = proof[:len(proof)-1]
+	} else if !card || !current {
+		// Only a current answer can use the live runtime's Done + stable
+		// reply fallback. closedRun checks the actual session below.
 		return nil, false
 	}
-	for _, it := range proof[1 : len(proof)-1] {
-		if it.Kind == "turn_duration" || it.Wake || it.Injected != nil || it.Kind == proto.KindNotice && strings.HasPrefix(it.Text, transcript.APIErrorPrefix) {
+	answer := proof[len(proof)-1]
+	if answer.Role != "assistant" || answer.Kind != proto.KindText || answer.Narration ||
+		strings.TrimSpace(answer.Text) == "" || transcript.ReplyPlaceholder(answer.Text) || end.TS.Before(ask.TS) ||
+		(!answer.TS.IsZero() && (answer.TS.Before(ask.TS) || answer.TS.After(end.TS))) {
+		return nil, false
+	}
+	for _, it := range proof[1:] {
+		if it.Kind == TurnDurationKind || it.Wake || it.Injected != nil || it.Kind == proto.KindNotice && strings.HasPrefix(it.Text, transcript.APIErrorPrefix) {
 			return nil, false
 		}
 	}
-	if runInput(turn) != r.ID || !closedRun(proto.Session{}, turn) {
+	if !card && runInput(turn) != r.ID || native && (!nativeReceiptEnd(ask, answer, end) || !closedRun(proto.Session{}, turn)) {
 		return nil, false
 	}
 	return turn, current
@@ -120,20 +142,25 @@ func recentReceipt(r ScheduleRun, now time.Time) bool {
 // No session input, notification, grants or task state drafts are replayed.
 func (c *Component) reconcileReceiptHistory(ctx context.Context, runs []ScheduleRun, latest string, reconnect bool) {
 	now := c.scheduleNow()
-	var items []proto.Item
+	var history taskStateHistory
 	for _, r := range runs {
 		if !recentReceipt(r, now) || r.ID == latest {
 			continue
 		}
-		if items == nil {
-			var ok bool
-			items, ok = c.taskStateItems(ctx, r.MachineID, r.SessionID)
-			if !ok || len(items) == 0 {
+		if r.OwnerAnswer.Card != "" && r.OwnerAnswer.Delivery == "" {
+			continue
+		}
+		if !history.read {
+			history = c.readTaskStateHistory(ctx, r.MachineID, r.SessionID)
+			if !history.read || len(history.items) == 0 {
 				return
 			}
 		}
-		turn, current := receiptTurn(items, r)
-		if len(turn) == 0 || (current && !reconnect) {
+		if r.OwnerAnswer.Card != "" && (history.partial || history.fallback) {
+			continue
+		}
+		turn, current := receiptTurn(history.items, r)
+		if len(turn) == 0 || (current && !reconnect && r.OwnerAnswer.Card == "") {
 			continue
 		}
 		text := turnAPIError(turn)

@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"errors"
+	"fmt"
 	"github.com/nwverse/persona/server/internal/assistant/askround"
 	"time"
 
@@ -162,13 +163,16 @@ func (s *Service) keepAskLater(ctx context.Context, ix proto.Interaction) error 
 	b.Lock()
 	defer b.Unlock()
 	if !s.loadAskLaterLocked(ctx) {
-		return errors.New("the questions asked without waiting can't be read")
+		return errors.New("the question could not be kept, so it was not asked; ask again, or without wait false")
 	}
 	full, err := askround.Add(ctx, s, b, askround.AskLater{Interaction: ix})
 	if full {
-		return errors.New("too many questions are out without waiting")
+		return fmt.Errorf("not asked: %d questions asked with wait false still wait for the user (at most %d)", len(b.List()), askround.AskLaterMax)
 	}
-	return err
+	if err != nil {
+		return fmt.Errorf("the question could not be kept (%v), so it was not asked; ask again, or without wait false", err)
+	}
+	return nil
 }
 
 // forgetAskLater drops the record of question id, one that did not let go of its turn after all.

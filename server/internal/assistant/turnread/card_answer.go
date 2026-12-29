@@ -17,10 +17,10 @@ const (
 	CardAnswerReplyError
 )
 
-// An arbitrary owner choice may be carried out by a native tool or an
+// CardAnswerAttempted reports an attempt to act using a native tool or an
 // extension. A potentially state-changing call makes replay unsafe even
 // when the transcript did not receive its result.
-func cardAnswerAttempted(items []proto.Item) bool {
+func CardAnswerAttempted(items []proto.Item) bool {
 	for _, item := range items {
 		if item.Kind != proto.KindToolUse {
 			continue
@@ -54,7 +54,7 @@ func cardAnswerAttempted(items []proto.Item) bool {
 // copy: a failed/cut-off/refused reply, read-only tools with no written reply,
 // or no reply at all (empty output, placeholders, thinking/narration only).
 func ClassifyCardAnswerTurn(items []proto.Item) int {
-	if cardAnswerAttempted(items) {
+	if CardAnswerAttempted(items) {
 		return CardAnswerHandled
 	}
 	hasReadOnlyTool := false

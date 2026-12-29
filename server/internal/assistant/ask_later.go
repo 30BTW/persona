@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"github.com/nwverse/persona/server/internal/assistant/askround"
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/decisionbrief"
@@ -27,24 +26,10 @@ func (s *Service) askLaterStart(ctx context.Context, ix proto.Interaction) (stri
 	// Decision rights live in ToolInput; publication and restart use the same source classifier.
 	ix.Resumable = true // it outlives a manager restart and its node's connection: no call waits on it
 	ix = s.ownCard(ctx, ix)
-	s.loadAskLater(ctx) // the ones a manager before this one left go back first: this read must not stand in for theirs
-	b := &s.askLaters
-	b.Lock()
-	if !s.loadAskLaterLocked(ctx) {
-		b.Unlock()
-		return "", errors.New("the question could not be kept, so it was not asked; ask again, or without wait false")
+	if err := s.keepAskLater(ctx, ix); err != nil {
+		return "", err
 	}
-	full, err := askround.Add(ctx, s, b, askround.AskLater{Interaction: ix})
-	if full {
-		n := len(b.List())
-		b.Unlock()
-		return "", fmt.Errorf("not asked: %d questions asked with wait false still wait for the user (at most %d)", n, askround.AskLaterMax)
-	}
-	if err != nil {
-		b.Unlock()
-		return "", fmt.Errorf("the question could not be kept (%v), so it was not asked; ask again, or without wait false", err)
-	}
-	b.Unlock()
+	s.schedule().TrackScheduledQuestion(ctx, ix)
 	s.questions.mu.Lock()
 	if s.questions.m == nil {
 		s.questions.m = map[string]*question{}
@@ -158,6 +143,7 @@ func (s *Service) askLaterEnded(ctx context.Context, q *question, r proto.Resolu
 	msg := relayMsg{From: ix.ID, FromTitle: title, Tool: askAnswerTool, Text: text, At: time.Now().UTC(), Owner: answered}
 	if answered {
 		msg.CardQuestion, msg.CardAnswer = cardpolicy.AskAnswerSummary(ix, r)
+		s.schedule().TrackScheduledAnswer(ctx, ix, msg.askDeliveryID(ix.SessionID))
 	}
 	if err := s.relayToAskerMsg(ctx, a, msg, s.queueRelaySaved); err != nil {
 		if time.Since(ix.ExpiresAt) < askround.AskLaterKeep {
