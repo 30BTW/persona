@@ -899,7 +899,7 @@ export struct PhoneChatsHistoryLayer {
         machine: row.machine || '',
         group: row.group || '',
         manager: row.manager || '',
-        title: sidebarConversationTitle(row),
+        title: sidebarConversationTitle(row, tr),
         lastText: Wire.text(data, 'last_text'),
         updatedAt: Wire.text(data, 'updated_at'),
         archived: Wire.bool(data, 'archived'),
