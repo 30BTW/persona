@@ -86,6 +86,12 @@ func TestMCPSchemaSurfaceRoundTrip(t *testing.T) {
 			_ = enc.Encode(directory)
 			return
 		}
+		if req.Kind == "mcp.opening_list" {
+			// The MCP server advertises its frozen opening document through this node RPC; the fixture only
+			// exercises schema round-tripping, so an empty answer keeps the server's own catalog.
+			_ = enc.Encode(assistantwire.MCPOpeningList{})
+			return
+		}
 		raw, _ := json.Marshal(req.MCPCallParams("conv1", true, false, req.OpID))
 		p, err := mcpdedup.DecodeRequest(raw)
 		if err != nil {

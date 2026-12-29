@@ -19,6 +19,7 @@ import (
 )
 
 func TestExternalAndWeeklyReviewPluginsDefaultOffSingleDualAndPersistence(t *testing.T) {
+	requireBuiltinModules(t, "external-review", "weekly-review")
 	if !slices.Contains(settings.ModuleOptIns(nil), "external-review") {
 		t.Fatalf("ModuleOptIns = %v, want external-review", settings.ModuleOptIns(nil))
 	}

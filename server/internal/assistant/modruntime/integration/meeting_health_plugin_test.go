@@ -83,6 +83,7 @@ func newPluginLifecycleStore() *pluginLifecycleStore {
 }
 
 func TestMeetingAndHealthPluginsDefaultOffUpgradeAndLifecycle(t *testing.T) {
+	requireBuiltinModules(t, healthhost.ModuleID, "recording")
 	ctx := t.Context()
 	now := time.Now().Truncate(time.Second)
 	st := newPluginLifecycleStore()

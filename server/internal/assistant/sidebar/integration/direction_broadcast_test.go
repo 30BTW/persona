@@ -41,6 +41,7 @@ func (h *directionEventHub) waitForTree(t *testing.T, state string) {
 }
 
 func TestDirectionTreeBroadcastsDirectSessionState(t *testing.T) {
+	disableTreeBGThrottle(t)
 	for _, origin := range []string{"main", "ordinary"} {
 		t.Run(origin, func(t *testing.T) {
 			ctx := t.Context()

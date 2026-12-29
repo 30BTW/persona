@@ -414,6 +414,9 @@ func (h *reconnectCaptureHub) patchCount() int {
 }
 
 func TestReconnectWithPersistentlyIncompleteListSyncsNewSessionsToHub(t *testing.T) {
+	// The publish coalescing gate can defer a trailing whole-list publish past the synchronous assertions of this
+	// reconnect state-machine test; the gate has its own coverage in fleetinventory.
+	t.Setenv(fleetinventory.EnvDirectionTreeBGThrottle, "0")
 	for _, tc := range []struct {
 		name           string
 		extRecovers    bool

@@ -58,6 +58,7 @@ func ownerService(t *testing.T, id string) (*assistant.Service, *ownerStore, own
 }
 
 func TestFeishuTopicOwnerReceipt(t *testing.T) {
+	skipWithoutLarkModule(t)
 	s, store, hub := ownerService(t, channel.Feishu)
 	// The module processes events in arrival order. The last message is the barrier for the rejected senders.
 	for _, tc := range []struct{ id, sender, kind string }{

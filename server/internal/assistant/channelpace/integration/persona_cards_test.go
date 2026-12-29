@@ -161,6 +161,7 @@ func newPersonaScopeService(t *testing.T, h *personaScopeHub, st *personaScopeSt
 }
 
 func TestFeishuPersonaCardsEndToEndScopeAndDelayedOwnership(t *testing.T) {
+	skipWithoutLarkModule(t)
 	ctx := t.Context()
 	t0 := time.Date(2026, 12, 26, 2, 0, 0, 0, time.UTC)
 	st := &personaScopeStore{MemStore: &platformtest.MemStore{}}
@@ -314,6 +315,7 @@ func TestFeishuPersonaCardsEndToEndScopeAndDelayedOwnership(t *testing.T) {
 }
 
 func TestFeishuPersonaCardsRejectsRestrictedVisitorWithPositiveOwnershipSignals(t *testing.T) {
+	skipWithoutLarkModule(t)
 	ctx := t.Context()
 	t0 := time.Date(2026, 12, 26, 3, 0, 0, 0, time.UTC)
 	st := &personaScopeStore{MemStore: &platformtest.MemStore{}}

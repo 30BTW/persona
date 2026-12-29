@@ -389,6 +389,7 @@ func TestAFailedAskLetsTheNextRunAsk(t *testing.T) {
 // A turn that took in the app's message ends without an answer. The turn that answers the ask is the run's own: its
 // steps show on the progress card, after those from before the app's message.
 func TestTheAskedTurnShowsItsSteps(t *testing.T) {
+	skipWithoutLarkModule(t)
 	t.Parallel()
 	step := func(id, command string) []proto.Item {
 		return []proto.Item{{Role: "assistant", Kind: proto.KindToolUse, ToolUseID: id, ToolName: "Bash", ToolInput: json.RawMessage(`{"command":"` + command + `"}`)},

@@ -586,6 +586,7 @@ func callWithdraw(ctx context.Context, svc *assistant.Service, session, id, reas
 }
 
 func TestMessageSendWithdrawOwnCardHTTP410AndFeishuNoCheckmark(t *testing.T) {
+	skipWithoutLarkLayer(t)
 	st := newWithdrawMemStore(t)
 	g.Put(t, st, settings.ProfileKey, assistant.Settings{PinnedDirectionsMigrated: true, MachineID: "server", Main: "main-1"})
 	env := newWithdrawBusEnv(t, st)

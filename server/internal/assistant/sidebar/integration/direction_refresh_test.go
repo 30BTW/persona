@@ -225,6 +225,7 @@ func newBoundedRefreshFixture(t *testing.T) (*assistant.Service, *afterSessionsI
 }
 
 func TestDirectionTreeBoundedRebuildUnderContinuousInvalidation(t *testing.T) {
+	disableTreeBGThrottle(t)
 	svc, d, st, h, rows := newBoundedRefreshFixture(t)
 
 	invalReq := make(chan string)
@@ -317,6 +318,7 @@ func TestDirectionTreeBoundedRebuildUnderContinuousInvalidation(t *testing.T) {
 }
 
 func TestDirectionTreeConcurrentReadersBoundedDuringStorm(t *testing.T) {
+	disableTreeBGThrottle(t)
 	svc, d, st, h, rows := newBoundedRefreshFixture(t)
 
 	invalReq := make(chan string)
@@ -406,6 +408,7 @@ func TestDirectionTreeConcurrentReadersBoundedDuringStorm(t *testing.T) {
 }
 
 func TestDirectionTreeCancelledContextReturnsErrorNotEmpty200(t *testing.T) {
+	disableTreeBGThrottle(t)
 	svc, d, st, h, rows := newBoundedRefreshFixture(t)
 
 	checkErrBody := func(name string, w *httptest.ResponseRecorder, wantStatus int, wantCode string) {

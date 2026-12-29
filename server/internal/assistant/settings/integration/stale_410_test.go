@@ -22,10 +22,22 @@ import (
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/larkhost"
 	"github.com/nwverse/persona/server/internal/modapi"
+	"github.com/nwverse/persona/server/internal/moduleswitch"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
+
+// skipWithoutLarkLayer guards the Feishu card-callback assertions: in the persona_core_only build the lark module is
+// compiled out and the assistant serves larkhost.None, so those callbacks cannot exist. The same cases run fully in
+// the normal build.
+func skipWithoutLarkLayer(t *testing.T) {
+	t.Helper()
+	if !larkhost.InBuild(moduleswitch.Set{}) {
+		t.Skip("lark module is not in this build")
+	}
+}
 
 type stale410Outcome struct {
 	status string
@@ -368,6 +380,7 @@ func TestStaleResolveHTTP410ConcurrentDoubleClickAndPostFinish(t *testing.T) {
 }
 
 func TestStaleResolveChannelCallbackAndPostFinishSecondClick(t *testing.T) {
+	skipWithoutLarkLayer(t)
 	st := newStale410Store(t)
 	env := newStale410BusEnv(t, st)
 	card, done := env.pendingMenu(t, t.Context(), menuSet)
@@ -415,6 +428,7 @@ func TestStaleResolveChannelCallbackAndPostFinishSecondClick(t *testing.T) {
 }
 
 func TestCallerGoneOutcomePreservesReasonAndNoCheckmark(t *testing.T) {
+	skipWithoutLarkLayer(t)
 	st := newStale410Store(t)
 	env := newStale410BusEnv(t, st)
 	callerCtx, cancelCaller := context.WithCancel(t.Context())

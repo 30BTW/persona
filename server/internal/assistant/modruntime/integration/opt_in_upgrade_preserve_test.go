@@ -19,6 +19,7 @@ import (
 )
 
 func TestOptInUpgradePreservesRecordingAndHealthLifecycle(t *testing.T) {
+	requireBuiltinModules(t, "health", "recording")
 	ctx := t.Context()
 
 	boot := func(st *platformtest.MemStore) *assistant.Service {

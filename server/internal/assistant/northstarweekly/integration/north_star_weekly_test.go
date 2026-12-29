@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/archiveread"
 	"github.com/nwverse/persona/server/internal/assistant/dbpools/pooltest"
+	"github.com/nwverse/persona/server/internal/assistant/todo/statestore"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 )
@@ -91,6 +92,8 @@ func northStarWeeklyDBMode(t *testing.T, fresh bool) (*db.DB, *db.DB, *db.DB, st
 	manager, err := db.Open(ctx, dsn, db.ManagerSet)
 	mustDo(t, err)
 	t.Cleanup(manager.Close)
+	// The weekly flow reads and writes todos through the guarded state machine, which the manager binds in production.
+	manager.UseTodoState(statestore.Machine{})
 	hub, err := db.Open(ctx, dsn, db.HubSet)
 	mustDo(t, err)
 	t.Cleanup(hub.Close)

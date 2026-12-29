@@ -152,8 +152,7 @@ func Manager(test *testing.T) *extmgr.Manager {
 	_, compiled := builtinext.LookupProgram(id)
 	var ca string
 	if !compiled {
-		_, file, _, _ := runtime.Caller(0)
-		ca = SignedMarket(test, store, filepath.Join(filepath.Dir(file), "../../../.."), id)
+		ca = SignedMarket(test, store, moduleRoot(test, id), id)
 	}
 	manager, _ := Start(test, store, ShortTempDir(test), ca)
 	if !compiled {
@@ -161,6 +160,29 @@ func Manager(test *testing.T) *extmgr.Manager {
 	}
 	Ready(test, manager)
 	return manager
+}
+
+// moduleRoot finds the server module directory by walking up from the test binary's working directory until it
+// contains extensions/<program>. Under -trimpath the file reported by runtime.Caller is module-relative, and this
+// helper is compiled into both the parent package's test binary (cwd internal/assistant/webpublishadapt) and this
+// package's own binary (cwd .../integration), so a caller-relative path cannot resolve the root. The search starts at
+// the actual cwd and fails explicitly if no ancestor contains the extension directory.
+func moduleRoot(test *testing.T, program string) string {
+	test.Helper()
+	wd, err := os.Getwd()
+	Check(test, err)
+	for dir := wd; ; dir = filepath.Dir(dir) {
+		if _, err := os.Stat(filepath.Join(dir, "extensions", program)); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+	}
+	test.Fatalf("module root not found: searched for %s under %s and every parent directory",
+		filepath.Join("extensions", program), wd)
+	return ""
 }
 
 // ShortTempDir is a temporary directory short enough for the Unix socket the manager makes under it
