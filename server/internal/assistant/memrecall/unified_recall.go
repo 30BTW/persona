@@ -349,14 +349,15 @@ func hasSubstantiveQuery(query string) bool {
 // UnifiedRecallInput holds the platform-resolved request context for one
 // turn_open or phase_shift recall attempt.
 type UnifiedRecallInput struct {
-	enabled   bool
-	sessionID wire.MemoryBriefSessionID
-	query     string
-	taskType  wire.MemoryRecallTaskType
-	projects  []string
-	ownership SpaceOwnership
-	maxBytes  int
-	timeout   time.Duration
+	enabled     bool
+	sessionID   wire.MemoryBriefSessionID
+	query       string
+	taskType    wire.MemoryRecallTaskType
+	projects    []string
+	ownership   SpaceOwnership
+	maxBytes    int
+	timeout     time.Duration
+	itemAllowed func(context.Context, string, wire.MemoryRecallItemID) bool
 }
 
 // NewUnifiedRecallInput constructs a UnifiedRecallInput for turn_open or
@@ -378,6 +379,14 @@ func (in UnifiedRecallInput) WithProjects(v []string) UnifiedRecallInput { in.pr
 func (in UnifiedRecallInput) WithMaxBytes(v int) UnifiedRecallInput      { in.maxBytes = v; return in }
 func (in UnifiedRecallInput) WithTimeout(v time.Duration) UnifiedRecallInput {
 	in.timeout = v
+	return in
+}
+
+// WithItemAllowed attaches a server-side item admission predicate evaluated
+// with the authenticated recall provider ID and item ID before rendering,
+// byte budgeting, deduplication, or ledger accounting.
+func (in UnifiedRecallInput) WithItemAllowed(fn func(context.Context, string, wire.MemoryRecallItemID) bool) UnifiedRecallInput {
+	in.itemAllowed = fn
 	return in
 }
 
@@ -421,6 +430,9 @@ func ExecuteUnifiedRecall(
 ) UnifiedRecallOutcome {
 	if !in.enabled || caller == nil {
 		return UnifiedRecallOutcome{fallbackLegacy: true}
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	if in.ownership.skipUnifiedRecall() {
 		return UnifiedRecallOutcome{}
@@ -473,7 +485,16 @@ func ExecuteUnifiedRecall(
 		BudgetMs:            int(timeout / time.Millisecond),
 	}
 
-	res, err := caller.MemoryRecall(callCtx, "", params)
+	var (
+		res   wire.MemoryRecallResult
+		extID string
+		err   error
+	)
+	if pc, ok := caller.(RecallProviderCaller); ok {
+		res, extID, err = pc.MemoryRecallWithProvider(callCtx, "", params)
+	} else {
+		res, err = caller.MemoryRecall(callCtx, "", params)
+	}
 	if err != nil {
 		if isUnsupported != nil && isUnsupported(err) {
 			return UnifiedRecallOutcome{trigger: trigger, taskType: taskType, called: true, fallbackLegacy: true}
@@ -481,7 +502,7 @@ func ExecuteUnifiedRecall(
 		return UnifiedRecallOutcome{trigger: trigger, taskType: taskType, called: true, fallbackLegacy: true, degraded: true}
 	}
 
-	lines, acceptedIDs := selectUnifiedRecallLines(res.Items, callerScene, string(domain), authTiers, maxBytes, dedup, norm)
+	lines, acceptedIDs := selectUnifiedRecallLines(callCtx, res.Items, strings.TrimSpace(extID), callerScene, string(domain), authTiers, maxBytes, dedup, norm, in.itemAllowed)
 	ledger.CommitUnifiedRecall(session, acceptedIDs)
 	return UnifiedRecallOutcome{
 		lines:    lines,
@@ -494,13 +515,16 @@ func ExecuteUnifiedRecall(
 }
 
 func selectUnifiedRecallLines(
+	ctx context.Context,
 	items []wire.MemoryRecallItem,
+	source string,
 	callerScene wire.MemoryCallerScene,
 	requestedDomain string,
 	authorizedTiers []string,
 	maxBytes int,
 	dedup *TurnDedup,
 	norm func(string) string,
+	itemAllowed func(context.Context, string, wire.MemoryRecallItemID) bool,
 ) ([]string, []wire.MemoryRecallItemID) {
 	if len(items) == 0 || maxBytes <= 0 {
 		return nil, nil
@@ -514,6 +538,9 @@ func selectUnifiedRecallLines(
 	seenLine := make(map[string]bool, len(items))
 	for _, it := range items {
 		if !recallItemAllowedForScene(it, callerScene, requestedDomain, authorizedTiers) {
+			continue
+		}
+		if itemAllowed != nil && !itemAllowed(ctx, source, it.ID) {
 			continue
 		}
 		line := formatRecallItemLine(it)

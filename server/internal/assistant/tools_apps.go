@@ -39,7 +39,7 @@ func orDash(s string) string {
 // and fleet_events.go call it. The tools hold no state, so each call makes them on the Service, a Service a test builds
 // as a literal too.
 func (s *Service) toolKB(ctx context.Context, name string, args json.RawMessage) (string, error) {
-	return kbtools.NewWithSync(kbToolsHost{s}, s.ext, kbtools.WithCallerAuthority(kbToolsHost{s})).Tool(ctx, name, args)
+	return kbtools.NewWithSync(kbToolsHost{s}, s.ext, kbtools.WithCallerAuthority(kbToolsHost{s}), kbtools.WithTodoStore(s.store())).Tool(ctx, name, args)
 }
 
 // kbToolsHost is the kb tools' Host: the Service it forwards to, held in a field (platform_host.go says why). It

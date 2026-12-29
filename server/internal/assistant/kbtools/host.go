@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/memoryapp"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kb"
 )
@@ -57,12 +58,31 @@ func WithLogger(logf func(string, ...any)) Option {
 	return func(c *Component) { c.logf = logf }
 }
 
+// WithTodoState wires the live tri-state to-do lookup used by semantic search
+// to gate to-do-bound memories fail-closed.
+func WithTodoState(todoState func(context.Context, string) int) Option {
+	return func(c *Component) { c.todoState = todoState }
+}
+
+// WithTodoStore wires the hub store used to resolve live tri-state to-do
+// status in the host's time zone for semantic search filtering.
+func WithTodoStore(store any) Option {
+	return func(c *Component) {
+		loc := func(context.Context) *time.Location { return time.UTC }
+		if c.host != nil {
+			loc = c.host.Location
+		}
+		c.todoState = memoryapp.TodoStateLookup(store, loc)
+	}
+}
+
 // Component is the kb tools on a Host. It holds no state.
 type Component struct {
 	host            Host
 	syncSource      syncReader
 	memorySource    any
 	callerAuthority CallerAuthority
+	todoState       func(context.Context, string) int
 	logf            func(string, ...any)
 }
 

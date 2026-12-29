@@ -22,13 +22,14 @@ const (
 // ToolErrorInput holds the verified session context and normalized error
 // coordinates for one local shell/CLI tool_error recall request.
 type ToolErrorInput struct {
-	enabled   bool
-	sessionID wire.MemoryBriefSessionID
-	toolScope string
-	errorSig  string
-	projects  []string
-	ownership SpaceOwnership
-	timeout   time.Duration
+	enabled     bool
+	sessionID   wire.MemoryBriefSessionID
+	toolScope   string
+	errorSig    string
+	projects    []string
+	ownership   SpaceOwnership
+	timeout     time.Duration
+	itemAllowed func(context.Context, string, wire.MemoryRecallItemID) bool
 }
 
 // NewToolErrorInput constructs a ToolErrorInput for one PostToolUseFailure
@@ -48,6 +49,14 @@ func (in ToolErrorInput) WithProjects(v []string) ToolErrorInput {
 	return in
 }
 func (in ToolErrorInput) WithTimeout(v time.Duration) ToolErrorInput { in.timeout = v; return in }
+
+// WithItemAllowed attaches a server-side item admission predicate evaluated
+// with the authenticated recall provider ID and item ID before rendering or
+// session deduplication accounting.
+func (in ToolErrorInput) WithItemAllowed(fn func(context.Context, string, wire.MemoryRecallItemID) bool) ToolErrorInput {
+	in.itemAllowed = fn
+	return in
+}
 
 // ExecuteToolErrorRecall invokes O(1) memory.recall(trigger="tool_error"),
 // returning at most one <= 256 B antidote deduplicated once per (session_id, item_id).
@@ -109,12 +118,25 @@ func ExecuteToolErrorRecall(
 		BudgetMs:            budgetMS,
 	}
 
-	res, err := caller.MemoryRecall(callCtx, "", params)
+	var (
+		res   wire.MemoryRecallResult
+		extID string
+		err   error
+	)
+	if pc, ok := caller.(RecallProviderCaller); ok {
+		res, extID, err = pc.MemoryRecallWithProvider(callCtx, "", params)
+	} else {
+		res, err = caller.MemoryRecall(callCtx, "", params)
+	}
 	if err != nil || len(res.Items) == 0 {
 		return assistantwire.ToolErrorRecallReply{}
 	}
+	source := strings.TrimSpace(extID)
 	for _, it := range res.Items {
 		if !recallItemAllowedForScene(it, callerScene, string(domain), authTiers) {
+			continue
+		}
+		if in.itemAllowed != nil && !in.itemAllowed(callCtx, source, it.ID) {
 			continue
 		}
 		antidote := collapseSingleLine(it.DoInstead)

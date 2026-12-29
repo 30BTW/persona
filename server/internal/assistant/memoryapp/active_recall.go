@@ -55,6 +55,46 @@ func RecallByQuery(
 	return ActiveRecallEntries(out.Items(), out.Extension()), out.Omitted()
 }
 
+// RecallByQueryWithTodo executes active decisions_query(query=...) memory.recall
+// with server-side to-do tri-state admission before rendering, deduplication,
+// ledger accounting, or delivery journaling.
+func RecallByQueryWithTodo(
+	ctx context.Context,
+	enabled bool,
+	caller memrecall.RecallCaller,
+	ledger *memrecall.TurnRecallLedger,
+	scene Scene,
+	session, project string,
+	q memrecall.Query,
+	ownership memrecall.SpaceOwnership,
+	loadEntries func(context.Context, Scene) ([]Entry, bool),
+	todoState func(context.Context, string) int,
+	isUnsupported func(error) bool,
+	norm func(string) string,
+) ([]proto.AssistantEntry, string) {
+	ownership, query := ApplyTurnProvenance(ownership, q.Query())
+	q = q.WithQuery(query)
+	projects, ok := scene.ActiveRecallProjects(q.Domain(), project)
+	if !ok {
+		return nil, ""
+	}
+	queryScene := scene.WithQuery(q.Query())
+	if scene.InSpace() {
+		queryScene.Narrow(q.Domain(), nil, project)
+	}
+	in := memrecall.NewActiveRecallInput(enabled, wire.MemoryBriefSessionID(session), q.Query(), ownership).
+		WithProjects(projects).
+		WithDomain(q.Domain()).
+		WithItemAllowed(RecallTodoGuard(func(rctx context.Context) ([]Entry, bool) {
+			if loadEntries == nil {
+				return nil, false
+			}
+			return loadEntries(rctx, queryScene)
+		}, todoState))
+	out := memrecall.ExecuteActiveRecall(ctx, caller, ledger, in, isUnsupported, norm)
+	return ActiveRecallEntries(out.Items(), out.Extension()), out.Omitted()
+}
+
 // ActiveRecallEntries converts accepted active memory.recall items into
 // proto.AssistantEntry records carrying the extension ID prefix and the
 // authenticated extension ID returned by memory.recall so decisions_query

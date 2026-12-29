@@ -251,8 +251,9 @@ func TestDecisionsQueryActiveMemoryRecallEndToEnd(t *testing.T) {
 			}
 		}
 
-		// Master off + active explicit 1 -> enabled on cold cache without triggering memory.entries read;
-		// JournalMemory must attribute the authenticated extension ID (never the display name).
+		// Master off + active explicit 1 -> enabled on cold cache; server warms trusted
+		// validity metadata once via memory.entries and JournalMemory attributes the
+		// authenticated extension ID (never the display name).
 		st.resetDeliveries()
 		t.Setenv(memrecall.EnvMemoryRecall, "0")
 		t.Setenv(memrecall.EnvMemoryActiveRecall, "1")
@@ -260,15 +261,15 @@ func TestDecisionsQueryActiveMemoryRecallEndToEnd(t *testing.T) {
 		if omitted != "" || !slices.Equal(ids, []string{"sw-1"}) {
 			t.Fatalf("cold-cache explicit on = ids=%v omitted=%q", ids, omitted)
 		}
-		if gotReads := ext.snapshotReadCalls(); gotReads != 0 {
-			t.Fatalf("cold-cache active recall unexpectedly triggered %d memory.entries reads", gotReads)
+		if gotReads := ext.snapshotReadCalls(); gotReads != 1 {
+			t.Fatalf("cold-cache active recall memory.entries reads = %d, want 1", gotReads)
 		}
 		recs := st.deliveryRecords()
 		if len(recs) != 1 || recs[0].extID != "qa-memory-ext-id" || !slices.Equal(recs[0].entries, []string{"sw-1"}) {
 			t.Fatalf("cold-cache journal records = %+v, want extID=qa-memory-ext-id entries=[sw-1]", recs)
 		}
 
-		// Master on + active unset -> follows master on.
+		// Master on + active unset -> follows master on and reuses warm validity cache.
 		t.Setenv(memrecall.EnvMemoryRecall, "1")
 		t.Setenv(memrecall.EnvMemoryActiveRecall, "")
 		ext.mu.Lock()
@@ -282,6 +283,9 @@ func TestDecisionsQueryActiveMemoryRecallEndToEnd(t *testing.T) {
 		ext.mu.Unlock()
 		if ids, omitted := callQuery("qa-main", `{"query":"follow master"}`); omitted != "" || !slices.Equal(ids, []string{"sw-2"}) {
 			t.Fatalf("follow master on = ids=%v omitted=%q", ids, omitted)
+		}
+		if gotReads := ext.snapshotReadCalls(); gotReads != 1 {
+			t.Fatalf("warm-cache active recall unexpectedly re-read memory.entries: %d", gotReads)
 		}
 	})
 

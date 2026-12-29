@@ -211,6 +211,14 @@ func whenAllows(w *proto.AssistantEntryWhen, now time.Time, todoState func(strin
 	return todoWhenAllows(w, todoState)
 }
 
+// TodoWhenAllows reports whether w permits delivery under the tri-state to-do
+// lookup. Entries without a todo_closed end condition are unaffected; a
+// todo_closed entry is allowed only when its reference is non-empty and
+// todoState confirms TodoStateOpen.
+func TodoWhenAllows(w *proto.AssistantEntryWhen, todoState func(string) int) bool {
+	return todoWhenAllows(w, todoState)
+}
+
 func todoWhenAllows(w *proto.AssistantEntryWhen, todoState func(string) int) bool {
 	if w == nil || w.End == nil || w.End.Event != "todo_closed" {
 		return true
