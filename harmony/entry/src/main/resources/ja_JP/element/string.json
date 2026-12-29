@@ -12478,7 +12478,7 @@
     },
     {
       "name": "browser_qr_scan",
-      "value": "ブラウザのログインコードをスキャン"
+      "value": "Webログインをスキャン"
     },
     {
       "name": "browser_qr_scan_web",

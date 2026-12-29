@@ -12478,7 +12478,7 @@
     },
     {
       "name": "browser_qr_scan",
-      "value": "扫描网页登录码"
+      "value": "扫码登录网页"
     },
     {
       "name": "browser_qr_scan_web",

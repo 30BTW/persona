@@ -71,6 +71,7 @@ export interface SettingsV2EntryMeta {
   requiresRecordingModule?: boolean;
   requiresHealthModule?: boolean;
   requiresWeeklyReviewModule?: boolean;
+  requiresBrowserQrMatch?: boolean;
   requiresScreenSharing?: boolean;
   requiresAlarms?: boolean;
   /** Direct native navigation page identifier (normally same as `id`). */
@@ -353,6 +354,8 @@ const ENTRIES: SettingsV2EntryMeta[] = [
     searchTerms: ['xiaoyi', '小艺', 'lockscreen'] },
 
   // System > Devices
+  { id: 'scan_web_signin', category: 'devices', titleKey: 'browser_qr_scan', assistantScoped: false, requiresPairedHub: true, requiresBrowserQrMatch: true, searchOnly: true,
+    searchTerms: ['scan to sign in on the web', 'scan browser sign-in code', 'web login', 'qr', 'browser', '扫码登录网页', '扫描网页登录码', '网页登录', '二维码', 'Webログインをスキャン', 'ブラウザのログインコードをスキャン', 'ログイン'] },
   { id: 'machines', category: 'devices', titleKey: 'phone_machines', assistantScoped: false, requiresPairedHub: true,
     searchTerms: ['computers', 'machines', '电脑', '计算机', 'コンピュータ'] },
   { id: 'devices', category: 'devices', titleKey: 'devices', assistantScoped: false, requiresPairedHub: true,
@@ -519,6 +522,9 @@ function entryVisible(entry: SettingsV2EntryMeta, ctx: SettingsV2VisibilityConte
   }
   if (entry.requiresWeeklyReviewModule) {
     if (!isOptInHubModuleAllowed(WEEKLY_REVIEW_MODULE_FEATURE, ctx.features, liveConnected)) return false;
+  }
+  if (entry.requiresBrowserQrMatch) {
+    if (ctx.isDemo === true || !ctx.features.includes('browser_qr_match')) return false;
   }
   if (entry.requiresScreenSharing && !ctx.hasScreenSharing) return false;
   if (entry.requiresAlarms && !ctx.hasAlarms) return false;

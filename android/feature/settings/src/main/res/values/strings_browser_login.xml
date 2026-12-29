@@ -1,5 +1,6 @@
 <resources>
-    <string name="settings_browser_login_scan">Scan browser sign-in code</string>
+    <string name="settings_browser_login_scan">Scan to sign in on the web</string>
+    <string name="settings_browser_login_scan_aliases">scan browser sign-in code qr web login</string>
     <string name="settings_browser_login_invalid">Scan the sign-in code on your computer.</string>
 
     <string name="settings_browser_login_title">Sign in on this browser?</string>

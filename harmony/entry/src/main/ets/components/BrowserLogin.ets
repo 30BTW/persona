@@ -7,27 +7,44 @@ import { browserIdentity, platformName } from '../models/DeviceIdentity';
 import { ButtonStyles, ScrollStyles } from '../design/Controls';
 import { Colors } from '../design/Colors';
 import { DeviceMark } from '../design/DeviceMark';
+import { PhoneStyle } from '../design/PhoneStyle';
 import { Tokens } from '../design/Tokens';
 import { tr } from '../design/Strings';
-import { nativeEnvironment } from '../platform/NativeEnvironment';
+import { Haptics } from '../platform/Haptics';
+import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
 import { nativeSheetInset } from '../platform/NativeInsets';
 
 @ComponentV2
 export struct BrowserLogin {
   @Require @Param model: ClientModel;
   @Param active: boolean = true;
+  @Param variant: 'button' | 'settingsRow' = 'button';
+  @Param elevated: boolean = false;
+  @Param triggerRevision: number = 0;
+  @Param showTrigger: boolean = true;
   @Event onSignedIn: () => void = () => {};
   @Local scanning: boolean = false;
   @Local sheetOpen: boolean = false;
   @Local result?: BrowserLoginResult;
   @Local bottomInset: number = 0;
+  @Local private env: NativeEnvironment = nativeEnvironment;
+  @Local private pressed: boolean = false;
   private sheetReady: boolean = false;
   private scanRevision: number = 0;
+  private lastTriggerRevision: number = 0;
   private owner?: ClientModel;
   private scope: string = '';
   private pairing: number = -1;
 
+  aboutToAppear(): void { this.lastTriggerRevision = this.triggerRevision; }
   aboutToDisappear(): void { this.stopScan(); this.closeSheet(); }
+  @Monitor('triggerRevision')
+  triggerChanged(): void {
+    if (this.triggerRevision !== this.lastTriggerRevision) {
+      this.lastTriggerRevision = this.triggerRevision;
+      if (this.triggerRevision > 0) void this.scan();
+    }
+  }
   @Monitor('active', 'model', 'model.connected', 'model.profile')
   ownerChanged(): void {
     // Scan Kit hides the destination and the existing Hub may reconnect before returning.
@@ -65,6 +82,7 @@ export struct BrowserLogin {
   }
 
   private async scan(): Promise<void> {
+    if (this.variant === 'settingsRow') Haptics.tap();
     const context = this.getUIContext().getHostContext();
     if (!context || !this.active || this.scanning || this.sheetOpen || !this.supportsScan() || !this.model.connected) return;
     const revision = ++this.scanRevision;
@@ -195,15 +213,67 @@ export struct BrowserLogin {
       .id('browser.login.sheet').onAreaChange(() => this.measureSheet())
   }
 
-  build() {
-    Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+  private isRowVisible(): boolean {
+    return this.showTrigger && (this.scanning || this.sheetOpen || this.supportsScan());
+  }
+
+  @Builder triggerContent() {
+    if (this.variant === 'settingsRow') {
+      Row({ space: Tokens.spaceM }) {
+        Stack({ alignContent: Alignment.Center }) {
+          SymbolGlyph($r('sys.symbol.qrcode'))
+            .fontSize(Colors.styleID === 'beautiful' ? '17vp' : '19vp')
+            .fontColor([Colors.link])
+            .accessibilityLevel('no')
+        }
+        .width(Colors.styleID === 'beautiful' ? 34 : 26)
+        .height(Colors.styleID === 'beautiful' ? 34 : 26)
+        .borderRadius(Tokens.radiusControl)
+        .backgroundColor(Colors.styleID === 'beautiful' ? Colors.control : Color.Transparent)
+        .flexShrink(0)
+
+        Text(tr('browser_qr_scan'))
+          .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('bodyUi'))
+          .maxFontScale(Tokens.typeMaxScale('bodyUi'))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(Colors.ink)
+          .layoutWeight(1)
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .width('100%')
+      .constraintSize({ minHeight: PhoneStyle.groupedRowHeight(this.env.fontScale) })
+      .padding({ left: Tokens.spaceM, right: Tokens.spaceM, top: Tokens.spaceS, bottom: Tokens.spaceS })
+    } else {
       Row({ space: Tokens.inset }) {
         SymbolGlyph($r('sys.symbol.qrcode')).fontSize(Tokens.symbolFont).fontColor([Colors.link])
         Text(tr('browser_qr_scan')).fontSize(Tokens.body).minFontScale(Tokens.typeMinScaleFor(Tokens.body)).maxFontScale(Tokens.interfaceScaleFor(Tokens.body)).fontColor(Colors.link).layoutWeight(1)
       }.width('100%').constraintSize({ minHeight: Tokens.touch })
-    }.width('100%').padding({ left: Tokens.page, right: Tokens.page }).backgroundColor(Colors.canvas)
-      .borderRadius(Tokens.card).enabled(this.model.connected && !this.scanning && !this.sheetOpen)
-      .visibility(this.scanning || this.sheetOpen || this.supportsScan() ? Visibility.Visible : Visibility.None)
+    }
+  }
+
+  build() {
+    Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+      this.triggerContent()
+    }.width('100%')
+      .padding(this.variant === 'settingsRow' ? 0 : { left: Tokens.page, right: Tokens.page })
+      .backgroundColor(this.variant === 'settingsRow' ? (this.pressed ? Colors.pressOverlay : Colors.card(this.elevated)) : Colors.canvas)
+      .borderRadius(this.variant === 'settingsRow' ? PhoneStyle.cardRadius : Tokens.card)
+      .border(this.variant === 'settingsRow' ? {
+        width: PhoneStyle.surfaceEdgeWidth(0.5),
+        color: PhoneStyle.cardBorder(this.env.dark),
+        radius: PhoneStyle.cardRadius
+      } : { width: 0 })
+      .shadow(this.variant === 'settingsRow' ? PhoneStyle.cardElevation(this.env.dark) : { radius: 0 })
+      .opacity(this.variant === 'settingsRow' && !this.model.connected ? 0.55 : 1)
+      .enabled(this.model.connected && !this.scanning && !this.sheetOpen)
+      .visibility(this.isRowVisible() ? Visibility.Visible : Visibility.None)
+      .onTouch((event: TouchEvent) => {
+        if (this.variant !== 'settingsRow') return;
+        if (event.type === TouchType.Down) this.pressed = true;
+        else if (event.type === TouchType.Up || event.type === TouchType.Cancel) this.pressed = false;
+      })
       .accessibilityText(tr('browser_qr_scan')).onClick(() => this.scan()).id('browser.login.scan')
       .bindSheet(this.sheetOpen, this.resultSheet(), { title: { title: tr('browser_qr_title') }, height: SheetSize.LARGE,
         showClose: true, onAppear: () => { this.sheetReady = true; this.measureSheet(); },

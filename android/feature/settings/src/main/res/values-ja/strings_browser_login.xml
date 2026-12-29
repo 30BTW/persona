@@ -1,5 +1,6 @@
 <resources>
-    <string name="settings_browser_login_scan">ブラウザのログインコードを読み取る</string>
+    <string name="settings_browser_login_scan">Webログインをスキャン</string>
+    <string name="settings_browser_login_scan_aliases">ブラウザのログインコードを読み取る ブラウザ ログイン QR コード スキャン</string>
     <string name="settings_browser_login_invalid">パソコンのログイン画面のコードを読み取ってください。</string>
 
     <string name="settings_browser_login_title">このブラウザへのログインを許可しますか？</string>

@@ -36,6 +36,16 @@ internal fun SettingsHomePage(
     val context = LocalContext.current
     val resources = context.resources
     val assistant = currentAssistant()
+    val features = LocalHubFeatures.current
+    val paired by services.pairing.isPaired.collectAsState()
+    val browserLoginConnect = services.deviceSettings.takeUnless { services.demo }
+    val showScanWebSignIn = browserLoginScanAvailable(
+        connect = browserLoginConnect,
+        features = features,
+        paired = paired,
+        demo = services.demo,
+    )
+    val launchBrowserScan = rememberBrowserLoginScanner(browserLoginConnect)
     var defaultDigitalAssistant by remember(context) { mutableStateOf(DigitalAssistantSettings.isDefaultAssistant(context)) }
     val digitalAssistantChoice = services.digitalAssistantModel?.choice?.collectAsState()?.value
     val digitalAssistantSubtitle = digitalAssistantChoice?.takeUnless { it.isDefault }?.fullLabel
@@ -175,6 +185,14 @@ internal fun SettingsHomePage(
         if (phoneChatsActive) pageEntry(SettingsPage.About, R.string.settings_home_about, PersonaIcons.info, R.string.settings_home_about_detail, R.string.settings_search_about_aliases, updateValue) else null,
     )
     val systemSearchRows = listOfNotNull(
+        if (showScanWebSignIn) HomeEntry(
+            key = null,
+            title = R.string.settings_browser_login_scan,
+            icon = PersonaIcons.scanCode,
+            aliases = R.string.settings_browser_login_scan_aliases,
+            itemKey = "scan-web-sign-in-search",
+            onClick = launchBrowserScan,
+        ) else null,
         services.managers?.takeUnless { services.demo }?.let { pageEntry(SettingsPage.Managers, R.string.settings_managers_title, PersonaIcons.person, R.string.settings_managers_hint) },
         pageEntry(SettingsPage.Devices, R.string.settings_devices_title, PersonaIcons.thisDevice, R.string.settings_row_devices_subtitle),
         pageEntry(SettingsPage.Pairing, R.string.settings_row_pairing, PersonaIcons.scanCode, R.string.settings_row_pairing_subtitle),
@@ -241,6 +259,19 @@ internal fun SettingsHomePage(
         onClose?.let { JIconButton(PersonaIcons.close, stringResource(persona.core.designsystem.R.string.designsystem_close), it, raised = true) }
     }) {
         item("settings-search") { JSearchField(query, onQuery, stringResource(R.string.settings_search_placeholder), Modifier.fillMaxWidth().testTag("settings-search")) }
+        if (showScanWebSignIn && !searching) {
+            item("settings-scan-web-sign-in") {
+                JGroupItem(GroupPosition.Single, Modifier.padding(top = Tokens.Space.m).testTag("settings-scan-web-sign-in")) {
+                    JRow(
+                        title = stringResource(R.string.settings_browser_login_scan),
+                        leadingIcon = PersonaIcons.scanCode,
+                        chevron = false,
+                        titleLines = 2,
+                        onClick = launchBrowserScan,
+                    )
+                }
+            }
+        }
         if (services.demo && !searching) {
             item("settings-demo-notice") { JNotice(stringResource(R.string.settings_demo_notice), title = stringResource(R.string.settings_demo_mode)) }
             onExitDemo?.let { exit -> item("settings-demo-exit") { JButton(stringResource(R.string.settings_demo_connect), exit, Modifier.fillMaxWidth().padding(top = Tokens.Space.m)) } }

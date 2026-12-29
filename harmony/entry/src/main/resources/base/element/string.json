@@ -12478,7 +12478,7 @@
     },
     {
       "name": "browser_qr_scan",
-      "value": "Scan browser sign-in code"
+      "value": "Scan to sign in on the web"
     },
     {
       "name": "browser_qr_scan_web",

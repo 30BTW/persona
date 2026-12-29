@@ -274,7 +274,7 @@ describe("Login", () => {
     expect(input(t("password.connection_password")).type).toBe("password");
   });
 
-  it("lists the three current platform paths in Help and shares the Apple/Android paths with the QR hint (D1)", async () => {
+  it("lists the three current platform paths in Help and mentions the unified scan shortcut (D1)", async () => {
     act(() => root.render(<Login onDone={() => {}} />));
     const helpToggle = host.querySelector<HTMLButtonElement>('button[aria-controls="login-help"]')!;
     act(() => helpToggle.click());
@@ -284,6 +284,7 @@ describe("Login", () => {
     expect(help.textContent).toContain(t("login.path_apple_devices"));
     expect(help.textContent).toContain(t("login.path_android_devices"));
     expect(help.textContent).toContain(t("login.platform_apple"));
+    expect(help.textContent).toContain(t("login.path_scan_signin"));
     // the hub is explained in the first Help sentence, not only in the collapsed disclosure (round-2 finding 5)
     expect(help.textContent).toContain(t("login.help_intro"));
     // the key panel no longer prints commands or file paths (G1)

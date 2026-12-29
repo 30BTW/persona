@@ -154,12 +154,12 @@ describe("BrowserLoginQRView", () => {
       );
     });
     expect(host.querySelector("[data-custom-qr]")?.getAttribute("data-rows")).toBe("10,01");
-    // The QR hint composes the split per-platform keys: Apple's one-tap root-scan path and Android's Devices
-    // path. The Help panel's long Apple link-flow Devices path must not appear in the QR hint.
-    expect(host.textContent).toContain(t("login.path_apple_scan_signin"));
-    expect(host.textContent).toContain(t("login.path_android_devices"));
+    // The QR hint composes the unified Settings-root scan path across mobile platforms and must not
+    // route users through the Help link-flow Devices paths.
+    expect(host.textContent).toContain(t("login.path_scan_signin"));
     expect(host.textContent).not.toContain(t("login.path_apple_devices"));
-    expect(host.textContent).not.toContain("{apple}");
+    expect(host.textContent).not.toContain(t("login.path_android_devices"));
+    expect(host.textContent).not.toContain("{scan}");
 
     await act(async () => {
       root.render(
@@ -207,7 +207,7 @@ describe("BrowserLoginQRView", () => {
   });
 
   it.each(["en", "zh-Hans", "ja"] as const)(
-    "renders the split Apple scan path and Android path in %s without the old Devices-step frame",
+    "renders the unified Settings-root scan path in %s without per-platform Devices detours",
     async (lang) => {
       await initI18n(lang);
       await act(async () => {
@@ -225,11 +225,12 @@ describe("BrowserLoginQRView", () => {
           />,
         );
       });
-      // The Apple branch names the new Settings-root scanner shortcut in this locale.
-      expect(host.textContent).toContain(t("login.path_apple_scan_signin"));
-      expect(host.textContent).toContain(t("login.path_android_devices"));
-      // It must not route iPhone/iPad through the Help link-flow Devices path, and placeholders are filled.
+      // Every locale uses the single unified Settings-root scanner shortcut.
+      expect(host.textContent).toContain(t("login.path_scan_signin"));
+      // It must not route users through the Help link-flow Devices paths, and placeholders are filled.
       expect(host.textContent).not.toContain(t("login.path_apple_devices"));
+      expect(host.textContent).not.toContain(t("login.path_android_devices"));
+      expect(host.textContent).not.toContain("{scan}");
       expect(host.textContent).not.toContain("{apple}");
       expect(host.textContent).not.toContain("{android}");
     },

@@ -22,7 +22,8 @@ const formError = "text-center text-[12.5px] leading-snug text-red";
 // The platform paths the Help panel lists for the copy-a-sign-in-link flow (step 1): each uses the menu names of
 // that platform's current Settings (web lists Devices at the top of Settings, Android nests it under Advanced; Apple's
 // link flow is Devices & Persona Server › Devices & Pairing › Devices › Connect New Device › Browser). The QR scan
-// hint instead uses the separate login.path_apple_scan_signin key for Apple's one-tap Settings-root scanner row (#26595).
+// hint instead uses the unified login.path_scan_signin key for the one-tap Settings-root scanner row shared across
+// iPhone/iPad, Android, and HarmonyOS.
 const PLATFORM_PATHS: readonly (readonly [string, string])[] = [
   ["login.platform_web", "login.path_web_devices"],
   ["login.platform_apple", "login.path_apple_devices"],

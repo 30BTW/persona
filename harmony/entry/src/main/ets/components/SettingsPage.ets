@@ -5413,6 +5413,7 @@ export struct SettingsPage {
       else if (this.page === '' || this.page === 'settings_v2' || isSettingsV2CategoryPage(this.page)) {
         SettingsV2View({
           model: this.model,
+          active: this.active,
           category: parseSettingsV2CategoryPage(this.page),
           onOpen: (targetPage: string) => this.onOpen(targetPage),
           onPair: () => this.onPair(),

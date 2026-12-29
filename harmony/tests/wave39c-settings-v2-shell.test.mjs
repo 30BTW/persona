@@ -566,3 +566,45 @@ test('pairing help follows the connected device settings rows in each locale', (
     }
   }
 });
+
+test('Settings v2 root exposes Scan to sign in on the web shortcut gated by browser_qr_match and searchable in all locales', () => {
+  const expectedLabels = {
+    base: 'Scan to sign in on the web',
+    en_US: 'Scan to sign in on the web',
+    zh_CN: '扫码登录网页',
+    ja_JP: 'Webログインをスキャン'
+  };
+  const pairedWithQr = defaultPairedContext({ features: ['browser_qr_match'] });
+  const pairedWithoutQr = defaultPairedContext({ features: ['model_configuration'] });
+  const demoWithQr = defaultPairedContext({ pairedHub: false, isDemo: true, features: ['browser_qr_match'] });
+
+  for (const [locale, expected] of Object.entries(expectedLabels)) {
+    const catalog = loadMergedLocaleCatalog(locale);
+    const tr = (key) => catalog.get(key) || key;
+    assert.equal(tr('browser_qr_scan'), expected, `${locale} browser_qr_scan`);
+
+    // Searchable by localized label when browser_qr_match is advertised, and hidden without it or in demo.
+    const hit = searchSettingsV2(expected, pairedWithQr, tr);
+    assert.ok(hit.entries.some((m) => m.entry.id === 'scan_web_signin' && m.routePage === 'scan_web_signin'),
+      `${locale} search should find scan_web_signin`);
+    assert.ok(!searchSettingsV2(expected, pairedWithoutQr, tr).entries.some((m) => m.entry.id === 'scan_web_signin'),
+      `${locale} search must hide scan_web_signin without browser_qr_match`);
+    assert.ok(!searchSettingsV2(expected, demoWithQr, tr).entries.some((m) => m.entry.id === 'scan_web_signin'),
+      `${locale} search must hide scan_web_signin in demo mode`);
+  }
+
+  // Auxiliary searchOnly entry does not duplicate rows inside the Devices category list.
+  assert.ok(!settingsV2EntriesInCategory('devices', pairedWithQr).some((e) => e.id === 'scan_web_signin'));
+
+  // SettingsV2View mounts BrowserLogin at the top of SettingsV2Home (covering standard & shortSettings) and for search.
+  const v2View = readFileSync(path.join(HARMONY_ROOT, 'entry/src/main/ets/components/SettingsV2View.ets'), 'utf8');
+  const devicesPage = readFileSync(path.join(HARMONY_ROOT, 'entry/src/main/ets/components/SignedInDevicesPage.ets'), 'utf8');
+  const browserLogin = readFileSync(path.join(HARMONY_ROOT, 'entry/src/main/ets/components/BrowserLogin.ets'), 'utf8');
+  assert.match(v2View, /id\('settings_v2\.scan_web_signin'\)/);
+  assert.match(v2View, /variant:\s*'settingsRow'/);
+  assert.match(v2View, /!this\.model\.demo && this\.model\.features\.includes\('browser_qr_match'\)/);
+  assert.match(v2View, /if \(id === 'scan_web_signin'\)/);
+  assert.match(v2View, /showTrigger:\s*false/);
+  assert.match(devicesPage, /BrowserLogin\(/);
+  assert.match(browserLogin, /variant:\s*'button' \| 'settingsRow'/);
+});
