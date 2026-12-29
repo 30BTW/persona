@@ -18,6 +18,6 @@ func isSymlinkOpenError(err error) bool {
 	return errors.Is(err, syscall.ELOOP)
 }
 
-func isNotRegularOpenError(error) bool {
-	return false
+func isNotRegularOpenError(err error) bool {
+	return errors.Is(err, syscall.ENXIO) || errors.Is(err, syscall.EOPNOTSUPP)
 }
