@@ -61,4 +61,21 @@ describe("PageBoundary", () => {
     expect(reload).toHaveBeenCalledTimes(1);
     expect(reports.list).toEqual([{ error: e, boundary: "page_boundary", chunk: true }]);
   });
+
+  it("does not reload or consume the reload window when the server is unreachable offline", async () => {
+    const reload = vi.fn();
+    const deleted: string[] = [];
+    const stored = new Map<string, string>();
+    vi.stubGlobal("location", { reload });
+    vi.stubGlobal("caches", { delete: async (name: string) => { deleted.push(name); return true; } });
+    vi.stubGlobal("sessionStorage", { getItem: (k: string) => stored.get(k) ?? null, setItem: (k: string, v: string) => void stored.set(k, v) });
+    vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))));
+    const e = new TypeError("Failed to fetch dynamically imported module: https://hub.example.com/assets/SidebarSpaces-1.js");
+    const b = new PageBoundary({ page: "shell", children: null });
+    b.componentDidCatch(e, { componentStack: "" });
+    await vi.waitFor(() => expect(reports.list).toEqual([{ error: e, boundary: "page_boundary", chunk: true }]));
+    expect(reload).not.toHaveBeenCalled();
+    expect(deleted).toEqual([]);
+    expect(stored.size).toBe(0);
+  });
 });

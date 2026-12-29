@@ -51,9 +51,9 @@ vi.mock("../../lib/chunk-recovery", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../lib/chunk-recovery")>();
   return {
     ...actual,
-    reloadForStaleChunk: (error: unknown, _reload?: () => void, match?: (e: unknown) => boolean) => {
+    reloadIfStaleBuild: (error: unknown, _reload?: () => void, match?: (e: unknown) => boolean, onSkip?: () => void) => {
       gate.recoveryCalls += 1;
-      return actual.reloadForStaleChunk(error, () => void (gate.reloads += 1), match);
+      return actual.reloadIfStaleBuild(error, () => void (gate.reloads += 1), match, onSkip);
     },
   };
 });

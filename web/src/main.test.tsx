@@ -279,3 +279,65 @@ it("discards buffered errors and removes the listeners if diagnostics fails to l
 function dispatchRejection(reason: unknown) {
   window.dispatchEvent(Object.assign(new Event("unhandledrejection"), { reason }));
 }
+
+it("does not reload on post-mount vite:preloadError when offline, and still recovers on a 404 redeploy (#48603)", async () => {
+  const reloads = vi.fn();
+  const deleted: string[] = [];
+  vi.stubGlobal("caches", { delete: async (name: string) => { deleted.push(name); return true; } });
+  vi.doMock("./lib/chunk-recovery", async (load) => {
+    const actual = await load<typeof import("./lib/chunk-recovery")>();
+    return {
+      ...actual,
+      reloadIfStaleBuild: (error: unknown, _reload?: () => void, match?: (e: unknown) => boolean, onSkip?: () => void) =>
+        actual.reloadIfStaleBuild(error, reloads, match, onSkip),
+    };
+  });
+  const boot = window as Window & { __personaAppMounted?: boolean; __personaBootOk?: () => void };
+  vi.stubGlobal("__personaBootOk", () => { boot.__personaAppMounted = true; });
+  try {
+    sessionStorage.clear();
+    const { main, requesting } = start();
+    await requesting;
+    finishDiagnostics?.();
+    await main;
+    await vi.waitFor(() => expect(boot.__personaAppMounted).toBe(true));
+
+    // Offline / server unreachable while navigator.onLine stays true: non-kept-shell preload failures must not reload.
+    const offlineFetch = vi.fn(() => Promise.reject(new TypeError("Failed to fetch")));
+    vi.stubGlobal("fetch", offlineFetch);
+    const e1 = Object.assign(new Event("vite:preloadError", { cancelable: true }), {
+      payload: new TypeError("Failed to fetch dynamically imported module: http://localhost:3000/assets/error-reports-start-1.js"),
+    });
+    const e2 = Object.assign(new Event("vite:preloadError", { cancelable: true }), {
+      payload: new TypeError("Failed to fetch dynamically imported module: http://localhost:3000/assets/coding-agent-avatar-parts-1.js"),
+    });
+    window.dispatchEvent(e1);
+    window.dispatchEvent(e2);
+    expect(e1.defaultPrevented).toBe(false);
+    expect(e2.defaultPrevented).toBe(false);
+    expect(offlineFetch).toHaveBeenCalledTimes(1);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(reloads).not.toHaveBeenCalled();
+    expect(deleted).toEqual([]);
+    expect(sessionStorage.getItem("persona.chunkReload")).toBeNull();
+
+    // Online genuine redeploy (404): drops the cached shell and reloads once.
+    const staleFetch = vi.fn(async () => new Response(null, { status: 404 }));
+    vi.stubGlobal("fetch", staleFetch);
+    const e3 = Object.assign(new Event("vite:preloadError", { cancelable: true }), {
+      payload: new TypeError("Failed to fetch dynamically imported module: http://localhost:3000/assets/coding-agent-avatar-parts-old.js"),
+    });
+    window.dispatchEvent(e3);
+    await vi.waitFor(() => expect(reloads).toHaveBeenCalledTimes(1));
+    expect(staleFetch).toHaveBeenCalledWith(
+      new URL("http://localhost:3000/assets/coding-agent-avatar-parts-old.js"),
+      expect.objectContaining({ method: "HEAD", cache: "no-store", credentials: "same-origin" }),
+    );
+    expect(deleted).toEqual(["persona-shell-v2"]);
+    expect(sessionStorage.getItem("persona.chunkReload")).not.toBeNull();
+  } finally {
+    delete boot.__personaAppMounted;
+    vi.doUnmock("./lib/chunk-recovery");
+    sessionStorage.clear();
+  }
+});

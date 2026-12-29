@@ -29,7 +29,7 @@ const fails = () => act(async () => void whole()!.dispatchEvent(new Event("error
 /** The main conversation as App.tsx draws it, its first messages in, with a `piece` of its own from another chunk. */
 async function start(piece: boolean) {
   history.replaceState(null, "", "/");
-  document.head.innerHTML = '<link rel="stylesheet" href="./part.css" data-whole-href="./all.css">';
+  document.head.innerHTML = '<link rel="stylesheet" href="./part.css" data-whole-href="./all.css"><script type="module" src="./assets/main-old.js"></script>';
   const { startI18n, i18nRest } = await import("../i18n");
   const { deferMainRestCatalog, openFirstScreenGate } = await import("../lib/first-screen-gate");
   const { lazyPage } = await import("../lib/lazy-page");
@@ -96,6 +96,7 @@ describe.each<How>(["fails", "is never answered"])("the whole stylesheet %s", (h
     });
 
     it("a page that needs it waits, and recovers as from a script that is gone", async () => {
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 404 }))); // a deploy took the build away
       await start(piece);
       await show(SETTINGS);
       expect(text()).toBe("loading");
@@ -103,7 +104,19 @@ describe.each<How>(["fails", "is never answered"])("the whole stylesheet %s", (h
       await fails();
       expect(text()).toBe("loading"); // it asked once more
       await fails();
-      expect(sessionStorage.length).toBe(1); // it reloads, at an address that links the whole file itself
+      await vi.waitFor(() => expect(sessionStorage.length).toBe(1)); // it reloads, at an address that links the whole file itself
+    });
+
+    it("a page that needs it does not reload when the server is unreachable offline", async () => {
+      if (how !== "fails") return;
+      vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))));
+      await start(piece);
+      await show(SETTINGS);
+      expect(text()).toBe("loading");
+      await fails();
+      await fails();
+      await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).not.toBeNull());
+      expect(sessionStorage.length).toBe(0);
     });
 
     it("a dialog opens all the same", async () => {

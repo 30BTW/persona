@@ -104,6 +104,43 @@ export async function staleBuild(error: unknown): Promise<boolean> {
   }
 }
 
+function canReloadChunk(error: unknown, match: (error: unknown) => boolean = isChunkError): boolean {
+  if (updating) return false;
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return false;
+  if (typeof location !== "undefined" && new URLSearchParams(location.search).getAll("no_boot_reload").includes("1")) return false;
+  return reloadsFor(error, lastReload(), Date.now(), match);
+}
+
+function reserveReload(): boolean {
+  try {
+    sessionStorage.setItem(RELOADED, String(Date.now()));
+    return true;
+  } catch {
+    // Without sessionStorage, avoid an infinite reload loop when this navigation is already a reload.
+    const nav = typeof performance !== "undefined"
+      ? (performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined)
+      : undefined;
+    return nav?.type !== "reload";
+  }
+}
+
+function releaseReload(): void {
+  try {
+    sessionStorage.removeItem(RELOADED);
+  } catch {
+    // storage blocked: nothing was kept
+  }
+}
+
+function runReload(reload: () => void): void {
+  if (!updating) {
+    recordReloadReason("chunk-recovery", "stale-chunk");
+    reload();
+    return;
+  }
+  releaseReload();
+}
+
 /** Reloads once when a hashed chunk fails to load (e.g. after a hub redeploy); returns true when a reload was started.
  *  The cached shell is dropped first only when the server says the build is gone (staleBuild). */
 export function reloadForStaleChunk(
@@ -111,39 +148,43 @@ export function reloadForStaleChunk(
   reload: () => void = reloadPage,
   match: (error: unknown) => boolean = isChunkError,
 ): boolean {
-  if (updating) return false;
-  if (typeof navigator !== "undefined" && navigator.onLine === false) return false;
-  if (typeof location !== "undefined" && new URLSearchParams(location.search).getAll("no_boot_reload").includes("1")) return false;
-  if (!reloadsFor(error, lastReload(), Date.now(), match)) return false;
-  let saved = false;
-  try {
-    sessionStorage.setItem(RELOADED, String(Date.now()));
-    saved = true;
-  } catch {
-    // Without sessionStorage, avoid an infinite reload loop when this navigation is already a reload.
-  }
-  if (!saved) {
-    const nav = typeof performance !== "undefined"
-      ? (performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined)
-      : undefined;
-    if (nav?.type === "reload") return false;
-  }
+  if (!canReloadChunk(error, match) || !reserveReload()) return false;
   // The reload follows the server's answer (at most ASK_MS) whatever the address does meanwhile: the app rewrites it on
   // the same page (?at=, ?session=, a conversation's tab address), so it cannot tell a new page from the same one.
   // The one exception is a new build found while asking: its own reload is coming and the shell it has just cached
   // stays, so this reload is given back.
   void staleBuild(error)
     .then((stale) => (stale && !updating ? clearShellCache() : undefined))
-    .finally(() => {
-      if (!updating) {
-        recordReloadReason("chunk-recovery", "stale-chunk");
-        return reload();
-      }
-      try {
-        sessionStorage.removeItem(RELOADED);
-      } catch {
-        // storage blocked: nothing was kept
-      }
-    });
+    .finally(() => runReload(reload));
+  return true;
+}
+
+let pendingStale: { check: Promise<boolean>; reloaded: boolean } | null = null;
+
+/** For post-mount chunk errors (`vite:preloadError`, `PageBoundary`, lazy loaders): reloads once only when the server
+ *  confirms this page's build is gone (404 or 410). Offline or unreachable failures leave the mounted page alone without
+ *  reloading or spending the 60 s reload slot, share one in-flight probe across concurrent failures, and run `onSkip`. */
+export function reloadIfStaleBuild(
+  error: unknown,
+  reload: () => void = reloadPage,
+  match: (error: unknown) => boolean = isChunkError,
+  onSkip?: () => void,
+): boolean {
+  if (!canReloadChunk(error, match)) return false;
+  const probe = (pendingStale ??= { check: staleBuild(error), reloaded: false });
+  void probe.check.then((stale) => {
+    if (pendingStale === probe) pendingStale = null;
+    if (probe.reloaded) return;
+    if (!stale || !canReloadChunk(error, match) || !reserveReload()) {
+      onSkip?.();
+      return;
+    }
+    probe.reloaded = true;
+    if ("caches" in globalThis) void clearShellCache().finally(() => runReload(reload));
+    else runReload(reload);
+  }, () => {
+    if (pendingStale === probe) pendingStale = null;
+    onSkip?.();
+  });
   return true;
 }

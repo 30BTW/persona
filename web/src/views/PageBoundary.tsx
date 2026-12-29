@@ -5,9 +5,9 @@ import { Component, type ErrorInfo, type ReactNode } from "react";
 import { Button } from "../ui/atoms";
 import { t } from "../i18n";
 import { reportBoundary } from "../lib/error-hook";
-import { isChunkError, reloadClearingShell, reloadForStaleChunk, reloadPage, reloadsFor } from "../lib/chunk-recovery";
+import { isChunkError, reloadClearingShell, reloadForStaleChunk, reloadIfStaleBuild, reloadPage, reloadsFor } from "../lib/chunk-recovery";
 
-export { isChunkError, reloadForStaleChunk, reloadPage, reloadsFor };
+export { isChunkError, reloadForStaleChunk, reloadIfStaleBuild, reloadPage, reloadsFor };
 
 export class PageBoundary extends Component<{ children: ReactNode; page: string }, { error: unknown }> {
   state = { error: null as unknown };
@@ -17,10 +17,10 @@ export class PageBoundary extends Component<{ children: ReactNode; page: string 
   }
 
   componentDidCatch(error: unknown, info: ErrorInfo) {
-    if (reloadForStaleChunk(error)) return;
+    const report = () => reportBoundary(error, "page_boundary", isChunkError(error), info.componentStack);
     // shown to the user: a render crash (fatal), or a chunk that still would not load after the reload (warning). The
-    // first chunk failure, which only reloads, is the expected cost of a redeploy and not reported.
-    reportBoundary(error, "page_boundary", isChunkError(error), info.componentStack);
+    // first chunk failure on a confirmed redeploy, which only reloads, is the expected cost of a redeploy and not reported.
+    if (!reloadIfStaleBuild(error, undefined, undefined, report)) report();
   }
 
   componentDidUpdate(prev: { page: string }) {

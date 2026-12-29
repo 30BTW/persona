@@ -2,7 +2,7 @@
 // share the same state without forcing Sidebar to import LocalAgentsTab eagerly on the first screen.
 import { useCallback, useEffect, useState } from "react";
 import { reportBoundary } from "../../lib/error-hook";
-import { isChunkError, reloadForStaleChunk } from "../PageBoundary";
+import { isChunkError, reloadIfStaleBuild } from "../PageBoundary";
 
 type HighlightsMod = typeof import("./HighlightsList");
 let highlightsLoader: () => Promise<HighlightsMod> = () => import("./HighlightsList");
@@ -40,10 +40,12 @@ export function useHighlightsModule(enabled: boolean): {
       },
       (err: unknown) => {
         if (loadingHighlights === req) loadingHighlights = null;
-        if (reloadForStaleChunk(err)) return;
-        const chunk = isChunkError(err);
-        reportBoundary(err, "sidebar_agent_highlights", chunk);
-        if (live) setError({ message: err instanceof Error ? err.message : String(err), chunk });
+        const fail = () => {
+          const chunk = isChunkError(err);
+          reportBoundary(err, "sidebar_agent_highlights", chunk);
+          if (live) setError({ message: err instanceof Error ? err.message : String(err), chunk });
+        };
+        if (!reloadIfStaleBuild(err, undefined, undefined, fail)) fail();
       },
     );
     return () => {
@@ -93,10 +95,12 @@ export function useAgentReposModule(enabled: boolean): {
       },
       (err: unknown) => {
         if (loadingAgentRepos === req) loadingAgentRepos = null;
-        if (reloadForStaleChunk(err)) return;
-        const chunk = isChunkError(err);
-        reportBoundary(err, "sidebar_agent_repos", chunk);
-        if (live) setError({ message: err instanceof Error ? err.message : String(err), chunk });
+        const fail = () => {
+          const chunk = isChunkError(err);
+          reportBoundary(err, "sidebar_agent_repos", chunk);
+          if (live) setError({ message: err instanceof Error ? err.message : String(err), chunk });
+        };
+        if (!reloadIfStaleBuild(err, undefined, undefined, fail)) fail();
       },
     );
     return () => {

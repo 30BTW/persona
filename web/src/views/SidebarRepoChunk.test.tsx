@@ -19,10 +19,12 @@ vi.mock("./PageBoundary", async (load) => {
   return {
     ...real,
     reloadPage: () => { reloads.calls++; },
-    reloadForStaleChunk: (error: unknown) => real.reloadForStaleChunk(error, () => { reloads.calls++; }),
+    reloadIfStaleBuild: (error: unknown, _reload?: () => void, match?: (e: unknown) => boolean, onSkip?: () => void) =>
+      real.reloadIfStaleBuild(error, () => { reloads.calls++; }, match, onSkip),
   };
 });
 
+import { setAlwaysShowSidebarAgents } from "../lib/sidebar-agents-visibility";
 import { refresh, reset } from "../lib/store";
 import { setToken } from "../lib/api";
 import { t } from "../i18n";
@@ -39,6 +41,7 @@ beforeEach(() => {
   reloads.calls = 0;
   localStorage.clear();
   writeSidebarDerivedNav(false);
+  setAlwaysShowSidebarAgents(true);
   sessionStorage.clear();
   reset();
   setToken("chunk-fixture");
@@ -76,7 +79,7 @@ describe("By repo lazy chunk stale-hash recovery", () => {
     await act(() => refresh());
     act(() => root.render(<Sidebar route={{ name: "home" }} onSearch={() => {}} onNewAgent={() => {}} />));
     await flush();
-    expect(reloads.calls).toBe(1);
+    await vi.waitFor(() => expect(reloads.calls).toBe(1));
     expect(reports.list).toEqual([]);
     expect(sessionStorage.getItem("persona.chunkReload")).not.toBeNull();
 
@@ -93,5 +96,27 @@ describe("By repo lazy chunk stale-hash recovery", () => {
     expect(button).toBeTruthy();
     act(() => button.click());
     expect(reloads.calls).toBe(2);
+  });
+
+  it("shows the inline error without reloading when the server is unreachable offline", async () => {
+    vi.stubGlobal("fetch", vi.fn((url: string | URL, init?: RequestInit) => {
+      const path = new URL(url, "http://fixture").pathname;
+      if (init?.method === "HEAD" && path.startsWith("/assets/")) return Promise.reject(new TypeError("Failed to fetch"));
+      const body = path.endsWith("/machines") ? { machines: [{ id: "m1", name: "Computer A", online: true }] }
+        : path.endsWith("/sessions") ? { sessions: [] }
+        : path.endsWith("/workspaces") ? { workspaces: [] }
+        : {};
+      return Promise.resolve(new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } }));
+    }));
+    const offline = () => Promise.reject(new TypeError("Failed to fetch dynamically imported module: /assets/agent-repos-offline.js"));
+    setAgentReposLoaderForTest(offline);
+    setSharedAgentReposLoaderForTest(offline);
+    await act(() => refresh());
+    act(() => root.render(<Sidebar route={{ name: "home" }} onSearch={() => {}} onNewAgent={() => {}} />));
+    await flush();
+    await vi.waitFor(() => expect(reports.list).toEqual([{ boundary: "sidebar_agent_repos", chunk: true }]));
+    expect(reloads.calls).toBe(0);
+    expect(sessionStorage.getItem("persona.chunkReload")).toBeNull();
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toBe(t("pageboundary.chunk_title")));
   });
 });

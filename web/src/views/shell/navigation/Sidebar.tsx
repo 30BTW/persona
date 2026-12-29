@@ -37,7 +37,7 @@ import { isMuted } from "../../../lib/session-actions";
 import { engineName } from "../../../lib/engine-names";
 import { heldOrderFor, holdNotedSeen, noteShownUnseen, releaseAllSeen, releaseSeen, useSeenVisit } from "../../../lib/seen-rows";
 import { reportBoundary } from "../../../lib/error-hook";
-import { isChunkError, reloadForStaleChunk, reloadPage } from "../../PageBoundary";
+import { isChunkError, reloadIfStaleBuild, reloadPage } from "../../PageBoundary";
 import { useWorkspaceCatalog } from "../../../lib/workspace-catalog";
 import { buildMachineTree, machineSessionOrder, machineSessionPresentation, type HerdrMachine } from "../../../lib/herdr-tree";
 import { selectSidebarMachines } from "../../../lib/sidebar-machines";
@@ -1397,10 +1397,12 @@ function useHighlightsModule(enabled: boolean): { mod: HighlightsMod | null; err
       (m) => { if (live) { setError(null); setMod(m); } },
       (err: unknown) => {
         if (loadingHighlights === req) loadingHighlights = null;
-        if (reloadForStaleChunk(err)) return;
-        const chunk = isChunkError(err);
-        reportBoundary(err, "sidebar_agent_highlights", chunk);
-        if (live) setError({ message: err instanceof Error ? err.message : String(err), chunk });
+        const fail = () => {
+          const chunk = isChunkError(err);
+          reportBoundary(err, "sidebar_agent_highlights", chunk);
+          if (live) setError({ message: err instanceof Error ? err.message : String(err), chunk });
+        };
+        if (!reloadIfStaleBuild(err, undefined, undefined, fail)) fail();
       },
     );
     return () => { live = false; };
@@ -2226,10 +2228,12 @@ function useAgentReposModule(enabled: boolean): { mod: AgentReposMod | null; err
       },
       (err: unknown) => {
         if (loadingAgentRepos === req) loadingAgentRepos = null;
-        if (reloadForStaleChunk(err)) return;
-        const chunk = isChunkError(err);
-        reportBoundary(err, "sidebar_agent_repos", chunk);
-        if (live) setError({ message: err instanceof Error ? err.message : String(err), chunk });
+        const fail = () => {
+          const chunk = isChunkError(err);
+          reportBoundary(err, "sidebar_agent_repos", chunk);
+          if (live) setError({ message: err instanceof Error ? err.message : String(err), chunk });
+        };
+        if (!reloadIfStaleBuild(err, undefined, undefined, fail)) fail();
       },
     );
     return () => { live = false; };
@@ -2360,7 +2364,8 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
     void import("../../../features/tasks/board-sidebar-tree").then(
       (mod) => { if (active) setV2Sidebar(mod); },
       (err: unknown) => {
-        if (active && !reloadForStaleChunk(err)) reportBoundary(err, "sidebar_todo_tree", isChunkError(err));
+        const fail = () => { if (active) reportBoundary(err, "sidebar_todo_tree", isChunkError(err)); };
+        if (active && !reloadIfStaleBuild(err, undefined, undefined, fail)) fail();
       },
     );
     return () => { active = false; };

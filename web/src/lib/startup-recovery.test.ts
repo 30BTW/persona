@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { isChunkError, reloadForStaleChunk, setBuildWaiting, SHELL_CACHE_NAME, trackReloads } from "./chunk-recovery";
+import { isChunkError, reloadForStaleChunk, reloadIfStaleBuild, setBuildWaiting, SHELL_CACHE_NAME, trackReloads } from "./chunk-recovery";
 import { isStartupLoadError, recoverStartup, renderStartupFallback } from "./startup-recovery";
 import { SHELL_CACHE } from "./sw-routes";
 
@@ -223,6 +223,108 @@ describe("startup and stale-chunk recovery", () => {
       expect(mount.querySelector('[role="alert"][data-startup-fallback="1"]')).not.toBeNull();
     } finally {
       Object.defineProperty(navigator, "onLine", { value: true, configurable: true });
+    }
+  });
+
+  it("reloadIfStaleBuild skips reloading and keeps the shell cache when offline, non-404, or timed out (#48603)", async () => {
+    const deleted: string[] = [];
+    vi.stubGlobal("caches", { delete: async (name: string) => { deleted.push(name); return true; } });
+    const err = new TypeError("Failed to fetch dynamically imported module: https://hub.example.com/assets/coding-agent-avatar-parts-1.js");
+
+    for (const answer of [
+      () => Promise.reject(new TypeError("Failed to fetch")),
+      async () => new Response(null, { status: 200 }),
+      async () => new Response(null, { status: 502 }),
+    ]) {
+      sessionStorage.clear();
+      const fetcher = vi.fn<typeof fetch>(answer);
+      vi.stubGlobal("fetch", fetcher);
+      const reload = vi.fn();
+      const onSkip = vi.fn();
+      expect(reloadIfStaleBuild(err, reload, undefined, onSkip)).toBe(true);
+      await vi.waitFor(() => expect(onSkip).toHaveBeenCalledOnce());
+      expect(reload).not.toHaveBeenCalled();
+      expect(sessionStorage.getItem("persona.chunkReload")).toBeNull();
+    }
+    expect(deleted).toEqual([]);
+
+    // Timed-out probe (4 s ASK_MS) also leaves the mounted page untouched without reloading.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
+    try {
+      const reload = vi.fn();
+      const onSkip = vi.fn();
+      expect(reloadIfStaleBuild(err, reload, undefined, onSkip)).toBe(true);
+      await vi.advanceTimersByTimeAsync(4_100);
+      expect(onSkip).toHaveBeenCalledOnce();
+      expect(reload).not.toHaveBeenCalled();
+      expect(deleted).toEqual([]);
+      expect(sessionStorage.getItem("persona.chunkReload")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reloadIfStaleBuild shares one in-flight probe across concurrent failures and recovers once on 404/410", async () => {
+    const deleted: string[] = [];
+    const reasons: Array<string | undefined> = [];
+    vi.stubGlobal("caches", { delete: async (name: string) => { deleted.push(name); return true; } });
+    trackReloads((_entry, detail) => void reasons.push(detail));
+    let resolveProbe!: (r: Response) => void;
+    const fetcher = vi.fn(() => new Promise<Response>((resolve) => { resolveProbe = resolve; }));
+    vi.stubGlobal("fetch", fetcher);
+    try {
+      const err1 = new TypeError("Failed to fetch dynamically imported module: https://hub.example.com/assets/error-reports-start-old.js");
+      const err2 = new TypeError("Failed to fetch dynamically imported module: https://hub.example.com/assets/coding-agent-avatar-parts-old.js");
+      const reload1 = vi.fn();
+      const reload2 = vi.fn();
+      const skip1 = vi.fn();
+      const skip2 = vi.fn();
+
+      expect(reloadIfStaleBuild(err1, reload1, undefined, skip1)).toBe(true);
+      expect(reloadIfStaleBuild(err2, reload2, undefined, skip2)).toBe(true);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+
+      resolveProbe(new Response(null, { status: 404 }));
+      await vi.waitFor(() => expect(reload1).toHaveBeenCalledOnce());
+      expect(reload2).not.toHaveBeenCalled();
+      expect(skip1).not.toHaveBeenCalled();
+      expect(skip2).not.toHaveBeenCalled();
+      expect(deleted).toEqual([SHELL_CACHE]);
+      expect(reasons).toEqual(["stale-chunk"]);
+      expect(sessionStorage.getItem("persona.chunkReload")).not.toBeNull();
+
+      // Within the 60 s reload window, another failure does not probe or reload again.
+      expect(reloadIfStaleBuild(err2, reload2, undefined, skip2)).toBe(false);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    } finally {
+      trackReloads(() => {});
+    }
+
+    // 410 Gone also clears the shell cache and reloads once; updating=true cancels it cleanly.
+    sessionStorage.clear();
+    deleted.length = 0;
+    let resolveGone!: (r: Response) => void;
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { resolveGone = resolve; })));
+    try {
+      const err = new TypeError("Failed to fetch dynamically imported module: https://hub.example.com/assets/App-old.js");
+      const reload = vi.fn();
+      const onSkip = vi.fn();
+      expect(reloadIfStaleBuild(err, reload, undefined, onSkip)).toBe(true);
+      setBuildWaiting(true);
+      resolveGone(new Response(null, { status: 410 }));
+      await vi.waitFor(() => expect(onSkip).toHaveBeenCalledOnce());
+      expect(reload).not.toHaveBeenCalled();
+      expect(deleted).toEqual([]);
+      expect(sessionStorage.getItem("persona.chunkReload")).toBeNull();
+
+      setBuildWaiting(false);
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 410 })));
+      expect(reloadIfStaleBuild(err, reload)).toBe(true);
+      await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+      expect(deleted).toEqual([SHELL_CACHE]);
+    } finally {
+      setBuildWaiting(false);
     }
   });
 });
