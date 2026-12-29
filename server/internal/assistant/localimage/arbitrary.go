@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/localpath"
 )
 
 // ArbitraryReadResult is one owner-gated local image read outside a fixed artifact root.
@@ -32,12 +33,27 @@ func SensitivePath(cleanAbs, home string, allowedPrefixes ...string) bool {
 		return true
 	}
 	folded := foldPath(p)
+	inAllowedPrefix := false
 	for _, root := range allowedPrefixes {
-		if root != "" && withinFolded(folded, foldPath(filepath.Clean(root))) {
-			return false
+		if root == "" {
+			continue
+		}
+		cleanRoot := filepath.Clean(root)
+		if withinFolded(folded, foldPath(cleanRoot)) {
+			inAllowedPrefix = true
+			break
+		}
+		if realRoot, err := localpath.EvalPathLinks(cleanRoot); err == nil && realRoot != "" {
+			if withinFolded(folded, foldPath(filepath.Clean(realRoot))) {
+				inAllowedPrefix = true
+				break
+			}
 		}
 	}
 	parts := splitFolded(folded)
+	if len(parts) == 0 {
+		return true
+	}
 	base := parts[len(parts)-1]
 	// Credential directories by name at any depth. The home may be a symlink alias
 	// (/home/<u> -> /data00/home/<u>), so a home-relative prefix alone is not reliable.
@@ -52,10 +68,21 @@ func SensitivePath(cleanAbs, home string, allowedPrefixes ...string) bool {
 			return true
 		}
 	}
-	// Credential directories under the home, matched relative to home like the node path guard.
+	// Credential directories and files under the home, matched against both home and its
+	// resolved physical path so symlinked home aliases cannot bypass home-relative checks.
 	if home != "" {
-		rel, ok := homeRelativeFolded(folded, foldPath(filepath.Clean(home)))
-		if ok {
+		homes := []string{filepath.Clean(home)}
+		if realHome, err := localpath.EvalPathLinks(home); err == nil && realHome != "" {
+			realClean := filepath.Clean(realHome)
+			if realClean != homes[0] {
+				homes = append(homes, realClean)
+			}
+		}
+		for _, h := range homes {
+			rel, ok := homeRelativeFolded(folded, foldPath(h))
+			if !ok {
+				continue
+			}
 			relParts := splitFolded(rel)
 			for _, dir := range sensitiveHomeDirs {
 				d := strings.Split(dir, "/")
@@ -71,16 +98,13 @@ func SensitivePath(cleanAbs, home string, allowedPrefixes ...string) bool {
 		}
 	}
 	// The hub/manager state directory itself holds credentials; every entry under it is denied
-	// unless an allowed prefix above already exempted it (the assistant scratch tree).
-	for i, part := range parts {
-		if compat.IsStateDir(part) {
-			rest := strings.Join(parts[i+1:], "/")
-			if rest == "" {
+	// unless an allowed prefix exempted the state-dir check (for example assistant scratch or
+	// artifact roots). Explicit credential directories and basenames are still checked.
+	if !inAllowedPrefix {
+		for _, part := range parts {
+			if compat.IsStateDir(part) {
 				return true
 			}
-			// The assistant scratch root is the one historical allowance; callers pass it as an
-			// allowed prefix, so reaching here means no exemption matched.
-			return true
 		}
 	}
 	if sensitiveBasename(base) {
@@ -139,6 +163,29 @@ func sensitiveBasename(base string) bool {
 	return false
 }
 
+var (
+	errNotRegularArbitrary = errors.New("image path is not a regular file")
+	errSymlinkArbitrary    = errors.New("symbolic links are not allowed for arbitrary image paths")
+)
+
+type arbitraryPathChangedError struct {
+	err error
+}
+
+func (e *arbitraryPathChangedError) Error() string {
+	if e.err != nil {
+		return "image path changed while opening: " + e.err.Error()
+	}
+	return "image path changed while opening"
+}
+
+func (e *arbitraryPathChangedError) Unwrap() error { return e.err }
+
+func isArbitraryPathChangedError(err error) bool {
+	var target *arbitraryPathChangedError
+	return errors.As(err, &target)
+}
+
 // ReadArbitrary reads one image at an explicit absolute path after the owner-gated allowance. It
 // refuses relative paths, ".." segments, symlinks (the final entry), directories, empty/oversize
 // files, credential locations and non-image bytes. It returns the same stable codes as Read plus
@@ -160,45 +207,44 @@ func ReadArbitrary(abs string, home string, allowedPrefixes []string) (string, [
 		return "", nil, CodeSensitivePath, errors.New("image path is in a credential or configuration location")
 	}
 	// Resolve existing links and check the real target against the same policy. A missing file has
-	// no real path; the open/stat below reports not_found.
-	if real, err := filepath.EvalSymlinks(clean); err == nil && real != clean {
+	// no real path; the parent resolution / open below reports not_found.
+	if real, err := localpath.EvalPathLinks(clean); err == nil && real != clean {
 		if SensitivePath(real, home, allowedPrefixes...) {
 			return "", nil, CodeSensitivePath, errors.New("image path resolves to a credential location")
 		}
 	}
-	lst, err := os.Lstat(clean)
+	parentDir := filepath.Dir(clean)
+	base := filepath.Base(clean)
+	if parentDir == clean || base == "" || base == "." || base == string(filepath.Separator) {
+		return "", nil, CodeInvalidPath, errNotRegularArbitrary
+	}
+	// Resolve only the parent directory so legitimate ancestor aliases (such as symlinked home or
+	// /var -> /private/var) are canonicalized once, then open every component of target without
+	// following symlinks so no concurrent ancestor or leaf symlink swap can redirect the open.
+	parentReal, err := localpath.EvalPathLinks(parentDir)
 	if err != nil {
 		return "", nil, localReadCode(err), err
 	}
-	if lst.Mode()&os.ModeSymlink != 0 {
-		return "", nil, CodeInvalidPath, errors.New("symbolic links are not allowed for arbitrary image paths")
+	target := filepath.Join(filepath.Clean(parentReal), base)
+	if SensitivePath(target, home, allowedPrefixes...) {
+		return "", nil, CodeSensitivePath, errors.New("image path resolves to a credential location")
 	}
-	if !lst.Mode().IsRegular() {
-		return "", nil, CodeInvalidPath, errors.New("image path is not a regular file")
-	}
-	if lst.Size() <= 0 {
-		return "", nil, CodeInvalidFormat, errors.New("image file is empty")
-	}
-	if lst.Size() > MaxBytes {
-		return "", nil, CodeTooLarge, fmt.Errorf("image exceeds %d MiB limit", MaxBytes>>20)
-	}
-	f, err := openArbitraryFile(clean)
+	f, err := openArbitraryResolved(target)
 	if err != nil {
+		if isSymlinkOpenError(err) {
+			return "", nil, CodeInvalidPath, errSymlinkArbitrary
+		}
+		if isArbitraryPathChangedError(err) {
+			return "", nil, CodeInvalidPath, errors.New("image path changed while opening")
+		}
+		if errors.Is(err, errNotRegularArbitrary) {
+			return "", nil, CodeInvalidPath, errNotRegularArbitrary
+		}
 		return "", nil, localReadCode(err), err
 	}
 	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil {
-		return "", nil, localReadCode(err), err
-	}
-	if !fi.Mode().IsRegular() {
-		return "", nil, CodeInvalidPath, errors.New("image path is not a regular file")
-	}
-	if fi.Size() <= 0 {
-		return "", nil, CodeInvalidFormat, errors.New("image file is empty")
-	}
-	if fi.Size() > MaxBytes {
-		return "", nil, CodeTooLarge, fmt.Errorf("image exceeds %d MiB limit", MaxBytes>>20)
+	if _, code, err := validateOpenedArbitraryFile(f, target, home, allowedPrefixes); err != nil {
+		return "", nil, code, err
 	}
 	data, err := io.ReadAll(io.LimitReader(f, MaxBytes+1))
 	if err != nil {
@@ -216,14 +262,51 @@ func ReadArbitrary(abs string, home string, allowedPrefixes []string) (string, [
 	return filepath.Base(clean), data, "", nil
 }
 
+// validateOpenedArbitraryFile binds all post-open policy and metadata checks directly to the
+// opened file descriptor rather than re-resolving an independent pathname.
+func validateOpenedArbitraryFile(f *os.File, expectedTarget, home string, allowedPrefixes []string) (os.FileInfo, string, error) {
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, localReadCode(err), err
+	}
+	fdPath, hasFDPath, requireExact, err := openedFilePath(f)
+	if err != nil {
+		return nil, CodeInvalidPath, errors.New("image path changed while opening")
+	}
+	if hasFDPath {
+		if SensitivePath(fdPath, home, allowedPrefixes...) {
+			return nil, CodeSensitivePath, errors.New("image path resolves to a credential location")
+		}
+		if requireExact && foldPath(fdPath) != foldPath(filepath.Clean(expectedTarget)) {
+			return nil, CodeInvalidPath, errors.New("image path changed while opening")
+		}
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, CodeInvalidPath, errNotRegularArbitrary
+	}
+	if fi.Size() <= 0 {
+		return nil, CodeInvalidFormat, errors.New("image file is empty")
+	}
+	if fi.Size() > MaxBytes {
+		return nil, CodeTooLarge, fmt.Errorf("image exceeds %d MiB limit", MaxBytes>>20)
+	}
+	return fi, "", nil
+}
+
 // ReadArbitraryHub is the manager-host entry point for the owner-gated arbitrary-path allowance:
 // it resolves the home directory and exempt legacy scratch/artifact roots, then reads the image.
 // The returned name is sanitized to a bare file name.
 func ReadArbitraryHub(cleanPath, scratchRoot, artifactRoot string) (string, []byte, string, error) {
 	home, _ := os.UserHomeDir()
-	allowed := []string{strings.TrimSpace(scratchRoot), strings.TrimSpace(artifactRoot)}
-	if real, err := filepath.EvalSymlinks(strings.TrimSpace(scratchRoot)); err == nil {
-		allowed = append(allowed, real)
+	allowed := make([]string, 0, 4)
+	for _, root := range []string{strings.TrimSpace(scratchRoot), strings.TrimSpace(artifactRoot)} {
+		if root == "" {
+			continue
+		}
+		allowed = append(allowed, root)
+		if real, err := localpath.EvalPathLinks(root); err == nil && real != "" && real != root {
+			allowed = append(allowed, real)
+		}
 	}
 	name, data, code, err := ReadArbitrary(cleanPath, home, allowed)
 	if err != nil {
