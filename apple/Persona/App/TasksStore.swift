@@ -12,7 +12,10 @@ import UIKit
 /// sessions and interactions, so a card follows them like the Agents page does.
 @MainActor @Observable
 final class TasksStore {
-    static let shared = TasksStore(viewStore: .shared)
+    static let shared = TasksStore(viewStore: .shared, navigation: .shared)
+
+    /// UI navigation routing state for task sheets, pushed details, task board, and action-bar trays.
+    @ObservationIgnored let navigation: TaskNavigationRouter
 
     var todos: [String: TodoItem] { todoStore.byID }
     var views: [String: TodoSummary] { todoStore.views }
@@ -30,23 +33,36 @@ final class TasksStore {
     private(set) var feedClearFloorSeqs: [String: Int] = [:]
     /// Conversation id → the task the next message goes straight to (Message “xx”), set by @ or Message.
     var routes: [String: String] = [:]
-    /// The task whose detail sheet is open, and whether the board is.
+    /// Thin forwarding compatibility accessors backed by `TaskNavigationRouter`.
     var detailTask: String? {
-        didSet { detailTaskAgent = nil }
+        get { navigation.detailTask }
+        set { navigation.detailTask = newValue }
     }
-    /// A dispatch's resolved Agent, carried into its task detail. Ordinary task opens clear this selection.
-    private(set) var detailTaskAgent: SessionKey?
-    /// The agent (not a task's, #1113) whose page the detail sheet shows instead.
-    var detailAgent: SessionKey?
-    /// The agent whose page the assistant page pushes full screen (the sheet's Full Screen): the page takes it and clears it.
-    var fullAgent: SessionKey?
-    var showBoard = false
-    /// A tray a card asked to open over a conversation's composer (the Today card's "N tasks in progress" opens In
-    /// Progress, the card audit's S16): that conversation's action bar opens it and clears this.
-    var trayRequest: TrayRequest?
-    /// A task or an agent picked on the board, opened when the board has gone down.
-    var openAfterBoard: String?
-    var openAgentAfterBoard: SessionKey?
+    var detailTaskAgent: SessionKey? { navigation.detailTaskAgent }
+    var detailAgent: SessionKey? {
+        get { navigation.detailAgent }
+        set { navigation.detailAgent = newValue }
+    }
+    var fullAgent: SessionKey? {
+        get { navigation.fullAgent }
+        set { navigation.fullAgent = newValue }
+    }
+    var showBoard: Bool {
+        get { navigation.showBoard }
+        set { navigation.showBoard = newValue }
+    }
+    var trayRequest: TrayRequest? {
+        get { navigation.trayRequest }
+        set { navigation.trayRequest = newValue }
+    }
+    var openAfterBoard: String? {
+        get { navigation.openAfterBoard }
+        set { navigation.openAfterBoard = newValue }
+    }
+    var openAgentAfterBoard: SessionKey? {
+        get { navigation.openAgentAfterBoard }
+        set { navigation.openAgentAfterBoard = newValue }
+    }
     /// Feed card IDs put off with Later, sent here, or refused as handled elsewhere (409 inbox_item_done).
     /// A new draft with the same Inbox reference has its own decision state. Private so a view can only ask by the card
     /// itself (`isLater`), never by its Inbox reference (#6002).
@@ -124,12 +140,14 @@ final class TasksStore {
     @ObservationIgnored private var todayAsked: [String: String] = [:]
 
     init(todoStore: TodoStore = .shared, viewStore: AssistantViewsStore = AssistantViewsStore(),
+         navigation: TaskNavigationRouter = TaskNavigationRouter(),
          toast: @escaping (Toast) -> Void = { AppModel.shared.toast = $0 },
          sessionLookup: (@MainActor (SessionKey) -> Session?)? = nil,
          openTodo: (@MainActor (String) -> Void)? = nil,
          openURL: (@MainActor (URL) -> Void)? = nil) {
         self.todoStore = todoStore
         self.viewStore = viewStore
+        self.navigation = navigation
         self.showToast = toast
         self.sessionLookup = sessionLookup
         self.openTodoHandler = openTodo
@@ -148,12 +166,7 @@ final class TasksStore {
         feedClearFloorSeqs = [:]
         ChatTimelineU7Store.shared.resetAll()
         routes = [:]
-        detailTask = nil
-        detailAgent = nil
-        fullAgent = nil
-        openAfterBoard = nil
-        openAgentAfterBoard = nil
-        showBoard = false
+        navigation.reset()
         undone = []
         error = nil
         todayAsked = [:]
@@ -289,42 +302,19 @@ final class TasksStore {
         }
     }
 
-    /// Full Screen in the detail sheet: the sheet goes down and the agent's page is pushed onto the assistant page, the
-    /// page an agent opened from the Agents tab is. Its back comes to the conversation, not to the sheet.
+    /// Full Screen in the detail sheet: delegated to `TaskNavigationRouter`.
     func expand(_ key: SessionKey) {
-        detailTask = nil
-        detailAgent = nil
-        fullAgent = key
+        navigation.expand(key)
     }
 
-    /// A dispatch link opens only its task. On iPhone its Agent is pushed on the Assistant stack; elsewhere, or
-    /// before an Agent is available, the task's own detail hosts the chat/starting state. Never open In Progress.
+    /// A dispatch link opens only its task: delegated to `TaskNavigationRouter`.
     func openDispatchedTask(_ id: String, agent: SessionKey?, pushAgent: Bool) {
-        if pushAgent, let agent {
-            expand(agent)
-        } else {
-            fullAgent = nil
-            detailAgent = nil
-            detailTask = id
-            detailTaskAgent = agent
-        }
+        navigation.openDispatchedTask(id, agent: agent, pushAgent: pushAgent)
     }
 
-    /// The detail asked for (`detailTask` with its dispatch's Agent, or `detailAgent`) as a value for a stack's path, the
-    /// request taken (#13156): the Sidebar layout's page pushes it on its path, so it stays with the root it was opened
-    /// on (`SidebarPageRoots`) instead of being pushed by view over whatever the sidebar picks next. Nil when none is asked.
+    /// The detail asked for as a value for a stack's path: delegated to `TaskNavigationRouter`.
     func takeDetail() -> TaskDetailRoute? {
-        let route: TaskDetailRoute
-        if let id = detailTask {
-            route = TaskDetailRoute(todo: id, taskAgent: detailTaskAgent)
-        } else if let key = detailAgent {
-            route = TaskDetailRoute(agent: key)
-        } else {
-            return nil
-        }
-        detailTask = nil
-        detailAgent = nil
-        return route
+        navigation.takeDetail()
     }
 
     // MARK: Loading
@@ -1507,7 +1497,7 @@ final class TasksStore {
         let model = AppModel.shared
         if model.selectedTabNow == .assistant, let todo = todos[id],
            leadSession(todo) != nil || startFailure(todo) != nil {
-            detailTask = id
+            navigation.openTask(id)
         } else {
             model.linkSheet = .todo(id)
         }
@@ -1522,7 +1512,7 @@ final class TasksStore {
             try await todoStore.delete(id: todo.id, api: api)
             guard generation == ticket else { return }
             for (conversation, id) in routes where id == todo.id { routes[conversation] = nil }
-            if detailTask == todo.id { detailTask = nil }
+            navigation.clearTaskIfShowing(todo.id)
             Haptics.success()
         } catch {
             guard generation == ticket else { return }
@@ -1583,14 +1573,6 @@ nonisolated enum FeedPaging {
         if let since, newest <= since { return nil }
         return newest
     }
-}
-
-/// A task's detail page (or an Agent's no task stands for) pushed by value (`TasksStore.takeDetail`, #13156).
-nonisolated struct TaskDetailRoute: Hashable, Sendable {
-    var todo: String?
-    var agent: SessionKey?
-    /// A dispatch's resolved Agent, shown first on the task's page.
-    var taskAgent: SessionKey?
 }
 
 /// The agents some open task works with (`TasksStore.taskAgents()`), on the hub group it was gathered for.

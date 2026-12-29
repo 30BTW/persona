@@ -510,7 +510,7 @@ struct DispatchHandoffCardBody: View, Equatable {
         }
         guard let id = entry.detailTodoID else { return }
         if showsRoles, rolePipeline != nil {
-            store.detailTask = id
+            TaskNavigationRouter.shared.openTask(id)
             return
         }
         let agent: SessionKey? = {
@@ -520,9 +520,9 @@ struct DispatchHandoffCardBody: View, Equatable {
             return store.todos[id].flatMap { store.leadSession($0)?.key }
         }()
         #if os(iOS)
-        store.openDispatchedTask(id, agent: agent, pushAgent: true)
+        TaskNavigationRouter.shared.openDispatchedTask(id, agent: agent, pushAgent: true)
         #else
-        store.openDispatchedTask(id, agent: agent, pushAgent: false)
+        TaskNavigationRouter.shared.openDispatchedTask(id, agent: agent, pushAgent: false)
         #endif
     }
 }

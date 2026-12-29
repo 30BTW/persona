@@ -581,19 +581,16 @@ struct AssistantView: View {
     }
 
     @inline(never) private func applyRoutedTaskChanges(_ base: AnyView) -> AnyView {
-        let fullAgent = TasksStore.shared.fullAgent
-        let detailTask = TasksStore.shared.detailTask
-        let detailAgent = TasksStore.shared.detailAgent
-        // Name the observed values once so the compiler does not re-infer the shared store through each modifier.
-        let observedTasks = (fullAgent: fullAgent, hasDetail: taskDetailByValue && (detailTask != nil || detailAgent != nil))
+        let router = TaskNavigationRouter.shared
+        // Observe the dedicated navigation router instead of TasksStore so feed/data changes do not wake routing (P5).
+        let observedTasks = (fullAgent: router.fullAgent, hasDetail: taskDetailByValue && router.hasPendingDetail)
         return AnyView(base
-            // A task's card in the conversation, or Full Screen in an agent's sheet (TasksStore.expand): its page pushed
-            // here, a drill-down from the conversation in every layout (#9971). In the Sidebar layout too it is pushed, not
-            // made a root (a root is what the sidebar picks, #8359): it has Back to the conversation, and the sidebar's
-            // selection stays on the conversation.
-            .onChange(of: observedTasks.fullAgent, initial: true) { _, key in
-                guard let key else { return }
-                TasksStore.shared.fullAgent = nil
+            // A task's card in the conversation, or Full Screen in an agent's sheet (TaskNavigationRouter.expand): its
+            // page pushed here, a drill-down from the conversation in every layout (#9971). In the Sidebar layout too it
+            // is pushed, not made a root (a root is what the sidebar picks, #8359): it has Back to the conversation, and
+            // the sidebar's selection stays on the conversation.
+            .onChange(of: observedTasks.fullAgent, initial: true) { _, _ in
+                guard let key = router.takeFullAgent() else { return }
                 navPath.wrappedValue.append(key)
                 if !leaving {
                     foldNav?.recordAssistantAgent(key: key, manager: nil, depth: navPath.wrappedValue.count,
@@ -605,7 +602,7 @@ struct AssistantView: View {
             // (`detailPresentation`), a pick in the sidebar replaced the root under it and the page stayed in front.
             .onChange(of: observedTasks.hasDetail,
                       initial: true) { _, asked in
-                guard asked, let route = TasksStore.shared.takeDetail() else { return }
+                guard asked, let route = router.takeDetail() else { return }
                 navPath.wrappedValue.append(route)
             }
             .environment(\.taskDetailByValue, taskDetailByValue))
@@ -1410,8 +1407,7 @@ struct AssistantView: View {
         // back to the root, or to another conversation, takes it away (else the next chat would push it again). A
         // phone's task sheet stays as it was.
         if widthClass == .regular {
-            TasksStore.shared.detailTask = nil
-            TasksStore.shared.detailAgent = nil
+            TaskNavigationRouter.shared.clearDetail()
         }
         #endif
     }
