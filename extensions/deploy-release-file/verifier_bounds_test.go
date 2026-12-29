@@ -251,6 +251,14 @@ func TestValidateLedgerPathBoundaries(t *testing.T) {
 		{"backslash traversal", base + `\..\releases.json`, "", true},
 		{"trailing separator", base + sep, "", true},
 		{"trailing backslash", absPath + `\`, "", true},
+		{"trailing dot segment", base + sep + ".", "", true},
+		{"trailing backslash dot segment", base + `\.`, "", true},
+		{"leading double slash", "//attacker.example/share/releases.json", "", true},
+		{"leading double backslash", `\\attacker.example\share\releases.json`, "", true},
+		{"windows device namespace", `\\.\PIPE\releases`, "", true},
+		{"windows extended path prefix", `\\?\C:\releases.json`, "", true},
+		{"leading mixed slash backslash", `/\attacker.example/releases.json`, "", true},
+		{"leading mixed backslash slash", `\/attacker.example/releases.json`, "", true},
 		{"root", sep, "", true},
 		{"nul control", absPath + "\x00", "", true},
 		{"newline control", absPath + "\n", "", true},
@@ -463,6 +471,40 @@ func TestVerifierPathAndFileStateErrors(t *testing.T) {
 		if !errors.As(err, &extErr) || extErr.Code != wire.DeployErrorCodeFailed || extErr.Message != "release ledger must be a regular file" {
 			t.Fatalf("directory got err=%v", err)
 		}
+	})
+
+	t.Run("malformed trailing entry still fails json validation after duplicate matches", func(t *testing.T) {
+		path := filepath.Join(dir, "dup-then-malformed.json")
+		body := `{"releases":[` +
+			`{"environment":"prod","repository":"gitlab.com/acme/svc","running_commit":"` + shaA + `"},` +
+			`{"environment":"prod","repository":"gitlab.com/acme/svc","running_commit":"` + shaA + `"},` +
+			`{"environment":"prod","environment":"canary"}]}`
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := NewVerifier(path).Check(context.Background(), params)
+		var extErr *ext.Error
+		if !errors.As(err, &extErr) || extErr.Code != wire.DeployErrorCodeFailed || extErr.Message != "invalid release ledger json" {
+			t.Fatalf("dup-then-malformed got err=%v, want invalid release ledger json", err)
+		}
+	})
+
+	t.Run("large ledger with many empty entries verifies matching entry", func(t *testing.T) {
+		path := filepath.Join(dir, "many-empty.json")
+		const targetBytes = 512 << 10
+		prefix := `{"releases":[`
+		tail := `{"environment":"prod","repository":"gitlab.com/acme/svc","running_commit":"` + shaA + `","running_version":"1.0.0"}]}`
+		item := `{},`
+		count := (targetBytes - len(prefix) - len(tail)) / len(item)
+		body := prefix + strings.Repeat(item, count) + tail
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		res, err := NewVerifier(path).Check(context.Background(), params)
+		if err != nil || res.State != wire.DeployStateIn || res.RunningCommit != shaA {
+			t.Fatalf("many-empty Check = (%+v, %v), want in", res, err)
+		}
+		assertValidWireResult(t, res)
 	})
 }
 

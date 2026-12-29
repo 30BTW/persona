@@ -139,53 +139,99 @@ func decodeConfig(ctx context.Context, raw json.RawMessage) (ledgerPath string, 
 }
 
 func decodeLedger(ctx context.Context, raw []byte) (ledgerDoc, error) {
-	var doc ledgerDoc
-	if err := checkContext(ctx); err != nil {
-		return doc, err
-	}
-	fields, err := decodeStrictObject(ctx, raw, knownLedgerFields, true, "releases", 1)
+	doc := ledgerDoc{Releases: []releaseEntry{}}
+	err := decodeLedgerStream(ctx, raw, func(entry releaseEntry) error {
+		doc.Releases = append(doc.Releases, entry)
+		return nil
+	})
 	if err != nil {
-		return doc, err
+		return ledgerDoc{}, err
 	}
-	rawReleases, ok := fields["releases"]
-	if !ok {
-		return doc, errMalformedJSON
-	}
-	releases, err := decodeReleaseEntries(ctx, rawReleases, 2)
-	if err != nil {
-		return doc, err
-	}
-	doc.Releases = releases
 	return doc, nil
 }
 
-func decodeReleaseEntries(ctx context.Context, raw json.RawMessage, depth int) ([]releaseEntry, error) {
-	if depth > maxJSONDepth {
-		return nil, errMalformedJSON
+func decodeLedgerStream(ctx context.Context, raw []byte, onEntry func(releaseEntry) error) error {
+	if err := checkContext(ctx); err != nil {
+		return err
+	}
+	if len(raw) > maxLedgerBytes {
+		return errPayloadTooBig
+	}
+	if !utf8.Valid(raw) || hasLoneSurrogateEscape(raw) {
+		return errMalformedJSON
 	}
 	dec := newStrictDecoder(raw)
 	tok, err := dec.Token()
-	if err != nil || tok != json.Delim('[') {
-		return nil, errMalformedJSON
+	if err != nil || tok != json.Delim('{') {
+		return errMalformedJSON
 	}
-	entries := []releaseEntry{}
+	var (
+		hasReleases bool
+		seenUnknown map[string]struct{}
+	)
 	for dec.More() {
 		if err := checkContext(ctx); err != nil {
-			return nil, err
+			return err
 		}
-		var itemRaw json.RawMessage
-		if err := dec.Decode(&itemRaw); err != nil {
-			return nil, errMalformedJSON
-		}
-		entry, err := decodeReleaseEntry(ctx, itemRaw, depth+1)
+		ktok, err := dec.Token()
 		if err != nil {
-			return nil, err
+			return errMalformedJSON
 		}
-		entries = append(entries, entry)
+		key, ok := ktok.(string)
+		if !ok {
+			return errMalformedJSON
+		}
+		if key == "releases" {
+			if hasReleases {
+				return errMalformedJSON
+			}
+			hasReleases = true
+			if err := decodeReleaseEntriesStreamFromDecoder(ctx, dec, 2, onEntry); err != nil {
+				return err
+			}
+			continue
+		}
+		if matchesAnyFold(key, knownLedgerFields) {
+			return errMalformedJSON
+		}
+		if seenUnknown == nil {
+			seenUnknown = make(map[string]struct{}, 4)
+		} else if _, dup := seenUnknown[key]; dup {
+			return errMalformedJSON
+		}
+		seenUnknown[key] = struct{}{}
+		if err := walkJSONValue(ctx, dec, 2); err != nil {
+			return err
+		}
 	}
 	end, err := dec.Token()
-	if err != nil || end != json.Delim(']') {
+	if err != nil || end != json.Delim('}') {
+		return errMalformedJSON
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return errMalformedJSON
+	}
+	if !hasReleases {
+		return errMalformedJSON
+	}
+	return nil
+}
+
+func decodeReleaseEntries(ctx context.Context, raw json.RawMessage, depth int) ([]releaseEntry, error) {
+	if err := checkContext(ctx); err != nil {
+		return nil, err
+	}
+	if !utf8.Valid(raw) || hasLoneSurrogateEscape(raw) {
 		return nil, errMalformedJSON
+	}
+	dec := newStrictDecoder(raw)
+	entries := []releaseEntry{}
+	err := decodeReleaseEntriesStreamFromDecoder(ctx, dec, depth, func(entry releaseEntry) error {
+		entries = append(entries, entry)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	if _, err := dec.Token(); err != io.EOF {
 		return nil, errMalformedJSON
@@ -193,53 +239,154 @@ func decodeReleaseEntries(ctx context.Context, raw json.RawMessage, depth int) (
 	return entries, nil
 }
 
-func decodeReleaseEntry(ctx context.Context, raw json.RawMessage, depth int) (releaseEntry, error) {
+func decodeReleaseEntriesStreamFromDecoder(ctx context.Context, dec *json.Decoder, depth int, onEntry func(releaseEntry) error) error {
+	if depth > maxJSONDepth {
+		return errMalformedJSON
+	}
+	if err := checkContext(ctx); err != nil {
+		return err
+	}
+	tok, err := dec.Token()
+	if err != nil || tok != json.Delim('[') {
+		return errMalformedJSON
+	}
+	for dec.More() {
+		if err := checkContext(ctx); err != nil {
+			return err
+		}
+		entry, err := decodeReleaseEntryFromDecoder(ctx, dec, depth+1)
+		if err != nil {
+			return err
+		}
+		if onEntry != nil {
+			if err := onEntry(entry); err != nil {
+				return err
+			}
+		}
+	}
+	end, err := dec.Token()
+	if err != nil || end != json.Delim(']') {
+		return errMalformedJSON
+	}
+	return nil
+}
+
+const (
+	releaseFieldEnv uint8 = 1 << iota
+	releaseFieldRepo
+	releaseFieldRunningCommit
+	releaseFieldRunningVersion
+	releaseFieldTargetURL
+	releaseFieldIncludedCommits
+)
+
+func decodeReleaseEntryFromDecoder(ctx context.Context, dec *json.Decoder, depth int) (releaseEntry, error) {
 	var entry releaseEntry
-	fields, err := decodeStrictObject(ctx, raw, knownReleaseEntryFields, true, "included_commits", depth)
-	if err != nil {
+	if depth > maxJSONDepth {
+		return entry, errMalformedJSON
+	}
+	if err := checkContext(ctx); err != nil {
 		return entry, err
 	}
-	if v, ok := fields["environment"]; ok {
-		s, err := decodeNonNullString(v)
-		if err != nil {
-			return entry, err
-		}
-		entry.Environment = s
+	tok, err := dec.Token()
+	if err != nil || tok != json.Delim('{') {
+		return entry, errMalformedJSON
 	}
-	if v, ok := fields["repository"]; ok {
-		s, err := decodeNonNullString(v)
-		if err != nil {
+	var (
+		seenKnown   uint8
+		seenUnknown map[string]struct{}
+	)
+	for dec.More() {
+		if err := checkContext(ctx); err != nil {
 			return entry, err
 		}
-		entry.Repository = s
+		ktok, err := dec.Token()
+		if err != nil {
+			return entry, errMalformedJSON
+		}
+		key, ok := ktok.(string)
+		if !ok {
+			return entry, errMalformedJSON
+		}
+		switch key {
+		case "environment":
+			if seenKnown&releaseFieldEnv != 0 {
+				return entry, errMalformedJSON
+			}
+			seenKnown |= releaseFieldEnv
+			s, err := decodeNonNullStringFromDecoder(dec)
+			if err != nil {
+				return entry, err
+			}
+			entry.Environment = s
+		case "repository":
+			if seenKnown&releaseFieldRepo != 0 {
+				return entry, errMalformedJSON
+			}
+			seenKnown |= releaseFieldRepo
+			s, err := decodeNonNullStringFromDecoder(dec)
+			if err != nil {
+				return entry, err
+			}
+			entry.Repository = s
+		case "running_commit":
+			if seenKnown&releaseFieldRunningCommit != 0 {
+				return entry, errMalformedJSON
+			}
+			seenKnown |= releaseFieldRunningCommit
+			s, err := decodeNonNullStringFromDecoder(dec)
+			if err != nil {
+				return entry, err
+			}
+			entry.RunningCommit = s
+		case "running_version":
+			if seenKnown&releaseFieldRunningVersion != 0 {
+				return entry, errMalformedJSON
+			}
+			seenKnown |= releaseFieldRunningVersion
+			s, err := decodeNonNullStringFromDecoder(dec)
+			if err != nil {
+				return entry, err
+			}
+			entry.RunningVersion = s
+		case "target_url":
+			if seenKnown&releaseFieldTargetURL != 0 {
+				return entry, errMalformedJSON
+			}
+			seenKnown |= releaseFieldTargetURL
+			s, err := decodeNonNullStringFromDecoder(dec)
+			if err != nil {
+				return entry, err
+			}
+			entry.TargetURL = s
+		case "included_commits":
+			if seenKnown&releaseFieldIncludedCommits != 0 {
+				return entry, errMalformedJSON
+			}
+			seenKnown |= releaseFieldIncludedCommits
+			commits, err := decodeNonNullStringSliceFromDecoder(ctx, dec, depth+1)
+			if err != nil {
+				return entry, err
+			}
+			entry.IncludedCommits = commits
+		default:
+			if matchesAnyFold(key, knownReleaseEntryFields) {
+				return entry, errMalformedJSON
+			}
+			if seenUnknown == nil {
+				seenUnknown = make(map[string]struct{}, 4)
+			} else if _, dup := seenUnknown[key]; dup {
+				return entry, errMalformedJSON
+			}
+			seenUnknown[key] = struct{}{}
+			if err := walkJSONValue(ctx, dec, depth+1); err != nil {
+				return entry, err
+			}
+		}
 	}
-	if v, ok := fields["running_commit"]; ok {
-		s, err := decodeNonNullString(v)
-		if err != nil {
-			return entry, err
-		}
-		entry.RunningCommit = s
-	}
-	if v, ok := fields["running_version"]; ok {
-		s, err := decodeNonNullString(v)
-		if err != nil {
-			return entry, err
-		}
-		entry.RunningVersion = s
-	}
-	if v, ok := fields["target_url"]; ok {
-		s, err := decodeNonNullString(v)
-		if err != nil {
-			return entry, err
-		}
-		entry.TargetURL = s
-	}
-	if v, ok := fields["included_commits"]; ok {
-		commits, err := decodeNonNullStringSlice(ctx, v, depth+1)
-		if err != nil {
-			return entry, err
-		}
-		entry.IncludedCommits = commits
+	end, err := dec.Token()
+	if err != nil || end != json.Delim('}') {
+		return entry, errMalformedJSON
 	}
 	return entry, nil
 }
@@ -255,7 +402,7 @@ func decodeStrictObject(ctx context.Context, data []byte, knownFields map[string
 	if err := checkContext(ctx); err != nil {
 		return nil, err
 	}
-	if !utf8.Valid(data) {
+	if !utf8.Valid(data) || hasLoneSurrogateEscape(data) {
 		return nil, errMalformedJSON
 	}
 	dec := newStrictDecoder(data)
@@ -328,6 +475,12 @@ func matchesAnyFold(key string, known map[string]struct{}) bool {
 }
 
 func validateRawJSON(ctx context.Context, raw json.RawMessage, depth int) error {
+	if err := checkContext(ctx); err != nil {
+		return err
+	}
+	if !utf8.Valid(raw) || hasLoneSurrogateEscape(raw) {
+		return errMalformedJSON
+	}
 	dec := newStrictDecoder(raw)
 	if err := walkJSONValue(ctx, dec, depth); err != nil {
 		return err
@@ -355,7 +508,11 @@ func walkJSONValue(ctx context.Context, dec *json.Decoder, depth int) error {
 	}
 	switch delim {
 	case '{':
-		seen := make(map[string]struct{})
+		var (
+			firstKey string
+			hasFirst bool
+			seen     map[string]struct{}
+		)
 		for dec.More() {
 			if err := checkContext(ctx); err != nil {
 				return err
@@ -368,10 +525,21 @@ func walkJSONValue(ctx context.Context, dec *json.Decoder, depth int) error {
 			if !ok {
 				return errMalformedJSON
 			}
-			if _, dup := seen[key]; dup {
-				return errMalformedJSON
+			if !hasFirst {
+				firstKey = key
+				hasFirst = true
+			} else {
+				if seen == nil {
+					if key == firstKey {
+						return errMalformedJSON
+					}
+					seen = make(map[string]struct{}, 4)
+					seen[firstKey] = struct{}{}
+				} else if _, dup := seen[key]; dup {
+					return errMalformedJSON
+				}
+				seen[key] = struct{}{}
 			}
-			seen[key] = struct{}{}
 			if err := walkJSONValue(ctx, dec, depth+1); err != nil {
 				return err
 			}
@@ -397,7 +565,21 @@ func walkJSONValue(ctx context.Context, dec *json.Decoder, depth int) error {
 }
 
 func decodeNonNullString(raw json.RawMessage) (string, error) {
+	if !utf8.Valid(raw) || hasLoneSurrogateEscape(raw) {
+		return "", errMalformedJSON
+	}
 	dec := newStrictDecoder(raw)
+	s, err := decodeNonNullStringFromDecoder(dec)
+	if err != nil {
+		return "", err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return "", errMalformedJSON
+	}
+	return s, nil
+}
+
+func decodeNonNullStringFromDecoder(dec *json.Decoder) (string, error) {
 	tok, err := dec.Token()
 	if err != nil {
 		return "", errMalformedJSON
@@ -409,17 +591,34 @@ func decodeNonNullString(raw json.RawMessage) (string, error) {
 	if !ok {
 		return "", errMalformedJSON
 	}
-	if _, err := dec.Token(); err != io.EOF {
-		return "", errMalformedJSON
-	}
 	return s, nil
 }
 
 func decodeNonNullStringSlice(ctx context.Context, raw json.RawMessage, depth int) ([]string, error) {
-	if depth > maxJSONDepth {
+	if err := checkContext(ctx); err != nil {
+		return nil, err
+	}
+	if !utf8.Valid(raw) || hasLoneSurrogateEscape(raw) {
 		return nil, errMalformedJSON
 	}
 	dec := newStrictDecoder(raw)
+	out, err := decodeNonNullStringSliceFromDecoder(ctx, dec, depth)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, errMalformedJSON
+	}
+	return out, nil
+}
+
+func decodeNonNullStringSliceFromDecoder(ctx context.Context, dec *json.Decoder, depth int) ([]string, error) {
+	if depth > maxJSONDepth {
+		return nil, errMalformedJSON
+	}
+	if err := checkContext(ctx); err != nil {
+		return nil, err
+	}
 	tok, err := dec.Token()
 	if err != nil {
 		return nil, errMalformedJSON
@@ -452,8 +651,82 @@ func decodeNonNullStringSlice(ctx context.Context, raw json.RawMessage, depth in
 	if err != nil || end != json.Delim(']') {
 		return nil, errMalformedJSON
 	}
-	if _, err := dec.Token(); err != io.EOF {
-		return nil, errMalformedJSON
-	}
 	return out, nil
+}
+
+// hasLoneSurrogateEscape reports whether data contains an unpaired UTF-16
+// surrogate escape (\uD800-\uDFFF) inside a JSON string literal. Go's
+// encoding/json silently replaces lone surrogates with U+FFFD instead of
+// rejecting them.
+func hasLoneSurrogateEscape(data []byte) bool {
+	if bytes.IndexByte(data, '\\') < 0 {
+		return false
+	}
+	inString := false
+	for i := 0; i < len(data); i++ {
+		c := data[i]
+		if !inString {
+			if c == '"' {
+				inString = true
+			}
+			continue
+		}
+		if c == '"' {
+			inString = false
+			continue
+		}
+		if c != '\\' {
+			continue
+		}
+		if i+1 >= len(data) {
+			return false
+		}
+		if data[i+1] != 'u' {
+			i++
+			continue
+		}
+		code, ok := parseHex4(data, i+2)
+		if !ok {
+			i++
+			continue
+		}
+		i += 5
+		if code >= 0xDC00 && code <= 0xDFFF {
+			return true
+		}
+		if code >= 0xD800 && code <= 0xDBFF {
+			if i+6 >= len(data) || data[i+1] != '\\' || data[i+2] != 'u' {
+				return true
+			}
+			low, ok := parseHex4(data, i+3)
+			if !ok || low < 0xDC00 || low > 0xDFFF {
+				return true
+			}
+			i += 6
+		}
+	}
+	return false
+}
+
+func parseHex4(data []byte, start int) (uint16, bool) {
+	if start+4 > len(data) {
+		return 0, false
+	}
+	var v uint16
+	for i := 0; i < 4; i++ {
+		c := data[start+i]
+		var digit uint16
+		switch {
+		case c >= '0' && c <= '9':
+			digit = uint16(c - '0')
+		case c >= 'a' && c <= 'f':
+			digit = uint16(c-'a') + 10
+		case c >= 'A' && c <= 'F':
+			digit = uint16(c-'A') + 10
+		default:
+			return 0, false
+		}
+		v = (v << 4) | digit
+	}
+	return v, true
 }

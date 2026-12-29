@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -147,9 +148,25 @@ func TestLedgerFileSymlinkChainsAndSpecialFilesFailClosed(t *testing.T) {
 		{"char device null", "/dev/null"},
 		{"char device zero", "/dev/zero"},
 	}
+
+	sockDir, err := os.MkdirTemp("", "drf-sock-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sockPath := filepath.Join(sockDir, "s.sock")
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatalf("listen unix socket: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	specialCases = append(specialCases, struct {
+		name string
+		path string
+	}{"unix domain socket", sockPath})
 	for _, tc := range specialCases {
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.path != dir && tc.path != fifo {
+			if tc.path != dir && tc.path != fifo && tc.path != sockPath {
 				if _, err := os.Stat(tc.path); err != nil {
 					t.Skipf("%s unavailable", tc.path)
 				}

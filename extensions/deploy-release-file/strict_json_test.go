@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -55,6 +56,14 @@ func TestDecodeLedgerStrictJSONBoundaries(t *testing.T) {
 		{"non-object release entry", []byte(`{"releases":[[]]}`), errMalformedJSON},
 		{"invalid utf-8 in value", []byte("{\"meta\":\"\xff\",\"releases\":[]}"), errMalformedJSON},
 		{"invalid utf-8 in key", []byte("{\"m\xffta\":1,\"releases\":[]}"), errMalformedJSON},
+		{"lone high surrogate in value", []byte(`{"meta":"\uD800","releases":[]}`), errMalformedJSON},
+		{"lone low surrogate in value", []byte(`{"meta":"\uDC00","releases":[]}`), errMalformedJSON},
+		{"reversed surrogate pair", []byte(`{"meta":"\uDC00\uD800","releases":[]}`), errMalformedJSON},
+		{"lone high surrogate followed by ascii", []byte(`{"meta":"\uD83Dx","releases":[]}`), errMalformedJSON},
+		{"lone high surrogate in key", []byte(`{"meta":{"\uD800":1},"releases":[]}`), errMalformedJSON},
+		{"lone surrogate in release field", []byte(`{"releases":[{"environment":"prod","repository":"gitlab.com/acme/svc","running_version":"1.0\uD800"}]}`), errMalformedJSON},
+		{"valid surrogate pair allowed", []byte(`{"meta":"\uD83D\uDE00","releases":[]}`), nil},
+		{"escaped backslash before uD800 allowed", []byte(`{"meta":"\\uD800","releases":[]}`), nil},
 		{"raw control character in string", []byte("{\"meta\":\"a\x01b\",\"releases\":[]}"), errMalformedJSON},
 		{"trailing object", []byte(base + `{"extra":1}`), errMalformedJSON},
 		{"trailing scalar", []byte(base + ` true`), errMalformedJSON},
@@ -170,6 +179,7 @@ func TestDecodeDeployCheckParamsStrictBoundaries(t *testing.T) {
 		{"non-string commit", json.RawMessage(`{"contribution":"release-file","environment":"prod","repository":"gitlab.com/acme/svc","commit":true}`), true, wire.DeployCheckParams{}, errMalformedJSON},
 		{"non-string pr_url", json.RawMessage(`{"contribution":"release-file","environment":"prod","repository":"gitlab.com/acme/svc","commit":"` + shaA + `","pr_url":{}}`), true, wire.DeployCheckParams{}, errMalformedJSON},
 		{"invalid utf-8", json.RawMessage("{\"contribution\":\"release-file\",\"environment\":\"\xff\"}"), false, wire.DeployCheckParams{}, errMalformedJSON},
+		{"lone surrogate in params", json.RawMessage(`{"contribution":"release-file","environment":"prod","repository":"gitlab.com/acme/svc","commit":"` + shaA + `","pr_url":"https://gitlab.com/\uD800"}`), false, wire.DeployCheckParams{}, errMalformedJSON},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -226,6 +236,7 @@ func TestDecodeConfigStrictBoundaries(t *testing.T) {
 		{"non-string path", json.RawMessage(`{"ledger_path":123}`), "", false, errMalformedJSON},
 		{"trailing garbage", json.RawMessage(`{"ledger_path":"` + path + `"}{"extra":1}`), "", false, errMalformedJSON},
 		{"invalid utf-8", json.RawMessage("{\"ledger_path\":\"\xff\"}"), "", false, errMalformedJSON},
+		{"lone surrogate in config", json.RawMessage(`{"ledger_path":"/tmp/\uD800.json"}`), "", false, errMalformedJSON},
 		{"duplicate nested unknown metadata key", json.RawMessage(`{"extra":{"a":1,"a":2},"ledger_path":"` + path + `"}`), "", false, errMalformedJSON},
 	}
 	for _, tc := range cases {
@@ -382,12 +393,62 @@ func TestStrictDecoderContextCancellation(t *testing.T) {
 	if _, err := decodeReleaseEntries(canceled, json.RawMessage(`[{"environment":"prod"}]`), 2); !errors.Is(err, context.Canceled) {
 		t.Fatalf("decodeReleaseEntries canceled got err=%v, want context.Canceled", err)
 	}
+	if _, err := decodeReleaseEntries(canceled, json.RawMessage(`[]`), 2); !errors.Is(err, context.Canceled) {
+		t.Fatalf("decodeReleaseEntries empty array canceled got err=%v, want context.Canceled", err)
+	}
 	if _, err := decodeNonNullStringSlice(canceled, json.RawMessage(`["`+shaA+`"]`), 1); !errors.Is(err, context.Canceled) {
 		t.Fatalf("decodeNonNullStringSlice canceled got err=%v, want context.Canceled", err)
+	}
+	if _, err := decodeNonNullStringSlice(canceled, json.RawMessage(`[]`), 1); !errors.Is(err, context.Canceled) {
+		t.Fatalf("decodeNonNullStringSlice empty array canceled got err=%v, want context.Canceled", err)
 	}
 	if err := validateRawJSON(canceled, json.RawMessage(`{"a":1}`), 1); !errors.Is(err, context.Canceled) {
 		t.Fatalf("validateRawJSON canceled got err=%v, want context.Canceled", err)
 	}
+}
+
+func TestDecodeLedgerSizeLimitAndAllocationBound(t *testing.T) {
+	t.Run("oversized raw rejected directly", func(t *testing.T) {
+		prefix := `{"releases":[],"pad":"`
+		suffix := `"}`
+		payload := make([]byte, 0, maxLedgerBytes+1)
+		payload = append(payload, prefix...)
+		payload = append(payload, strings.Repeat("a", maxLedgerBytes+1-len(prefix)-len(suffix))...)
+		payload = append(payload, suffix...)
+		if _, err := decodeLedger(context.Background(), payload); !errors.Is(err, errPayloadTooBig) {
+			t.Fatalf("decodeLedger oversized got err=%v, want %v", err, errPayloadTooBig)
+		}
+	})
+
+	t.Run("many small release objects do not amplify allocations", func(t *testing.T) {
+		const targetBytes = 1 << 20 // 1 MiB pathological payload
+		prefix := `{"releases":[`
+		suffix := `]}`
+		item := `{},`
+		count := (targetBytes - len(prefix) - len(suffix) - 2) / len(item)
+		payload := []byte(prefix + strings.Repeat(item, count) + `{}` + suffix)
+
+		runtime.GC()
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		seen := 0
+		err := decodeLedgerStream(context.Background(), payload, func(releaseEntry) error {
+			seen++
+			return nil
+		})
+		runtime.ReadMemStats(&after)
+		if err != nil {
+			t.Fatalf("decodeLedgerStream pathological payload err=%v", err)
+		}
+		if seen != count+1 {
+			t.Fatalf("streamed %d releases, want %d", seen, count+1)
+		}
+		allocBytes := after.TotalAlloc - before.TotalAlloc
+		const maxAllowedAlloc = 32 << 20 // 32 MiB even under -race (pre-fix allocated >420 MiB for 1 MiB input)
+		if allocBytes > maxAllowedAlloc {
+			t.Fatalf("decodeLedgerStream allocated %d MiB for %d KiB input (limit %d MiB)", allocBytes>>20, len(payload)>>10, maxAllowedAlloc>>20)
+		}
+	})
 }
 
 func TestMatchesAnyFoldBoundaries(t *testing.T) {

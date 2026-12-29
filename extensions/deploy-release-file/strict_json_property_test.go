@@ -19,8 +19,8 @@ func TestStrictJSONSeededDecodeObservations(t *testing.T) {
 	const (
 		seedBase   = 2026122800
 		seedCount  = 16
-		iterations = 48
-		kindCount  = 16
+		iterations = 60
+		kindCount  = 20
 	)
 	const shaA = "0123456789abcdef0123456789abcdef01234567"
 	bs := string(rune(92))
@@ -105,11 +105,31 @@ func TestStrictJSONSeededDecodeObservations(t *testing.T) {
 			case 15:
 				raw = []byte(`{"meta":{"a":1,"a":2},"releases":` + string(entriesJSON) + `}`)
 				wantErr = errMalformedJSON
+			case 16:
+				raw = []byte(`{"meta":"` + bs + `uD800","releases":` + string(entriesJSON) + `}`)
+				wantErr = errMalformedJSON
+			case 17:
+				raw = []byte(`{"meta":"` + bs + `uDC00` + bs + `uD800","releases":` + string(entriesJSON) + `}`)
+				wantErr = errMalformedJSON
+			case 18:
+				raw = []byte(`{"meta":"` + bs + `uD83D` + bs + `uDE00","releases":` + string(entriesJSON) + `}`)
+				wantEntries = len(entries)
+			case 19:
+				raw = []byte(`{"meta":"` + bs + bs + `uD800","releases":` + string(entriesJSON) + `}`)
+				wantEntries = len(entries)
 			default:
 				t.Fatalf("unexpected kind %d", kind)
 			}
 
 			doc, err := decodeLedger(context.Background(), raw)
+			streamed := []releaseEntry{}
+			streamErr := decodeLedgerStream(context.Background(), raw, func(e releaseEntry) error {
+				streamed = append(streamed, e)
+				return nil
+			})
+			if (err == nil) != (streamErr == nil) || (err != nil && !errors.Is(streamErr, wantErr)) {
+				t.Fatalf("seed %d iter %d kind %d: decodeLedger err=%v vs decodeLedgerStream err=%v (want %v)", seedIdx, i, kind, err, streamErr, wantErr)
+			}
 			if wantErr != nil {
 				if !errors.Is(err, wantErr) {
 					t.Fatalf("seed %d iter %d kind %d: got err=%v, want %v", seedIdx, i, kind, err, wantErr)
@@ -124,8 +144,8 @@ func TestStrictJSONSeededDecodeObservations(t *testing.T) {
 			if err != nil {
 				t.Fatalf("seed %d iter %d kind %d: unexpected err=%v", seedIdx, i, kind, err)
 			}
-			if len(doc.Releases) != wantEntries {
-				t.Fatalf("seed %d iter %d kind %d: decoded %d releases, want %d", seedIdx, i, kind, len(doc.Releases), wantEntries)
+			if len(doc.Releases) != wantEntries || !reflect.DeepEqual(streamed, doc.Releases) {
+				t.Fatalf("seed %d iter %d kind %d: decoded %d releases (streamed %d), want %d", seedIdx, i, kind, len(doc.Releases), len(streamed), wantEntries)
 			}
 			if wantEntries > 0 && !reflect.DeepEqual(doc.Releases, entries) {
 				t.Fatalf("seed %d iter %d kind %d: decoded releases %+v, want %+v", seedIdx, i, kind, doc.Releases, entries)

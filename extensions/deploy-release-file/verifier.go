@@ -250,6 +250,20 @@ func validPRURL(raw string) bool {
 	return err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil && u.RawQuery == "" && !u.ForceQuery && u.Fragment == "" && !strings.Contains(trimmed, "#")
 }
 
+func hasLeadingDoubleSep(p string) bool {
+	return len(p) >= 2 && (p[0] == '/' || p[0] == '\\') && (p[1] == '/' || p[1] == '\\')
+}
+
+func isRootLedgerPath(clean string) bool {
+	if clean == "" || clean == string(os.PathSeparator) {
+		return true
+	}
+	if vol := filepath.VolumeName(clean); vol != "" && (clean == vol || clean == vol+string(os.PathSeparator)) {
+		return true
+	}
+	return filepath.Dir(clean) == clean
+}
+
 func validateLedgerPath(raw string) (string, error) {
 	if strings.ContainsFunc(raw, unicode.IsControl) {
 		return "", errors.New("invalid release ledger path")
@@ -261,10 +275,14 @@ func validateLedgerPath(raw string) (string, error) {
 	if len(trimmed) > maxLedgerPathBytes {
 		return "", errors.New("invalid release ledger path")
 	}
+	if hasLeadingDoubleSep(trimmed) {
+		return "", errors.New("invalid release ledger path")
+	}
 	if !filepath.IsAbs(trimmed) {
 		return "", errors.New("invalid release ledger path")
 	}
-	if strings.HasSuffix(trimmed, "/") || strings.HasSuffix(trimmed, `\`) {
+	if strings.HasSuffix(trimmed, "/") || strings.HasSuffix(trimmed, `\`) ||
+		strings.HasSuffix(trimmed, "/.") || strings.HasSuffix(trimmed, `\.`) {
 		return "", errors.New("invalid release ledger path")
 	}
 	for _, part := range strings.FieldsFunc(trimmed, func(r rune) bool { return r == '/' || r == '\\' }) {
@@ -273,7 +291,7 @@ func validateLedgerPath(raw string) (string, error) {
 		}
 	}
 	clean := filepath.Clean(trimmed)
-	if !filepath.IsAbs(clean) || clean == string(os.PathSeparator) {
+	if !filepath.IsAbs(clean) || hasLeadingDoubleSep(clean) || isRootLedgerPath(clean) {
 		return "", errors.New("invalid release ledger path")
 	}
 	return clean, nil
@@ -387,39 +405,43 @@ func (v *Verifier) Check(ctx context.Context, p wire.DeployCheckParams) (wire.De
 	if err != nil {
 		return wire.DeployCheckResult{}, err
 	}
-	ledger, err := decodeLedger(ctx, raw)
-	if err != nil {
-		if ctxErr := checkContext(ctx); ctxErr != nil {
-			return wire.DeployCheckResult{}, ctxErr
-		}
-		return wire.DeployCheckResult{}, &ext.Error{Code: wire.DeployErrorCodeFailed, Message: "invalid release ledger json"}
-	}
-
 	var (
 		matched    releaseEntry
 		matchCount int
 	)
-	for _, entry := range ledger.Releases {
+	err = decodeLedgerStream(ctx, raw, func(entry releaseEntry) error {
 		if err := checkContext(ctx); err != nil {
-			return wire.DeployCheckResult{}, err
+			return err
 		}
 		entryEnv, ok := normalizeEnv(entry.Environment)
 		if !ok || entryEnv != wantEnv {
-			continue
+			return nil
 		}
 		entryRepo, ok := normalizeRepo(entry.Repository)
 		if !ok || entryRepo != wantRepo {
-			continue
+			return nil
 		}
 		matchCount++
-		if matchCount > 1 {
-			return wire.DeployCheckResult{
-				State:     wire.DeployStateUnknown,
-				CheckedAt: v.nowTime().UTC(),
-				Detail:    "multiple release entries match environment and repository",
-			}, nil
+		if matchCount == 1 {
+			matched = entry
 		}
-		matched = entry
+		return nil
+	})
+	if err != nil {
+		if ctxErr := checkContext(ctx); ctxErr != nil {
+			return wire.DeployCheckResult{}, ctxErr
+		}
+		if errors.Is(err, errPayloadTooBig) {
+			return wire.DeployCheckResult{}, &ext.Error{Code: wire.DeployErrorCodeFailed, Message: "release ledger exceeds size limit"}
+		}
+		return wire.DeployCheckResult{}, &ext.Error{Code: wire.DeployErrorCodeFailed, Message: "invalid release ledger json"}
+	}
+	if matchCount > 1 {
+		return wire.DeployCheckResult{
+			State:     wire.DeployStateUnknown,
+			CheckedAt: v.nowTime().UTC(),
+			Detail:    "multiple release entries match environment and repository",
+		}, nil
 	}
 
 	targetCommit := ""
