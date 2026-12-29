@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { PersonaHubClient, isLegacyTodoRouteAbsent } from '../scripts/xiaoyi-openclaw-bridge.mjs';
+import { PersonaHubClient, isLegacyTodoRouteAbsent, personalTodosRoute } from '../scripts/xiaoyi-openclaw-bridge.mjs';
 
 function mockHub(handler) {
   const requests = [];
@@ -53,11 +53,22 @@ test('addTodo posts the personal-todos module first and decodes the item envelop
   } finally { await hub.close(); }
 });
 
+test('personalTodosRoute classifies module, explicit off and unknown targets', () => {
+  assert.equal(personalTodosRoute(['modules', 'module.personal-todos']), 'module');
+  assert.equal(personalTodosRoute(['modules', 'module.health']), 'disabled');
+  assert.equal(personalTodosRoute([]), 'unknown');
+  assert.equal(personalTodosRoute(undefined), 'unknown');
+});
+
 test('addTodo retries /todos once on a generic personal-module route absence (N-1 hub)', async () => {
   const hub = mockHub((req, res) => {
     if (req.url === '/api/v1/modules/personal-todos/items') {
       res.statusCode = 404;
       res.end(JSON.stringify({ code: 'not_found', error: 'Not Found' }));
+      return;
+    }
+    if (req.url === '/api/v1/managers') {
+      res.end(JSON.stringify({ default: 'work', managers: [{ id: 'work' }] }));
       return;
     }
     if (req.url === '/api/v1/todos') {
@@ -68,10 +79,70 @@ test('addTodo retries /todos once on a generic personal-module route absence (N-
   });
   const url = await hub.listen();
   try {
-    const client = new PersonaHubClient({ hubUrl: url, hubToken: 't' });
+    const client = new PersonaHubClient({ hubUrl: url, hubToken: 't', manager: 'work' });
     assert.equal(await client.addTodo('Legacy'), 'To-do saved: Legacy');
-    assert.deepEqual(hub.requests.map(r => r.url), ['/api/v1/modules/personal-todos/items', '/api/v1/todos']);
-    assert.equal(hub.requests[0].headers['x-persona-op-id'], hub.requests[1].headers['x-persona-op-id']);
+    assert.deepEqual(hub.requests.map(r => r.url), [
+      '/api/v1/modules/personal-todos/items',
+      '/api/v1/managers',
+      '/api/v1/todos'
+    ]);
+    assert.equal(hub.requests[0].headers['x-persona-op-id'], hub.requests[2].headers['x-persona-op-id']);
+  } finally { await hub.close(); }
+});
+
+test('addTodo refuses with a reason when the roster explicitly switches the module off', async () => {
+  const hub = mockHub((req, res) => {
+    if (req.url === '/api/v1/modules/personal-todos/items') {
+      res.statusCode = 404;
+      res.end(JSON.stringify({ code: 'route_not_found', error: 'Not Found' }));
+      return;
+    }
+    if (req.url === '/api/v1/managers') {
+      res.end(JSON.stringify({
+        default: 'work',
+        managers: [{ id: 'work', module_features: ['modules', 'module.health'] }]
+      }));
+      return;
+    }
+    res.statusCode = 404; res.end('{}');
+  });
+  const url = await hub.listen();
+  try {
+    const client = new PersonaHubClient({ hubUrl: url, hubToken: 't', manager: 'work' });
+    await assert.rejects(
+      client.addTodo('Buy milk'),
+      err => err.code === 'personal_todos_module_off' && /switched off/i.test(err.message)
+    );
+    assert.deepEqual(hub.requests.map(r => r.url), [
+      '/api/v1/modules/personal-todos/items',
+      '/api/v1/managers'
+    ]);
+    assert.equal(hub.requests.some(r => r.url === '/api/v1/todos'), false);
+  } finally { await hub.close(); }
+});
+
+test('addTodo fails closed without /todos when the roster cannot identify the target', async () => {
+  const hub = mockHub((req, res) => {
+    if (req.url === '/api/v1/modules/personal-todos/items') {
+      res.statusCode = 404;
+      res.end('404 page not found\n');
+      return;
+    }
+    if (req.url === '/api/v1/managers') {
+      res.end(JSON.stringify({ default: 'other', managers: [{ id: 'other' }] }));
+      return;
+    }
+    res.statusCode = 404; res.end('{}');
+  });
+  const url = await hub.listen();
+  try {
+    const client = new PersonaHubClient({ hubUrl: url, hubToken: 't', manager: 'work' });
+    await assert.rejects(client.addTodo('Buy milk'), /Hub HTTP 404/);
+    assert.deepEqual(hub.requests.map(r => r.url), [
+      '/api/v1/modules/personal-todos/items',
+      '/api/v1/managers'
+    ]);
+    assert.equal(hub.requests.some(r => r.url === '/api/v1/todos'), false);
   } finally { await hub.close(); }
 });
 
@@ -128,6 +199,10 @@ test('addTodo retries /todos on the strict 405 wildcard signature from the modul
       if (req.url === '/api/v1/modules/personal-todos/items' && req.method === 'POST') {
         res.statusCode = first.status; res.end(first.body); return;
       }
+      if (req.url === '/api/v1/managers') {
+        res.end(JSON.stringify({ default: 'work', managers: [{ id: 'work' }] }));
+        return;
+      }
       if (req.url === '/api/v1/todos' && req.method === 'POST') {
         res.end(JSON.stringify({ todo: { id: 't-4', title: 'Fallback' } })); return;
       }
@@ -137,7 +212,11 @@ test('addTodo retries /todos on the strict 405 wildcard signature from the modul
     try {
       const client = new PersonaHubClient({ hubUrl: url, hubToken: 't' });
       assert.equal(await client.addTodo('Fallback'), 'To-do saved: Fallback');
-      assert.deepEqual(hub.requests.map(r => r.url), ['/api/v1/modules/personal-todos/items', '/api/v1/todos']);
+      assert.deepEqual(hub.requests.map(r => r.url), [
+        '/api/v1/modules/personal-todos/items',
+        '/api/v1/managers',
+        '/api/v1/todos'
+      ]);
     } finally { await hub.close(); }
   }
 });

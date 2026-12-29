@@ -211,6 +211,13 @@ function briefOwned(row: Record<string,Object>, group: string, manager: string):
   return (!Wire.has(row,'group') || row['group']===group) && (!Wire.has(row,'manager') || row['manager']===manager);
 }
 
+function responseHeaderValue(headers: Record<string, string> | undefined, name: string): string {
+  if (!headers) return '';
+  const wanted = name.toLowerCase();
+  const key = Object.keys(headers).find((candidate: string): boolean => candidate.toLowerCase() === wanted);
+  return key ? headers[key] || '' : '';
+}
+
 /** Editable values kept separately from the server's immutable plan until the owner presses Start. */
 @ObservedV2
 export class PlanEditTask {
@@ -1288,6 +1295,7 @@ export class AssistantFeedModel {
       const caps = this.todoDomainCapabilities();
       const domains = directoryDomains(caps);
       let rows: Record<string, Object>[];
+      let originDeclared = false;
       if (domains.length === 1 && domains[0] === 'legacy') {
         // N-1 Hub or no Core contract: the wide merged ledger is already the rich row set
         // (origin/ask/agents/plan_id/start_error), so no attribution recovery read is needed.
@@ -1302,8 +1310,14 @@ export class AssistantFeedModel {
         // fetched Core pages (#38498 MA P2): degrade rather than throw and discard the Core directory.
         const pages: TodoDomainDirectoryPage[] = [];
         const tasksPath = '/api/v1/tasks' + managerQuery;
-        const tasksRead = await readCompleteCursorPages(tasksPath, (path: string): Promise<Record<string, Object>> =>
-          repository.call(path));
+        // X-Persona-Tasks-Close-Guard is emitted only by v0.28+ list pages (the same release
+        // that adds TaskSummary.origin); its absence on an older hub means the sparse rows lack
+        // conversation attribution, so the legacy ledger recovery below still runs.
+        const tasksRead = await readCompleteCursorPages(tasksPath, async (path: string): Promise<Record<string, Object>> => {
+          const page = await repository.callWithHeaders(path, 'GET');
+          if (responseHeaderValue(page.headers, 'x-persona-tasks-close-guard') === '1') originDeclared = true;
+          return page.data;
+        });
         if (!current()) return false;
         for (const raw of tasksRead.pages) pages.push({ domain: 'tasks', raw });
         if (domains.includes('personal')) {
@@ -1333,14 +1347,11 @@ export class AssistantFeedModel {
       const directory = rows.filter((todo:Record<string,Object>): boolean =>
         !!Wire.text(todo,'id') && briefOwned(todo,group,this.owner));
       this.directoryTodos = directory;
-      // The sparse Core TaskSummary omits origin/ask/agents/plan_id/start_error, so filtering it by
-      // conversation origin would empty the task directory for every real chat (#38498 MA P1). Until the
-      // server's conversation-scoped task contract (#34745 stage 1) ships, recover the rich attribution with
-      // ONE paged read of the wide ledger (server-side conversation_id filter when supported), merge it onto
-      // the sparse directory by id (rich wins), and only then filter by origin. This is a single bounded read
-      // group, not an N+1 detail fan-out; an unavailable/empty rich ledger keeps the Core directory visible and
-      // the existing on-demand detail reads continue to reconcile cards/recovery.
-      const needsRichAttribution = directory.some((todo:Record<string,Object>): boolean =>
+      // v0.28+ TaskSummary carries origin and declares the list contract via the
+      // X-Persona-Tasks-Close-Guard header, so the Core rows are sufficient. Older hubs
+      // (v0.24-v0.27 advertise tasks_contracts_v1 but omit origin) still need the rich wide
+      // ledger for conversation attribution; keep that single bounded recovery read for them.
+      const needsRichAttribution = !originDeclared && directory.some((todo:Record<string,Object>): boolean =>
         Wire.text(todo,'item_type') !== 'personal' && !Wire.text(todo,'origin'));
       let attributed = directory;
       if (needsRichAttribution) {
@@ -1376,11 +1387,10 @@ export class AssistantFeedModel {
   }
 
   /**
-   * Rich wide-ledger fallback for conversation attribution (#38498 MA P1). The legacy `/todos` collection
-   * carries origin/ask/agents/plan_id/start_error. Use `related_conversation_id`: unlike `conversation_id`
-   * (which matches the decoupled 1:N conversation_id field), the related filter matches origin/supervisor too,
-   * exactly the client's `origin === conversationId` ownership. The caller re-filters strictly by origin.
-   * Older hubs that reject/ignore the parameter fall back to the paged whole ledger.
+   * Rich wide-ledger fallback for conversation attribution on hubs older than v0.28, whose
+   * Core TaskSummary omits origin. Use related_conversation_id (matches origin/supervisor) and
+   * fall back to the paged whole ledger if the parameter is rejected or ignored. The caller
+   * re-filters strictly by origin. v0.28+ list pages carry the CloseGuard header and never call this.
    */
   private async readRichConversationLedger(repository: HubRepository): Promise<Record<string, Object>[]> {
     const managerQuery = this.owner ? '&manager=' + segment(this.owner) : '';
@@ -1389,14 +1399,14 @@ export class AssistantFeedModel {
     try {
       const related = await readLegacyTodoPages(relatedPath, (path: string): Promise<Record<string, Object>> =>
         repository.call(path).then((page: Record<string, Object>) => { received = true; return page; }));
-      // A supported filter answers an envelope (possibly empty) with the todos/items key; an unsupported
-      // parameter is ignored and returns the whole ledger, which the origin filter handles identically.
       if (related.rows.length > 0 || related.pages.some((page: Record<string, Object>): boolean =>
         Array.isArray(page['todos']) || Array.isArray(page['items']))) {
         return related.rows;
       }
     } catch (error) {
-      if (received || routeAbsenceEvidenceFromError(error as Object)?.status !== 400) throw error instanceof Error ? error : new Error(String(error));
+      if (received || routeAbsenceEvidenceFromError(error as Object)?.status !== 400) {
+        throw error instanceof Error ? error : new Error(String(error));
+      }
       // Older hubs may reject the unknown filter parameter; fall through to the unfiltered ledger.
     }
     const wide = await readLegacyTodoPages(

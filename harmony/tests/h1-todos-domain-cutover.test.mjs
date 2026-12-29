@@ -35,10 +35,11 @@ const compat = await import('../entry/src/main/ets/models/TaskRouteCompat.ets');
 const domain = await import('../entry/src/main/ets/models/TodoDomainRead.ets');
 const permission = await import('../entry/src/main/ets/core/PermissionTitle.ts');
 
-test('H1: bare /tasks collection GET strictly maps back to /todos for N-1 fallback, POST does not', () => {
+test('H1: bare /tasks collection GET and POST strictly map back to /todos for the absence retry', () => {
   assert.equal(compat.legacyPathForTaskPath('/api/v1/tasks', 'GET'), '/api/v1/todos');
   assert.equal(compat.legacyPathForTaskPath('/api/v1/tasks?manager=work', 'GET'), '/api/v1/todos?manager=work');
-  assert.equal(compat.legacyPathForTaskPath('/api/v1/tasks', 'POST'), undefined);
+  // An unknown-capability create tries /tasks first; only the pre-handler absence retry maps to /todos.
+  assert.equal(compat.legacyPathForTaskPath('/api/v1/tasks', 'POST'), '/api/v1/todos');
 });
 
 test('H1: personal module paths map to legacy /todos twins for the single absence retry', () => {

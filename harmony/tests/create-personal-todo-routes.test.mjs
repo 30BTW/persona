@@ -69,11 +69,33 @@ for (const [name, create] of Object.entries(entries)) {
     }
   });
 
-  test(`${name}: an older server uses /todos directly`, async () => {
-    for (const options of [{}, { features: ['modules'], roster: [{ id: 'work' }] }]) {
-      const { model, posts } = fixture({ ...options, post: () => ({ todo: { id: 't-1' } }) });
+  test(`${name}: unknown capabilities verify the module route instead of guessing /todos`, async () => {
+    for (const options of [
+      {},
+      // An existing target entry without module_features is unknown even if hub features say "modules".
+      { features: ['modules'], roster: [{ id: 'work' }] },
+      // A non-default target with no roster declaration is unknown for the same reason.
+      { roster: [{ id: 'other' }] }
+    ]) {
+      const { model, posts } = fixture({ ...options, post: () => ({ item: { id: 'p-1' } }) });
       assert.equal(await create(model), true);
-      assert.deepEqual(posts.map(call => call.path), [LEGACY]);
+      assert.deepEqual(posts.map(call => call.path), [ITEMS]);
+    }
+  });
+
+  test(`${name}: an older server without the module route falls back to /todos with the same operation`, async () => {
+    for (const options of [{}, { features: ['modules'], roster: [{ id: 'work' }] }]) {
+      const { model, posts } = fixture({
+        ...options,
+        post: path => {
+          if (path === ITEMS) throw routeAbsent();
+          return { todo: { id: 't-1' } };
+        }
+      });
+      assert.equal(await create(model), true);
+      assert.deepEqual(posts.map(call => call.path), [ITEMS, LEGACY]);
+      assert.ok(posts[0].op);
+      assert.equal(posts[0].op, posts[1].op);
     }
   });
 

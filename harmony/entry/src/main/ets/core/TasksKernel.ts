@@ -476,6 +476,28 @@ export function resolveTasksCapability(input: TasksKernelCapabilityInput): Tasks
   return { canRead, canWrite: false };
 }
 
+/**
+ * Whether the target's Task contract cannot be proven from the hello features or roster.
+ * A missing roster entry, an offline/unknown peer, or capabilities not yet received are
+ * unknown, not proof of an old server: writes must try the canonical /tasks route first and
+ * let the strict pre-handler absence retry the legacy twin. An online entry that explicitly
+ * omits the contract is a known older server and keeps the direct legacy prefix.
+ */
+export function tasksCapabilityUnknown(input: TasksKernelCapabilityInput): boolean {
+  const roster = input.roster || [];
+  const defaultMgr = (input.defaultManager || '').trim();
+  const target = (input.targetManager || defaultMgr).trim();
+  if (!target) return false;
+  const entry = roster.find((m: TasksKernelManagerEntry): boolean => m.id === target);
+  if (entry) {
+    // An offline/unknown-state peer cannot be proven old; an online entry's contract flag is authoritative.
+    return entry.online !== true;
+  }
+  // A missing declaration for a non-default target is unknown. The default manager is governed
+  // by the hub hello features already folded into the source, so keep its direct legacy path.
+  return target !== defaultMgr;
+}
+
 export function isTaskNotFound(status: number, code: string = ''): boolean {
   return status === 404 && code.trim() === CODE_TASK_NOT_FOUND;
 }

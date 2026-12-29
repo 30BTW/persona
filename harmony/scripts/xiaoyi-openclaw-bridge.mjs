@@ -733,6 +733,22 @@ export function isLegacyTodoRouteAbsent(err) {
   return false;
 }
 
+const PERSONAL_ITEMS_PATH = '/api/v1/modules/personal-todos/items';
+const PERSONAL_TODOS_MODULE_OFF = 'personal_todos_module_off';
+const PERSONAL_TODOS_MODULE_OFF_MESSAGE =
+  'Personal To-dos is switched off on this hub. Enable the Personal To-dos module in Persona, or create the task in the app.';
+
+/**
+ * Classify one target manager's advertised module features, mirroring
+ * TaskRouteCompat.personalTodosRoute in the Harmony client: the module is advertised, explicitly
+ * disabled ("modules" without the personal flag), or unknown (no declaration).
+ */
+export function personalTodosRoute(features) {
+  if (!Array.isArray(features)) return 'unknown';
+  if (features.includes('module.personal-todos')) return 'module';
+  return features.includes('modules') ? 'disabled' : 'unknown';
+}
+
 export class PersonaHubClient {
   constructor(cfg, fetchImpl = globalThis.fetch) {
     this.hubUrl = cfg.hubUrl;
@@ -817,19 +833,43 @@ export class PersonaHubClient {
     return `${parts.join(', ')}.${detail}`;
   }
 
+  /**
+   * After the module route proved absent, verify the target manager's roster before replaying the
+   * write at /todos (mirrors HeadlessHubService.requireLegacyPersonalTodos). An explicit "modules"
+   * marker without Personal To-dos means the module is switched off: refuse with a reason instead
+   * of writing the retiring ledger. A missing/unreadable roster entry cannot rule that out, so it
+   * fails closed too. An older manager that simply never declared modules stays unknown and falls
+   * back to /todos with the same operation id.
+   */
+  async requireLegacyPersonalTodos(absenceError) {
+    const roster = await this.request('/api/v1/managers', 'GET');
+    const manager = this.manager || String(roster?.default || '');
+    const entry = Array.isArray(roster?.managers)
+      ? roster.managers.find((row) => row && String(row.id || '') === manager)
+      : undefined;
+    if (!entry) throw absenceError;
+    if (personalTodosRoute(entry.module_features) === 'disabled') {
+      const error = new Error(PERSONAL_TODOS_MODULE_OFF_MESSAGE);
+      error.code = PERSONAL_TODOS_MODULE_OFF;
+      throw error;
+    }
+  }
+
   async addTodo(title) {
     const opId = randomUUID();
     // H1 (#34745): "remember a to-do" is an owner personal reminder, so POST the personal-todos
-    // module collection ({"item":…}) first. On a verifiable pre-handler route absence (module off
-    // / N-1 Hub), retry the identical create once at the legacy wide /todos collection with the
+    // module collection ({"item":…}) first. On a verifiable pre-handler route absence, verify the
+    // target roster: a switched-off module refuses with a reason, while an N-1 Hub without the
+    // module route retries the identical create once at the legacy wide /todos collection with the
     // same op id. Business 404/403/timeout and every handler refusal never replay, which would
     // risk creating the to-do twice (review finding on #34413).
     try {
-      const res = await this.request('/api/v1/modules/personal-todos/items', 'POST', { title }, opId);
+      const res = await this.request(PERSONAL_ITEMS_PATH, 'POST', { title }, opId);
       const savedTitle = res?.item?.title || res?.task?.title || res?.todo?.title || title;
       return `To-do saved: ${savedTitle}`;
     } catch (err) {
       if (!isLegacyTodoRouteAbsent(err)) throw err;
+      await this.requireLegacyPersonalTodos(err);
       const res = await this.request('/api/v1/todos', 'POST', { title }, opId);
       const savedTitle = res?.item?.title || res?.todo?.title || res?.task?.title || title;
       return `To-do saved: ${savedTitle}`;

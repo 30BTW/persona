@@ -251,7 +251,6 @@
             "harmony/entry/src/main/ets/models/HubRepository.ets",
             "harmony/entry/src/main/ets/models/TaskRouteCompat.ets",
             "harmony/entry/src/main/ets/models/TodoWorkspace.ets",
-            "harmony/entry/src/main/ets/models/ClientResourceController.ets",
             "harmony/entry/src/main/ets/xiaoyi/HeadlessHubService.ets",
             "harmony/scripts/xiaoyi-openclaw-bridge.mjs",
             "sdk/go/ext/hub_http.go",

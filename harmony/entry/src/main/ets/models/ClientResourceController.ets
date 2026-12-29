@@ -88,29 +88,33 @@ export class ClientResourceController {
   /**
    * The personal to-do route of the target manager (#34278). Its roster module_features list is
    * authoritative when present; otherwise hub features speak for the default manager only. A roster
-   * entry that names no modules is an older manager, which the hub's own list cannot declare off.
+   * entry that names no modules, an offline target, a non-default manager without an entry, or
+   * capabilities not yet received is `unknown`: the caller verifies the route instead of assuming
+   * the legacy collection.
    */
   private personalTodosRoute(): PersonalTodosRoute {
     const manager = this.model.profile.manager || this.model.rosterDefaultId || '';
     const roster = this.model.managers || [];
     const entry = roster.find((row: ResourceRow): boolean => row.id === manager);
     const own = personalTodosRoute(entry ? Wire.strings(entry.data(), 'module_features') : []);
-    if (own !== 'legacy') return own;
+    if (own !== 'unknown') return own;
     const isDefault = !manager || manager === this.model.rosterDefaultId || roster.length === 0;
-    const hub = isDefault ? personalTodosRoute(this.model.features || []) : 'legacy';
-    return entry && hub === 'disabled' ? 'legacy' : hub;
+    const hub = isDefault ? personalTodosRoute(this.model.features || []) : 'unknown';
+    // An existing target entry without module_features cannot be ruled off by the hub's own list.
+    return entry && hub === 'disabled' ? 'unknown' : hub;
   }
 
   /**
-   * Create one owner personal reminder. The repository's strict pre-handler fallback retries the
-   * module POST once at /todos with the same op when the route is absent. A module that is switched
-   * off refuses before any request: /todos is retiring, and a task would be a different kind of item.
+   * Create one owner personal reminder. The canonical module route is tried whenever the module is
+   * advertised or the target's capabilities are unknown; the repository's strict pre-handler fallback
+   * retries the module POST once at /todos with the same op when the route is verifiably absent on an
+   * older hub. An explicitly switched-off module refuses before any request: /todos is retiring, and
+   * a task would be a different kind of item.
    */
   private async createPersonalTodo(repo: HubRepository, body: Record<string, Object>, admit: () => boolean): Promise<void> {
     const route = this.personalTodosRoute();
     if (route === 'disabled') throw new Error(PERSONAL_TODOS_MODULE_OFF);
-    const path = route === 'module' ? '/api/v1/modules/personal-todos/items' : '/api/v1/todos';
-    await repo.call(path, 'POST', body, '', admit, false, undefined, false, undefined, managerHeaderFor(this.model.profile.manager));
+    await repo.call('/api/v1/modules/personal-todos/items', 'POST', body, '', admit, false, undefined, false, undefined, managerHeaderFor(this.model.profile.manager));
   }
 
   // A replacement repository may own the same profile and generation during a reconnect.
@@ -294,9 +298,10 @@ export class ClientResourceController {
     const path = '/api/v1/tasks/' + segment(cleanId) + (cleanManager ? '?manager=' + segment(cleanManager) : '');
     if (!current() || this.model.operationBlocked(path)) return 'retry';
     let result: Record<string, Object>;
+    let operation = '';
+    let clockVersionOmitted = false;
     const body = Wire.payload(['done'], [done]);
     try {
-      let operation = '';
       if (claim) {
         const journal = repo.mutations;
         if (journal) await journal.load();
@@ -317,18 +322,22 @@ export class ClientResourceController {
       if (expectedVersion >= 0) {
         body['expected_version'] = expectedVersion;
       } else if (expectedUpdatedAt) {
-        // TaskSummary and the Core detail share updated_at but omit state_revision.
-        // Only the wide ledger can bind this rendered clock to the conditional PATCH.
-        const ledger = '/api/v1/todos/' + segment(cleanId) + (cleanManager ? '?manager=' + segment(cleanManager) : '');
-        const live = domainDetailRow(await repo.call(ledger, 'GET', {}, '', current));
+        // The card carries only updated_at (state_revision is omitted when zero). Read the canonical
+        // task detail to bind that clock to the conditional PATCH. The repository retries the legacy
+        // /todos/{id} twin once only on a verifiable pre-handler absence on an older hub.
+        const detailPath = '/api/v1/tasks/' + segment(cleanId) + (cleanManager ? '?manager=' + segment(cleanManager) : '');
+        const live = domainDetailRow(await repo.call(detailPath, 'GET', {}, '', current));
         if (!current()) return 'retry';
         if (!live || Wire.text(live, 'id') !== cleanId || Wire.text(live, 'manager', cleanManager) !== cleanManager ||
           Wire.text(live, 'updated_at') !== expectedUpdatedAt) return 'drop';
-        const status = Wire.text(live, 'state', Wire.text(live, 'status')).toLowerCase();
-        const completed = !!Wire.text(live, 'done_at') || Wire.bool(live, 'done') || status === 'done' || status === 'completed';
+        const status = Wire.text(live, 'phase', Wire.text(live, 'status', Wire.text(live, 'state'))).toLowerCase();
+        const completed = !!Wire.text(live, 'done_at') || Wire.bool(live, 'done') ||
+          ['done', 'completed'].includes(status);
         if (completed === done) return 'drop';
-        // The wide ledger omits zero. A malformed revision is never an unconditional write.
-        const version = Wire.has(live, 'state_revision') ? Wire.number(live, 'state_revision', -1) : 0;
+        // v0.28 TaskSummary/detail omit state_revision while the PATCH still checks it; send 0 first
+        // and recover the legacy revision after a version_conflict below. v0.29+ reports it here.
+        clockVersionOmitted = !Wire.has(live, 'state_revision');
+        const version = clockVersionOmitted ? 0 : Wire.number(live, 'state_revision', -1);
         if (!Number.isSafeInteger(version) || version < 0) return 'drop';
         body['expected_version'] = version;
         if (claim && (await claim(operation, '')) !== operation) return 'retry';
@@ -337,18 +346,42 @@ export class ClientResourceController {
       result = await repo.call(path, 'PATCH', body, operation, current);
     } catch (error) {
       if (!current()) return 'retry';
-      if (Wire.has(body, 'expected_version') && error instanceof HttpFailure && error.status === 409 && error.code === 'version_conflict') {
-        // A stale card cannot authorize a write against a newer task revision.
+      const versionConflict = error instanceof HttpFailure && error.status === 409 && error.code === 'version_conflict' &&
+        Wire.has(body, 'expected_version');
+      if (versionConflict && clockVersionOmitted) {
+        const recovery = await this.recoverWidgetLegacyRevision(repo, cleanId, cleanManager, expectedUpdatedAt,
+          done, body, claim, operation, current);
+        if (recovery === 'drop') {
+          // A stale card cannot authorize a write against a newer task revision.
+          this.todoRead.change++;
+          return 'drop';
+        }
+        if (recovery === 'retry') return 'retry';
+        try {
+          result = await repo.call(path, 'PATCH', body, operation, current);
+        } catch (retryError) {
+          if (!current()) return 'retry';
+          if (
+            retryError instanceof HttpFailure &&
+            (retryError.status === 400 || retryError.status === 403 || retryError.status === 404 ||
+              retryError.status === 410 || retryError.status === 422 ||
+              (retryError.status === 409 && retryError.code === 'version_conflict'))
+          ) {
+            return 'drop';
+          }
+          return 'retry';
+        }
+      } else if (versionConflict) {
         this.todoRead.change++;
         return 'drop';
-      }
-      if (
+      } else if (
         error instanceof HttpFailure &&
         (error.status === 400 || error.status === 403 || error.status === 404 || error.status === 410 || error.status === 422)
       ) {
         return 'drop';
+      } else {
+        return 'retry';
       }
-      return 'retry';
     }
     // The PATCH is final. Projection and subsequent list failures cannot re-arm the WAL.
     if (current()) {
@@ -367,6 +400,60 @@ export class ClientResourceController {
       }
     }
     return 'applied';
+  }
+  /**
+   * v0.28 servers omit state_revision from the task detail while PATCH still checks the
+   * revision, so the first guarded write with version 0 conflicts. Re-read the canonical detail:
+   * only when the card clock is unchanged and the server still omits the revision does the wide
+   * /todos detail (which carries it) supply the version for one conditional retry. A v0.29+
+   * conflict, a moved clock or a malformed legacy row stays a drop; the write is never unconditional.
+   */
+  private async recoverWidgetLegacyRevision(
+    repo: HubRepository,
+    cleanId: string,
+    cleanManager: string,
+    expectedUpdatedAt: string | undefined,
+    done: boolean,
+    body: Record<string, Object>,
+    claim: ((proposed: string, replacing: string) => Promise<string>) | undefined,
+    operation: string,
+    current: () => boolean
+  ): Promise<'retried' | 'drop' | 'retry'> {
+    const query = cleanManager ? '?manager=' + segment(cleanManager) : '';
+    let live: Record<string, Object> | undefined;
+    try {
+      live = domainDetailRow(await repo.call('/api/v1/tasks/' + segment(cleanId) + query, 'GET', {}, '', current));
+    } catch (_) {
+      return 'retry';
+    }
+    if (!current()) return 'retry';
+    if (!live || Wire.text(live, 'id') !== cleanId || Wire.text(live, 'manager', cleanManager) !== cleanManager ||
+      !expectedUpdatedAt || Wire.text(live, 'updated_at') !== expectedUpdatedAt || Wire.has(live, 'state_revision')) {
+      return 'drop';
+    }
+    let legacy: Record<string, Object> | undefined;
+    try {
+      legacy = domainDetailRow(await repo.call('/api/v1/todos/' + segment(cleanId) + query, 'GET', {}, '', current));
+    } catch (_) {
+      return 'retry';
+    }
+    if (!current()) return 'retry';
+    if (!legacy || Wire.text(legacy, 'id') !== cleanId || Wire.text(legacy, 'manager', cleanManager) !== cleanManager ||
+      !expectedUpdatedAt || Wire.text(legacy, 'updated_at') !== expectedUpdatedAt) {
+      return 'drop';
+    }
+    const status = Wire.text(legacy, 'phase', Wire.text(legacy, 'status', Wire.text(legacy, 'state'))).toLowerCase();
+    const completed = !!Wire.text(legacy, 'done_at') || Wire.bool(legacy, 'done') ||
+      ['done', 'completed'].includes(status);
+    if (completed === done) return 'drop';
+    const version = Wire.has(legacy, 'state_revision') ? Wire.number(legacy, 'state_revision', -1) : -1;
+    if (!Number.isSafeInteger(version) || version < 0) return 'drop';
+    body['expected_version'] = version;
+    // Mirror the failed-receipt claim rule: atomically re-bind this operation and fail closed if a
+    // newer widget click superseded the queue identity.
+    if (claim && (await claim(operation, operation)) !== operation) return 'retry';
+    if (!current()) return 'retry';
+    return 'retried';
   }
   private commitResourceRows(
     rows: ResourceRow[],

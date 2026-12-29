@@ -422,6 +422,29 @@ test('Workspace follows the selected Manager when the task contract changes', as
   assert.equal(workspace.source, 'core_tasks');
 });
 
+test('Workspace writes try /tasks first when capabilities are unknown and stay /todos for a known old peer', async () => {
+  // Offline target entry: contract cannot be proven, so reads stay on the legacy list but
+  // writes address the canonical item route; HubRepository owns the absence-only retry.
+  const offline = await opened({
+    managers: [ResourceRow.from({ id: 'work', online: false }, 'manager')],
+    todos: [todo('todo_old')]
+  });
+  assert.equal(offline.workspace.source, 'legacy');
+  assert.equal(await offline.workspace.setDone(offline.workspace.items[0], true, true), true, offline.workspace.error);
+  const firstWrite = offline.state.calls.find(call => call.method === 'PATCH');
+  assert.equal(firstWrite.path, '/api/v1/tasks/todo_old?manager=work');
+
+  // An online peer that explicitly omits the contract is a known older server: direct /todos.
+  const oldPeer = await opened({
+    managers: [ResourceRow.from({ id: 'work', online: true }, 'manager')],
+    todos: [todo('todo_old')]
+  });
+  assert.equal(oldPeer.workspace.source, 'legacy');
+  assert.equal(await oldPeer.workspace.setDone(oldPeer.workspace.items[0], true, true), true, oldPeer.workspace.error);
+  const legacyWrite = oldPeer.state.calls.find(call => call.method === 'PATCH');
+  assert.equal(legacyWrite.path, '/api/v1/todos/todo_old?manager=work');
+});
+
 test('Workspace keeps a module failure on that source and refuses a captured deletion after capability loss', async () => {
   const { workspace, state } = await opened({
     managers: [coreManager], features: personalFeatures,

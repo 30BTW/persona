@@ -336,7 +336,7 @@ test('P2-6 HubRepository.todos does not read personal when the probe is off', as
 // ---------------------------------------------------------------------------
 
 function feedFixture(handler, options = {}) {
-  const state = { epoch: 7, manager: MGR, selected: undefined };
+  const state = { epoch: 7, manager: MGR, selected: undefined, responseHeaders: options.responseHeaders ?? {} };
   const repository = {
     owner: MGR,
     calls: [],
@@ -344,6 +344,10 @@ function feedFixture(handler, options = {}) {
       const call = { path, method, body, op };
       this.calls.push(call);
       return handler(call, state);
+    },
+    async callWithHeaders(path, method = 'GET') {
+      const data = await this.call(path, method);
+      return { status: 200, data, headers: state.responseHeaders };
     }
   };
   const selected = new ResourceRow(CID, 'Conversation', 'conversation');
@@ -376,7 +380,38 @@ async function openFeed(model) {
   return feed;
 }
 
-test('P1-2 AssistantFeed restores origin/rich fields via the wide ledger merge instead of emptying todos', async () => {
+test('P1-2 v0.28+ list declares origin via the CloseGuard header and never reads the legacy ledger', async () => {
+  const fx = feedFixture(async ({ path }) => {
+    if (path.startsWith('/api/v1/tasks')) {
+      // v0.28 TaskSummary carries origin for conversation tasks; origin-less rows are non-conversation tasks.
+      return { tasks: [
+        { id: 't1', manager: MGR, origin: CID, title: 'Chat task', phase: 'working' },
+        { id: 't2', manager: MGR, title: 'Outside chat', phase: 'working' }
+      ] };
+    }
+    if (path.startsWith('/api/v1/modules/personal-todos/items')) return { items: [] };
+    if (path.includes('/feed')) return { items: [], plans: {} };
+    return {};
+  }, {
+    features: ['tasks_contracts_v1', 'module.personal-todos'],
+    responseHeaders: { 'x-persona-tasks-close-guard': '1' }
+  });
+  const feed = new AssistantFeedModel();
+  await feed.open(fx.model, fx.model.selected, false);
+  await feed.refresh();
+  assert.equal(feed.todosReady, true);
+  assert.deepEqual(feed.todos.map((t) => t.id), ['t1']);
+  assert.deepEqual(feed.directoryTodos.map((t) => t.id).sort(), ['t1', 't2']);
+  // No request to the retiring wide ledger, including the related_conversation_id recovery read.
+  assert.deepEqual(
+    fx.repository.calls.filter((c) => c.path.startsWith('/api/v1/todos')).map((c) => c.path),
+    []
+  );
+  assert.ok(feed.openTodo('t1'));
+  assert.equal(feed.openTodo('t2'), undefined);
+});
+
+test('P1-2 v0.27 list omits origin and the rich legacy ledger restores conversation attribution', async () => {
   const rich = {
     id: 't1', manager: MGR, origin: CID, title: 'Chat task',
     ask: { asked_at: '2026-12-22T09:00:00Z' },
@@ -385,20 +420,19 @@ test('P1-2 AssistantFeed restores origin/rich fields via the wide ledger merge i
   };
   const fx = feedFixture(async ({ path }) => {
     if (path.startsWith('/api/v1/tasks')) {
-      // Sparse TaskSummary: no origin/ask/agents/plan_id/start_error.
+      // v0.24-v0.27 advertise tasks_contracts_v1 but TaskSummary has no origin.
       return { tasks: [{ id: 't1', manager: MGR, title: 'Chat task', phase: 'working' }] };
     }
     if (path.includes('related_conversation_id=' + CID)) return { todos: [rich] };
     if (path.startsWith('/api/v1/todos')) return { todos: [rich] };
     if (path.startsWith('/api/v1/modules/personal-todos/items')) return { items: [] };
-    if (path.includes('/feed')) return { items: [], plans: {} };
     return {};
-  }, { features: ['tasks_contracts_v1', 'module.personal-todos'] });
+  }, { features: ['tasks_contracts_v1'] });
   const feed = new AssistantFeedModel();
   await feed.open(fx.model, fx.model.selected, false);
   await feed.refresh();
   assert.equal(feed.todosReady, true);
-  assert.equal(feed.todos.length, 1, 'the conversation task must survive the sparse summary');
+  assert.equal(feed.todos.length, 1, 'the conversation task survives the sparse v0.27 summary');
   const row = feed.todos[0];
   assert.equal(row.id, 't1');
   assert.equal(row.origin, CID);
@@ -406,8 +440,8 @@ test('P1-2 AssistantFeed restores origin/rich fields via the wide ledger merge i
   assert.equal(row.start_error, 'boom');
   assert.ok(row.ask && row.ask.asked_at);
   assert.equal(row.agents.length, 1);
-  // openTodo ownership attribution must accept the enriched row.
-  assert.ok(feed.openTodo('t1'));
+  assert.ok(fx.repository.calls.some((c) =>
+    c.path.startsWith('/api/v1/todos?related_conversation_id=' + CID)));
 });
 
 test('P2-4 a non-absence personal module failure keeps the successfully read Core directory', async () => {
@@ -446,7 +480,7 @@ test('P2-3 AssistantFeed pages all /tasks rows before the origin filter', async 
   assert.deepEqual(feed.todos.map((t) => t.id).sort(), ['t1', 't2']);
 });
 
-test('P1-2 without rich attribution reachable the sparse directory is still retained and never throws', async () => {
+test('P1-2 v0.27 rich ledger answers empty: the sparse directory is retained and never throws', async () => {
   const fx = feedFixture(async ({ path }) => {
     if (path.startsWith('/api/v1/tasks')) return { tasks: [{ id: 't1', manager: MGR, title: 'Sparse' }] };
     if (path.includes('related_conversation_id')) return { todos: [] };
@@ -460,4 +494,6 @@ test('P1-2 without rich attribution reachable the sparse directory is still reta
   assert.equal(feed.directoryTodos.some((t) => t.id === 't1'), true);
   // No origin → not in the conversation filter, but the directory is not lost.
   assert.equal(feed.todos.length, 0);
+  // The old-server recovery read still runs (the v0.28+ header is absent).
+  assert.ok(fx.repository.calls.some((c) => c.path.startsWith('/api/v1/todos')));
 });

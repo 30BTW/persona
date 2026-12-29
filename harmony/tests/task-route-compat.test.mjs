@@ -149,10 +149,11 @@ test('legacyPathForTaskPath reverses the migrated twins with query preservation 
   assert.equal(legacyPathForTaskPath('/api/v1/tasks/todo-1?manager=w', 'GET'), '/api/v1/todos/todo-1?manager=w');
   assert.equal(legacyPathForTaskPath('/api/v1/tasks/todo-1', 'HEAD'), '/api/v1/todos/todo-1');
   // H1: the bare collection GET moved to /tasks as primary and may strict-fallback to the wide
-  // /todos ledger on an N-1 Hub; collection POST create still has no legacy twin here.
+  // /todos ledger on an N-1 Hub. Collection POST create takes the same pre-handler absence retry
+  // for unknown-capability workspace creates; business refusals never map.
   assert.equal(legacyPathForTaskPath('/api/v1/tasks', 'GET'), '/api/v1/todos');
   assert.equal(legacyPathForTaskPath('/api/v1/tasks?manager=w', 'GET'), '/api/v1/todos?manager=w');
-  assert.equal(legacyPathForTaskPath('/api/v1/tasks', 'POST'), undefined);
+  assert.equal(legacyPathForTaskPath('/api/v1/tasks', 'POST'), '/api/v1/todos');
   // Personal module collection/item reverse to the legacy wide routes for the N-1 absence retry.
   assert.equal(legacyPathForTaskPath('/api/v1/modules/personal-todos/items', 'POST'), '/api/v1/todos');
   assert.equal(legacyPathForTaskPath('/api/v1/modules/personal-todos/items/p-1?manager=w', 'PATCH'), '/api/v1/todos/p-1?manager=w');

@@ -78,6 +78,7 @@ import type {
   ExternalEntityLike
 } from '../core/InboxSuggestionErrors';
 import type { CoreTasksSplitTab, TasksKernelManagerEntry } from '../core/TasksKernel';
+import { tasksCapabilityUnknown } from '../core/TasksKernel';
 import {
   parseActiveTodoBlockers,
   parsePrerequisiteEntries,
@@ -231,9 +232,28 @@ function itemWrite(owner: TodoDetachedOwner, method: 'POST' | 'PATCH' | 'DELETE'
       method, body
     };
   }
-  // legacy source: the manager/hub does not advertise the Core contract, so the wide /todos
-  // prefix remains the direct primary path (no /tasks probe on an old Hub).
+  if (owner.source === 'legacy' && workspaceWriteTargetsCanonicalTasks(owner)) {
+    // Capabilities are unknown (offline/missing target or not yet received), not proven old:
+    // try the canonical domain first; HubRepository's strict absence retry reaches /todos once
+    // with the same op. The legacy detail read below stays direct because it self-recovers.
+    return {
+      path: '/api/v1/tasks' + (id ? '/' + pathPart(id) : '') + managerQuery(owner.managerId),
+      method, body
+    };
+  }
+  // legacy source with an explicit older peer: the wide /todos prefix remains the direct
+  // primary path (no /tasks probe on an old Hub).
   return { path: '/api/v1/todos' + (id ? '/' + pathPart(id) : '') + managerQuery(owner.managerId), method, body };
+}
+
+function workspaceWriteTargetsCanonicalTasks(owner: TodoDetachedOwner): boolean {
+  const defaultManager = owner.client.rosterDefaultId || owner.client.profile.manager || '';
+  return tasksCapabilityUnknown({
+    features: owner.client.features,
+    roster: taskManagerEntries(owner.client),
+    defaultManager,
+    targetManager: owner.managerId || defaultManager
+  });
 }
 
 export class TodoWorkspaceAgent {

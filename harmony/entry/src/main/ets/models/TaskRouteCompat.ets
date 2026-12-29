@@ -23,10 +23,13 @@ export const PERSONAL_ITEMS_PREFIX: string = '/api/v1/modules/personal-todos/ite
 
 /**
  * Which route a personal to-do write uses, as `TaskRouteFallback.swift` decides it on Apple:
- * the module when it is advertised, the wide `/todos` collection when the target never heard of
- * modules, and neither when the target reports its modules without Personal To-dos (switched off).
+ * the module when it is advertised, `disabled` when the target reports its modules without
+ * Personal To-dos, and `unknown` when the target never declared its modules (offline peer,
+ * non-default manager without a roster entry, capabilities not yet received). Unknown must not
+ * be guessed as a legacy server: callers attempt the canonical module route first and only the
+ * strict pre-handler absence retry reaches `/todos` on a server that lacks the module route.
  */
-export type PersonalTodosRoute = 'module' | 'disabled' | 'legacy';
+export type PersonalTodosRoute = 'module' | 'disabled' | 'unknown';
 
 /** Error code and string key of a personal to-do write refused because the module is off. */
 export const PERSONAL_TODOS_MODULE_OFF: string = 'personal_todos_module_off';
@@ -34,7 +37,7 @@ export const PERSONAL_TODOS_MODULE_OFF: string = 'personal_todos_module_off';
 /** Classify one target's advertised features (a manager's `module_features` or the hub hello). */
 export function personalTodosRoute(features: readonly string[]): PersonalTodosRoute {
   if (features.includes('module.personal-todos')) return 'module';
-  return features.includes('modules') ? 'disabled' : 'legacy';
+  return features.includes('modules') ? 'disabled' : 'unknown';
 }
 
 /**
@@ -244,8 +247,10 @@ export function legacyPathForTaskPath(taskPath: string, method: string = 'GET'):
   if (tail === '') {
     // H1 (#34745): the directory/list primary moved to the sparse /tasks collection. An N-1 Hub
     // without the Core list route answers pre-handler absence, so the identical GET may retry the
-    // wide /todos ledger once. Only the read maps here; collection POST create keeps its own rules.
-    return verb === 'GET' || verb === 'HEAD' ? TODO_PREFIX + query : undefined;
+    // wide /todos ledger once. A collection POST may take the same single absence retry for an
+    // unknown-capability create: the predicate proves no handler ran and the op id keeps the
+    // replay idempotent; business refusals never map.
+    return verb === 'GET' || verb === 'HEAD' || verb === 'POST' ? TODO_PREFIX + query : undefined;
   }
   const segments = tail.split('/').filter((segment: string): boolean => segment.length > 0);
   if (segments.length === 0) return undefined;

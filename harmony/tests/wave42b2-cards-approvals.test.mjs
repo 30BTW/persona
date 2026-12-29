@@ -567,7 +567,51 @@ test('#24067, #24032, #22425: visual evidence, comment/image envelopes, readabil
   assert.equal(requestedRoutes.length, 0);
   const bytes = await feed.fetchDecisionVisualImageBytes('td-1', '/api/v1/todos/td-1/images/decision-2026-12-08T10:00:00Z');
   assert.equal(bytes?.byteLength, 8);
-  assert.equal(requestedRoutes[0], '/api/v1/todos/td-1/images/decision-2026-12-08T10:00:00Z?manager=work');
+  // Old message URLs are fetched through the Core task image twin, never the retiring ledger.
+  assert.equal(requestedRoutes[0], '/api/v1/tasks/td-1/images/decision-2026-12-08T10:00:00Z?manager=work');
+  assert.ok(!requestedRoutes.some((route) => route.startsWith('/api/v1/todos/')));
+});
+
+test('decision image fetch replays the verified legacy URL only when the task image route is absent', async () => {
+  const requestedRoutes = [];
+  const feed = await openTestFeed({
+    async call() { return { items: [], todos: [], task_cards: [], plans: {} }; },
+    transport: {
+      async requestBytes(route) {
+        requestedRoutes.push(route);
+        if (route.startsWith('/api/v1/tasks/')) {
+          throw Object.assign(new Error('not found'), { status: 404, code: 'route_not_found', rawBody: '' });
+        }
+        return { data: new ArrayBuffer(8), contentType: 'image/png' };
+      }
+    }
+  });
+  const bytes = await feed.fetchDecisionVisualImageBytes('td-1', '/api/v1/todos/td-1/images/decision-2026-12-08T10:00:00Z');
+  assert.equal(bytes?.byteLength, 8);
+  assert.deepEqual(requestedRoutes, [
+    '/api/v1/tasks/td-1/images/decision-2026-12-08T10:00:00Z?manager=work',
+    '/api/v1/todos/td-1/images/decision-2026-12-08T10:00:00Z?manager=work'
+  ]);
+});
+
+test('decision image fetch does not replay a business image error at the legacy route', async () => {
+  const requestedRoutes = [];
+  const feed = await openTestFeed({
+    async call() { return { items: [], todos: [], task_cards: [], plans: {} }; },
+    transport: {
+      async requestBytes(route) {
+        requestedRoutes.push(route);
+        throw Object.assign(new Error('image gone'), {
+          status: 404,
+          code: 'decision_image_not_found',
+          rawBody: JSON.stringify({ code: 'decision_image_not_found', error: 'image not found' })
+        });
+      }
+    }
+  });
+  const result = await feed.fetchDecisionVisualImageResult('td-1', '/api/v1/todos/td-1/images/decision-2026-12-08T10:00:00Z');
+  assert.equal(result.status, 404);
+  assert.deepEqual(requestedRoutes, ['/api/v1/tasks/td-1/images/decision-2026-12-08T10:00:00Z?manager=work']);
 });
 
 test('#25863 & #25724: ApprovalExplanation command/explanation previews & CardTime interface locale', () => {

@@ -6,6 +6,7 @@ import type { AssistantFeedModel, DecisionBlockerState, DecisionImageFetchResult
 import { feedSnapshot, hasId, replaceStringMap, segment, timestamp } from './AssistantFeedActions';
 import { SnapshotIndexCache } from '../core/ChatDiagnostics';
 import { isPermanentDecisionEvidenceStatus } from '../core/DecisionEvidenceState';
+import { isRouteAbsenceFailure, routeAbsenceEvidenceFromError } from './TaskRouteCompat';
 import { receiptWireState } from './AssistantReceipt';
 import { Wire, ResourceRow } from './Wire';
 
@@ -413,20 +414,44 @@ export class AssistantTodoController {
     }
     const repository = this.repository;
     const routeSnapshot = this.host.routeSnapshot();
-    const route = this.host.ownerPath(path);
+    const legacyRoute = this.host.ownerPath(path);
+    // Old messages carry the legacy /todos image address. Request the Core twin first (#34278);
+    // only a verifiable pre-handler route absence on an older hub replays the original address.
+    const legacyPrefix = '/api/v1/todos/' + segment(cleanId) + '/images/decision-';
+    const canonicalPath = matchedPrefix === legacyPrefix
+      ? '/api/v1/tasks/' + segment(cleanId) + '/images/decision-' + suffix
+      : path;
+    const route = this.host.ownerPath(canonicalPath);
+    const active = (): boolean => this.host.current(run) && this.repository === repository &&
+      this.host.routeIsCurrent(routeSnapshot);
     try {
       const response = await repository.transport.requestBytes(route);
-      if (!this.host.current(run) || this.repository !== repository || !this.host.routeIsCurrent(routeSnapshot)) {
+      if (!active()) {
         return { status: 0, permanent: false };
       }
       return { bytes: response.data, status: 200, permanent: false };
     } catch (err) {
-      if (!this.host.current(run) || this.repository !== repository || !this.host.routeIsCurrent(routeSnapshot)) {
-        return { status: 0, permanent: false };
+      if (route !== legacyRoute && isRouteAbsenceFailure(routeAbsenceEvidenceFromError(err))) {
+        try {
+          const response = await repository.transport.requestBytes(legacyRoute);
+          if (!active()) {
+            return { status: 0, permanent: false };
+          }
+          return { bytes: response.data, status: 200, permanent: false };
+        } catch (fallbackErr) {
+          return this.imageFailureResult(fallbackErr as Object, active);
+        }
       }
-      const status = err && typeof err === 'object' ? Wire.number(err as Object as Record<string, Object>, 'status', 0) : 0;
-      return { status, permanent: isPermanentDecisionEvidenceStatus(status) };
+      return this.imageFailureResult(err as Object, active);
     }
+  }
+
+  private imageFailureResult(err: Object, active: () => boolean): DecisionImageFetchResult {
+    if (!active()) return { status: 0, permanent: false };
+    const status = err && typeof err === 'object'
+      ? Wire.number(err as Object as Record<string, Object>, 'status', 0)
+      : 0;
+    return { status, permanent: isPermanentDecisionEvidenceStatus(status) };
   }
 
   async fetchDecisionVisualImageBytes(todoId: string, imageUrl: string): Promise<ArrayBuffer | undefined> {
