@@ -1129,6 +1129,11 @@ function AssistantSettingsForManager({ manager, owner, bare, revealAnchor }: { m
   const routed = info?.main_machine_id && execution?.machine_id && execution.machine_id !== info.main_machine_id;
   const runtime = routed ? {} : mainRuntimeDetails(info?.main, execution ?? undefined);
   const entries = useMemo(() => memoryEntries(files ?? []), [files]);
+  const openEntry = useMemo(
+    () => (open ? (entries.find((e) => e.file.name === open.file.name) ?? open) : null),
+    [entries, open],
+  );
+  const readOnly = Boolean(info?.manager && info.manager !== manager);
   const on = tasks?.filter((task) => task.enabled).length ?? 0;
   const next = tasks ? upcoming(tasks, 1)[0] : undefined;
   const inboxForwardSourcesHref = `${integrationHref({ kind: "data-flow", tab: "rules" }, manager)}#inbox-todo-forward`;
@@ -1788,7 +1793,7 @@ function AssistantSettingsForManager({ manager, owner, bare, revealAnchor }: { m
 
       <SettingsChapter id="memory-repos" title={t("settings-toc.assistant_memory_repos")}>
       <Group anchor="knows" title={t("settings-assistantsettings.knows_title")} footer={t("settings-assistantsettings.knows_footer")}>
-        {info && <AboutMe notesSaves={notesSaves} info={info} onSaved={(notes) => setInfo((i) => (i ? { ...i, notes, notes_effective: notes.trim() } : i))} />}
+        {info && <AboutMe notesSaves={notesSaves} info={info} readOnly={readOnly} onSaved={(notes) => setInfo((i) => (i ? { ...i, notes, notes_effective: notes.trim() } : i))} />}
         <div className="flex items-center gap-2 px-4 pt-3 pb-1.5">
           <span className="flex-1 text-[13px] font-medium text-ink">{t("settings-assistantsettings.memory")}</span>
           {files && entries.length > 0 && <span className="text-[11.5px] text-ink-3 tabular-nums">{t("settings-assistantsettings.memory_count", { count: entries.length })}</span>}
@@ -1848,7 +1853,7 @@ function AssistantSettingsForManager({ manager, owner, bare, revealAnchor }: { m
       )}
 
       {!workspaceSettingsInModule && (
-        <DirectionNotes deps={directionNotes} onOpenPermissions={() => {
+        <DirectionNotes deps={directionNotes} readOnly={readOnly} onOpenPermissions={() => {
           const select = document.querySelector<HTMLSelectElement>('[data-settings-row="default-permissions"] select');
           select?.scrollIntoView?.({ block: "center" });
           select?.focus({ preventScroll: true });
@@ -1941,11 +1946,12 @@ function AssistantSettingsForManager({ manager, owner, bare, revealAnchor }: { m
 
       </SettingsChapter>
 
-      {open && (
+      {openEntry && (
         <MemoryDialog
           scopedApi={scopedApi}
-          key={open.file.name}
-          entry={open}
+          key={openEntry.file.name}
+          entry={openEntry}
+          readOnly={readOnly}
           onClose={() => setOpen(null)}
           onChanged={() => void loadMemory()}
         />
@@ -2019,50 +2025,111 @@ function IntegerSettingField({ value, min = 0, max = MAX_ARCHIVE_DAYS, disabled,
 
 /** "About me": what Persona is told about you. Until saved here it shows hub.json's text; saving (even empty) makes this the
  *  one. Saved with "Save", and when leaving the page with changes. */
-function AboutMe({ notesSaves, info, onSaved }: { notesSaves: ReturnType<typeof aboutMeSaves>; info: AssistantState; onSaved: (notes: string) => void }) {
+function AboutMe({
+  notesSaves,
+  info,
+  readOnly = false,
+  onSaved,
+}: {
+  notesSaves: ReturnType<typeof aboutMeSaves>;
+  info: AssistantState;
+  readOnly?: boolean;
+  onSaved: (notes: string) => void;
+}) {
   const original = info.notes ?? info.notes_effective ?? "";
-  const [text, setText] = useState(() => notesSaves.pending?.value ?? notesSaves.saved ?? original);
-  const [base, setBase] = useState(() => notesSaves.saved ?? original);
+  const [text, setText] = useState(() => (readOnly ? original : notesSaves.pending?.value ?? notesSaves.saved ?? original));
+  const [base, setBase] = useState(() => (readOnly ? original : notesSaves.saved ?? original));
   const [busy, setBusy] = useState(false);
   const changed = text !== base;
   const latest = useRef({ text, changed });
   latest.current = { text, changed };
+  const readOnlyRef = useRef(readOnly);
+  readOnlyRef.current = readOnly;
+  const wasReadOnlyRef = useRef(readOnly);
   const editor = useRef({ generation: 0, mounted: false });
+  const onSavedRef = useRef(onSaved);
+  onSavedRef.current = onSaved;
 
-  const acknowledge = async (value: string, promise: Promise<boolean>, quiet: boolean, notify = true) => {
-    const generation = editor.current.generation;
-    if (editor.current.mounted) setBusy(true);
-    const current = () => notesSaves.current(generation) && (quiet || editor.current.mounted);
-    try {
-      if (!await promise || !current()) return;
-      if (editor.current.mounted) {
-        // Acknowledging A advances the baseline only; a newer edited B stays dirty.
-        setBase(value);
-        onSaved(value);
-        void refreshAssistant().catch(() => {});
-      }
-      if (notify) toast(t(quiet ? "settings-assistantsettings.about_saved" : "settings-assistantsettings.saved_new_chats"), "ok");
-    } catch (e) {
-      if (current() && (notify || latest.current.text === value)) toast(t("settings-assistantsettings.about_save_failed", { error: errorText(e) }), "error");
-    } finally {
-      if (current() && editor.current.mounted) setBusy(false);
+  useEffect(() => {
+    if (readOnly) {
+      setText(original);
+      setBase(original);
+      latest.current = { text: original, changed: false };
+    } else if (wasReadOnlyRef.current) {
+      const nextBase = notesSaves.saved ?? original;
+      const nextText = notesSaves.pending?.value ?? nextBase;
+      setBase(nextBase);
+      setText(nextText);
+      latest.current = { text: nextText, changed: nextText !== nextBase };
     }
-  };
-  const save = (value = text, quiet = false) => acknowledge(value, notesSaves.save(value), quiet);
+    wasReadOnlyRef.current = readOnly;
+  }, [readOnly, original, notesSaves]);
+
+  const acknowledge = useCallback(
+    async (value: string, promise: Promise<boolean>, quiet: boolean, notify = true) => {
+      if (readOnlyRef.current) return;
+      const generation = editor.current.generation;
+      if (editor.current.mounted) setBusy(true);
+      const current = () => notesSaves.current(generation) && (quiet || editor.current.mounted);
+      try {
+        const ok = await promise;
+        if (!current() || readOnlyRef.current) return;
+        if (!ok) {
+          if (notify || latest.current.text === value) {
+            toast(
+              t("settings-assistantsettings.about_save_failed", {
+                error: t("settings-assistantsettings.memory_read_only"),
+              }),
+              "error",
+            );
+          }
+          return;
+        }
+        if (editor.current.mounted) {
+          // Acknowledging A advances the baseline only; a newer edited B stays dirty.
+          setBase(value);
+          onSavedRef.current(value);
+          void refreshAssistant().catch(() => {});
+        }
+        if (notify) toast(t(quiet ? "settings-assistantsettings.about_saved" : "settings-assistantsettings.saved_new_chats"), "ok");
+      } catch (e) {
+        if (current() && !readOnlyRef.current && (notify || latest.current.text === value)) {
+          toast(t("settings-assistantsettings.about_save_failed", { error: errorText(e) }), "error");
+        }
+      } finally {
+        if (current() && editor.current.mounted) setBusy(false);
+      }
+    },
+    [notesSaves],
+  );
+  const save = useCallback(
+    (value = text, quiet = false) => {
+      if (readOnlyRef.current) return Promise.resolve();
+      return acknowledge(value, notesSaves.save(value), quiet);
+    },
+    [acknowledge, notesSaves, text],
+  );
 
   useEffect(() => {
     editor.current = { generation: notesSaves.attach(), mounted: true };
     // A remount may have read the hub before its predecessor's queued write committed.
-    const pending = notesSaves.pending;
-    if (pending) void acknowledge(pending.value, pending.promise, true, false);
-    else if (notesSaves.saved !== undefined) { setBase(notesSaves.saved); onSaved(notesSaves.saved); }
+    if (!readOnlyRef.current) {
+      const pending = notesSaves.pending;
+      if (pending) void acknowledge(pending.value, pending.promise, true, false);
+      else if (notesSaves.saved !== undefined) {
+        setBase(notesSaves.saved);
+        onSavedRef.current(notesSaves.saved);
+      }
+    }
     return () => {
       editor.current.mounted = false;
       const { text: value, changed: dirty } = latest.current;
-      if (dirty || (notesSaves.pending && notesSaves.pending.value !== value)) void save(value, true);
+      if (!readOnlyRef.current && (dirty || (notesSaves.pending && notesSaves.pending.value !== value))) {
+        void acknowledge(value, notesSaves.save(value), true);
+      }
       notesSaves.detach();
     };
-  }, [notesSaves]);
+  }, [acknowledge, notesSaves]);
 
   return (
     <div className="px-4 py-3">
@@ -2074,17 +2141,32 @@ function AboutMe({ notesSaves, info, onSaved }: { notesSaves: ReturnType<typeof 
         className={cx(textareaClass, "min-h-[132px]")}
         rows={6}
         value={text}
+        disabled={readOnly}
         aria-label={t("settings-assistantsettings.about_me")}
         placeholder={t("settings-assistantsettings.about_placeholder")}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => {
+          if (!readOnlyRef.current) setText(e.target.value);
+        }}
       />
       <div className="mt-2 flex items-start gap-3">
         <p className="min-w-0 flex-1 text-[11.5px] leading-relaxed text-ink-3">
           {t("settings-assistantsettings.about_note")}
           {info.notes === undefined && original ? t("settings-assistantsettings.about_note_hub") : ""}
         </p>
-        {changed && <Button tone="quiet" disabled={busy} onClick={() => setText(base)}>{t("settings-assistantsettings.revert")}</Button>}
-        <Button tone="primary" busy={busy} disabled={!changed} onClick={() => void save()}>{t("common.save")}</Button>
+        {changed && (
+          <Button
+            tone="quiet"
+            disabled={busy || readOnly}
+            onClick={() => {
+              if (!readOnlyRef.current) setText(base);
+            }}
+          >
+            {t("settings-assistantsettings.revert")}
+          </Button>
+        )}
+        <Button tone="primary" busy={busy} disabled={readOnly || !changed} onClick={() => void save()}>
+          {t("common.save")}
+        </Button>
       </div>
     </div>
   );
