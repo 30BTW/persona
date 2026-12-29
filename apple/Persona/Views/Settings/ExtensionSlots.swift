@@ -188,7 +188,7 @@ import PersonaWire
     /// A catalog that was successfully read and still belongs to the active source. `nil` while the current source
     /// is loading, after a source switch (until its reload succeeds), or after a failed first read. A failed refresh
     /// of the same source keeps returning the previously read catalog.
-    struct LoadedCatalog {
+    struct LoadedCatalog: Equatable {
         let scope: Scope
         let defaultManagerID: String?
         let pages: [ExtensionUIPlace]

@@ -1048,7 +1048,7 @@ struct ExtensionSlotsSyncDriver: View {
             .task(id: source) {
                 await slots.reload(for: source)
             }
-            .onChange(of: slots.pages) { _, _ in
+            .onChange(of: slots.loadedCatalog) { _, _ in
                 probe.syncFromSharedSlots(scope: scope)
             }
     }

@@ -829,12 +829,131 @@ struct HealthPlaceRoutingTests {
         #expect(probe.matches(HealthExtensionHomeProbe.scope(for: model)) == true)
     }
 
+    /// Returning to the default Manager after its health/home slot was removed must resync even though the
+    /// catalog's `pages` list stays empty across the explicit-assistant excursion (B's empty list and A's new
+    /// empty list are equal). The driver observes `loadedCatalog`, which still changes nil -> empty (#48616 P2).
+    @Test @MainActor func returningToDefaultAfterHomeRemovedResyncsViaLoadedCatalog() async throws {
+        let hub = FakeHub()
+        let homeJSON = #"{"ui":[{"extension":"health","id":"home","title":"Health","placement":"nav_page"}]}"#
+        let emptyJSON = #"{"ui":[]}"#
+        let rosterJSON = #"{"default":"mgr-default","managers":[{"id":"mgr-default","name":"Main"},{"id":"mgr-secondary","name":"Work"}]}"#
+        // The app reads the roster on connect; a 404 there means "no roster" and drops the assistant pick below.
+        hub.on("GET", "/api/v1/managers", json: rosterJSON)
+        let returnGate = CatalogGate()
+        var armReturnGate = false
+        hub.onAsync("GET", "/api/v1/extensions/-/ui") { req in
+            if req.headers[APIClient.managerHeader] == "mgr-secondary" {
+                return Data(emptyJSON.utf8)
+            }
+            if armReturnGate {
+                await returnGate.wait()
+                return Data(emptyJSON.utf8)
+            }
+            return Data(homeJSON.utf8)
+        }
+
+        let model = AppModel(stateFolder: FileManager.default.temporaryDirectory.appending(path: "health-empty-" + UUID().uuidString))
+        model.linkHooksForTests = (transport: try #require(hub.client.transport), socket: { SyncSocket() })
+        model.connectOnly(ServerConfig(url: hub.url, token: "synthetic"))
+        model.handle(.hello(HubHello(features: ["modules", "extension_ui_slots"])), group: "")
+        model.managerRosters[""] = ManagerRoster(try JSON.decoder.decode(APIClient.ManagerList.self, from: Data(rosterJSON.utf8)))
+
+        let slots = ExtensionSlots(app: model)
+        let probe = HealthExtensionHomeProbe(deps: .init(
+            api: { hub.client },
+            loadedCatalog: { slots.loadedCatalog },
+            fetchDefaultNavPages: { _ in [] }
+        ))
+
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let host = Text("Host")
+            .frame(width: 390, height: 844)
+            .background { ExtensionSlotsSyncDriver(slots: slots, probe: probe) }
+            .environment(model)
+        let controller = UIHostingController(rootView: host)
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        controller.view.layoutIfNeeded()
+
+        // A: default Manager with a health home, synced through the driver.
+        try await waitUntil { probe.hasExtensionHome && slots.loadedCatalog != nil }
+
+        // Switch to the explicit assistant B: its catalog is empty and its ownership must not overwrite A's probe.
+        model.assistantPicks[""] = "mgr-secondary"
+        try await waitUntil { slots.loadedCatalog?.scope.manager == "mgr-secondary" }
+        #expect(slots.pages.isEmpty, "B has no health/home slot")
+        #expect(probe.hasExtensionHome == true, "B's catalog is not the default Manager's and must not clear A's result")
+
+        // Return to A while A's home was removed in the meantime; hold A's response so the source-cleared nil
+        // success fact is observable before the empty catalog is applied.
+        armReturnGate = true
+        model.assistantPicks[""] = nil
+        // The success fact is cleared as soon as the source switches, before the driver's task sends A's request.
+        // Wait for that request to reach the gate, or `release()` would come first and leave it waiting forever.
+        try await waitUntil { slots.loadedCatalog == nil && returnGate.isWaiting }
+        let pagesDuringReturn = slots.pages
+        #expect(pagesDuringReturn.isEmpty, "B's empty list stays visible while A reloads")
+
+        returnGate.release()
+        try await waitUntil { !probe.hasExtensionHome }
+
+        #expect(slots.pages.isEmpty, "A now serves an empty catalog too: pages never changed across B -> A")
+        #expect(pagesDuringReturn == slots.pages, "the observed pages value was identical before and after A's empty read")
+        let finalCatalog = try #require(slots.loadedCatalog)
+        #expect(finalCatalog.defaultManagerID == "mgr-default")
+        #expect(finalCatalog.scope.manager == nil)
+        #expect(finalCatalog.pages.isEmpty)
+    }
+
+    /// A failed refresh of the same source keeps the previously loaded success fact (and the probe's home),
+    /// so a transient error cannot clear a correctly shown home (#41753 U-Apple-2).
+    @Test func failedSameSourceRefreshKeepsLoadedCatalogAndHealthHome() async throws {
+        let hub = FakeHub()
+        let homeJSON = #"{"ui":[{"extension":"health","id":"home","title":"Health","placement":"nav_page"}]}"#
+        var failNext = false
+        hub.on("GET", "/api/v1/extensions/-/ui") { _ in
+            if failNext { throw APIError(status: 503, message: "catalog unavailable") }
+            return Data(homeJSON.utf8)
+        }
+        let slots = ExtensionSlots(deps: .init(api: { hub.client }), source: {
+            ExtensionSlots.Source(
+                scope: ExtensionSlots.Scope(hub: hub.url.absoluteString, group: "home", manager: nil),
+                defaultManagerID: "mgr-a",
+                slots: true
+            )
+        })
+        await slots.reload()
+        let scope = HealthExtensionHomeProbe.ScopeKey(
+            hubURL: hub.url.absoluteString, hubGroup: "home", hubHellos: 1,
+            isDemo: false, connected: true, slotsSupported: true, defaultManagerID: "mgr-a"
+        )
+        let probe = HealthExtensionHomeProbe(deps: .init(
+            api: { hub.client },
+            loadedCatalog: { slots.loadedCatalog },
+            fetchDefaultNavPages: { _ in [] }
+        ))
+        probe.syncFromSharedSlots(scope: scope)
+        #expect(probe.hasExtensionHome == true)
+        let loadedBeforeFailure = try #require(slots.loadedCatalog)
+
+        failNext = true
+        await slots.reload()
+
+        #expect(slots.loadedCatalog == loadedBeforeFailure, "a same-source failure must retain the successful catalog")
+        probe.syncFromSharedSlots(scope: scope)
+        #expect(probe.hasExtensionHome == true, "the retained catalog keeps the Health home")
+    }
+
     @MainActor
-    private func waitUntil(timeout: Duration = .seconds(10),
+    private func waitUntil(timeout: Duration = .seconds(10), sourceLocation: SourceLocation = #_sourceLocation,
                            _ condition: @MainActor () -> Bool) async throws {
         let deadline = ContinuousClock.now.advanced(by: timeout)
         while !condition() {
-            guard ContinuousClock.now < deadline else { throw DriverWaitTimeout() }
+            guard ContinuousClock.now < deadline else {
+                Issue.record("timed out waiting for this condition", sourceLocation: sourceLocation)
+                throw DriverWaitTimeout()
+            }
             try await Task.sleep(for: .milliseconds(50))
         }
     }
@@ -846,6 +965,7 @@ private struct DriverWaitTimeout: Error {}
 @MainActor
 private final class CatalogGate {
     private var continuation: CheckedContinuation<Void, Never>?
+    var isWaiting: Bool { continuation != nil }
 
     func wait() async {
         await withCheckedContinuation { continuation in
