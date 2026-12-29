@@ -133,6 +133,8 @@ function PinnedLinkActions({ url, placement, includeOpenTab = true }: {
             </span>
           );
         }
+        // Contents and Comments are drawn by the document's own header; any other entry has no button here.
+        if (id !== WEB_PREVIEW_COPY_LINK) return null;
         return (
           <span key={id} data-ui-placement={id} className="inline-flex">
             {/* projected web-preview copy-link action */}
