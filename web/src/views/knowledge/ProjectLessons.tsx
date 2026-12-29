@@ -5,12 +5,13 @@
 // this one's place. Nothing is drawn while the project has no lessons (or the hub has no such route).
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { t } from "../../i18n";
-import { api, ApiError, enc } from "../../lib/api";
+import { api, ApiError, enc, isAbort } from "../../lib/api";
 import { plainErrorText } from "./plain-error";
 import { ago } from "../../lib/format";
 import { composing } from "../../lib/send-history";
 import { sameValue } from "../../lib/stable-lines";
 import { Button, Dialog, toast } from "../../ui/atoms";
+import { Icon } from "../../ui/icons";
 import { Card, MoreRow, SectionTitle } from "./KBParts";
 
 export interface ProjectLesson {
@@ -64,6 +65,8 @@ export interface DeleteLessonDialogViewProps {
 
 export interface ProjectLessonsViewProps {
   list: ProjectLessonsList | null;
+  loadError?: string;
+  loadBusy?: boolean;
   showAll: boolean;
   editing: ProjectLesson | null;
   editDraft: string;
@@ -77,6 +80,7 @@ export interface ProjectLessonsViewProps {
   now?: number | (() => number);
   /** Custom relative time formatter for `last_seen_at` (bypasses `ago()`). */
   formatAgo?: (iso: string) => string;
+  onRetry?: () => void;
   onToggleAll: () => void;
   onOpenEdit: (lesson: ProjectLesson) => void;
   onCloseEdit: () => void;
@@ -108,7 +112,7 @@ export interface ProjectLessonsDeps {
   notify?: (message: string, tone: ProjectLessonNoticeTone) => void;
   /** Format thrown errors (defaults to `plainErrorText`). */
   formatError?: (error: unknown) => string;
-  /** Error observer invoked when edit or delete fails in the active scope. */
+  /** Error observer invoked when list, edit, or delete fails in the active scope. */
   onError?: (message: string) => void;
   /** Optional custom view renderer (defaults to `<ProjectLessonsView>`). */
   renderView?: (props: ProjectLessonsViewProps) => ReactNode;
@@ -255,6 +259,41 @@ function changedList(err: unknown): ProjectLessonsList | null {
   return { enabled: err.body.enabled === true, lessons: err.body.lessons as ProjectLesson[] };
 }
 
+function hasNonAscii(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    if (value.charCodeAt(i) > 127) return true;
+  }
+  return false;
+}
+
+/** Statuses that mean this hub predates the lessons route: keep the section hidden without an error.
+ *  Newer hubs answer missing projects with apierr.Write(404, kb.ErrNotFound) (`{ code: "not_found", error: "not found" }`),
+ *  which is a real read error rather than an unimplemented route. */
+function isUnavailableLessonsError(err: unknown): boolean {
+  if (!(err instanceof ApiError)) return false;
+  if (err.status === 405 || err.status === 501) return true;
+  if (err.status !== 404) return false;
+  if (!err.isJson) return true;
+  const userMessage = typeof err.body.user_message === "string" ? err.body.user_message.trim() : "";
+  if (userMessage) return false;
+  const rawError = typeof err.body.error === "string" ? err.body.error.trim() : "";
+  const code = err.code;
+  if (!code && !rawError) return true;
+  if (code && code !== "not_found") return false;
+  if (rawError === "not found") return false;
+  if (/^(?:404\s+)?page not found$/i.test(rawError) || rawError === "Not Found" || rawError === "The requested resource was not found.") {
+    return true;
+  }
+  if (code === "not_found" && rawError && hasNonAscii(rawError) && !err.body.reason && !err.body.detail) {
+    return true;
+  }
+  return false;
+}
+
+function isValidLessonsList(value: unknown): value is ProjectLessonsList {
+  return typeof value === "object" && value !== null && Array.isArray((value as { lessons?: unknown }).lessons);
+}
+
 function LessonRow({
   lesson,
   now,
@@ -377,6 +416,8 @@ export function DeleteLessonDialogView({
 /** Pure presentational section for a project's lessons and its edit/delete dialogs. */
 export function ProjectLessonsView({
   list,
+  loadError = "",
+  loadBusy = false,
   showAll,
   editing,
   editDraft,
@@ -388,6 +429,7 @@ export function ProjectLessonsView({
   deleteError = "",
   now,
   formatAgo,
+  onRetry,
   onToggleAll,
   onOpenEdit,
   onCloseEdit,
@@ -398,8 +440,38 @@ export function ProjectLessonsView({
   onConfirmDelete,
 }: ProjectLessonsViewProps) {
   const titleId = useId();
-  const lessons = list?.lessons ?? [];
-  if (lessons.length === 0) return null;
+  const lessons = Array.isArray(list?.lessons) ? list.lessons : [];
+  if (lessons.length === 0 && !loadError) return null;
+  if (loadError) {
+    return (
+      <section aria-labelledby={titleId} data-project-lessons-error>
+        <SectionTitle title={<span id={titleId}>{t("knowledge-projectlessons.title")}</span>} />
+        <Card>
+          <div role="alert" className="flex flex-col gap-3 px-4 py-4">
+            <div className="flex items-start gap-2">
+              <Icon name="circle-alert" size={16} className="mt-0.5 shrink-0 text-red" />
+              <p className="min-w-0 break-words text-label leading-relaxed text-ink-2">{loadError}</p>
+            </div>
+            {onRetry && (
+              <div>
+                <Button
+                  tone="secondary"
+                  icon="rotate-cw"
+                  busy={loadBusy}
+                  disabled={loadBusy}
+                  onClick={onRetry}
+                  className="min-h-11 sm:min-h-8"
+                  data-project-lessons-retry
+                >
+                  {t("knowledge-kbdetail.retry")}
+                </Button>
+              </div>
+            )}
+          </div>
+        </Card>
+      </section>
+    );
+  }
   const shown = showAll ? lessons : lessons.slice(0, LESSONS_SHOWN);
   return (
     <section aria-labelledby={titleId}>
@@ -502,7 +574,12 @@ export function ProjectLessons({ deps, current }: ProjectLessonsProps) {
     });
   }
 
-  const [listState, setListState] = useState<{ epoch: number; list: ProjectLessonsList | null }>({ epoch: 0, list: null });
+  const [listState, setListState] = useState<{
+    epoch: number;
+    list: ProjectLessonsList | null;
+    error: string;
+    retrying: boolean;
+  }>({ epoch: 0, list: null, error: "", retrying: false });
   const [allState, setAllState] = useState<{ epoch: number; open: boolean }>({ epoch: 0, open: false });
   const [editState, setEditState] = useState<{
     epoch: number;
@@ -524,7 +601,13 @@ export function ProjectLessons({ deps, current }: ProjectLessonsProps) {
   const activeList = hasControlledData
     ? controlledList
     : (listState.epoch === effectiveEpoch ? listState.list : null);
-  const activeLessons = activeList?.lessons ?? [];
+  const loadError = hasControlledData
+    ? ""
+    : (listState.epoch === effectiveEpoch ? listState.error : "");
+  const loadBusy = hasControlledData
+    ? false
+    : (listState.epoch === effectiveEpoch && listState.retrying);
+  const activeLessons = Array.isArray(activeList?.lessons) ? activeList.lessons : [];
   const showAll = allState.epoch === effectiveEpoch && allState.open;
   const liveEditing = editState.epoch === effectiveEpoch && editState.lesson
     ? (activeLessons.some((l) => l.id === editState.lesson!.id) ? editState.lesson : null)
@@ -615,17 +698,26 @@ export function ProjectLessons({ deps, current }: ProjectLessonsProps) {
   const capturedEpoch = effectiveEpoch;
   const capturedScopeToken = trackedScope.token;
 
-  useEffect(() => {
-    if (hasControlledData) {
-      pendingListRef.current?.controller.abort();
-      pendingListRef.current = null;
-      listSeqRef.current += 1;
-      return;
-    }
+  const isScopeLive = useCallback(() =>
+    activeEpochRef.current === capturedEpoch
+    && (!hasExplicitScopeRef.current || readScopeTokenRef.current() === capturedScopeToken),
+  [capturedEpoch, capturedScopeToken]);
+
+  const startListLoad = useCallback((isRetry: boolean) => {
+    if (hasControlledDataRef.current) return undefined;
+    if (isRetry && pendingListRef.current !== null) return undefined;
+    if (!isScopeLive() || !currentRef.current()) return undefined;
     const controller = new AbortController();
     const runSeq = ++listSeqRef.current;
     pendingListRef.current?.controller.abort();
     pendingListRef.current = { epoch: capturedEpoch, seq: runSeq, controller };
+    if (isRetry) {
+      setListState((prev) =>
+        prev.epoch === capturedEpoch
+          ? { ...prev, retrying: true }
+          : { epoch: capturedEpoch, list: null, error: "", retrying: true },
+      );
+    }
     const isListCurrent = () =>
       !controller.signal.aborted
       && activeEpochRef.current === capturedEpoch
@@ -636,11 +728,31 @@ export function ProjectLessons({ deps, current }: ProjectLessonsProps) {
     void (async () => {
       try {
         const loaded = await callList(depsRef.current, controller.signal);
-        if (isListCurrent()) setListState({ epoch: capturedEpoch, list: loaded });
-      } catch {
-        if (isListCurrent()) setListState({ epoch: capturedEpoch, list: null });
+        if (!isListCurrent()) return;
+        if (!isValidLessonsList(loaded)) {
+          throw new ApiError(502, "invalid lessons response", {}, false);
+        }
+        setListState({ epoch: capturedEpoch, list: loaded, error: "", retrying: false });
+      } catch (err) {
+        if (!isListCurrent() || isAbort(err)) return;
+        if (isUnavailableLessonsError(err)) {
+          setListState({ epoch: capturedEpoch, list: null, error: "", retrying: false });
+          return;
+        }
+        const msg = safeFormatError(depsRef.current.formatError, err).trim()
+          || plainErrorText(err).trim()
+          || t("lib-api.cant_reach_hub");
+        setListState({ epoch: capturedEpoch, list: null, error: msg, retrying: false });
+        reportError(depsRef.current.onError, msg);
       } finally {
         if (pendingListRef.current?.seq === runSeq) pendingListRef.current = null;
+        if (activeEpochRef.current === capturedEpoch && listSeqRef.current === runSeq) {
+          setListState((prev) =>
+            prev.epoch === capturedEpoch && prev.retrying
+              ? { ...prev, retrying: false }
+              : prev,
+          );
+        }
       }
     })();
 
@@ -649,11 +761,21 @@ export function ProjectLessons({ deps, current }: ProjectLessonsProps) {
       if (pendingListRef.current?.seq === runSeq) pendingListRef.current = null;
       if (listSeqRef.current === runSeq) listSeqRef.current += 1;
     };
-  }, [capturedEpoch, capturedScopeToken, hasControlledData]);
+  }, [capturedEpoch, capturedScopeToken, isScopeLive]);
 
-  const isScopeLive = () =>
-    activeEpochRef.current === capturedEpoch
-    && (!hasExplicitScopeRef.current || readScopeTokenRef.current() === capturedScopeToken);
+  useEffect(() => {
+    if (hasControlledData) {
+      pendingListRef.current?.controller.abort();
+      pendingListRef.current = null;
+      listSeqRef.current += 1;
+      return;
+    }
+    return startListLoad(false);
+  }, [capturedEpoch, capturedScopeToken, hasControlledData, startListLoad]);
+
+  const retryLoad = () => {
+    startListLoad(true);
+  };
 
   const toggleAll = () => {
     if (!isScopeLive()) return;
@@ -724,10 +846,13 @@ export function ProjectLessons({ deps, current }: ProjectLessonsProps) {
       try {
         const nextList = await callEdit(depsRef.current, target.id, text, controller.signal);
         if (!isRunCurrent()) return;
+        if (!isValidLessonsList(nextList)) {
+          throw new ApiError(502, "invalid lessons response", {}, false);
+        }
         pendingListRef.current?.controller.abort();
         pendingListRef.current = null;
         listSeqRef.current += 1;
-        if (!hasControlledDataRef.current) setListState({ epoch: capturedEpoch, list: nextList });
+        if (!hasControlledDataRef.current) setListState({ epoch: capturedEpoch, list: nextList, error: "", retrying: false });
         const nextDialogSeq = ++dialogSeqRef.current;
         setEditState({ epoch: capturedEpoch, seq: nextDialogSeq, lesson: null, draft: "", busy: false, error: "" });
       } catch (err) {
@@ -737,7 +862,7 @@ export function ProjectLessons({ deps, current }: ProjectLessonsProps) {
           pendingListRef.current?.controller.abort();
           pendingListRef.current = null;
           listSeqRef.current += 1;
-          if (!hasControlledDataRef.current) setListState({ epoch: capturedEpoch, list: now });
+          if (!hasControlledDataRef.current) setListState({ epoch: capturedEpoch, list: now, error: "", retrying: false });
           safeNotify(depsRef.current.notify, t("knowledge-projectlessons.changed_elsewhere"), "info");
           const nextDialogSeq = ++dialogSeqRef.current;
           setEditState({ epoch: capturedEpoch, seq: nextDialogSeq, lesson: null, draft: "", busy: false, error: "" });
@@ -820,10 +945,13 @@ export function ProjectLessons({ deps, current }: ProjectLessonsProps) {
       try {
         const nextList = await callRemove(depsRef.current, target.id, controller.signal);
         if (!isRunCurrent()) return;
+        if (!isValidLessonsList(nextList)) {
+          throw new ApiError(502, "invalid lessons response", {}, false);
+        }
         pendingListRef.current?.controller.abort();
         pendingListRef.current = null;
         listSeqRef.current += 1;
-        if (!hasControlledDataRef.current) setListState({ epoch: capturedEpoch, list: nextList });
+        if (!hasControlledDataRef.current) setListState({ epoch: capturedEpoch, list: nextList, error: "", retrying: false });
         const nextDialogSeq = ++dialogSeqRef.current;
         setDeleteState((prev) => ({
           epoch: capturedEpoch,
@@ -840,7 +968,7 @@ export function ProjectLessons({ deps, current }: ProjectLessonsProps) {
           pendingListRef.current?.controller.abort();
           pendingListRef.current = null;
           listSeqRef.current += 1;
-          if (!hasControlledDataRef.current) setListState({ epoch: capturedEpoch, list: now });
+          if (!hasControlledDataRef.current) setListState({ epoch: capturedEpoch, list: now, error: "", retrying: false });
           safeNotify(depsRef.current.notify, t("knowledge-projectlessons.changed_elsewhere"), "info");
           const nextDialogSeq = ++dialogSeqRef.current;
           setDeleteState((prev) => ({
@@ -875,6 +1003,8 @@ export function ProjectLessons({ deps, current }: ProjectLessonsProps) {
 
   const viewProps: ProjectLessonsViewProps = {
     list: activeList,
+    loadError,
+    loadBusy,
     showAll,
     editing,
     editDraft,
@@ -886,6 +1016,7 @@ export function ProjectLessons({ deps, current }: ProjectLessonsProps) {
     deleteError,
     now: deps.now,
     formatAgo: deps.formatAgo,
+    onRetry: retryLoad,
     onToggleAll: toggleAll,
     onOpenEdit: openEdit,
     onCloseEdit: closeEdit,

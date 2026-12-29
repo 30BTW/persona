@@ -147,11 +147,11 @@ function OwnedEntryDetail({ kind, id, query, reloadKey, listCollapsed, onToggleL
   const [token] = useState(getToken);
   const current = useCallback(() => credentialOwner() === owner && shownManager() === manager, [owner, manager]);
   const auth = useMemo(() => ({ token, tokenOwner: owner, headers: { [MANAGER_HEADER]: manager } }), [token, owner, manager]);
-  // A project's lessons from finished tasks (#12295): read by the section itself, drawn only when there are some.
+  // A project's lessons from finished tasks (#12295): read by the section itself, drawn when there are some or a read failed.
   const lessonsDeps = useMemo(() => {
     const deps = projectLessonsDeps(id, auth);
-    if (pilot) deps.renderView = (props) => props.list?.lessons.length ? (
-      <DisclosureSection header={t("knowledge-kbdetail.lessons")} lazy chevron="end"
+    if (pilot) deps.renderView = (props) => ((Array.isArray(props.list?.lessons) && props.list.lessons.length > 0) || props.loadError) ? (
+      <DisclosureSection header={t("knowledge-kbdetail.lessons")} defaultOpen={Boolean(props.loadError)} lazy chevron="end"
         headerClassName="flex w-full items-center justify-between py-2 text-sm font-medium text-ink-2 hover:text-ink">
         <ProjectLessonsView {...props} />
       </DisclosureSection>
