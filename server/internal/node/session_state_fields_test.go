@@ -63,7 +63,7 @@ var recordFieldRules = []struct{ load, put, adopt, restore, fields string }{
 		PlanSelfEntered AppMode AppModeExplicit AppModeAt AutoDegraded AppEffort DesktopImportPlan DesktopPendingModel
 		DesktopPendingEffort DesktopSeedRetry Tasks RecoveryPending RecoveryHookPending Ultracode ModelRecovery
 		FollowsSetting RoundForkOf StartTitle PendingRewindAnchor PendingRewindCutUUID PendingRewindReset
-		PendingRewindCut RewindCuts RewindHeld`},
+		PendingRewindCut RewindCuts RewindHeld SkipLiveReplies`},
 }
 
 // combinedFields are this node's value, the other record's and what the two make, for the "both" fields and for a type
