@@ -4,110 +4,117 @@ import (
 	"context"
 	"time"
 
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/screen"
 )
 
-// Claude Code's suggested next message: after a turn it may draw one in grey in the empty input box (Tab takes it,
-// Enter sends it). It is only on the screen, never in the transcript, and comes a few seconds after the turn ends,
-// so when a Claude session goes from working to idle / done the node reads its screen a few times (suggestReads)
-// and keeps what it finds on the session (proto.Session.Suggestion) until the agent works again or a message goes in.
-
-// suggestReads: when the screen is read after a turn ends — the suggestion is generated after it, mostly within
-// seconds. Four reads a turn, nothing in between.
 var suggestReads = []time.Duration{0, 2 * time.Second, 5 * time.Second, 10 * time.Second}
 
-type suggestState struct {
-	text       string
-	status     string             // the status last seen, to notice a turn ending
-	scanned    context.CancelFunc // the reads after the turn that ended last; nil when none run
-	native     string             // headless Claude --prompt-suggestions or Codex app-server thread/sample (#49310)
-	sampleStop context.CancelFunc // cancels any in-flight Codex thread/sample
-	sampleWire *codexConn         // wire holding the active thread/sample, for thread/sample/cancel
-	sampleReq  int64              // JSON-RPC request id of the active thread/sample (0 if none)
-}
-
-// noteStatus follows a session's status from each list rebuild: a turn that ended starts the reads, one that starts
-// drops the suggestion. Returns the suggestion to show.
-func (n *Node) noteStatus(id, agent, pane, status string) string {
-	if agent != "" && agent != "claude" {
-		return ""
-	}
+func (n *Node) SuggestionEligible(id string) bool {
 	n.mu.Lock()
-	defer n.mu.Unlock()
-	if n.suggests == nil {
-		n.suggests = map[string]*suggestState{}
-	}
-	st := n.suggests[id]
-	if st == nil {
-		st = &suggestState{status: status}
-		n.suggests[id] = st
-		return ""
-	}
-	prev := st.status
-	st.status = status
-	switch {
-	case status == proto.StatusWorking:
-		st.text = ""
-		if st.scanned != nil {
-			st.scanned()
-			st.scanned = nil
-		}
-	case (prev == proto.StatusWorking || prev == proto.StatusBlocked) && (status == proto.StatusIdle || status == proto.StatusDone):
-		if st.scanned != nil {
-			st.scanned()
-		}
-		ctx, cancel := context.WithCancel(context.Background())
-		st.scanned = cancel
-		go n.readSuggestion(ctx, id, pane)
-	}
-	return st.text
+	watched := n.watches[id] != nil || n.waiting[id] != nil
+	n.mu.Unlock()
+	return watched && !n.hasPendingInteraction(id) && !n.activeAskTable().Active(id)
 }
 
-// readSuggestion reads the screen at suggestReads after a turn ended until a suggestion shows, someone types, or the
-// agent works again (which cancels ctx).
-func (n *Node) readSuggestion(ctx context.Context, id, pane string) {
-	start := time.Now()
-	for _, at := range suggestReads {
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(time.Until(start.Add(at))):
-		}
-		rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		text, err := n.readPaneANSI(rctx, pane, "visible", 60)
-		cancel()
-		if err != nil {
-			continue
-		}
-		in := screen.ClaudeInput(text)
-		if in.Draft {
-			return // the user is typing on the computer
-		}
-		if in.Suggestion != "" {
-			n.mu.Lock()
-			if st := n.suggests[id]; st != nil && ctx.Err() == nil {
-				st.text = in.Suggestion
-			}
-			n.mu.Unlock()
-			if n.events != nil {
-				n.events.Poke(false) // a list rebuild carries it to the hub
-			}
-			return
-		}
-	}
-}
+func (n *Node) NotifySuggestionsChanged() { n.notifySessionsSoon() }
 
-// dropSuggestion forgets a session's suggestion (terminal screen hint and native engine prediction): a message is going in.
-func (n *Node) dropSuggestion(id string) {
+func (n *Node) PauseClaudePromptSuggestions(paused bool) {
 	n.mu.Lock()
-	if st := n.suggests[id]; st != nil {
-		st.text = ""
-		if st.scanned != nil {
-			st.scanned()
-			st.scanned = nil
+	var sends []func(context.Context, map[string]any) error
+	for _, p := range n.processes.Active() {
+		if p.promptSuggestions && p.stdin != nil && p.alive() {
+			sends = append(sends, p.control)
 		}
 	}
 	n.mu.Unlock()
-	n.dropNativeSuggestion(id)
+	nodeassistant.PauseClaudePromptSuggestions(paused, sends)
+}
+
+func (n *Node) LogSuggestion(format string, args ...any) { n.logf(format, args...) }
+
+func (n *Node) noteStatus(id, agent, pane, status string) string {
+	var poke func()
+	if n.events != nil {
+		poke = func() { n.events.Poke(false) }
+	}
+	return n.suggests.NoteTerminalStatus(id, agent, pane, status, suggestReads, func(ctx context.Context, p string) (string, error) {
+		return n.readPaneANSI(ctx, p, "visible", 60)
+	}, poke)
+}
+
+func (n *Node) claudePromptSuggestionsWanted(ctx context.Context, launcher, origin string, isolated, router, spare, tui bool, round spawnRound, exec modelExecution) bool {
+	v := n.claudeV.cached()
+	if v == "" && ctx != nil {
+		v = n.claudeV.get(ctx)
+	}
+	return nodeassistant.ClaudePromptSuggestionsWanted(n.suggests.Enabled(), launcher, origin, isolated, router, spare, tui, round.anchor != "", exec.SupervisionRole, exec.Source.Routine, v)
+}
+
+func (n *Node) armClaudePromptSuggestionWait(p *assistantProc) {
+	if p == nil || !p.promptSuggestions {
+		return
+	}
+	p.mu.Lock()
+	ok := nodeassistant.ClaudePromptSuggestionEligible(p.guest, p.visitor, p.round, p.origin, p.busy, p.compacting, p.model.supervision, p.model.SupervisionRole, p.lastTurnBackground, p.turnError, p.interruptedAt)
+	p.mu.Unlock()
+	if ok {
+		n.suggests.ArmClaudeWait(p.id, 0, n)
+	}
+}
+
+func (n *Node) recordClaudePromptSuggestion(p *assistantProc, raw string) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	ok := nodeassistant.ClaudePromptSuggestionEligible(p.guest, p.visitor, p.round, p.origin, p.busy, p.compacting, p.model.supervision, p.model.SupervisionRole, p.lastTurnBackground, p.turnError, p.interruptedAt)
+	p.mu.Unlock()
+	if ok {
+		n.suggests.Set(p.id, raw, n)
+	}
+}
+
+func (n *Node) maybeSampleCodexAssistant(p *assistantProc, c *codexConn, threadID, turnID string, turnOK bool) {
+	if p == nil || c == nil {
+		return
+	}
+	p.mu.Lock()
+	busy, compacting, sup, role, bg, terr := p.busy, p.compacting, p.model.supervision, p.model.SupervisionRole, p.lastTurnBackground, p.turnError
+	p.mu.Unlock()
+	c.mu.Lock()
+	unsupported, hasAsks := c.sampleUnsupported, len(c.asks) > 0
+	c.mu.Unlock()
+	if !nodeassistant.CodexAssistantSampleEligible(turnOK, threadID, turnID, p.guest, p.visitor, p.round, p.origin, busy, compacting, sup, role, bg, terr, unsupported, hasAsks) {
+		return
+	}
+	n.suggests.StartCodexSample(p.id, c, threadID, turnID,
+		func() { c.mu.Lock(); c.sampleUnsupported = true; c.mu.Unlock() },
+		func() bool { p.mu.Lock(); defer p.mu.Unlock(); return !p.busy && !p.compacting && p.turnError == "" }, n)
+}
+
+func (c *codexRemote) maybeSampleThread(t remoteThread, turnID string, turnOK bool) {
+	if !turnOK || t.id == "" || t.publicID == "" || turnID == "" || t.parent != "" || t.archived || t.provisional || !t.joined || t.plan != nil {
+		return
+	}
+	c.mu.Lock()
+	wire, unsupported, hasAsk := c.wire, c.sampleUnsupported, false
+	for _, a := range c.asks {
+		if a.thread == t.id {
+			hasAsk = true
+			break
+		}
+	}
+	c.mu.Unlock()
+	if wire == nil || unsupported || hasAsk {
+		return
+	}
+	c.n.suggests.StartCodexSample(t.publicID, wire, t.id, turnID,
+		func() { c.mu.Lock(); c.sampleUnsupported = true; c.mu.Unlock() },
+		func() bool {
+			c.mu.Lock()
+			cur, ok := c.threads[t.id]
+			c.mu.Unlock()
+			return ok && cur.turn == "" && cur.ended == turnID && cur.status != proto.StatusWorking && cur.status != proto.StatusBlocked && cur.failure == "" && !cur.interrupted && cur.plan == nil
+		}, c.n)
 }

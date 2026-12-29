@@ -135,14 +135,14 @@ func (c *codexConn) notification(method string, params json.RawMessage) {
 		ended := nodeassistant.CodexTurnStartedRevivesEnded(ev.TurnObjectID(), c.endedTurnID)
 		if !ended {
 			c.turnID = ev.TurnObjectID()
-			c.loop = codexCompactionLoop{}
+			c.loop.Reset()
 			c.noteTurnActivityLocked(ev.ThreadID(), ev.TurnObjectID())
 		}
 		c.mu.Unlock()
 		if ended {
 			return // a duplicate notification after turn/completed cannot make the same turn active again
 		}
-		n.dropNativeSuggestion(p.id)
+		n.suggests.DropNative(p.id)
 		n.ttft.armIfUnarmed(p.id, time.Now(), ev.TurnObjectID())
 		p.mu.Lock()
 		had := p.partial.Len() > 0
@@ -276,10 +276,10 @@ func (c *codexConn) notification(method string, params json.RawMessage) {
 		}
 		n.emitLive(p, "")
 		if !recovering {
-			n.notifySessions()
 			if !manual {
 				n.maybeSampleCodexAssistant(p, c, thread, ev.TurnObjectID(), turnOK)
 			}
+			n.notifySessions()
 			if p.retiring.Load() {
 				n.settleSoon(p)
 			}

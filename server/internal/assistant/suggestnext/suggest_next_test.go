@@ -207,3 +207,29 @@ func TestLatestTurnSignalsExtractsSanitizedWorkSummary(t *testing.T) {
 		t.Fatalf("missing plan signal:\n%s", joined)
 	}
 }
+
+func TestLatestTurnSignalsSkipsFailedEditsAndRedactsAllSecretTokens(t *testing.T) {
+	last := []proto.Item{
+		{Seq: 1, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "e-denied", ToolName: "Edit", ToolInput: []byte(`{"file_path":"/repo/secret/denied.go"}`)},
+		{Seq: 2, Role: "user", Kind: proto.KindToolResult, ToolUseID: "e-denied", Outcome: &proto.ToolOutcome{Status: proto.OutcomeDenied}},
+		{Seq: 3, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "e-err", ToolName: "Write", ToolInput: []byte(`{"file_path":"/repo/secret/failed.go"}`)},
+		{Seq: 4, Role: "user", Kind: proto.KindToolResult, ToolUseID: "e-err", IsError: true, Text: "validation failed"},
+		{Seq: 5, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "e-ok", ToolName: "Edit", ToolInput: []byte(`{"file_path":"/repo/pkg/good.go"}`)},
+		{Seq: 6, Role: "user", Kind: proto.KindToolResult, ToolUseID: "e-ok", Outcome: &proto.ToolOutcome{Status: proto.OutcomeOK}},
+		{Seq: 7, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "b1", ToolName: "Bash"},
+		{Seq: 8, Role: "user", Kind: proto.KindToolResult, ToolUseID: "b1", IsError: true, Text: "error auth failed key sk-abcdefghijklmnopqrstuvwxyz and raw ABCDEFGHIJKLMNOPQRSTUVWXYZ"},
+	}
+	signals := latestTurnSignals(last)
+	joined := strings.Join(signals, "\n")
+	if !strings.Contains(joined, "Changed files: pkg/good.go") {
+		t.Fatalf("missing successful changed file:\n%s", joined)
+	}
+	for _, bad := range []string{"denied.go", "failed.go", "sk-abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ"} {
+		if strings.Contains(joined, bad) {
+			t.Fatalf("unexpected %q in signals:\n%s", bad, joined)
+		}
+	}
+	if !strings.Contains(joined, "key [REDACTED] and raw [REDACTED]") {
+		t.Fatalf("expected both letter-only tokens to be redacted:\n%s", joined)
+	}
+}

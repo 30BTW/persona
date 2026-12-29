@@ -53,6 +53,9 @@ func ListKeyWithCompleteness(list []proto.Session, size int, incomplete bool) st
 		}
 		w.b.WriteByte('|')
 		w.str(s.Suggestion, '|')
+		if s.NativeSuggestionPending() {
+			w.b.WriteString("sug-pending|")
+		}
 		w.str(s.SpawnFrom, '\n')
 		w.b.WriteString("hierarchy:")
 		w.quote(s.ParentThreadID, '/')

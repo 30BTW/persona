@@ -143,3 +143,90 @@ func TestTurnEndedStartsNothingWhereTheRulesSayNo(t *testing.T) {
 		})
 	}
 }
+
+func TestObserveSessionDefersFallbackWhileNativePendingAndCancelsOnNativeArrival(t *testing.T) {
+	t.Run("native arrival cancels in-flight non-proposed fallback and keeps native", func(t *testing.T) {
+		h := &fakeHost{FakeBase: platformtest.NewBase(t)}
+		started := make(chan struct{}, 1)
+		canceled := make(chan struct{}, 1)
+		h.HandleCalls(func(ctx context.Context, _, _ string, _ any) (any, error) {
+			select {
+			case started <- struct{}{}:
+			default:
+			}
+			<-ctx.Done()
+			close(canceled)
+			return nil, ctx.Err()
+		})
+		c := New(h)
+		ended := make(chan string, 2)
+		c.nextSug.done = func(_, _, text string) { ended <- text }
+
+		sess := codexSession()
+		sess.Status = proto.StatusDone
+		if !c.TurnEnded("mac", sess) {
+			t.Fatal("TurnEnded did not start")
+		}
+		<-started
+
+		// Native prediction arrives on a subsequent session row -> cancels Hub fallback.
+		sess.Suggestion = "Run the tests"
+		c.ObserveSession("mac", sess)
+		select {
+		case <-canceled:
+		case <-time.After(3 * time.Second):
+			t.Fatal("ObserveSession did not cancel in-flight fallback call")
+		}
+		if got := waitEnd(t, ended); got != "" {
+			t.Fatalf("cancelled fallback published %q", got)
+		}
+		if len(c.Suggestions("mac")) != 0 {
+			t.Fatalf("non-proposed hub suggestion remained: %+v", c.Suggestions("mac"))
+		}
+	})
+
+	t.Run("native arrival preserves explicit closeout proposal", func(t *testing.T) {
+		const step = "Draft the summary."
+		c, _, ended := newFake(t, step)
+		sess := codexSession()
+		sess.Status = proto.StatusDone
+		if !c.TurnEnded("mac", sess) {
+			t.Fatal("TurnEnded did not start")
+		}
+		if got := waitEnd(t, ended); got != step {
+			t.Fatalf("got %q, want %q", got, step)
+		}
+		sess.Suggestion = "Native guess"
+		c.ObserveSession("mac", sess)
+		if r := c.Suggestions("mac")["cx1"]; r.text != step || !r.proposed {
+			t.Fatalf("explicit proposal lost after native arrived: %+v", r)
+		}
+	})
+
+	t.Run("pending native defers hub fallback until cleared without suggestion", func(t *testing.T) {
+		h := &fakeHost{FakeBase: platformtest.NewBase(t)}
+		h.HandleCalls(func(_ context.Context, _, _ string, _ any) (any, error) {
+			return map[string]any{"items": []proto.Item{{ID: "a1", Role: "assistant", Kind: proto.KindText, Text: "Done."}}}, nil
+		})
+		c := New(h)
+		ended := make(chan string, 4)
+		c.nextSug.done = func(_, _, text string) { ended <- text }
+
+		sess := codexSession()
+		sess.Status = proto.StatusDone
+		sess.SetNativeSuggestionPending(true)
+		if !c.TurnEnded("mac", sess) {
+			t.Fatal("TurnEnded did not start")
+		}
+		if got := waitEnd(t, ended); got != "" {
+			t.Fatalf("pending turn offered %q", got)
+		}
+		c.ObserveSession("mac", sess)
+		sess.SetNativeSuggestionPending(false)
+		sess.Suggestion = "Native prediction"
+		c.ObserveSession("mac", sess)
+		if len(c.Suggestions("mac")) != 0 {
+			t.Fatalf("unexpected hub suggestion after native landed: %+v", c.Suggestions("mac"))
+		}
+	})
+}

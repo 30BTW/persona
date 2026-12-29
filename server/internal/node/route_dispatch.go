@@ -496,7 +496,7 @@ func (o terminalTurn) Interrupt(ctx context.Context, b agentexec.Binding, req ag
 	}
 	qPath := n.transcriptPath(id)
 	qStat, _ := os.Stat(qPath) // nil without a transcript
-	n.dropSuggestion(id)
+	n.suggests.Drop(id)
 	if err != nil {
 		return 0, err
 	}

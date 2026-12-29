@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude/desktop"
 	light "github.com/nwverse/persona/server/internal/node/agentexec/light"
 	"github.com/nwverse/persona/server/internal/node/agysubagent"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/hooks"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
@@ -319,8 +320,11 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 		}
 		if !onList[id] { // the list's prompt is no suggestion of its
 			s.Suggestion = n.noteStatus(id, a.Agent, a.PaneID, s.Status) // suggestion.go
-			if s.Suggestion == "" && a.Agent == "codex" && s.CodexRoute == codexRouteAppServer && (s.Status == proto.StatusDone || s.Status == proto.StatusIdle) {
-				s.Suggestion = n.nativeSuggestionOf(id)
+			if nodeassistant.CodexAppServerSuggestionEligible(s.Suggestion, a.Agent, s.CodexRoute, codexRouteAppServer, s.Status) {
+				s.Suggestion = n.suggests.Text(id)
+				if s.Suggestion == "" && n.suggests.Pending(id) {
+					s.SetNativeSuggestionPending(true)
+				}
 			}
 			if a.Agent == "claude" {
 				n.atRest(id, s.Status)

@@ -2102,9 +2102,9 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		if err := preDeliveryErr(); err != nil {
 			return "", err
 		}
-		n.dropNativeSuggestion(id)
-		noteAssistantTurnBackground(p, text, ctx.Value(supervisionDeliveryKey{}) == true)
+		n.suggests.DropNative(id)
 		p.mu.Lock()
+		p.lastTurnBackground = ctx.Value(supervisionDeliveryKey{}) == true || nodeassistant.IsBackgroundInputText(text)
 		p.beginTurnLocked(clientID, execution, recovery, fromRecovery)
 		p.printed()
 		p.mu.Unlock()
@@ -2171,8 +2171,10 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 	}
 	skillOwner, _ := ctx.Value(skillOwnerKey{}).(string)
 	in := assistantInput{text: text, images: images, content: content, supervision: ctx.Value(supervisionDeliveryKey{}) == true, skillOwner: skillOwner, beforeWrite: turnresume.BeforeWriteHook(ctx, n, id), turn: runtimeextras.InputOf(ctx, clientMsgIDFrom(ctx))}
-	n.dropNativeSuggestion(id)
-	noteAssistantTurnBackground(p, text, in.supervision)
+	n.suggests.DropNative(id)
+	p.mu.Lock()
+	p.lastTurnBackground = in.supervision || nodeassistant.IsBackgroundInputText(text)
+	p.mu.Unlock()
 	in.recoverID = n.tuiOwnerInput(ctx, p, text)
 	in.hubAt, _ = ctx.Value(tuiHubTimeKey{}).(time.Time)
 	startAttemptsAt := time.Now()
@@ -2570,7 +2572,7 @@ func (n *Node) readAssistant(p *assistantProc, r io.Reader) {
 					p.startNotice.Set(n.toolsAtStart(p.id, ev.Tools, !p.guest && !toolsDisabled, mcpcatalog.RequiresSpaceTools(identity.InSpace(p.cwd), p.origin == originInbox, p.guest || p.visitor, p.model.Source.Routine, p.toolSet)))
 				}
 				if resumed {
-					n.dropNativeSuggestion(p.id)
+					n.suggests.DropNative(p.id)
 					n.ttft.arm(p.id, time.Now(), "")
 					n.notifySessionsSoon()
 				}
@@ -2628,7 +2630,7 @@ func (n *Node) readAssistant(p *assistantProc, r io.Reader) {
 			n.warnTUIInputRecovery(p.id, p)
 		case "command_lifecycle":
 			if ev.State == "started" {
-				n.dropNativeSuggestion(p.id)
+				n.suggests.DropNative(p.id)
 				n.ttft.arm(p.id, time.Now(), ev.Command)
 				p.turnStarted(ev.Command).Send(n.peer) // the turn the message runs in (assistant_queue.go)
 			}
@@ -2696,7 +2698,7 @@ func (n *Node) readAssistant(p *assistantProc, r io.Reader) {
 					n.logf("assistant %s: request attribution %s", p.id[:8], runtimeextras.RequestAttributionFields(p.id, first, p.runnerAdopted.Load(), st.IsMain, st.IsLeader, identity.InSpace(p.cwd), background, p.agent, cmp.Or(p.pidStart, "unknown"), runtimeextras.CacheTotal(u.Input, u.CacheRead, u.CacheCreate), u.CacheRead, u.CacheCreate))
 				}
 				if resumed {
-					n.dropNativeSuggestion(p.id)
+					n.suggests.DropNative(p.id)
 					n.notifySessionsSoon()
 				}
 				if had {
@@ -2816,6 +2818,9 @@ func (n *Node) readAssistant(p *assistantProc, r io.Reader) {
 			if !recovering {
 				if reportsTurns { // it said which turn runs each message (command_lifecycle): the turn's end too
 					turnEnded.Send(n.peer)
+				}
+				if !reportCompaction && !ev.IsError {
+					n.armClaudePromptSuggestionWait(p)
 				}
 				n.notifySessionsSoon() // not here on the reader: a long build held up the control answers a send waits on
 				go n.checkTurnUsage(p, ev.IsError && promptTooLong(ev.Result))
@@ -3200,7 +3205,10 @@ func (n *Node) assistantSessionsIn(pass *codexListPass) []proto.Session {
 			s.RequestedModel = &requestedModel
 		}
 		if !busy && s.Suggestion == "" && turnError == "" && (s.Status == proto.StatusDone || s.Status == proto.StatusIdle) {
-			s.Suggestion = n.nativeSuggestionOf(p.id)
+			s.Suggestion = n.suggests.Text(p.id)
+			if s.Suggestion == "" && n.suggests.Pending(p.id) {
+				s.SetNativeSuggestionPending(true)
+			}
 		}
 		out = append(out, s)
 	}

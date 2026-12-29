@@ -56,7 +56,7 @@ func compactThenRequest(t *testing.T, c *codexConn, input int64) {
 func loopStop(c *codexConn) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.loop.stop
+	return c.loop.StopReason()
 }
 
 func waitInterrupt(t *testing.T, f *fakeAppServer) {

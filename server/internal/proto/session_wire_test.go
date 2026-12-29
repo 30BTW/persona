@@ -608,6 +608,34 @@ func TestSessionRestartGoneWireRoundTrip(t *testing.T) {
 	}
 }
 
+func TestSessionNativeSuggestionPendingWireRoundTrip(t *testing.T) {
+	plain := Session{SessionID: "s1", Status: StatusDone}
+	pending := plain
+	pending.SetNativeSuggestionPending(true)
+	if plain.NativeSuggestionPending() || !pending.NativeSuggestionPending() {
+		t.Fatal("copy-on-write SetNativeSuggestionPending mutated base row or failed to set")
+	}
+	checkWire(t, "native_suggestion_pending session", pending)
+	b, err := json.Marshal(pending)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(b, []byte(`"native_suggestion_pending":true`)) {
+		t.Fatalf("marshaled session missing native_suggestion_pending: %s", b)
+	}
+	var decoded Session
+	if err := json.Unmarshal(b, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if !decoded.NativeSuggestionPending() {
+		t.Fatalf("decoded session lost native_suggestion_pending: %+v", decoded)
+	}
+	decoded.SetNativeSuggestionPending(false)
+	if decoded.NativeSuggestionPending() || decoded.Hierarchy != nil {
+		t.Fatalf("clearing native_suggestion_pending should release empty hierarchy: %+v", decoded.Hierarchy)
+	}
+}
+
 func TestProjectUnreadQuietMatrix(t *testing.T) {
 	mk := func(intro bool) Session {
 		s := Session{SessionID: "s1", State: StateUnread, Status: StatusDone}

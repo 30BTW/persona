@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/mcpcatalog"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/telemetry"
@@ -70,7 +71,7 @@ type codexConn struct {
 	serviceTier         string
 	serviceTierRevision uint64
 	models              map[string]codexModelEfforts
-	loop                codexCompactionLoop // the running turn's compactions that made no room (#10278)
+	loop                nodeassistant.CodexCompactionLoop // the running turn's compactions that made no room (#10278)
 	startup             mcpcatalog.CodexStartup
 	sampleUnsupported   bool // app-server returned method_not_found / unsupported for thread/sample (#49310)
 }
@@ -113,6 +114,11 @@ func (c *codexConn) send(v any) error {
 
 // call sends a request and waits for its response (or the process ending, or ctx).
 func (c *codexConn) call(ctx context.Context, method string, params any, out any) error {
+	return c.CallWithID(ctx, method, params, out, nil)
+}
+
+// CallWithID sends a JSON-RPC request and invokes onID(requestID) before writing on the wire.
+func (c *codexConn) CallWithID(ctx context.Context, method string, params any, out any, onID func(int64)) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -131,6 +137,9 @@ func (c *codexConn) call(ctx context.Context, method string, params any, out any
 		delete(c.pending, id)
 		c.mu.Unlock()
 	}()
+	if onID != nil {
+		onID(id)
+	}
 	if err := c.send(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params}); err != nil {
 		return err
 	}
@@ -138,7 +147,7 @@ func (c *codexConn) call(ctx context.Context, method string, params any, out any
 		telemetry.NodeSendOf(ctx).Mark("codex_turn_sent", true)
 	}
 	ended := c.ended
-	if ended == nil {
+	if ended == nil && c.p != nil {
 		ended = c.p.exited
 	}
 	select {

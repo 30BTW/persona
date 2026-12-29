@@ -45,7 +45,7 @@ func TestSuggestionAfterATurn(t *testing.T) {
 	if b, _ := os.ReadFile(reads); len(b) != 2 { // found on the first read: no more
 		t.Fatalf("read the screen %d times", len(b)/2)
 	}
-	n.dropSuggestion("s1")
+	n.suggests.Drop("s1")
 	if s := got(); s != "" {
 		t.Fatalf("after a send: %q", s)
 	}

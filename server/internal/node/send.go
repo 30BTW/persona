@@ -278,7 +278,7 @@ func (n *Node) sendLocked(ctx context.Context, id, text string, images []proto.I
 			}
 		}
 	}
-	n.dropSuggestion(id)
+	n.suggests.Drop(id)
 	if exitCommand(text) && len(images) == 0 && !n.isAssistantSession(id) && !n.runtimeAssistant(id) {
 		return n.exitAgent(ctx, id)
 	}
@@ -611,7 +611,7 @@ func (n *Node) keys(ctx context.Context, id string, keys []string, text string) 
 	if err := n.switchingRefusal(id); err != nil { // a launcher switch, maybe on the last connection's Node
 		return err
 	}
-	n.dropSuggestion(id) // whatever goes in replaces or sends it
+	n.suggests.Drop(id) // whatever goes in replaces or sends it
 	pane, err := n.paneFor(ctx, id)
 	if err != nil {
 		return err
