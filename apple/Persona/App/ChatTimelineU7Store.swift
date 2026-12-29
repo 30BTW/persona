@@ -53,6 +53,12 @@ final class ChatTimelineU7Store {
         return conversations
     }
 
+    /// Lightweight version read for cache pre-checks without mutating LRU state or running eviction scans.
+    func timelineVersion(for conversation: String) -> Int {
+        guard !isForgotten(conversation) else { return 0 }
+        return timelines[conversation]?.version ?? 0
+    }
+
     /// The conversation's live timeline, created on first use.
     func timeline(for conversation: String) -> U7.LiveTimeline {
         guard !isForgotten(conversation) else {

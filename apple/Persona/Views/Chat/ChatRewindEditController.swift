@@ -143,6 +143,11 @@ final class ChatRewindEditController {
 
     var viewingHistory: Bool { selectedBranch != nil }
 
+    /// Lightweight O(1) check matching `BranchView.project`'s `viewingHistory` flag without building a projection.
+    func isViewingHistory(for key: SessionKey) -> Bool {
+        branchSession == key && selectedBranch.flatMap { branchPayloads[$0.branchID] } != nil
+    }
+
     /// Projects active items & feed with any selected historical branch or in-flight optimistic edit cut.
     func projection(activeItems: [Item], activeFeed: [FeedItem], tailBranches: [BranchSummary], key: SessionKey) -> BranchViewProjection {
         if let cutID = activeEdit?.optimisticCutItemID, selectedBranch == nil {

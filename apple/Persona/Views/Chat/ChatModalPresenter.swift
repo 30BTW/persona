@@ -172,6 +172,8 @@ extension ChatView {
         }
         #if os(iOS)
         .sheet(item: $directionLink) { linkedDirectionMessage($0) }
+        .stackSegment()
+        .sheet(item: $reviewRequest, onDismiss: handleReviewDismiss) { r in reviewPage(r) }
         #endif
         .stackSegment()
     }

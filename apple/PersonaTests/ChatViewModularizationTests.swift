@@ -72,4 +72,40 @@ struct ChatViewModularizationTests {
             #expect(!src.contains("return AnyView(capsule)"), "\(file) must not double-wrap compact floating capsule")
         }
     }
+
+    @Test func reviewSheetIsConsolidatedInChatModalPresenter() throws {
+        let chat = try Self.read("ChatView.swift")
+        let modals = try Self.read("ChatModalPresenter.swift")
+        let sheetToken = ".sheet(item: $reviewRequest, onDismiss: handleReviewDismiss)"
+
+        #expect(!chat.contains(".sheet(item: $reviewRequest"),
+                "ChatView.swift header branches must not duplicate the reviewRequest sheet")
+        let matches = modals.components(separatedBy: sheetToken).count - 1
+        #expect(matches == 1, "ChatModalPresenter.swift must mount reviewRequest sheet exactly once (found \(matches))")
+    }
+
+    @Test func currentLinesPreChecksKeyBeforeExpensiveWorkAndErrorRowsReuseLastLineID() throws {
+        let chat = try Self.read("ChatView.swift")
+        let start = try #require(chat.range(of: "func currentLines() -> [ChatLine] {")?.lowerBound)
+        let afterStart = chat[start...]
+        let end = try #require(afterStart.range(of: "func shownModes(")?.lowerBound)
+        let body = String(chat[start..<end])
+
+        let cacheCheck = try #require(body.range(of: "if scratch.linesKey == key")?.lowerBound)
+        let preCheckPrefix = String(body[..<cacheCheck])
+        #expect(!preCheckPrefix.contains("Array(visibleItems)"),
+                "currentLines() must not copy Array(visibleItems) before cache hit check")
+        #expect(!preCheckPrefix.contains("TasksStore.shared.feed("),
+                "currentLines() must not query TasksStore.shared.feed before cache hit check")
+        #expect(!preCheckPrefix.contains("ChatLines.drawnFeed("),
+                "currentLines() must not filter drawnFeed before cache hit check")
+        #expect(!preCheckPrefix.contains("pendingBackgroundFold"),
+                "currentLines() must not construct pendingBackgroundFold before cache hit check")
+        #expect(!preCheckPrefix.contains("subagentsByCall"),
+                "currentLines() must not build subagentsByCall before cache hit check")
+        #expect(!chat.contains("TasksStore.shared.plans.values"),
+                "ChatView.swift must use indexed TasksStore openPlanIDs/plansRevision instead of scanning plans.values")
+        #expect(!chat.contains("ChatLines.lastOfChat(currentLines())"),
+                "lineView/turnErrorCard must receive lastLineID from parent list instead of re-calling currentLines()")
+    }
 }

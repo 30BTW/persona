@@ -1090,34 +1090,77 @@ final class ChatScratch {
     struct Transcript: Equatable {
         let session: SessionKey
         let revision: Int
+        let itemsRevision: Int
         let frozenCut: Int?
 
         init(_ store: ChatStore, frozenCut: Int?) {
             session = store.key
             revision = frozenCut == nil ? store.version : store.prefixRevision
+            // Appending after a frozen cut leaves the frozen prefix reusable; live mode tracks `itemsRevision`.
+            itemsRevision = frozenCut == nil ? store.itemsRevision : 0
             self.frozenCut = frozenCut
         }
+    }
+
+    struct SubagentStamp: Equatable {
+        let toolUseID: String
+        let running: Bool
+    }
+
+    struct ChildStamp: Equatable {
+        let key: SessionKey
+        let rev: Int64?
+        let state: AgentState
+        let updatedAt: Date?
+    }
+
+    struct ModeStamp: Equatable {
+        let kind: String
+        let at: Date
+    }
+
+    struct PendingInteractionStamp: Equatable {
+        let id: String
+        let toolUseID: String?
+    }
+
+    struct BranchStamp: Equatable {
+        let selectedBranchID: String?
+        let optimisticCutItemID: String?
+        let viewingHistory: Bool
+        let payloadRevision: Int
+        let overlayVersion: Int
+    }
+
+    struct FeedWindowFlags: Equatable {
+        let loadedOnce: Bool
+        let hasMore: Bool
+        let reloadingHistory: Bool
+        let anchored: Bool
+        let settledUnanchored: Bool
     }
 
     var revealingReply: (id: String, until: Date)?
     var liveReplyBefore: String?
     struct LinesKey: Equatable {
         var transcript: Transcript
-        var first: String?
         var live: String?
         var open: Set<String>
         var runs: Set<String>
         var frozen: ChatView.Frozen?
-        /// The assistant conversation's feed items (TasksStore): one more is a new line.
-        var feed: ChatLines.FeedKey = .cards([])
+        /// Lightweight per-conversation feed revision stamp (avoids reading/filtering `TasksStore.shared.feed` on cache hit).
+        var feedRevision: TasksStore.FeedRevision = .zero
+        var phoneProcess = false
+        var phoneActivity = false
+        var usesPublishedBlocks = true
         /// Earliest loaded transcript timestamp while `hasMore` is true (clips historical feed cards).
         var feedEarliest: Date? = nil
         /// Withholds unanchored historical feed cards during cold load or unanchored reloads.
         var holdUnanchoredFeed = false
-        /// U7 causal fields of the feed cards (anchor, turn, sequence, epoch and time).
-        var feedCausal: [String] = []
-        /// Inclusive U7 clear floor from the wire `clear_floor_seq + 1` (0 before clear or when absent).
-        var feedClearFloor: Int64? = nil
+        /// Feed-window inputs when rebuilding from a branch or frozen prefix instead of `store.blocksWindow`.
+        var unanchoredFeedFlags: FeedWindowFlags? = nil
+        /// Store-local clear floor sequence (TasksStore's clear floor is versioned by `feedRevision`).
+        var storeClearFloorSeq: Int? = nil
         /// U7 settled fallback/error reveal flags, older-history continuation and before-clear view state.
         var feedSettled = false
         var feedError = false
@@ -1128,10 +1171,13 @@ final class ChatScratch {
         /// The running turn's next words are streaming (`ChatLines.lines`).
         var streaming = false
         var minimalReplies = false
-        /// Subagent status affects the running summary even when all cards are folded.
-        var quietAgents: Set<String> = []
-        /// Listed Workflow calls keep their own cards outside chip runs, inside the work summary.
-        var workflowCalls: Set<String> = []
+        var plainMainChat = false
+        var chipRuns = false
+        /// Lightweight subagent and workflow stamps (avoids building `subagentsByCall` / `Set` on cache hit).
+        var sessionWorks = false
+        var parentTasksVersion: Int = 0
+        var subagents: [SubagentStamp] = []
+        var workflowToolUseIDs: [String] = []
         /// Today, in an assistant conversation: on a new day yesterday's task cards are lines and give back the hand-offs
         /// they took in (`SentToAgents.takenIn`, #1668).
         var day: Date?
@@ -1146,16 +1192,16 @@ final class ChatScratch {
         /// The header shows the session's closeout card: its raw block is left out of the last reply.
         var closeout = false
         /// Folded children placed in this chat. A change of row rebuilds the lines.
-        var children = ""
+        var children: [ChildStamp] = []
         /// The permission mode changes merged in (#10297): one more is a new line.
-        var modes: [String] = []
+        var modes: [ModeStamp] = []
         /// Whether completed Agent exchanges emit Changed Files cards (#12016), and the folder used for display paths.
         var turnChanges = false
         var cwd = ""
         var processLayout: MessageProcessLayout?
         var botmuxMode: BotmuxDisplayMode = .decoded
         var botmuxSession = false
-        var branchStamp = ""
+        var branchStamp: BranchStamp
         var collaborationRoles = false
         var engineHistoryKey = ""
         var engineHistoryVersion = 0
@@ -1163,8 +1209,10 @@ final class ChatScratch {
         var replyModelAgent: String? = nil
         var activeModelFallback: ModelRefusal? = nil
         var reportedModels: [String: String]? = nil
-        var backgroundFolds: String = ""
-        var activePending = BackgroundFoldPending.none
+        var backgroundFoldStatesVersion: Int = 0
+        /// Per-conversation plans revision and narrow interaction stamps (avoids scanning `TasksStore.shared.plans.values`).
+        var plansRevision: Int = 0
+        var pendingInteractions: [PendingInteractionStamp] = []
         var timelinePolicyFingerprint: String = ""
         var timelineEntriesVersion: Int = 0
         var feedTimelineEntriesVersion: Int = 0
@@ -1281,6 +1329,11 @@ final class ChatScratch {
     var lastActivity = Date.now
     var linesKey: LinesKey?
     var lines: [ChatLine] = []
+    #if DEBUG
+    var linesCacheHits = 0
+    var linesCacheMisses = 0
+    @MainActor static var debugLinesCacheObserver: ((SessionKey, Bool, Int) -> Void)?
+    #endif
     /// Card reply adjacency and jump targets computed once per `lines` rebuild (`CardReplyPlacement`, #24998).
     var cardReplyPlaces: [String: CardReplyPlace] = [:]
     /// Stable coalescing loader for `GET /items?user_inputs=1&meta_only=1` (lazily created on first use; P3).

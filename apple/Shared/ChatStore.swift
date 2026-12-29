@@ -12,7 +12,11 @@ final class ChatStore {
     @ObservationIgnored var initialContinuitySnapshot: NativeContinuitySnapshot?
     @ObservationIgnored var continuityShadowEnabled = true
     #endif
-    var items: [Item] = []
+    var items: [Item] = [] {
+        didSet { itemsRevision &+= 1 }
+    }
+    /// Monotonic revision bumped whenever `items` mutates, so cached line projections can pre-check without copying `items`.
+    var itemsRevision = 0
     var rows: [ChatRow] = []
     var blocks: [ChatBlock] = []
     /// Every image in the conversation (the viewer pages through them), rebuilt with `blocks`: a view that derived it
@@ -40,7 +44,7 @@ final class ChatStore {
     /// True while a history-switch reload is in flight and the previous visible items remain on screen.
     var isReloadingHistory = false
     /// Bumped whenever `blocks` is rebuilt: views key derived data (the chat's lines) on it instead of diffing blocks.
-    @ObservationIgnored var version = 0
+    var version = 0
     @ObservationIgnored lazy var directionClear = DirectionClearAction()
     var clearFloorSeq: Int?
     var clearGeneration = 0
@@ -108,7 +112,15 @@ final class ChatStore {
     /// Never set by disk cache, degraded fallback snapshots, or single incremental WebSocket pushes.
     var anchored = false
     /// Session-memory expansion of server background folds keyed by `fold.id` (never written to the chat cache).
-    var backgroundFoldStates: [String: BackgroundFoldLoadState] = [:]
+    var backgroundFoldStates: [String: BackgroundFoldLoadState] = [:] {
+        didSet {
+            if backgroundFoldStates != oldValue {
+                backgroundFoldStatesVersion &+= 1
+            }
+        }
+    }
+    /// Monotonic version bumped whenever `backgroundFoldStates` changes, avoiding per-render sorting/formatting in `ChatView`.
+    var backgroundFoldStatesVersion = 0
     /// Session-memory authoritative timeline display metadata keyed by `TimelineEntryMeta.id` (never cached on disk).
     var timelineEntries: [TimelineEntryMeta] = []
     var timelineEntriesVersion = 0
@@ -485,6 +497,7 @@ final class ChatStore {
         // Old rows and streaming text must leave in this pass, ahead of the asynchronous rebuild.
         rows = []
         blocks = []
+        version += 1
         blocksWindow = BlocksWindowSnapshot()
         images = []
         tasks = TaskIndex()
