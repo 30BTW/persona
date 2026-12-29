@@ -1,4 +1,5 @@
 import Foundation
+import os
 import PersonaWire
 
 // The To-dos page's sections (#3206, docs/assistant/todo-status-sop.md): each to-do's place comes from real signals only —
@@ -744,18 +745,52 @@ nonisolated enum TodoSeen {
 nonisolated enum TodoRestores {
     static let key = "todos.restored"
 
+    /// In-memory cache for `UserDefaults.standard`: loaded once from UserDefaults and kept in sync on `restore`
+    /// so repeated `AssistantActionBar.inputs` / `TodosView` reads avoid scanning `UserDefaults.standard` on `@MainActor`.
+    private static let standardCache = OSAllocatedUnfairLock<[String: Double]?>(initialState: nil)
+
     static func load(_ defaults: UserDefaults = .standard, now: Date = .now) -> [String: Date] {
-        guard let raw = defaults.dictionary(forKey: key) as? [String: Double] else { return [:] }
-        var out: [String: Date] = [:]
-        for (id, t) in raw where now.timeIntervalSince1970 - t < TodoTriageLogic.shelveAfter { out[id] = Date(timeIntervalSince1970: t) }
-        return out
+        let raw: [String: Double]
+        if defaults === UserDefaults.standard {
+            if let cached = standardCache.withLock({ $0 }) {
+                raw = cached
+            } else {
+                let loaded = (defaults.dictionary(forKey: key) as? [String: Double]) ?? [:]
+                raw = standardCache.withLock { cached in
+                    if let cached { return cached }
+                    cached = loaded
+                    return loaded
+                }
+            }
+        } else {
+            raw = (defaults.dictionary(forKey: key) as? [String: Double]) ?? [:]
+        }
+        return filterActive(raw, now: now)
     }
 
     @discardableResult
     static func restore(_ ids: [String], _ defaults: UserDefaults = .standard, now: Date = .now) -> [String: Date] {
         var all = load(defaults, now: now)
         for id in ids { all[id] = now }
-        defaults.set(all.mapValues(\.timeIntervalSince1970), forKey: key)
+        let serialized = all.mapValues(\.timeIntervalSince1970)
+        if defaults === UserDefaults.standard {
+            standardCache.withLock { $0 = serialized }
+        }
+        defaults.set(serialized, forKey: key)
         return all
+    }
+
+    /// Resets the in-memory `UserDefaults.standard` cache for tests.
+    static func resetCacheForTests() {
+        standardCache.withLock { $0 = nil }
+    }
+
+    private static func filterActive(_ raw: [String: Double], now: Date) -> [String: Date] {
+        guard !raw.isEmpty else { return [:] }
+        var out: [String: Date] = [:]
+        for (id, t) in raw where now.timeIntervalSince1970 - t < TodoTriageLogic.shelveAfter {
+            out[id] = Date(timeIntervalSince1970: t)
+        }
+        return out
     }
 }

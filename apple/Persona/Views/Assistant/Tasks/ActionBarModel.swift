@@ -100,6 +100,7 @@ nonisolated struct ActionBarInputs: Equatable, Sendable {
     @ObservationIgnored private(set) var content: ActionTrayContent?
     @ObservationIgnored private let gather: @MainActor () -> ActionBarInputs
     @ObservationIgnored private let work: @Sendable (ActionBarInputs) async -> ActionTrayContent
+    @ObservationIgnored private let syncWork: @Sendable (ActionBarInputs) -> ActionTrayContent
     @ObservationIgnored private var state = State.idle
     /// The data changed while a result was being worked out: one more afterwards.
     @ObservationIgnored private var again = false
@@ -117,6 +118,11 @@ nonisolated struct ActionBarInputs: Equatable, Sendable {
     /// The clock of the inputs the content was last worked out from: a tick within a second of it (the first draw, then
     /// its appearance and its loop starting) has nothing to work out for the clock.
     @ObservationIgnored private var contentClock: Date?
+    /// Last minute tick observed while a tray is open, and cached verification batch keyed to `stamp`.
+    @ObservationIgnored private var cachedOpenClockTick: Int?
+    @ObservationIgnored private var cachedOpenVerificationStamp: Int?
+    @ObservationIgnored private var cachedOpenVerificationBatch: AcceptAllVerifications.Request?
+    @ObservationIgnored private var cachedOpenVerificationAPIConnected = false
     /// Pipeline transition tracking owned by the model so `AssistantActionBar.body` never scans todos or writes `@State`.
     @ObservationIgnored private var pipelineLingerDeadlines: [String: Date] = [:]
     @ObservationIgnored private var pipelineSeenActive: Set<String> = []
@@ -130,6 +136,8 @@ nonisolated struct ActionBarInputs: Equatable, Sendable {
     @ObservationIgnored var taken: ((ActionBarInputs, ActionTrayContent) -> Void)?
     /// How many times the work ran in the background (tests).
     @ObservationIgnored private(set) var worked = 0
+    /// How many times an open-tray read missed cache and ran synchronous `work` (tests).
+    @ObservationIgnored private(set) var openWorked = 0
     /// How many times the inputs were read again (tests).
     @ObservationIgnored private(set) var refreshed = 0
     /// Nothing queued or under way (tests).
@@ -139,9 +147,11 @@ nonisolated struct ActionBarInputs: Equatable, Sendable {
     private enum State { case idle, queued, working }
 
     init(gather: @escaping @MainActor () -> ActionBarInputs,
-         work: @escaping @Sendable (ActionBarInputs) async -> ActionTrayContent = { AssistantActionBar.work($0) }) {
+         work: @escaping @Sendable (ActionBarInputs) async -> ActionTrayContent = { AssistantActionBar.work($0) },
+         syncWork: @escaping @Sendable (ActionBarInputs) -> ActionTrayContent = { AssistantActionBar.work($0) }) {
         self.gather = gather
         self.work = work
+        self.syncWork = syncWork
     }
 
     /// What the closed bar draws: the last result, newer ones following. Nothing worked out yet, or the data changed while
@@ -150,12 +160,14 @@ nonisolated struct ActionBarInputs: Equatable, Sendable {
         _ = revision
         if let content, !changedWhileAway { return content }
         let inputs = gather()
-        var made = AssistantActionBar.work(inputs)
+        var made = syncWork(inputs)
         let pendingFlash = reconcilePipelineTransitions(on: &made, scheduleTimers: false)
         content = made
         contentClock = inputs.now
         lastInputs = inputs
         stamp &+= 1
+        cachedOpenVerificationStamp = nil
+        cachedOpenVerificationBatch = nil
         changedWhileAway = false
         // Watched from the next turn, not from inside a draw: the bar's body would follow every input itself.
         Task { @MainActor [weak self] in
@@ -165,6 +177,73 @@ nonisolated struct ActionBarInputs: Equatable, Sendable {
             self.schedule()
         }
         return made
+    }
+
+    /// What an open tray draws: reads live store inputs so SwiftUI observes updates while the tray is open, while
+    /// reusing the last computed `ActionTrayContent` whenever the inputs (ignoring sub-second `now` drift) and minute
+    /// tick are unchanged. Eliminates repeated O(T log T) sorting on row expand, height measurement, and typing redraws.
+    func openContent(
+        includeVerificationBatch: Bool,
+        clockTick: Int,
+        apiConnected: Bool? = nil
+    ) -> ActionTrayContent {
+        let inputs = gather()
+        let tickMoved = cachedOpenClockTick != nil && cachedOpenClockTick != clockTick
+        let clockMovedEnough = contentClock.map { abs(inputs.now.timeIntervalSince($0)) >= 1 } ?? true
+        let cacheHit = content != nil
+            && !changedWhileAway
+            && (lastInputs.map { inputs.sameData(as: $0) } ?? false)
+            && !(tickMoved && clockMovedEnough)
+            && !(clockMoved && clockMovedEnough)
+
+        var result: ActionTrayContent
+        if cacheHit, let existing = content {
+            result = existing
+        } else {
+            var made = syncWork(inputs)
+            let pendingFlash = reconcilePipelineTransitions(on: &made, scheduleTimers: false)
+            content = made
+            contentClock = inputs.now
+            lastInputs = inputs
+            clockMoved = false
+            changedWhileAway = false
+            stamp &+= 1
+            cachedOpenVerificationStamp = nil
+            cachedOpenVerificationBatch = nil
+            #if DEBUG
+            openWorked += 1
+            #endif
+            if pendingFlash != nil || !pipelineLingerDeadlines.isEmpty {
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    if let pendingFlash { self.triggerPipelineFlash(pendingFlash) }
+                    self.schedulePipelineLingerCleanupIfNeeded()
+                }
+            }
+            result = made
+        }
+        cachedOpenClockTick = clockTick
+
+        let hasAPI = apiConnected ?? (AppModel.shared.api != nil)
+        if includeVerificationBatch, hasAPI {
+            if cachedOpenVerificationStamp != stamp || cachedOpenVerificationAPIConnected != hasAPI {
+                cachedOpenVerificationBatch = AcceptAllVerifications.request(
+                    conversation: inputs.conversation,
+                    main: inputs.main,
+                    group: inputs.group,
+                    rows: result.verify,
+                    todos: inputs.todos,
+                    interactions: inputs.interactions,
+                    shown: inputs.shown
+                )
+                cachedOpenVerificationStamp = stamp
+                cachedOpenVerificationAPIConnected = hasAPI
+            }
+            result.verificationBatch = cachedOpenVerificationBatch
+        } else {
+            result.verificationBatch = nil
+        }
+        return result
     }
 
     func appeared() {
@@ -233,6 +312,8 @@ nonisolated struct ActionBarInputs: Equatable, Sendable {
                 contentClock = inputs.now
                 if result != content {
                     content = result
+                    cachedOpenVerificationStamp = nil
+                    cachedOpenVerificationBatch = nil
                     revision &+= 1
                 }
             }

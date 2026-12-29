@@ -400,4 +400,43 @@ struct ActionBarModelTests {
         #expect(!HandoffWrapUp.hasItems([openItem], sessionID: "other"))
         #expect(HandoffWrapUp.hasItems([openItem, doneItem], sessionID: "main") == !HandoffWrapUp.items([openItem, doneItem], sessionID: "main").isEmpty)
     }
+
+    @Test func openContentCachesRepeatedRedrawsAndInvalidatesOnDataOrMinuteTick() throws {
+        let source = Source()
+        source.todos = [todo("t1", at: 10)]
+        var clock = now
+        let model = ActionBarModel { [self] in
+            var i = inputs("main", source)
+            i.now = clock
+            return i
+        }
+
+        // First open-tray draw computes once.
+        let first = model.openContent(includeVerificationBatch: false, clockTick: 0, apiConnected: false)
+        #expect(first.count(.running) == 1)
+        #expect(model.openWorked == 1)
+
+        // Repeated redraws (e.g. row expand, listHeight measurement, typing toggle) with unchanged data reuse cache.
+        clock = now.addingTimeInterval(0.25)
+        let second = model.openContent(includeVerificationBatch: false, clockTick: 0, apiConnected: false)
+        #expect(second == first)
+        #expect(model.openWorked == 1)
+
+        // Even after >1s without a minute tick, unchanged data does not re-sort.
+        clock = now.addingTimeInterval(30)
+        let third = model.openContent(includeVerificationBatch: false, clockTick: 0, apiConnected: false)
+        #expect(third == first)
+        #expect(model.openWorked == 1)
+
+        // Minute tick advancing with a moved clock recomputes for clock-sensitive rules.
+        clock = now.addingTimeInterval(60)
+        _ = model.openContent(includeVerificationBatch: false, clockTick: 1, apiConnected: false)
+        #expect(model.openWorked == 2)
+
+        // Mutating an input immediately invalidates the open-tray cache.
+        source.todos = [todo("t1", at: 10), todo("t2", at: 5)]
+        let updated = model.openContent(includeVerificationBatch: false, clockTick: 1, apiConnected: false)
+        #expect(updated.count(.running) == 2)
+        #expect(model.openWorked == 3)
+    }
 }

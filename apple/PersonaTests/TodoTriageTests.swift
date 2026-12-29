@@ -571,6 +571,35 @@ struct TodoTriageTests {
         #expect(TodoRestores.load(defaults, now: now) == ["new": now])
     }
 
+    @Test func standardTodoRestoresLoadsOnceCachesInMemoryAndWritesThrough() {
+        let standard = UserDefaults.standard
+        let prior = standard.object(forKey: TodoRestores.key)
+        defer {
+            if let prior { standard.set(prior, forKey: TodoRestores.key) }
+            else { standard.removeObject(forKey: TodoRestores.key) }
+            TodoRestores.resetCacheForTests()
+        }
+
+        TodoRestores.resetCacheForTests()
+        standard.set(["seeded": now.timeIntervalSince1970], forKey: TodoRestores.key)
+
+        // First load populates the in-memory cache from UserDefaults.standard.
+        #expect(TodoRestores.load(standard, now: now) == ["seeded": now])
+
+        // Removing the backing UserDefaults key without resetting cache proves subsequent loads hit memory, not disk.
+        standard.removeObject(forKey: TodoRestores.key)
+        #expect(TodoRestores.load(standard, now: now) == ["seeded": now])
+
+        // Mutating via restore updates both in-memory cache and UserDefaults.standard write-through.
+        let later = now.addingTimeInterval(60)
+        let after = TodoRestores.restore(["fresh"], standard, now: later)
+        #expect(after == ["seeded": now, "fresh": later])
+        #expect(TodoRestores.load(standard, now: later) == ["seeded": now, "fresh": later])
+        let persisted = standard.dictionary(forKey: TodoRestores.key) as? [String: Double]
+        #expect(persisted?["fresh"] == later.timeIntervalSince1970)
+        #expect(persisted?["seeded"] == now.timeIntervalSince1970)
+    }
+
     @Test func decodesDeliveryAndReopenedAt() throws {
         let json = #"{"id":"t","title":"x","reopened_at":"2026-11-10T08:00:00Z","delivery":{"state":"pr","gate":"review","at":"2026-11-10T09:00:00Z"}}"#
         let t = try JSON.decoder.decode(TodoItem.self, from: Data(json.utf8))
