@@ -732,7 +732,7 @@ func stillHolds(rule Rule, current *State) bool {
 			raw = current.attr(rule.Attribute)
 		}
 		value, err := strconv.ParseFloat(raw, 64)
-		if err != nil {
+		if err != nil || math.IsNaN(value) || math.IsInf(value, 0) {
 			return false
 		}
 		if rule.Above != nil && value <= *rule.Above {
@@ -773,10 +773,14 @@ func (w *watcher) changeFor(src *ha, entity string, old *State, s State) {
 		w.sceneTimer = time.AfterFunc(sceneInvalidateFor, func() { w.flushSceneGen(gen) })
 	}
 	for _, r := range rules {
+		key := r.ID + "|" + entity
 		if !w.targets(r, s, hm) {
+			if active := w.timers[key]; active != nil {
+				active.Stop()
+				delete(w.timers, key)
+			}
 			continue
 		}
-		key := r.ID + "|" + entity
 		if active := w.timers[key]; active != nil {
 			if !stillHolds(r, &s) {
 				active.Stop()
@@ -795,6 +799,7 @@ func (w *watcher) changeFor(src *ha, entity string, old *State, s State) {
 		default:
 			var timer *time.Timer
 			ruleCopy := r
+			initialHM := hm
 			timer = time.AfterFunc(ruleCopy.holdFor(), func() {
 				w.mu.Lock()
 				defer w.mu.Unlock()
@@ -802,7 +807,11 @@ func (w *watcher) changeFor(src *ha, entity string, old *State, s State) {
 					return
 				}
 				delete(w.timers, key)
-				if current, found := w.last[entity]; found && stillHolds(ruleCopy, &current) {
+				targetHM := w.hm
+				if targetHM == nil {
+					targetHM = initialHM
+				}
+				if current, found := w.last[entity]; found && w.targets(ruleCopy, current, targetHM) && stillHolds(ruleCopy, &current) {
 					w.fire(ruleCopy, current)
 				}
 			})
