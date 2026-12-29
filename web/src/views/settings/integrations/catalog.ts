@@ -30,6 +30,7 @@ import type { IntegrationTarget } from "./model";
 
 export type IntegrationListFilter = IntegrationFilter | "attention";
 export type IntegrationSourceFilter = "all" | "installed" | "builtin" | "attention";
+export type IntegrationConfigStatusFilter = "all" | "configured" | "unconfigured";
 export type IntegrationListLayout = "flat" | "grouped";
 export type IntegrationAttentionGroup = "attention" | "in_use" | "off_and_builtin";
 export type IntegrationTone = "green" | "orange" | "red" | "idle";
@@ -905,7 +906,7 @@ export function matchesCapabilitySearch(
   return tokens.every((token) => haystack.includes(token));
 }
 
-/** Counts source filter tabs (`all`, `installed`, `builtin`, `attention`) across visible capability items. */
+/** Counts source filter options (`all`, `installed`, `builtin`, `attention`) across visible capability items. */
 export function countCapabilitySources(items: readonly IntegrationItem[]): Record<IntegrationSourceFilter, number> {
   let installed = 0;
   let builtin = 0;
@@ -916,6 +917,29 @@ export function countCapabilitySources(items: readonly IntegrationItem[]): Recor
     if (effectiveAlertTone(item) !== undefined) attention++;
   }
   return { all: items.length, installed, builtin, attention };
+}
+
+/** Filters items by configuration status (`all`, `configured`, `unconfigured`). */
+export function filterByConfigStatus(
+  items: readonly IntegrationItem[],
+  status: IntegrationConfigStatusFilter,
+): IntegrationItem[] {
+  if (status === "configured") return items.filter((it) => !isIntegrationUnconfigured(it));
+  if (status === "unconfigured") return items.filter((it) => isIntegrationUnconfigured(it));
+  return [...items];
+}
+
+/** Counts configuration status options (`all`, `configured`, `unconfigured`) across items. */
+export function countConfigStatuses(items: readonly IntegrationItem[]): Record<IntegrationConfigStatusFilter, number> {
+  let unconfigured = 0;
+  for (const item of items) {
+    if (isIntegrationUnconfigured(item)) unconfigured++;
+  }
+  return {
+    all: items.length,
+    configured: items.length - unconfigured,
+    unconfigured,
+  };
 }
 
 /** Filters capability items by source tab, optional server category slug, and optional search query. */

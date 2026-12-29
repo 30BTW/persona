@@ -242,27 +242,39 @@ describe("Integrations capabilities catalog UI", () => {
     await act(async () => root.render(<Integrations route={defaultRoute} onOpen={onOpen} onBack={() => {}} />));
     await flush();
 
-    // Zero-count categories (`appearance`, `devices_infra`) must not appear in quick chips or Category Picker.
-    expect(host.querySelector('[data-integration-category="appearance"]')).toBeNull();
-    expect(host.querySelector('[data-integration-category="devices_infra"]')).toBeNull();
+    const pickMenuOption = async (triggerSelector: string, label: string) => {
+      const trigger = host.querySelector<HTMLButtonElement>(triggerSelector)!;
+      expect(trigger, triggerSelector).not.toBeNull();
+      await act(async () => trigger.click());
+      const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
+      expect(menu, `menu for ${triggerSelector}`).not.toBeNull();
+      const opt = [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find((b) =>
+        b.textContent?.includes(label),
+      );
+      expect(opt, `option "${label}" in ${triggerSelector}`).toBeDefined();
+      await act(async () => opt!.click());
+    };
 
-    // Open Category Picker and confirm custom category `study-notes` (with unknown icon) appears cleanly while zero-count categories stay hidden.
+    // Quick category pill row and standalone clear button are replaced by the Category dropdown.
+    expect(host.querySelector("[data-integration-category]")).toBeNull();
+    expect(host.querySelector("[data-integrations-clear-category]")).toBeNull();
+
+    // Open Category dropdown and confirm custom category `study-notes` (with unknown icon) appears cleanly while zero-count categories stay hidden.
     const picker = host.querySelector<HTMLButtonElement>("[data-integrations-category-picker]")!;
     expect(picker).not.toBeNull();
+    expect(picker.textContent).toContain(t("settings-integrations.categories_all"));
     await act(async () => picker.click());
-    const menu = host.querySelector("[data-integrations-category-menu]")!;
+    const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
     expect(menu).not.toBeNull();
-    expect(menu.querySelector('[data-category-option="appearance"]')).toBeNull();
-    expect(menu.querySelector('[data-category-option="devices_infra"]')).toBeNull();
-    const customOpt = menu.querySelector<HTMLButtonElement>('[data-category-option="study-notes"]')!;
-    expect(customOpt).not.toBeNull();
-    expect(customOpt.textContent).toContain("Study notes");
+    expect(menu.textContent).not.toContain("Themes & Appearance");
+    expect(menu.textContent).not.toContain("Devices & Infrastructure");
+    expect(menu.textContent).toContain("Study notes");
 
     // Close picker via Escape before verifying default anti-noise folding.
     await act(async () => {
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     });
-    expect(host.querySelector("[data-integrations-category-menu]")).toBeNull();
+    expect(document.querySelector('[role="menu"]')).toBeNull();
 
     // Default All view places featured items inline and collapses the 5 advanced built-in items into bottom collapsible group.
     const flatIds = [...host.querySelectorAll<HTMLButtonElement>('[data-integration-group="flat"] [data-integration-row]')].map((r) => r.dataset.integrationId);
@@ -289,25 +301,25 @@ describe("Integrations capabilities catalog UI", () => {
     expect(advGroup.textContent).not.toContain("Cache Monitor");
     expect(advGroup.textContent).not.toContain("Engines Extra");
 
-    // Collapse back, then verify switching to "Built-in" immediately reveals advanced items inline without folding.
+    // Collapse back, then verify switching Source dropdown to "Built-in" immediately reveals advanced items inline without folding.
     await act(async () => advToggle.click());
     expect(advToggle.getAttribute("aria-expanded")).toBe("false");
-    await act(async () => host.querySelector<HTMLButtonElement>('[data-integration-source-filter="builtin"]')!.click());
+    await pickMenuOption("[data-integrations-source-select]", t("settings-integrations.source_builtin"));
     expect(host.querySelector('[data-integration-group="advanced-builtin"]')).toBeNull();
     expect(host.querySelector('[data-integration-group="flat"] [data-integration-id="execution-pools"]')).not.toBeNull();
     expect(host.querySelector('[data-integration-group="flat"] [data-integration-id="example-notes"]')).toBeNull();
 
-    // Switch back to All, then verify selecting a category (`models_engines`) shows advanced items inline.
-    await act(async () => host.querySelector<HTMLButtonElement>('[data-integration-source-filter="all"]')!.click());
+    // Switch Source back to All, then verify selecting a category (`Models & Engines`) shows advanced items inline.
+    await pickMenuOption("[data-integrations-source-select]", t("settings-integrations.source_all"));
     expect(host.querySelector("[data-integrations-advanced-toggle]")).not.toBeNull();
-    await act(async () => host.querySelector<HTMLButtonElement>("[data-integrations-category-picker]")!.click());
-    await act(async () => host.querySelector<HTMLButtonElement>('[data-category-option="models_engines"]')!.click());
+    await pickMenuOption("[data-integrations-category-picker]", "Models & Engines");
+    expect(host.querySelector<HTMLButtonElement>("[data-integrations-category-picker]")!.textContent).toContain("Models & Engines");
     expect(host.querySelector('[data-integration-group="advanced-builtin"]')).toBeNull();
     expect([...host.querySelectorAll<HTMLButtonElement>("[data-integration-row]")].map((r) => r.dataset.integrationId).sort())
       .toEqual(["engines-extra", "execution-pools"]);
 
-    // Clear category and search by raw module name ("volc") -> reveals Volcengine Speech inline without folding.
-    await act(async () => host.querySelector<HTMLButtonElement>("[data-integrations-clear-category]")!.click());
+    // Reset category to All categories via dropdown and search by raw module name ("volc") -> reveals Volcengine Speech inline without folding.
+    await pickMenuOption("[data-integrations-category-picker]", t("settings-integrations.categories_all"));
     const searchInput = host.querySelector<HTMLInputElement>("[data-integrations-search] input")!;
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
@@ -317,14 +329,13 @@ describe("Integrations capabilities catalog UI", () => {
     expect(host.querySelector('[data-integration-group="advanced-builtin"]')).toBeNull();
     expect([...host.querySelectorAll<HTMLButtonElement>("[data-integration-row]")].map((r) => r.dataset.integrationId)).toEqual(["volc"]);
 
-    // Filter to custom category `study-notes` via Category Picker.
+    // Filter to custom category `study-notes` via Category dropdown.
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
       setter.call(searchInput, "");
       searchInput.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    await act(async () => host.querySelector<HTMLButtonElement>("[data-integrations-category-picker]")!.click());
-    await act(async () => host.querySelector<HTMLButtonElement>('[data-category-option="study-notes"]')!.click());
+    await pickMenuOption("[data-integrations-category-picker]", "Study notes");
     expect([...host.querySelectorAll<HTMLButtonElement>("[data-integration-row]")].map((r) => r.dataset.integrationId)).toEqual(["example-notes"]);
   });
 

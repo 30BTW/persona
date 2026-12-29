@@ -49,15 +49,17 @@ import {
 import {
   classifyIntegrationAttention,
   countCapabilitySources,
+  countConfigStatuses,
   countIntegrationItems,
   effectiveAlertTone,
+  filterByConfigStatus,
   filterCapabilityItems,
   filterIntegrationItems,
   groupCapabilityItemsByCategory,
   groupIntegrationItemsByCapability,
-  isIntegrationUnconfigured,
   orderFlatIntegrationItems,
   partitionAdvancedCapabilities,
+  type IntegrationConfigStatusFilter,
   type IntegrationItem,
   type IntegrationListFilter,
   type IntegrationListLayout,
@@ -69,7 +71,7 @@ import { ownedAssistant } from "../../lib/scoped-assistant-api";
 import { useScopedAssistant } from "../../lib/useScopedAssistant";
 import { HandoffReview, HandoffReviewCard, useHandoffReview } from "./HandoffReviewCard";
 import { StarterPackCard } from "./StarterPackCard";
-import { AdvancedBuiltinGroup, CapabilityControlsBar } from "./integrations/CategoryFilterBar";
+import { AdvancedBuiltinGroup, CapabilityControlsBar, ConfigStatusSelect } from "./integrations/CategoryFilterBar";
 import { useExtensionBinding } from "./integrations/extensionDrafts";
 import { IntegrationReadProblem, type IntegrationDetailModel } from "./integrations/detailModel";
 import { IntegrationDetailCloseProvider, IntegrationDetailShell, originBadgeLabel } from "./integrations/DetailShell";
@@ -118,18 +120,20 @@ const EXT_TILE: Record<IntegrationTone, string> = {
 const HIDE_UNCONFIGURED_KEY = "persona.integrations.hideUnconfigured";
 const LIST_LAYOUT_KEY = "persona.integrations.layout";
 
-function readHideUnconfigured(): boolean {
+function readInitialConfigStatus(): IntegrationConfigStatusFilter {
   try {
-    return typeof localStorage !== "undefined" && localStorage.getItem(HIDE_UNCONFIGURED_KEY) === "1";
+    return typeof localStorage !== "undefined" && localStorage.getItem(HIDE_UNCONFIGURED_KEY) === "1"
+      ? "configured"
+      : "all";
   } catch {
-    return false;
+    return "all";
   }
 }
 
-function writeHideUnconfigured(hide: boolean) {
+function syncHideUnconfiguredPref(status: IntegrationConfigStatusFilter) {
   try {
     if (typeof localStorage === "undefined") return;
-    if (hide) localStorage.setItem(HIDE_UNCONFIGURED_KEY, "1");
+    if (status === "configured") localStorage.setItem(HIDE_UNCONFIGURED_KEY, "1");
     else localStorage.removeItem(HIDE_UNCONFIGURED_KEY);
   } catch {
     // Ignore storage errors (e.g. private browsing).
@@ -560,10 +564,10 @@ function IntegrationsForManager({
     onOpen({ scope: integrationScope(navigationOwner), view, filter: next }, "replace");
   };
 
-  const [hideUnconfigured, setHideUnconfiguredState] = useState<boolean>(readHideUnconfigured);
-  const setHideUnconfigured = useCallback((next: boolean) => {
-    setHideUnconfiguredState(next);
-    writeHideUnconfigured(next);
+  const [configStatus, setConfigStatusState] = useState<IntegrationConfigStatusFilter>(readInitialConfigStatus);
+  const setConfigStatus = useCallback((next: IntegrationConfigStatusFilter) => {
+    setConfigStatusState(next);
+    syncHideUnconfiguredPref(next);
   }, []);
   const [listLayout, setListLayoutState] = useState<IntegrationListLayout>(readListLayout);
   const setListLayout = useCallback((next: IntegrationListLayout) => {
@@ -572,17 +576,18 @@ function IntegrationsForManager({
   }, []);
 
   const visibleItems = useMemo(
-    () => (hideUnconfigured ? items.filter((it) => !isIntegrationUnconfigured(it)) : items),
-    [items, hideUnconfigured],
+    () => filterByConfigStatus(items, configStatus),
+    [items, configStatus],
   );
+  const statusCounts = useMemo(() => countConfigStatuses(items), [items]);
   const effectiveCategories = useMemo(() => {
     if (!supportsCategories) return serverCategories;
-    if (!hideUnconfigured) return serverCategories;
+    if (configStatus === "all") return serverCategories;
     return serverCategories.map((cat) => ({
       ...cat,
       count: visibleItems.filter((it) => (it.categoryIds ?? []).includes(cat.id)).length,
     }));
-  }, [supportsCategories, hideUnconfigured, serverCategories, visibleItems]);
+  }, [supportsCategories, configStatus, serverCategories, visibleItems]);
   const categoryLabels = useMemo(
     () => new Map<string, string>(serverCategories.map((cat) => [cat.id, cat.label])),
     [serverCategories],
@@ -592,8 +597,8 @@ function IntegrationsForManager({
     [serverCategories],
   );
   const counts = useMemo(
-    () => (!hideUnconfigured && data.counts ? data.counts : countIntegrationItems(visibleItems)),
-    [hideUnconfigured, data.counts, visibleItems],
+    () => (configStatus === "all" && data.counts ? data.counts : countIntegrationItems(visibleItems)),
+    [configStatus, data.counts, visibleItems],
   );
   const sourceCounts = useMemo(() => countCapabilitySources(visibleItems), [visibleItems]);
 
@@ -612,9 +617,9 @@ function IntegrationsForManager({
       : filterIntegrationItems(visibleItems, activeFilter),
     [supportsCategories, visibleItems, sourceFilter, selectedCategory, searchQuery, categoryLabels, activeFilter],
   );
-  const unconfiguredHiddenCount = useMemo(
+  const statusHiddenCount = useMemo(
     () => {
-      if (!hideUnconfigured) return 0;
+      if (configStatus === "all") return 0;
       const unfiltered = supportsCategories
         ? filterCapabilityItems(items, {
             source: sourceFilter,
@@ -625,9 +630,9 @@ function IntegrationsForManager({
         : filterIntegrationItems(items, activeFilter);
       return unfiltered.length - filtered.length;
     },
-    [hideUnconfigured, supportsCategories, items, sourceFilter, selectedCategory, searchQuery, categoryLabels, activeFilter, filtered.length],
+    [configStatus, supportsCategories, items, sourceFilter, selectedCategory, searchQuery, categoryLabels, activeFilter, filtered.length],
   );
-  const collapseAdvanced = supportsCategories && sourceFilter === "all" && selectedCategory === null && searchQuery.trim() === "";
+  const collapseAdvanced = supportsCategories && sourceFilter === "all" && selectedCategory === null && configStatus === "all" && searchQuery.trim() === "";
   const flatOrdered = useMemo(() => orderFlatIntegrationItems(filtered), [filtered]);
   const flatSplit = useMemo(
     () => partitionAdvancedCapabilities(flatOrdered.items, collapseAdvanced),
@@ -1063,10 +1068,11 @@ function IntegrationsForManager({
       hasRedAttention={hasRedAttention}
       selectedCategory={selectedCategory}
       onSelectCategory={setSelectedCategory}
+      configStatus={configStatus}
+      onConfigStatus={setConfigStatus}
+      statusCounts={statusCounts}
       searchQuery={searchQuery}
       onSearchChange={setSearchQuery}
-      hideUnconfigured={hideUnconfigured}
-      onHideUnconfigured={setHideUnconfigured}
       listLayout={listLayout}
       onListLayout={setListLayout}
       loaded={loaded}
@@ -1075,27 +1081,18 @@ function IntegrationsForManager({
     <div data-integrations-controls className="flex flex-wrap items-center justify-between gap-2">
       {filterBar}
       <div data-integrations-view-prefs className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          role="switch"
-          aria-checked={hideUnconfigured}
-          data-integrations-hide-unconfigured
-          onClick={() => setHideUnconfigured(!hideUnconfigured)}
-          className={cx(
-            "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-label whitespace-nowrap transition-colors",
-            hideUnconfigured
-              ? "bg-accent-tint font-medium text-accent-ink ring-1 ring-inset ring-accent/40"
-              : "bg-surface text-ink-2 shadow-hairline hover:bg-hover hover:text-ink",
-          )}
-        >
-          <Icon name={hideUnconfigured ? "eyeOff" : "eye"} size={13} className="shrink-0" />
-          <span>{t("settings-integrations.hide_unconfigured")}</span>
-        </button>
+        <ConfigStatusSelect
+          configStatus={configStatus}
+          onConfigStatus={setConfigStatus}
+          statusCounts={statusCounts}
+          loaded={loaded}
+          align="right"
+        />
         <div
           role="radiogroup"
           aria-label={t("settings-integrations.layout_label")}
           data-integrations-layout-switch
-          className="inline-flex h-7 shrink-0 items-center rounded-full bg-inset p-0.5 shadow-hairline"
+          className="inline-flex h-8 shrink-0 items-center rounded-control bg-inset p-0.5 shadow-hairline"
         >
           {(
             [
@@ -1113,7 +1110,7 @@ function IntegrationsForManager({
                 data-integration-layout={option.id}
                 onClick={() => setListLayout(option.id)}
                 className={cx(
-                  "inline-flex h-6 shrink-0 items-center gap-1 rounded-full px-2.5 text-label whitespace-nowrap transition-colors",
+                  "inline-flex h-7 shrink-0 items-center gap-1 rounded-control px-2.5 text-label whitespace-nowrap transition-colors",
                   active
                     ? "bg-surface font-medium text-ink shadow-hairline"
                     : "text-ink-3 hover:text-ink-2",
@@ -1129,7 +1126,7 @@ function IntegrationsForManager({
     </div>
   );
 
-  const hiddenByToggle = hideUnconfigured && unconfiguredHiddenCount > 0;
+  const hiddenByStatus = configStatus !== "all" && statusHiddenCount > 0;
   const attentionRows = listLayout === "grouped"
     ? (categoryGrouped ? categoryGrouped.attention : capabilityGrouped.attention)
     : flatOrdered.attention;
@@ -1203,10 +1200,12 @@ function IntegrationsForManager({
           ) : (
             <div data-integrations-empty>
               <Empty
-                icon={hiddenByToggle ? "eyeOff" : searchQuery.trim() ? "search" : "plug"}
+                icon={hiddenByStatus ? (configStatus === "unconfigured" ? "check" : "eyeOff") : searchQuery.trim() ? "search" : "plug"}
                 title={t(
-                  hiddenByToggle
-                    ? "settings-integrations.empty_hidden_title"
+                  hiddenByStatus
+                    ? (configStatus === "unconfigured"
+                      ? "settings-integrations.empty_unconfigured_title"
+                      : "settings-integrations.empty_hidden_title")
                     : searchQuery.trim()
                       ? "settings-integrations.empty_search_title"
                       : !emptyFiltered
@@ -1214,8 +1213,10 @@ function IntegrationsForManager({
                         : "settings-integrations.empty_filtered_title",
                 )}
                 detail={t(
-                  hiddenByToggle
-                    ? "settings-integrations.empty_hidden_detail"
+                  hiddenByStatus
+                    ? (configStatus === "unconfigured"
+                      ? "settings-integrations.empty_unconfigured_detail"
+                      : "settings-integrations.empty_hidden_detail")
                     : searchQuery.trim()
                       ? "settings-integrations.empty_search_detail"
                       : !emptyFiltered
@@ -1223,22 +1224,22 @@ function IntegrationsForManager({
                         : "settings-integrations.empty_filtered_detail",
                 )}
                 action={
-                  hiddenByToggle || emptyFiltered || (!hiddenByToggle && markets) ? (
+                  hiddenByStatus || emptyFiltered || (!hiddenByStatus && markets) ? (
                     <div className="flex flex-wrap items-center justify-center gap-2">
-                      {hiddenByToggle && (
-                        <Button tone="secondary" onClick={() => setHideUnconfigured(false)}>
-                          {t("settings-integrations.show_unconfigured")}
+                      {hiddenByStatus && (
+                        <Button tone="secondary" onClick={() => setConfigStatus("all")}>
+                          {t("settings-integrations.show_all_statuses")}
                         </Button>
                       )}
                       {emptyFiltered && (
                         <Button
-                          tone={hiddenByToggle ? "quiet" : "secondary"}
+                          tone={hiddenByStatus ? "quiet" : "secondary"}
                           onClick={() => supportsCategories ? resetCapabilityFilters() : setFilter("all")}
                         >
                           {t(supportsCategories ? "settings-integrations.reset_filters" : "settings-integrations.show_all")}
                         </Button>
                       )}
-                      {!hiddenByToggle && markets && (
+                      {!hiddenByStatus && markets && (
                         <Button tone="accent" icon="search" onClick={() => go({ kind: "catalog" })}>
                           {t("settings-integrations.browse_market_action")}
                         </Button>

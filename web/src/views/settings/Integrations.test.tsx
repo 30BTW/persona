@@ -1274,7 +1274,7 @@ describe("Integrations unified list view", () => {
       expect(host.textContent).toContain(t("settings-integrations.filter_channels"));
       expect(host.textContent).toContain(t("settings-integrations.filter_data"));
       expect(host.textContent).toContain(t("settings-integrations.filter_tools"));
-      expect(host.textContent).toContain(t("settings-integrations.hide_unconfigured"));
+      expect(host.textContent).toContain(t("settings-integrations.status_filter_all"));
       expect(host.textContent).toContain(t("settings-integrations.layout_flat"));
       expect(host.textContent).toContain(t("settings-integrations.layout_grouped"));
       const desktopMarket = host.querySelector<HTMLButtonElement>('[data-testid="integrations-market-entry"]')!;
@@ -2460,17 +2460,26 @@ describe("Track 1 PR 1 homepage redesign & navigation closure (#18332)", () => {
     expect(setupRow).not.toBeNull();
     expect(setupRow.dataset.integrationGroupKey).toBe("off_and_builtin");
 
-    // Default Hide unconfigured = false (shows all 5: active-chat, apps, mail, github, setup-tool).
-    const hideToggle = () => host.querySelector<HTMLButtonElement>("[data-integrations-hide-unconfigured]")!;
-    expect(hideToggle().getAttribute("aria-checked")).toBe("false");
+    const statusSelect = () => host.querySelector<HTMLButtonElement>("[data-integrations-status-select]")!;
+    const pickStatus = async (label: string) => {
+      await act(async () => statusSelect().click());
+      const option = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find((b) =>
+        b.textContent?.includes(label),
+      )!;
+      expect(option, `status option ${label}`).toBeDefined();
+      await act(async () => option.click());
+    };
+
+    // Default status filter = "all" (shows all 5: active-chat, apps, mail, github, setup-tool).
+    expect(statusSelect().dataset.value).toBe("all");
     expect(host.querySelector('[data-integration-filter="all"]')?.textContent).toContain("5");
     expect(host.querySelector('[data-integration-filter="channels"]')?.textContent).toContain("2");
     expect(host.querySelector('[data-integration-filter="data"]')?.textContent).toContain("2");
     expect(host.querySelector('[data-integration-filter="tools"]')?.textContent).toContain("1");
 
-    // Turn ON Hide unconfigured: hides mail, github, setup-tool; keeps active-chat + system Persona Apps; updates counts in real time.
-    await act(async () => hideToggle().click());
-    expect(hideToggle().getAttribute("aria-checked")).toBe("true");
+    // Switch status dropdown to Configured: hides mail, github, setup-tool; keeps active-chat + system Persona Apps; updates counts in real time.
+    await pickStatus(t("settings-integrations.status_filter_configured"));
+    expect(statusSelect().dataset.value).toBe("configured");
     expect(localStorage.getItem("persona.integrations.hideUnconfigured")).toBe("1");
     expect([...host.querySelectorAll<HTMLButtonElement>("[data-integration-row]")].map((r) => r.dataset.integrationId)).toEqual(["active-chat", "apps"]);
     expect(host.querySelector('[data-integration-filter="all"]')?.textContent).toContain("2");
@@ -2478,25 +2487,40 @@ describe("Track 1 PR 1 homepage redesign & navigation closure (#18332)", () => {
     expect(host.querySelector('[data-integration-filter="data"]')?.textContent).toContain("0");
     expect(host.querySelector('[data-integration-filter="tools"]')?.textContent).toContain("0");
 
-    // Clicking "Tools & appearance" (0 configured, 1 unconfigured hidden) shows dedicated hidden empty state with one-click recovery CTA.
+    // Clicking "Tools & appearance" (0 configured, 1 unconfigured hidden) shows dedicated empty state with one-click recovery CTA back to All statuses.
     await act(async () => host.querySelector<HTMLButtonElement>('[data-integration-filter="tools"]')!.click());
     const empty = host.querySelector<HTMLElement>("[data-integrations-empty]")!;
     expect(empty).not.toBeNull();
     expect(empty.textContent).toContain(t("settings-integrations.empty_hidden_title"));
     const restoreBtn = [...empty.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
-      b.textContent?.includes(t("settings-integrations.show_unconfigured")),
+      b.textContent?.includes(t("settings-integrations.show_all_statuses")),
     )!;
     expect(restoreBtn).not.toBeNull();
     await act(async () => restoreBtn.click());
-    expect(hideToggle().getAttribute("aria-checked")).toBe("false");
+    expect(statusSelect().dataset.value).toBe("all");
     expect(localStorage.getItem("persona.integrations.hideUnconfigured")).toBeNull();
     expect([...host.querySelectorAll<HTMLButtonElement>("[data-integration-row]")].map((r) => r.dataset.integrationId)).toEqual(["setup-tool"]);
 
-    // Persisted Hide unconfigured survives unmount/remount.
-    await act(async () => hideToggle().click());
+    // Switch to Not set up ("unconfigured"): shows only unconfigured items; on "channels" (all configured) shows dedicated unconfigured empty state.
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-integration-filter="all"]')!.click());
+    await pickStatus(t("settings-integrations.status_filter_unconfigured"));
+    expect(statusSelect().dataset.value).toBe("unconfigured");
+    expect(localStorage.getItem("persona.integrations.hideUnconfigured")).toBeNull();
+    expect([...host.querySelectorAll<HTMLButtonElement>("[data-integration-row]")].map((r) => r.dataset.integrationId)).toEqual(["mail", "github", "setup-tool"]);
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-integration-filter="channels"]')!.click());
+    const emptyUnconfigured = host.querySelector<HTMLElement>("[data-integrations-empty]")!;
+    expect(emptyUnconfigured.textContent).toContain(t("settings-integrations.empty_unconfigured_title"));
+    const restoreFromUnconfigured = [...emptyUnconfigured.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes(t("settings-integrations.show_all_statuses")),
+    )!;
+    await act(async () => restoreFromUnconfigured.click());
+    expect(statusSelect().dataset.value).toBe("all");
+
+    // Persisted Configured preference survives unmount/remount via persona.integrations.hideUnconfigured=1.
+    await pickStatus(t("settings-integrations.status_filter_configured"));
     await act(async () => root.render(null));
     await render(parseRoute(null));
-    expect(hideToggle().getAttribute("aria-checked")).toBe("true");
+    expect(statusSelect().dataset.value).toBe("configured");
     expect([...host.querySelectorAll<HTMLButtonElement>("[data-integration-row]")].map((r) => r.dataset.integrationId)).toEqual(["active-chat", "apps"]);
   });
 
@@ -2604,9 +2628,13 @@ describe("Track 1 PR 1 homepage redesign & navigation closure (#18332)", () => {
     expect(host.querySelector("[data-integrations-split]")).not.toBeNull();
     expect(host.querySelector('[data-mock-integration-detail][data-id="setup-tool"]')).not.toBeNull();
 
-    // Anti-jump-close: enabling Hide unconfigured removes setup-tool from the left list,
+    // Anti-jump-close: filtering to Configured removes setup-tool from the left list,
     // but the open detail pane on the right stays mounted!
-    await act(async () => host.querySelector<HTMLButtonElement>("[data-integrations-hide-unconfigured]")!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-integrations-status-select]")!.click());
+    const configuredOpt = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find((b) =>
+      b.textContent?.includes(t("settings-integrations.status_filter_configured")),
+    )!;
+    await act(async () => configuredOpt.click());
     expect(host.querySelector('[data-integrations-list] [data-integration-id="setup-tool"]')).toBeNull();
     expect(host.querySelector('[data-mock-integration-detail][data-id="setup-tool"]')).not.toBeNull();
 
@@ -2644,7 +2672,7 @@ describe("Track 1 PR 1 homepage redesign & navigation closure (#18332)", () => {
     expect(host.querySelector("[data-mock-integration-detail]")).toBeNull();
     expect(currentRoute.view).toEqual({ kind: "list" });
     expect(currentRoute.filter).toBe("channels");
-    expect(host.querySelector<HTMLButtonElement>("[data-integrations-hide-unconfigured]")?.getAttribute("aria-checked")).toBe("true");
+    expect(host.querySelector<HTMLButtonElement>("[data-integrations-status-select]")?.dataset.value).toBe("configured");
 
     // Re-open a visible row and close via the explicit Close button (onClose).
     await act(async () => host.querySelector<HTMLButtonElement>('[data-integration-id="larkx"]')!.click());

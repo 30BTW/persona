@@ -1,17 +1,23 @@
-// Server-driven open category chips, compact Category Picker popover, source filter bar,
-// search field, and collapsible advanced built-in capabilities section (#28451).
+// Compact dropdown filter bar (source, category, configuration status), search field,
+// layout switcher, and collapsible advanced built-in capabilities section (#28451, #49345).
 // Lives inside the lazy Settings › Integrations chunk so first-screen bundle delta stays 0 B.
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useId, useMemo, useRef, type ReactNode } from "react";
 import { t } from "../../../i18n";
 import type { IntegrationCategoryID, IntegrationCategoryMeta } from "../../../lib/capabilities-catalog-wire";
-import { Collapse, cx } from "../../../ui/atoms";
-import { Icon } from "../../../ui/icons";
+import { Collapse, cx, Menu, useMenu, type MenuItem } from "../../../ui/atoms";
+import { Icon, type IconName } from "../../../ui/icons";
 import { SearchField } from "../../../ui/SearchField";
 import { Group } from "../SettingsParts";
-import type { IntegrationListLayout, IntegrationSourceFilter, IntegrationTone } from "./catalog";
+import { settingsSelectTriggerClass } from "../SettingsSelect";
+import type {
+  IntegrationConfigStatusFilter,
+  IntegrationListLayout,
+  IntegrationSourceFilter,
+  IntegrationTone,
+} from "./catalog";
 import { resolveCategoryIcon } from "./projectedCatalog";
 
-const MAX_QUICK_CATEGORIES = 4;
+const ALL_CATEGORY_VALUE = "__all__";
 
 const DOT_CLASS: Record<IntegrationTone, string> = {
   green: "bg-green",
@@ -20,190 +26,185 @@ const DOT_CLASS: Record<IntegrationTone, string> = {
   idle: "bg-line-strong",
 };
 
-/** Selects up to `limit` highest-frequency non-empty categories while keeping their server order stable. */
-export function selectQuickCategories(
-  categories: readonly IntegrationCategoryMeta[],
-  limit = MAX_QUICK_CATEGORIES,
-): IntegrationCategoryMeta[] {
-  const nonEmpty = categories.filter((c) => c.count > 0);
-  if (nonEmpty.length <= limit) return nonEmpty;
-  const topIds = new Set(
-    [...nonEmpty]
-      .sort((a, b) => (b.count - a.count) || (a.order - b.order))
-      .slice(0, limit)
-      .map((c) => c.id),
-  );
-  return nonEmpty.filter((c) => topIds.has(c.id));
+interface FilterSelectOption<T extends string> {
+  value: T;
+  label: string;
+  count?: number;
+  icon?: IconName;
+  dot?: "red" | "orange";
+  dividerBefore?: boolean;
 }
 
-interface CategoryPickerProps {
-  categories: readonly IntegrationCategoryMeta[];
-  selectedCategory: IntegrationCategoryID | null;
-  totalCount: number;
-  selectedIsOverflow: boolean;
-  onSelect: (category: IntegrationCategoryID | null) => void;
-}
-
-function CategoryPicker({
-  categories,
-  selectedCategory,
-  totalCount,
-  selectedIsOverflow,
-  onSelect,
-}: CategoryPickerProps) {
-  const [open, setOpen] = useState(false);
-  const [alignRight, setAlignRight] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
+/** Compact Settings-style dropdown built on Persona's Menu popover, supporting icons, status dots, and counts. */
+export function IntegrationFilterSelect<T extends string>({
+  value,
+  options,
+  onChange,
+  ariaLabel,
+  active = false,
+  disabled = false,
+  showCount = true,
+  align = "left",
+  menuWidth = 220,
+  testId,
+  dataAttr,
+  className,
+}: {
+  value: T;
+  options: readonly FilterSelectOption<T>[];
+  onChange: (value: T) => void;
+  ariaLabel: string;
+  active?: boolean;
+  disabled?: boolean;
+  showCount?: boolean;
+  align?: "left" | "right";
+  menuWidth?: number;
+  testId?: string;
+  dataAttr?: Record<string, string>;
+  className?: string;
+}) {
+  const menu = useMenu();
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const listId = useId();
-  const activeMeta = selectedCategory ? categories.find((c) => c.id === selectedCategory) : undefined;
+  const isDisabled = disabled || options.length === 0;
+  const open = Boolean(menu.anchor) && !isDisabled;
+  const selected = options.find((opt) => opt.value === value) ?? options[0];
 
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
-        setOpen(false);
-      }
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        setOpen(false);
-        triggerRef.current?.focus();
-      }
-    };
-    document.addEventListener("mousedown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      document.removeEventListener("mousedown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown, true);
-    };
-  }, [open]);
-
-  if (categories.length === 0) return null;
-
-  const toggleOpen = () => {
-    setOpen((prev) => {
-      if (!prev && triggerRef.current && typeof window !== "undefined") {
-        const rect = triggerRef.current.getBoundingClientRect();
-        // Keep the 16rem (256px) menu cleanly inside the viewport on both desktop and phone.
-        setAlignRight(rect.left + 264 > window.innerWidth - 12);
-      }
-      return !prev;
-    });
-  };
-
-  const choose = (next: IntegrationCategoryID | null) => {
-    onSelect(next);
-    setOpen(false);
-    triggerRef.current?.focus();
-  };
+  const items: MenuItem[] = options.map((opt) => ({
+    key: opt.value || "__empty__",
+    label: opt.label,
+    icon: opt.dot ? undefined : opt.icon,
+    lead: opt.dot ? (
+      <span aria-hidden className={cx("size-1.5 shrink-0 rounded-full", DOT_CLASS[opt.dot])} />
+    ) : undefined,
+    hint: showCount && opt.count !== undefined ? String(opt.count) : undefined,
+    divider: opt.dividerBefore,
+    radio: true,
+    checked: opt.value === value,
+    onSelect: () => {
+      if (opt.value !== value) onChange(opt.value);
+    },
+  }));
 
   return (
-    <div ref={rootRef} className="relative shrink-0">
+    <>
       <button
         ref={triggerRef}
         type="button"
-        data-integrations-category-picker
-        aria-haspopup="listbox"
+        aria-haspopup="menu"
         aria-expanded={open}
-        aria-controls={open ? listId : undefined}
-        onClick={toggleOpen}
+        aria-label={ariaLabel}
+        data-testid={testId}
+        data-settings-select=""
+        data-value={value}
+        disabled={isDisabled}
+        {...dataAttr}
+        onClick={(e) => {
+          if (isDisabled) return;
+          menu.open(e);
+        }}
+        onKeyDown={(e) => {
+          if (isDisabled || open) return;
+          if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            menu.openAt(triggerRef.current);
+          }
+        }}
         className={cx(
-          "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-label whitespace-nowrap transition-colors",
-          selectedIsOverflow && activeMeta
-            ? "bg-ink font-medium text-surface"
-            : open
-              ? "bg-hover font-medium text-ink shadow-hairline"
-              : "bg-surface text-ink-2 shadow-hairline hover:bg-hover hover:text-ink",
+          settingsSelectTriggerClass,
+          "w-auto shrink-0 gap-1.5 px-2.5 text-label whitespace-nowrap",
+          active && "bg-accent-tint font-medium text-accent-ink shadow-[0_0_0_1px_var(--accent)]",
+          open && !active && "bg-hover shadow-[0_0_0_1px_var(--line-strong)]",
+          className,
         )}
       >
-        <Icon
-          name={selectedIsOverflow && activeMeta ? resolveCategoryIcon(activeMeta.icon) : "filter"}
-          size={12}
-          className="shrink-0"
-        />
-        <span className="max-w-36 truncate">
-          {selectedIsOverflow && activeMeta ? activeMeta.label : t("settings-integrations.categories_picker")}
-        </span>
-        {selectedIsOverflow && activeMeta ? (
-          <span className="tabular-nums opacity-80">{activeMeta.count}</span>
-        ) : (
-          <span className="tabular-nums text-ink-3">{categories.length}</span>
+        {selected?.dot ? (
+          <span aria-hidden className={cx("size-1.5 shrink-0 rounded-full", DOT_CLASS[selected.dot])} />
+        ) : selected?.icon ? (
+          <Icon
+            name={selected.icon}
+            size={13}
+            className={cx("shrink-0", active ? "text-accent-ink" : "text-ink-3")}
+          />
+        ) : null}
+        <span className="max-w-36 truncate">{selected?.label ?? ""}</span>
+        {showCount && selected?.count !== undefined && (
+          <span className={cx("shrink-0 tabular-nums text-submeta", active ? "text-accent-ink" : "text-ink-3")}>
+            {selected.count}
+          </span>
         )}
         <Icon
           name="chevron"
           size={11}
           stroke={2}
-          className="shrink-0 motion-safe:transition-transform"
-          style={{ transform: open ? "rotate(180deg)" : "none" }}
+          className={cx(
+            "shrink-0 transition-transform duration-150",
+            active ? "text-accent-ink" : "text-ink-3",
+            open && "rotate-180",
+          )}
         />
       </button>
-
       {open && (
-        <div
-          id={listId}
-          role="listbox"
-          aria-label={t("settings-integrations.categories_label")}
-          data-integrations-category-menu
-          className={cx(
-            "absolute z-30 mt-1.5 max-h-72 w-64 overflow-y-auto overscroll-contain rounded-card bg-surface p-1 shadow-menu ring-1 ring-line",
-            alignRight ? "right-0" : "left-0",
-          )}
-        >
-          <button
-            type="button"
-            role="option"
-            aria-selected={selectedCategory === null}
-            data-category-option="all"
-            onClick={() => choose(null)}
-            className={cx(
-              "flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-label transition-colors",
-              selectedCategory === null ? "bg-accent-tint font-medium text-accent-ink" : "text-ink hover:bg-hover",
-            )}
-          >
-            <Icon name="grid" size={13} className="shrink-0 opacity-80" />
-            <span className="min-w-0 flex-1 truncate">{t("settings-integrations.categories_all")}</span>
-            <span className={cx("tabular-nums text-submeta", selectedCategory === null ? "text-accent-ink" : "text-ink-3")}>
-              {totalCount}
-            </span>
-            <span className="flex w-3.5 shrink-0 justify-end">
-              {selectedCategory === null && <Icon name="check" size={12} stroke={2.2} />}
-            </span>
-          </button>
-
-          <div className="my-1 border-t border-line" />
-
-          {categories.map((cat) => {
-            const active = selectedCategory === cat.id;
-            return (
-              <button
-                key={cat.id}
-                type="button"
-                role="option"
-                aria-selected={active}
-                data-category-option={cat.id}
-                onClick={() => choose(active ? null : cat.id)}
-                className={cx(
-                  "flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-label transition-colors",
-                  active ? "bg-accent-tint font-medium text-accent-ink" : "text-ink hover:bg-hover",
-                )}
-              >
-                <Icon name={resolveCategoryIcon(cat.icon)} size={13} className="shrink-0 opacity-80" />
-                <span className="min-w-0 flex-1 truncate">{cat.label}</span>
-                <span className={cx("tabular-nums text-submeta", active ? "text-accent-ink" : "text-ink-3")}>
-                  {cat.count}
-                </span>
-                <span className="flex w-3.5 shrink-0 justify-end">
-                  {active && <Icon name="check" size={12} stroke={2.2} />}
-                </span>
-              </button>
-            );
-          })}
-        </div>
+        <Menu
+          items={items}
+          anchor={menu.anchor}
+          onClose={menu.close}
+          align={align}
+          width={Math.max(triggerRef.current?.offsetWidth ?? 0, menuWidth)}
+          maxHeight={320}
+        />
       )}
-    </div>
+    </>
+  );
+}
+
+/** Shared configuration status dropdown used by both category-enabled and legacy fallback toolbars. */
+export function ConfigStatusSelect({
+  configStatus,
+  onConfigStatus,
+  statusCounts,
+  loaded,
+  align = "left",
+}: {
+  configStatus: IntegrationConfigStatusFilter;
+  onConfigStatus: (next: IntegrationConfigStatusFilter) => void;
+  statusCounts: Record<IntegrationConfigStatusFilter, number>;
+  loaded: boolean;
+  align?: "left" | "right";
+}) {
+  const options: FilterSelectOption<IntegrationConfigStatusFilter>[] = [
+    {
+      value: "all",
+      label: t("settings-integrations.status_filter_all"),
+      count: statusCounts.all,
+      icon: "sliders",
+    },
+    {
+      value: "configured",
+      label: t("settings-integrations.status_filter_configured"),
+      count: statusCounts.configured,
+      icon: "check",
+    },
+    {
+      value: "unconfigured",
+      label: t("settings-integrations.status_filter_unconfigured"),
+      count: statusCounts.unconfigured,
+      icon: "eyeOff",
+    },
+  ];
+
+  return (
+    <IntegrationFilterSelect<IntegrationConfigStatusFilter>
+      value={configStatus}
+      options={options}
+      onChange={onConfigStatus}
+      ariaLabel={t("settings-integrations.status_filter_label")}
+      active={configStatus !== "all"}
+      showCount={loaded}
+      align={align}
+      menuWidth={208}
+      testId="integrations-status-select"
+      dataAttr={{ "data-integrations-status-select": "" }}
+    />
   );
 }
 
@@ -215,10 +216,11 @@ export interface CapabilityControlsBarProps {
   hasRedAttention: boolean;
   selectedCategory: IntegrationCategoryID | null;
   onSelectCategory: (next: IntegrationCategoryID | null) => void;
+  configStatus: IntegrationConfigStatusFilter;
+  onConfigStatus: (next: IntegrationConfigStatusFilter) => void;
+  statusCounts: Record<IntegrationConfigStatusFilter, number>;
   searchQuery: string;
   onSearchChange: (next: string) => void;
-  hideUnconfigured: boolean;
-  onHideUnconfigured: (next: boolean) => void;
   listLayout: IntegrationListLayout;
   onListLayout: (next: IntegrationListLayout) => void;
   loaded: boolean;
@@ -232,72 +234,105 @@ export function CapabilityControlsBar({
   hasRedAttention,
   selectedCategory,
   onSelectCategory,
+  configStatus,
+  onConfigStatus,
+  statusCounts,
   searchQuery,
   onSearchChange,
-  hideUnconfigured,
-  onHideUnconfigured,
   listLayout,
   onListLayout,
   loaded,
 }: CapabilityControlsBarProps) {
-  const nonEmptyCategories = useMemo(() => categories.filter((c) => c.count > 0), [categories]);
-  const quickCategories = useMemo(() => selectQuickCategories(nonEmptyCategories), [nonEmptyCategories]);
-  const quickIds = useMemo(() => new Set(quickCategories.map((c) => c.id)), [quickCategories]);
-  const selectedIsOverflow = selectedCategory !== null && !quickIds.has(selectedCategory);
+  const nonEmptyCategories = useMemo(
+    () => categories.filter((c) => c.count > 0 || c.id === selectedCategory),
+    [categories, selectedCategory],
+  );
 
-  const sourceChips: { id: IntegrationSourceFilter; label: string; count?: number; dot?: "red" | "orange" }[] = [
-    { id: "all", label: t("settings-integrations.source_all"), count: sourceCounts.all },
-    { id: "installed", label: t("settings-integrations.source_installed"), count: sourceCounts.installed },
-    { id: "builtin", label: t("settings-integrations.source_builtin"), count: sourceCounts.builtin },
-    ...(sourceCounts.attention > 0 || sourceFilter === "attention"
-      ? [{
-          id: "attention" as const,
-          label: t("settings-integrations.filter_attention"),
-          count: sourceCounts.attention,
-          dot: (hasRedAttention ? "red" : "orange") as "red" | "orange",
-        }]
-      : []),
-  ];
+  const sourceOptions = useMemo<FilterSelectOption<IntegrationSourceFilter>[]>(
+    () => [
+      { value: "all", label: t("settings-integrations.source_all"), count: sourceCounts.all, icon: "grid" },
+      { value: "installed", label: t("settings-integrations.source_installed"), count: sourceCounts.installed, icon: "plug" },
+      { value: "builtin", label: t("settings-integrations.source_builtin"), count: sourceCounts.builtin, icon: "layers" },
+      ...(sourceCounts.attention > 0 || sourceFilter === "attention"
+        ? [{
+            value: "attention" as const,
+            label: t("settings-integrations.filter_attention"),
+            count: sourceCounts.attention,
+            dot: (hasRedAttention ? "red" : "orange") as "red" | "orange",
+            dividerBefore: true,
+          }]
+        : []),
+    ],
+    [sourceCounts, sourceFilter, hasRedAttention],
+  );
+
+  const categoryOptions = useMemo<FilterSelectOption<string>[]>(
+    () => [
+      {
+        value: ALL_CATEGORY_VALUE,
+        label: t("settings-integrations.categories_all"),
+        count: sourceCounts.all,
+        icon: "filter",
+      },
+      ...nonEmptyCategories.map((cat, idx) => ({
+        value: cat.id as string,
+        label: cat.label,
+        count: cat.count,
+        icon: resolveCategoryIcon(cat.icon),
+        dividerBefore: idx === 0,
+      })),
+    ],
+    [nonEmptyCategories, sourceCounts.all],
+  );
 
   return (
-    <div data-integrations-controls className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div
-          role="group"
-          aria-label={t("settings-integrations.source_filter_label")}
-          data-integrations-source-filters
-          className="flex flex-wrap items-center gap-1.5"
-        >
-          {sourceChips.map((chip) => {
-            const active = sourceFilter === chip.id;
-            return (
-              <button
-                key={chip.id}
-                type="button"
-                data-integration-source-filter={chip.id}
-                data-integration-filter={chip.id}
-                aria-pressed={active}
-                onClick={() => onSourceFilter(chip.id)}
-                className={cx(
-                  "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-3 text-label whitespace-nowrap transition-colors",
-                  active
-                    ? "bg-ink font-medium text-surface"
-                    : "bg-surface text-ink-2 shadow-hairline hover:bg-hover hover:text-ink",
-                )}
-              >
-                {chip.dot && (
-                  <span aria-hidden className={cx("size-1.5 shrink-0 rounded-full", DOT_CLASS[chip.dot])} />
-                )}
-                <span>{chip.label}</span>
-                {loaded && chip.count !== undefined && (
-                  <span className={cx("tabular-nums", active ? "opacity-80" : "text-ink-3")}>{chip.count}</span>
-                )}
-              </button>
-            );
-          })}
-        </div>
+    <div data-integrations-controls className="flex flex-wrap items-center justify-between gap-2">
+      <div
+        role="group"
+        aria-label={t("settings-integrations.filter_group_label")}
+        data-integrations-filters
+        data-integrations-source-filters
+        data-integrations-categories
+        className="flex min-w-0 flex-wrap items-center gap-2"
+      >
+        <IntegrationFilterSelect<IntegrationSourceFilter>
+          value={sourceFilter}
+          options={sourceOptions}
+          onChange={onSourceFilter}
+          ariaLabel={t("settings-integrations.source_filter_label")}
+          active={sourceFilter !== "all"}
+          showCount={loaded}
+          align="left"
+          menuWidth={208}
+          testId="integrations-source-select"
+          dataAttr={{ "data-integrations-source-select": "" }}
+        />
 
-        <div data-integrations-search className="w-full sm:w-60">
+        {categories.length > 0 && (
+          <IntegrationFilterSelect<string>
+            value={selectedCategory ?? ALL_CATEGORY_VALUE}
+            options={categoryOptions}
+            onChange={(next) => onSelectCategory(next === ALL_CATEGORY_VALUE ? null : (next as IntegrationCategoryID))}
+            ariaLabel={t("settings-integrations.categories_label")}
+            active={selectedCategory !== null}
+            showCount={loaded}
+            align="left"
+            menuWidth={248}
+            testId="integrations-category-select"
+            dataAttr={{ "data-integrations-category-picker": "" }}
+          />
+        )}
+
+        <ConfigStatusSelect
+          configStatus={configStatus}
+          onConfigStatus={onConfigStatus}
+          statusCounts={statusCounts}
+          loaded={loaded}
+        />
+      </div>
+
+      <div data-integrations-view-prefs className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2 sm:flex-none">
+        <div data-integrations-search className="min-w-40 flex-1 sm:w-52 sm:flex-none">
           <SearchField
             value={searchQuery}
             onChange={onSearchChange}
@@ -307,113 +342,40 @@ export function CapabilityControlsBar({
             size="sm"
           />
         </div>
-      </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
         <div
-          role="group"
-          aria-label={t("settings-integrations.categories_label")}
-          data-integrations-filters
-          data-integrations-categories
-          className="flex max-w-full items-center gap-1.5"
+          role="radiogroup"
+          aria-label={t("settings-integrations.layout_label")}
+          data-integrations-layout-switch
+          className="inline-flex h-8 shrink-0 items-center rounded-control bg-inset p-0.5 shadow-hairline"
         >
-          <div className="flex min-w-0 items-center gap-1.5 overflow-x-auto py-0.5 scrollbar-none">
-            {quickCategories.map((cat) => {
-              const active = selectedCategory === cat.id;
-              return (
-                <button
-                  key={cat.id}
-                  type="button"
-                  data-integration-category={cat.id}
-                  aria-pressed={active}
-                  onClick={() => onSelectCategory(active ? null : cat.id)}
-                  className={cx(
-                    "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-label whitespace-nowrap transition-colors",
-                    active
-                      ? "bg-ink font-medium text-surface"
-                      : "bg-surface text-ink-2 shadow-hairline hover:bg-hover hover:text-ink",
-                  )}
-                >
-                  <Icon name={resolveCategoryIcon(cat.icon)} size={12} className="shrink-0 opacity-85" />
-                  <span>{cat.label}</span>
-                  <span className={cx("tabular-nums", active ? "opacity-80" : "text-ink-3")}>{cat.count}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          <CategoryPicker
-            categories={nonEmptyCategories}
-            selectedCategory={selectedCategory}
-            totalCount={sourceCounts.all}
-            selectedIsOverflow={selectedIsOverflow}
-            onSelect={onSelectCategory}
-          />
-
-          {selectedCategory !== null && (
-            <button
-              type="button"
-              data-integrations-clear-category
-              onClick={() => onSelectCategory(null)}
-              aria-label={t("settings-integrations.clear_category")}
-              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2 text-label whitespace-nowrap text-ink-3 transition-colors hover:bg-hover hover:text-ink"
-            >
-              <Icon name="x" size={12} className="shrink-0" />
-            </button>
-          )}
-        </div>
-
-        <div data-integrations-view-prefs className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            role="switch"
-            aria-checked={hideUnconfigured}
-            data-integrations-hide-unconfigured
-            onClick={() => onHideUnconfigured(!hideUnconfigured)}
-            className={cx(
-              "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-label whitespace-nowrap transition-colors",
-              hideUnconfigured
-                ? "bg-accent-tint font-medium text-accent-ink ring-1 ring-inset ring-accent/40"
-                : "bg-surface text-ink-2 shadow-hairline hover:bg-hover hover:text-ink",
-            )}
-          >
-            <Icon name={hideUnconfigured ? "eyeOff" : "eye"} size={13} className="shrink-0" />
-            <span>{t("settings-integrations.hide_unconfigured")}</span>
-          </button>
-          <div
-            role="radiogroup"
-            aria-label={t("settings-integrations.layout_label")}
-            data-integrations-layout-switch
-            className="inline-flex h-7 shrink-0 items-center rounded-full bg-inset p-0.5 shadow-hairline"
-          >
-            {(
-              [
-                { id: "flat", icon: "list", labelKey: "settings-integrations.layout_flat" },
-                { id: "grouped", icon: "layers", labelKey: "settings-integrations.layout_grouped_category" },
-              ] as const
-            ).map((option) => {
-              const active = listLayout === option.id;
-              return (
-                <button
-                  key={option.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  data-integration-layout={option.id}
-                  onClick={() => onListLayout(option.id)}
-                  className={cx(
-                    "inline-flex h-6 shrink-0 items-center gap-1 rounded-full px-2.5 text-label whitespace-nowrap transition-colors",
-                    active
-                      ? "bg-surface font-medium text-ink shadow-hairline"
-                      : "text-ink-3 hover:text-ink-2",
-                  )}
-                >
-                  <Icon name={option.icon} size={12} className="shrink-0" />
-                  <span>{t(option.labelKey)}</span>
-                </button>
-              );
-            })}
-          </div>
+          {(
+            [
+              { id: "flat", icon: "list", labelKey: "settings-integrations.layout_flat" },
+              { id: "grouped", icon: "layers", labelKey: "settings-integrations.layout_grouped_category" },
+            ] as const
+          ).map((option) => {
+            const active = listLayout === option.id;
+            return (
+              <button
+                key={option.id}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                data-integration-layout={option.id}
+                onClick={() => onListLayout(option.id)}
+                className={cx(
+                  "inline-flex h-7 shrink-0 items-center gap-1 rounded-control px-2.5 text-label whitespace-nowrap transition-colors",
+                  active
+                    ? "bg-surface font-medium text-ink shadow-hairline"
+                    : "text-ink-3 hover:text-ink-2",
+                )}
+              >
+                <Icon name={option.icon} size={12} className="shrink-0" />
+                <span>{t(option.labelKey)}</span>
+              </button>
+            );
+          })}
         </div>
       </div>
     </div>
