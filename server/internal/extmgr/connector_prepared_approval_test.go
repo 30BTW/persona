@@ -18,6 +18,7 @@ import (
 type toggleStatusConnector struct {
 	mu      sync.Mutex
 	status  connector.Status
+	preview *proto.ApprovalMessagePreview
 	applied atomic.Int32
 }
 
@@ -39,8 +40,8 @@ func (c *toggleStatusConnector) setStatus(st connector.Status) {
 func (*toggleStatusConnector) Actions() []proto.Tool {
 	return []proto.Tool{{Name: "sample_post"}}
 }
-func (*toggleStatusConnector) Describe(context.Context, string, json.RawMessage) (connector.Action, string, error) {
-	return connector.Action{Name: "sample_post", Visible: "channel members"}, "Post sample update", nil
+func (c *toggleStatusConnector) Describe(context.Context, string, json.RawMessage) (connector.Action, string, error) {
+	return connector.Action{Name: "sample_post", Visible: "channel members", Preview: c.preview}, "Post sample update", nil
 }
 func (c *toggleStatusConnector) Do(context.Context, string, json.RawMessage) (string, error) {
 	c.applied.Add(1)

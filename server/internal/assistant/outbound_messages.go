@@ -933,7 +933,8 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 				suggestion = s.messageSendRuleSuggestion(cardCtx, inCard.Channel, inCard.Target, a.Scenario, identity, lang)
 			}
 		}
-		ix := outboundvoice.BuildMessageSendInteraction(a.ID, machine, session, summary, prepCard.EditableText, draftSHA, needsPrivacyReview, protoOpts, defaultSender, lintReport, suggestion, createdAt, createdAt.Add(settingCardWait))
+		preview := outboundvoice.BuildMessageSendPreview(lang, inCard.Channel, inCard.Target, chatTitle, inCard.ReplyTo, replyPreview, identity, defaultSender, prepOptions, prepCard, draftSHA)
+		ix := outboundvoice.BuildMessageSendInteraction(a.ID, machine, session, summary, prepCard.EditableText, draftSHA, needsPrivacyReview, protoOpts, defaultSender, lintReport, suggestion, createdAt, createdAt.Add(settingCardWait), preview)
 		op := approvalops.Operation{
 			Replacement: replacement, Denied: deniedText, Unanswered: unansweredText, OwnerOnly: !autoSendEligible || needsPrivacyReview,
 			Durable: buildMessageSendDurable(machine, session, inCard, durableMeta, ix, replacement, deniedText, unansweredText),

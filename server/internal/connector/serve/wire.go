@@ -220,9 +220,10 @@ type (
 	}
 	// DescribeResult is what the card says about a write (connector.Actions.Describe).
 	DescribeResult struct {
-		Action      connector.Action            `json:"action"`
-		Summary     string                      `json:"summary"`
-		AutoConfirm *connector.AutoConfirmGrant `json:"auto_confirm,omitempty"`
+		Action      connector.Action              `json:"action"`
+		Summary     string                        `json:"summary"`
+		Preview     *proto.ApprovalMessagePreview `json:"preview,omitempty"`
+		AutoConfirm *connector.AutoConfirmGrant   `json:"auto_confirm,omitempty"`
 	}
 	ThreadParams struct {
 		Thread string `json:"thread"`

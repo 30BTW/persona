@@ -590,3 +590,55 @@ func TestApplyModeToWireReportAlwaysStripsObservations(t *testing.T) {
 		t.Fatalf("off mode PrepareNodeInteraction leaked LintReport: %+v", ix.LintReport)
 	}
 }
+
+func TestValidateVoiceGateResolutionApprovedDigestFloor(t *testing.T) {
+	ix := proto.Interaction{
+		ID:             "ix_digest_floor",
+		Kind:           proto.IxPermission,
+		ToolName:       "message_send",
+		OutwardWrite:   true,
+		EditableText:   "Draft line one",
+		DraftSHA256:    proto.DraftSHA256("Draft line one"),
+		MessagePreview: &proto.ApprovalMessagePreview{Channel: "message_send", Operation: "send", Body: "Draft line one", Editable: true},
+	}
+	yes := true
+	edited := "Draft line one edited"
+	for name, r := range map[string]proto.Resolution{
+		"edited_missing_digest":    {Allow: &yes, EditedText: edited},
+		"edited_blank_digest":      {Allow: &yes, EditedText: edited, ApprovedTextSHA256: "   "},
+		"edited_stale_digest":      {Allow: &yes, EditedText: edited, ApprovedTextSHA256: proto.DraftSHA256("Draft line one")},
+		"edited_mismatched_digest": {Allow: &yes, EditedText: edited, ApprovedTextSHA256: strings.Repeat("a", 64)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := ValidateVoiceGateResolution(ix, r, ""); !errors.Is(err, ErrApprovedTextMismatch) {
+				t.Fatalf("err = %v, want ErrApprovedTextMismatch", err)
+			}
+		})
+	}
+	crlfEdit := "Draft line one edited\r\nline two"
+	if err := ValidateVoiceGateResolution(ix, proto.Resolution{
+		Allow: &yes, EditedText: crlfEdit, ApprovedTextSHA256: proto.DraftSHA256("Draft line one edited\nline two"),
+	}, ""); err != nil {
+		t.Fatalf("CRLF edited text with LF-normalized digest should pass, got %v", err)
+	}
+	bareCREdit := "Draft line one edited\rline two"
+	if err := ValidateVoiceGateResolution(ix, proto.Resolution{
+		Allow: &yes, EditedText: bareCREdit, ApprovedTextSHA256: proto.DraftSHA256("Draft line one edited\nline two"),
+	}, ""); err != nil {
+		t.Fatalf("bare CR edited text with LF-normalized digest should pass, got %v", err)
+	}
+	crlfDraft := "Draft line one\r\nDraft line two\rDraft line three"
+	scenario32 := proto.Interaction{
+		ID:           "ix_scenario_32",
+		Kind:         proto.IxPermission,
+		ToolName:     "message_send",
+		OutwardWrite: true,
+		EditableText: crlfDraft,
+		DraftSHA256:  proto.DraftSHA256(crlfDraft),
+	}
+	if err := ValidateVoiceGateResolution(scenario32, proto.Resolution{
+		Allow: &yes, ApprovedTextSHA256: proto.DraftSHA256("Draft line one\nDraft line two\nDraft line three"),
+	}, ""); err != nil {
+		t.Fatalf("CRLF/bare CR draft with LF-normalized digest should pass, got %v", err)
+	}
+}

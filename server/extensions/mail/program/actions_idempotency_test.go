@@ -181,7 +181,7 @@ func TestActionsDoIdempotencyAndCrossActionConflict(t *testing.T) {
 	if err != nil {
 		t.Fatalf("actions.describe mail_move: %v", err)
 	}
-	approval := descV.(mailwire.Approval)
+	approval := descV.(describeApproval).Approval
 	rawFirstMove := []byte(fmt.Sprintf(
 		`{"contribution":"mail","name":"mail_move","request_id":"req-move-1","Token":%q,"args":{ "to" : "archive", "uid_validity" : %d, "uid" : %d, "mailbox" : "INBOX", "account_id" : "acc_test" }}`,
 		approval.Token, mreq.UIDValidity, uid))

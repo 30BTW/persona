@@ -436,14 +436,19 @@ func ResolveMessageSendOption(prepOptions []assistantwire.InboxOutboundOption, s
 // MessageSendAutonomousInteraction constructs the proto.Interaction verified by
 // proto.AutonomousAllowed during message_send execution, carrying SenderOptions and
 // DefaultSender so proto-level defense-in-depth requires a unique enabled bot sender.
-func MessageSendAutonomousInteraction(needsPrivacyReview bool, prepOptions []assistantwire.InboxOutboundOption, defaultSender proto.SenderKey) proto.Interaction {
-	return proto.Interaction{
+func MessageSendAutonomousInteraction(needsPrivacyReview bool, prepOptions []assistantwire.InboxOutboundOption, defaultSender proto.SenderKey, previews ...proto.ApprovalMessagePreview) proto.Interaction {
+	ix := proto.Interaction{
 		Kind:          proto.IxPermission,
 		ToolName:      "message_send",
 		Private:       needsPrivacyReview,
 		SenderOptions: ToProtoSenderOptions(prepOptions, outboundtext.SanitizeDisplay),
 		DefaultSender: defaultSender,
 	}
+	if len(previews) > 0 {
+		p := previews[0]
+		ix.MessagePreview = &p
+	}
+	return ix
 }
 
 // ResolveMessageSendOptionForApproval selects and validates the target InboxOutboundOption from
@@ -881,7 +886,69 @@ func BuildMessageSendDurable(
 	return &d
 }
 
+// BuildMessageSendPreview builds the canonical additive message preview of a prepared message_send card.
+func BuildMessageSendPreview(
+	lang i18n.Lang,
+	channel, target, chatTitle, replyTo, replyPreview, identity string,
+	defaultSender proto.SenderKey,
+	prepOptions []assistantwire.InboxOutboundOption,
+	prepared outboundtext.Message,
+	draftSHA string,
+) proto.ApprovalMessagePreview {
+	body := prepared.EditableText
+	bound, plain := outboundtext.EffectivePreviewMentions(channel, prepOptions, defaultSender, prepared.Bindings)
+	var mentions []string
+	for _, label := range MergeUniqueMentionLabels(bound, plain) {
+		if label = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(label), "@")); label != "" {
+			mentions = append(mentions, label)
+		}
+	}
+	if draftSHA == "" {
+		draftSHA = proto.DraftSHA256(body)
+	}
+	p := proto.ApprovalMessagePreview{
+		Channel:        "message_send",
+		Operation:      "send",
+		TargetName:     outboundtext.SanitizeDisplay(chatTitle, outboundtext.MaxChatTitleRunes),
+		TargetID:       proto.ApprovalMessageTargetID(target),
+		TargetKind:     messageSendTargetKind(target, prepOptions, defaultSender),
+		ReplyTo:        replyTo,
+		Mentions:       mentions,
+		SenderKey:      defaultSender,
+		SenderLabel:    SenderDisplay(lang, prepOptions, defaultSender, identity, outboundtext.SanitizeDisplay),
+		SenderIdentity: identity,
+		BodyFormat:     "plain",
+		Body:           body,
+		BodySHA256:     draftSHA,
+		Editable:       true,
+		OriginalRunes:  utf8.RuneCountInString(body),
+	}
+	if replyTo != "" {
+		p.ReplyPreview = outboundtext.SanitizeDisplay(replyPreview, outboundtext.MaxReplyPreviewRunes)
+	}
+	return p
+}
+
+func messageSendTargetKind(target string, options []assistantwire.InboxOutboundOption, defaultSender proto.SenderKey) proto.ApprovalMessageTargetKind {
+	if primary := PrimaryOption(options, defaultSender); primary != nil {
+		switch primary.ChatScope {
+		case connectorwire.OutboundChatScopeGroup:
+			return proto.ApprovalMessageTargetGroup
+		case connectorwire.OutboundChatScopeOwnerDM, connectorwire.OutboundChatScopeBotDM:
+			return proto.ApprovalMessageTargetDM
+		}
+	}
+	switch {
+	case strings.HasPrefix(target, "oc_"):
+		return proto.ApprovalMessageTargetGroup
+	case strings.HasPrefix(target, "ou_"):
+		return proto.ApprovalMessageTargetDM
+	}
+	return ""
+}
+
 // BuildMessageSendInteraction constructs the proto.Interaction for a prepared message_send card.
+// An optional canonical preview may be passed; otherwise a basic preview is built from editableText.
 func BuildMessageSendInteraction(
 	cardID, machine, session, summary, editableText, draftSHA string,
 	needsPrivacyReview bool,
@@ -890,27 +957,69 @@ func BuildMessageSendInteraction(
 	lintReport *proto.VoiceLintReport,
 	suggestion *proto.RuleSuggestion,
 	createdAt, expiresAt time.Time,
+	previews ...proto.ApprovalMessagePreview,
 ) proto.Interaction {
-	return proto.Interaction{
-		ID:            cardID,
-		MachineID:     machine,
-		SessionID:     session,
-		Kind:          proto.IxPermission,
-		ToolName:      "message_send",
-		SessionTitle:  "Persona",
-		OutwardWrite:  true,
-		Private:       needsPrivacyReview,
-		DecisionClass: proto.DecisionOutward,
-		Summary:       summary,
-		EditableText:  editableText,
-		SenderOptions: protoOpts,
-		DefaultSender: defaultSender,
-		LintReport:    lintReport,
-		DraftSHA256:   draftSHA,
-		Suggestion:    suggestion,
-		CreatedAt:     createdAt,
-		ExpiresAt:     expiresAt,
+	preview := proto.ApprovalMessagePreview{
+		Channel:       "message_send",
+		Operation:     "send",
+		SenderKey:     defaultSender,
+		BodyFormat:    "plain",
+		Body:          editableText,
+		BodySHA256:    draftSHA,
+		Editable:      true,
+		OriginalRunes: utf8.RuneCountInString(editableText),
 	}
+	if matched := messageSendSenderOption(protoOpts, defaultSender); matched != nil {
+		preview.SenderLabel = matched.Label
+		preview.SenderIdentity = string(matched.Identity)
+	}
+	if preview.BodySHA256 == "" {
+		preview.BodySHA256 = proto.DraftSHA256(editableText)
+	}
+	if len(previews) > 0 {
+		preview = previews[0]
+	}
+	ix := proto.Interaction{
+		ID:             cardID,
+		MachineID:      machine,
+		SessionID:      session,
+		Kind:           proto.IxPermission,
+		ToolName:       "message_send",
+		SessionTitle:   "Persona",
+		OutwardWrite:   true,
+		Private:        needsPrivacyReview,
+		DecisionClass:  proto.DecisionOutward,
+		Summary:        summary,
+		EditableText:   editableText,
+		SenderOptions:  protoOpts,
+		DefaultSender:  defaultSender,
+		LintReport:     lintReport,
+		DraftSHA256:    draftSHA,
+		Suggestion:     suggestion,
+		MessagePreview: &preview,
+		RequiresReview: true,
+		CreatedAt:      createdAt,
+		ExpiresAt:      expiresAt,
+	}
+	// Outward preview absence/truncation also keeps the prepared outward card review floor set.
+	if preview.Truncated || strings.TrimSpace(preview.Body) == "" || strings.TrimSpace(editableText) == "" {
+		ix.RequiresReview = true
+	}
+	return ix
+}
+
+func messageSendSenderOption(options []proto.SenderOption, key proto.SenderKey) *proto.SenderOption {
+	for i := range options {
+		if options[i].Key == key && !options[i].Disabled {
+			return &options[i]
+		}
+	}
+	for i := range options {
+		if !options[i].Disabled {
+			return &options[i]
+		}
+	}
+	return nil
 }
 
 // NormalizeCompositeMessageText normalizes line endings and surrounding whitespace for composite

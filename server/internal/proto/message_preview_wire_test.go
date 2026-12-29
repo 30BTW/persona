@@ -1,0 +1,147 @@
+package proto
+
+import (
+	"encoding/json"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestApprovalMessagePreviewLegacyJSONDecodes(t *testing.T) {
+	var p ApprovalMessagePreview
+	legacy := `{"target_name":"Ops room","target_id":"oc_ops","target_kind":"group","mentions":["Alice"],"body":"hello","truncated":true}`
+	if err := json.Unmarshal([]byte(legacy), &p); err != nil {
+		t.Fatal(err)
+	}
+	if p.TargetName != "Ops room" || p.TargetID != "oc_ops" || p.TargetKind != ApprovalMessageTargetGroup ||
+		!reflect.DeepEqual(p.Mentions, []string{"Alice"}) || p.Body != "hello" || !p.Truncated {
+		t.Fatalf("legacy preview = %+v", p)
+	}
+	if p.Channel != "" || p.Operation != "" || p.TruncationReason != "" || p.OriginalRunes != 0 || p.Editable || p.BodySHA256 != "" {
+		t.Fatalf("legacy preview carried additive fields: %+v", p)
+	}
+}
+
+func TestApprovalMessagePreviewAdditiveFieldsRoundTrip(t *testing.T) {
+	want := ApprovalMessagePreview{
+		Channel:          "message_send",
+		Operation:        "send",
+		TargetName:       "Ops room",
+		TargetID:         "oc_ops",
+		TargetKind:       ApprovalMessageTargetGroup,
+		Subject:          "Release",
+		ReplyTo:          "om_1",
+		ReplyPreview:     "Alice: ship it",
+		Mentions:         []string{"Alice"},
+		Attachments:      []string{"report.pdf"},
+		SenderKey:        "larkcli:bot",
+		SenderLabel:      "Persona Bot",
+		SenderIdentity:   "bot",
+		BodyFormat:       "plain",
+		Body:             "Ship the release on Friday.",
+		BodySHA256:       DraftSHA256("Ship the release on Friday."),
+		Editable:         true,
+		Truncated:        true,
+		TruncationReason: MessagePreviewTruncationPreview,
+		OriginalRunes:    9001,
+	}
+	raw, err := json.Marshal(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{
+		`"channel":"message_send"`, `"operation":"send"`, `"subject":"Release"`, `"reply_to":"om_1"`,
+		`"reply_preview":"Alice: ship it"`, `"body_format":"plain"`, `"body_sha256":"`, `"sender_key":"larkcli:bot"`,
+		`"sender_label":"Persona Bot"`, `"sender_identity":"bot"`, `"attachments":["report.pdf"]`, `"editable":true`,
+		`"original_runes":9001`, `"truncation_reason":"preview_cap"`,
+	} {
+		if !strings.Contains(string(raw), key) {
+			t.Fatalf("preview JSON missing %s: %s", key, raw)
+		}
+	}
+	var got ApprovalMessagePreview
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("round trip = %+v, want %+v", got, want)
+	}
+
+	zero, err := json.Marshal(ApprovalMessagePreview{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(zero) != "{}" {
+		t.Fatalf("zero preview JSON = %s, want {}", zero)
+	}
+}
+
+func TestEnforceMessagePreviewReviewFloor(t *testing.T) {
+	outward := func(p *ApprovalMessagePreview, editable string) Interaction {
+		return Interaction{Kind: IxPermission, OutwardWrite: true, MessagePreview: p, EditableText: editable}
+	}
+	for name, tc := range map[string]struct {
+		ix   Interaction
+		want bool
+	}{
+		"absent preview":               {outward(nil, ""), true},
+		"empty body":                   {outward(&ApprovalMessagePreview{Body: "  "}, ""), true},
+		"truncated preview":            {outward(&ApprovalMessagePreview{Body: "hi", Truncated: true}, ""), true},
+		"full preview":                 {outward(&ApprovalMessagePreview{Body: "hi"}, ""), false},
+		"absent preview with edit":     {outward(nil, "draft"), false},
+		"truncated with edit":          {outward(&ApprovalMessagePreview{Body: "hi", Truncated: true}, "draft"), false},
+		"non outward card":             {Interaction{Kind: IxPermission, MessagePreview: nil}, false},
+		"outward channel without flag": {Interaction{Kind: IxPermission, ToolName: "message_send"}, true},
+		"larkx channel without flag":   {Interaction{Kind: IxPermission, ToolName: "larkx_send"}, true},
+		"truncated channel without flag": {Interaction{Kind: IxPermission, ToolName: "larkx_send",
+			MessagePreview: &ApprovalMessagePreview{Channel: "larkx_send", Body: "hi", Truncated: true}}, true},
+		"full channel without flag": {Interaction{Kind: IxPermission, ToolName: "message_send",
+			MessagePreview: &ApprovalMessagePreview{Channel: "message_send", Body: "hi"}}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ix := tc.ix
+			ix.EnforceMessagePreviewReviewFloor()
+			if ix.RequiresReview != tc.want {
+				t.Fatalf("RequiresReview = %v, want %v", ix.RequiresReview, tc.want)
+			}
+		})
+	}
+}
+
+func TestAutonomousAllowedBlocksEveryoneMentionAndUnusablePreview(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	yes := true
+	res := Resolution{Allow: &yes, AnsweredBy: AnsweredByAssistant, Reason: "autonomous"}
+	full := func(channel, body string, mentions ...string) *ApprovalMessagePreview {
+		return &ApprovalMessagePreview{Channel: channel, Operation: "send", Body: body, Mentions: mentions}
+	}
+	cases := map[string]Interaction{
+		"cjk_all":          {Kind: IxPermission, ToolName: "larkx_send", OutwardWrite: true, ExpiresAt: now.Add(time.Minute), MessagePreview: full("larkx_send", "hello", "\u6240\u6709\u4eba")},
+		"cjk_members":      {Kind: IxPermission, ToolName: "larkx_send", OutwardWrite: true, ExpiresAt: now.Add(time.Minute), MessagePreview: full("larkx_send", "hello", "\u5168\u4f53\u6210\u5458")},
+		"cjk_traditional":  {Kind: IxPermission, ToolName: "larkx_send", OutwardWrite: true, ExpiresAt: now.Add(time.Minute), MessagePreview: full("larkx_send", "hello", "\u5168\u54e1")},
+		"english_all":      {Kind: IxPermission, ToolName: "larkx_send", OutwardWrite: true, ExpiresAt: now.Add(time.Minute), MessagePreview: full("larkx_send", "hello", "@all")},
+		"english_everyone": {Kind: IxPermission, ToolName: "larkx_send", OutwardWrite: true, ExpiresAt: now.Add(time.Minute), MessagePreview: full("larkx_send", "hello", "everyone")},
+		"unicode_ellipsis": {Kind: IxPermission, ToolName: "larkx_send", OutwardWrite: true, ExpiresAt: now.Add(time.Minute), MessagePreview: full("larkx_send", "hello", "Alice\u2026")},
+		"ascii_ellipsis":   {Kind: IxPermission, ToolName: "larkx_send", OutwardWrite: true, ExpiresAt: now.Add(time.Minute), MessagePreview: full("larkx_send", "hello", "Alice...")},
+		"body_tag":         {Kind: IxPermission, ToolName: "larkx_send", OutwardWrite: true, ExpiresAt: now.Add(time.Minute), MessagePreview: full("larkx_send", `<at user_id="all">Everyone</at>`)},
+		"truncated":        {Kind: IxPermission, ToolName: "larkx_send", OutwardWrite: true, ExpiresAt: now.Add(time.Minute), MessagePreview: &ApprovalMessagePreview{Channel: "larkx_send", Body: "hello", Truncated: true}},
+		"missing_preview":  {Kind: IxPermission, ToolName: "larkx_send", OutwardWrite: true, ExpiresAt: now.Add(time.Minute)},
+		"blank_body":       {Kind: IxPermission, ToolName: "larkx_send", OutwardWrite: true, ExpiresAt: now.Add(time.Minute), MessagePreview: &ApprovalMessagePreview{Channel: "larkx_send", Body: "  "}},
+		"message_send_all": {Kind: IxPermission, ToolName: "message_send", OutwardWrite: true, ExpiresAt: now.Add(time.Minute),
+			SenderOptions: []SenderOption{{Key: "larkcli:bot", Identity: OutboundIdentityBot}}, DefaultSender: "larkcli:bot",
+			MessagePreview: full("message_send", "hello", "\u6240\u6709\u4eba")},
+	}
+	for name, ix := range cases {
+		t.Run(name, func(t *testing.T) {
+			if AutonomousApprovalEligible(ix) || AutonomousAllowed(ix, res, now) {
+				t.Fatalf("autonomous approval allowed %s: %+v", name, ix.MessagePreview)
+			}
+		})
+	}
+	clean := Interaction{Kind: IxPermission, ToolName: "larkx_send", OutwardWrite: true, ExpiresAt: now.Add(time.Minute),
+		MessagePreview: full("larkx_send", "hello", "Alice")}
+	if !AutonomousApprovalEligible(clean) || !AutonomousAllowed(clean, res, now) {
+		t.Fatal("clean full preview with no everyone mention should remain autonomously eligible")
+	}
+}

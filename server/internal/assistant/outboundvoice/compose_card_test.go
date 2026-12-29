@@ -352,11 +352,12 @@ func TestFormatAsyncPendingMessageSendJSONAndOptionHelpers(t *testing.T) {
 	if _, err := ResolveMessageSendOptionForApproval(dupOpts, "", proto.SenderKey("larkcli:bot"), true, errInvalid); !errors.Is(err, errInvalid) {
 		t.Fatalf("autonomous duplicate sender key must be rejected, got %v", err)
 	}
-	autoIx := MessageSendAutonomousInteraction(false, typedOpts[:1], proto.SenderKey("larkcli:bot"))
+	autoPreview := proto.ApprovalMessagePreview{Channel: "message_send", Operation: "send", Body: "hello"}
+	autoIx := MessageSendAutonomousInteraction(false, typedOpts[:1], proto.SenderKey("larkcli:bot"), autoPreview)
 	if !proto.AutonomousApprovalEligible(autoIx) {
 		t.Fatalf("MessageSendAutonomousInteraction with enabled bot should satisfy AutonomousApprovalEligible: %+v", autoIx)
 	}
-	if proto.AutonomousApprovalEligible(MessageSendAutonomousInteraction(false, nil, "")) {
+	if proto.AutonomousApprovalEligible(MessageSendAutonomousInteraction(false, nil, "", autoPreview)) {
 		t.Fatal("MessageSendAutonomousInteraction with empty prepOptions must fail AutonomousApprovalEligible")
 	}
 
@@ -376,7 +377,7 @@ func TestFormatAsyncPendingMessageSendJSONAndOptionHelpers(t *testing.T) {
 	if got, err := ResolveMessageSendOptionForApproval(inviteOpts, proto.SenderKey("larkcli:bot_invite"), proto.SenderKey("larkcli:bot"), false, errInvalid); err != nil || got == nil || got.Key != proto.SenderKey("larkcli:bot_invite") {
 		t.Fatalf("owner-approved bot_invite = (%+v, %v), want larkcli:bot_invite", got, err)
 	}
-	if proto.AutonomousApprovalEligible(MessageSendAutonomousInteraction(false, inviteOpts, proto.SenderKey("larkcli:bot_invite"))) {
+	if proto.AutonomousApprovalEligible(MessageSendAutonomousInteraction(false, inviteOpts, proto.SenderKey("larkcli:bot_invite"), autoPreview)) {
 		t.Fatal("MessageSendAutonomousInteraction with bot_invite default must fail AutonomousApprovalEligible")
 	}
 	if opt, ok := CompositeBotOption(inviteOpts, "oc_team"); ok || opt != nil {

@@ -16,9 +16,10 @@ func TestAutonomousApprovalEligible(t *testing.T) {
 				{Key: "larkcli:bot", Identity: OutboundIdentityBot},
 				{Key: "plugone:user", Identity: OutboundIdentityUser},
 			},
-			DefaultSender: "larkcli:bot",
+			DefaultSender:  "larkcli:bot",
+			MessagePreview: &ApprovalMessagePreview{Channel: "message_send", Operation: "send", Body: "hello"},
 		}},
-		{"mail_send", Interaction{Kind: IxPermission, ToolName: "mail_send"}},
+		{"mail_send", Interaction{Kind: IxPermission, ToolName: "mail_send", MessagePreview: &ApprovalMessagePreview{Channel: "mail_send", Operation: "send", Body: "hello"}}},
 		{"feishu_send", Interaction{Kind: IxPermission, ToolName: "mcp__feishu__send_message"}},
 		{"computer_run", Interaction{Kind: IxPermission, ToolName: "computer_run"}},
 		{"persona_settings", Interaction{Kind: IxPermission, ToolName: "persona_settings"}},
@@ -47,6 +48,7 @@ func TestAutonomousApprovalEligible(t *testing.T) {
 		{"elicitation_payload", Interaction{Kind: IxPermission, ToolName: "mcp__ext__write", Elicitation: &Elicitation{}}},
 		{"owner_proposal", Interaction{Kind: IxPermission, ToolName: "confirm_outbound", OwnerProposal: true}},
 		{"decision_in_person", Interaction{Kind: IxPermission, ToolName: "computer_run", DecisionClass: DecisionInPerson}},
+		{"requires_review", Interaction{Kind: IxPermission, ToolName: "mail_send", RequiresReview: true}},
 		{"secret_run", Interaction{Kind: IxPermission, ToolName: SecretRunTool}},
 		{"mcp_secret_run", Interaction{Kind: IxPermission, ToolName: "mcp__persona__" + SecretRunTool}},
 		{"legacy_mcp_secret_run", Interaction{Kind: IxPermission, ToolName: "mcp__" + legacyMCPServer + "__" + SecretRunTool}},
@@ -140,9 +142,10 @@ func TestAutonomousAllowed(t *testing.T) {
 	yes := true
 	no := false
 	ix := Interaction{
-		Kind:      IxPermission,
-		ToolName:  "mail_send",
-		ExpiresAt: now.Add(5 * time.Minute),
+		Kind:           IxPermission,
+		ToolName:       "mail_send",
+		MessagePreview: &ApprovalMessagePreview{Channel: "mail_send", Operation: "send", Body: "hello"},
+		ExpiresAt:      now.Add(5 * time.Minute),
 	}
 	validRes := Resolution{
 		Allow:      &yes,
@@ -231,6 +234,7 @@ func TestAutonomousAllowed(t *testing.T) {
 	// disabled/duplicate/bot_invite/unknown-identity/private/hard-blocked interactions.
 	userMsgIx := Interaction{
 		Kind: IxPermission, ToolName: "message_send", ExpiresAt: now.Add(time.Minute),
+		MessagePreview: &ApprovalMessagePreview{Channel: "message_send", Operation: "send", Body: "hello"},
 		SenderOptions: []SenderOption{
 			{Key: "larkcli:bot", Identity: OutboundIdentityBot, Disabled: true},
 			{Key: "lark:acct:1:user", Identity: OutboundIdentityUser},

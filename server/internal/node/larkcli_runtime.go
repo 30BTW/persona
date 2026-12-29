@@ -176,6 +176,7 @@ func (n *Node) serveLarkCLIApproval(w http.ResponseWriter, r *http.Request, key 
 		}
 		ix.WriteOperation = larkgate.LarkKnownWrite(c)
 		ix.OutwardWrite = !known || larkgate.LarkCallOutwardWrite(cfg.Gates, c)
+		enforceLarkOutboundPreviewReviewFloor(&ix)
 		larkgate.DescribeLarkDownloadApproval(&ix, cfg.Gates, v, command, false, lang)
 		// Every outbound emit (including the documented --as bot shortcut) is excluded from a route-only session
 		// Always key: LarkPattern carries no --as actor, so a remembered bot route must not later cover --as user.

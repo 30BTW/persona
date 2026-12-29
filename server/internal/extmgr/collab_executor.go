@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/collabport"
 	"github.com/nwverse/persona/server/internal/collabwire"
@@ -122,13 +123,25 @@ func (t collabTransport) ApproveTurn(ctx context.Context, req collabwire.TurnDis
 	summary := i18n.T(t.h.userLang(), "hub-collab.send", i18n.Args{
 		"group": req.Context.GroupName, "member": m.DisplayName, "target": target,
 	})
-	r, err := t.h.waitInteraction(ctx, proto.Interaction{
+	ix := proto.Interaction{
 		ID: "ix_" + randomHex(12), Kind: proto.IxPermission, ToolName: "collab_send",
 		SessionTitle: req.Context.GroupName, Summary: summary, ToolInput: payload,
-		MessagePreview: &proto.ApprovalMessagePreview{TargetName: m.DisplayName, TargetID: proto.ApprovalMessageTargetID(target), Body: req.Prompt},
-		Private:        true, DecisionClass: proto.DecisionInPerson, OutwardWrite: true,
+		MessagePreview: &proto.ApprovalMessagePreview{
+			Channel:        "collab_send",
+			Operation:      "collab",
+			TargetName:     m.DisplayName,
+			TargetID:       proto.ApprovalMessageTargetID(target),
+			SenderIdentity: "user",
+			BodyFormat:     "plain",
+			Body:           req.Prompt,
+			BodySHA256:     proto.DraftSHA256(req.Prompt),
+			OriginalRunes:  utf8.RuneCountInString(req.Prompt),
+		},
+		Private: true, DecisionClass: proto.DecisionInPerson, OutwardWrite: true,
 		CreatedAt: time.Now().UTC(), ExpiresAt: expires.UTC(),
-	})
+	}
+	ix.EnforceMessagePreviewReviewFloor()
+	r, err := t.h.waitInteraction(ctx, ix)
 	if err != nil {
 		return nil, err
 	}

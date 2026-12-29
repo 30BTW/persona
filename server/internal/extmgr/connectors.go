@@ -208,8 +208,10 @@ func (h *Manager) callConnector(ctx context.Context, by asker, name string, args
 		Kind: proto.IxPermission, ToolName: name, Summary: summary, Format: prep.Format(), ToolInput: prep.Input(),
 		SessionTitle: "Persona", Cwd: h.askerCwd(by),
 		DecisionClass: class, OutwardWrite: class == proto.DecisionOutward, Private: privacyReview || files,
-		CreatedAt: now, ExpiresAt: now.Add(15 * time.Minute),
+		MessagePreview: prep.Preview(),
+		CreatedAt:      now, ExpiresAt: now.Add(15 * time.Minute),
 	}
+	ix.EnforceMessagePreviewReviewFloor()
 	var (
 		followRule connector.UserRule
 		canFollow  bool
@@ -1054,6 +1056,13 @@ func describeMail(ctx context.Context, client Mail, name string, args json.RawMe
 		call.apply = move
 		call.summary = summary
 		return act, summary, nil
+	}
+	if pv, ok := client.(interface {
+		SendPreview(json.RawMessage) (string, *proto.ApprovalMessagePreview, error)
+	}); ok {
+		summary, preview, err := pv.SendPreview(args)
+		act.Preview = preview
+		return act, summary, err
 	}
 	summary, err := client.SendSummary(args)
 	return act, summary, err

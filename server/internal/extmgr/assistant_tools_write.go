@@ -92,10 +92,11 @@ func (h *Manager) callMCPWrite(ctx context.Context, by asker, t offeredTool, arg
 	if err := json.Unmarshal(describeRaw, &describe); err != nil {
 		return proto.TextResult(name+": invalid describe answer: "+err.Error(), true)
 	}
-	summary := strings.TrimSpace(describe.Summary)
-	if summary == "" {
+	fullSummary := strings.TrimSpace(describe.Summary)
+	if fullSummary == "" {
 		return proto.TextResult(name+": the extension did not say what this would do", true)
 	}
+	summary := fullSummary
 	if runes := []rune(summary); len(runes) > mcpWriteSummaryRunes {
 		summary = string(runes[:mcpWriteSummaryRunes])
 	}
@@ -131,6 +132,10 @@ func (h *Manager) callMCPWrite(ctx context.Context, by asker, t offeredTool, arg
 	// An outward write (audience human_external) takes the owner's own answer with its text editable on the card
 	// (mcp_tools_outward.go).
 	outward, textField := mcpOutward(t.item), mcpOutwardCard(&ix, t.item, approvedArgs)
+	if outward {
+		ix.MessagePreview = mcpOutwardPreview(name, extName, fullSummary, summary, textField)
+		ix.EnforceMessagePreviewReviewFloor()
+	}
 	unansweredText := prompts.RenderSettingUnanswered()
 	// The replacement scope names the tool so a newer card for the same conversation/tool replaces a pending one,
 	// exactly as the subscription and connector prepared cards scope theirs.

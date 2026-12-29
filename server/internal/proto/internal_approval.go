@@ -95,8 +95,17 @@ func AutonomousApprovalEligibleWithUserSender(ix Interaction, allowUserSender bo
 
 func autonomousApprovalEligible(ix Interaction, allowUserSender bool) bool {
 	if ix.Kind != IxPermission || ix.Secret || ix.Private || len(ix.Fields) > 0 || ix.Elicitation != nil ||
-		ix.OwnerProposal || ix.DecisionClass == DecisionInPerson || ix.HasVoiceLintHardBlocks() {
+		ix.OwnerProposal || ix.DecisionClass == DecisionInPerson || ix.RequiresReview || ix.HasVoiceLintHardBlocks() {
 		return false
+	}
+	if ix.IsOutwardCard() {
+		p := ix.MessagePreview
+		if p == nil || p.Truncated || strings.TrimSpace(p.Body) == "" || MessagePreviewMentionsEveryone(p) {
+			return false
+		}
+		if strings.TrimSpace(ix.EditableText) != "" && MessagePreviewMentionsEveryone(&ApprovalMessagePreview{Body: ix.EditableText}) {
+			return false
+		}
 	}
 	tool := strings.ToLower(strings.TrimSpace(ix.ToolName))
 	for _, prefix := range []string{"mcp__persona__", "mcp__" + legacyMCPServer + "__", "persona.", legacyMCPServer + "."} {

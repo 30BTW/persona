@@ -192,6 +192,9 @@ func (c *Conn) DescribeWithApproval(ctx context.Context, name string, args json.
 	if err != nil {
 		return connector.Action{}, "", nil, err
 	}
+	if out.Action.Preview == nil {
+		out.Action.Preview = out.Preview
+	}
 	if approvalProtocol == "" {
 		return out.Action, out.Summary, nil, nil
 	}

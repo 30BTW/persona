@@ -97,6 +97,7 @@ func TestOutboundUserConfirmOff(t *testing.T) {
 		}),
 		"mentions people": previewedSend(func(ix *proto.Interaction) {
 			ix.MessagePreview.Body = `<at user_id="ou_1">Alice</at> <at user_id="ou_2">Allan</at> it is green`
+			ix.EditableText = ix.MessagePreview.Body
 			ix.MessagePreview.Mentions = []string{"Alice", "Allan"}
 		}),
 	}
@@ -125,6 +126,12 @@ func TestOutboundUserConfirmOff(t *testing.T) {
 		}),
 		"more mentions than the preview lists": previewedSend(func(ix *proto.Interaction) {
 			ix.MessagePreview.Mentions = strings.Split(strings.Repeat("Alice,", previewMentionCap-1)+"Alice", ",")
+		}),
+		"preview body differs from editable text": previewedSend(func(ix *proto.Interaction) {
+			ix.MessagePreview.Body = "A different body."
+		}),
+		"review floor required": previewedSend(func(ix *proto.Interaction) {
+			ix.RequiresReview = true
 		}),
 		"message_send as the owner": {
 			Kind: proto.IxPermission, ToolName: "message_send", OutwardWrite: true,

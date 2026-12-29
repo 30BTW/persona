@@ -702,7 +702,7 @@ func (s core) answerFromCard(ctx context.Context, a *botcard.CardAction, action 
 				return toastResp
 			}
 			r.Allow, r.Always, r.EditedText, r.AckHardBlocks, r.EditReason = &yes, always, edited, ack, editReason
-			if ix.DraftSHA256 != "" || ix.LintReport != nil {
+			if ix.DraftSHA256 != "" || ix.LintReport != nil || strings.TrimSpace(ix.EditableText) != "" || (ix.MessagePreview != nil && ix.MessagePreview.Editable) {
 				effective := ix.EditableText
 				if edited != "" {
 					effective = edited

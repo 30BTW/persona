@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"slices"
 	"time"
+	"unicode/utf8"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/commandgate"
@@ -293,8 +294,18 @@ func (f messageSendFlow) Apply(p MessageSendPort,
 	}
 	allowUserAutonomous := !settings.OutboundUserConfirm(applyCtx, p.Store()) && !prepared.HasAllMention()
 	identityAllowed := meta.Identity == "bot" || (allowUserAutonomous && meta.Identity == "user")
+	preview := proto.ApprovalMessagePreview{
+		Channel: "message_send", Operation: "send",
+		Body: prepared.EditableText, OriginalRunes: utf8.RuneCountInString(prepared.EditableText),
+	}
+	if len(prepared.MentionLabels) > 0 {
+		preview.Mentions = append([]string(nil), prepared.MentionLabels...)
+	}
+	if prepared.HasAllMention() {
+		preview.Mentions = append(preview.Mentions, "\u6240\u6709\u4eba") // i18n-ignore: canonical everyone label
+	}
 	autonomousSend := !meta.NeedsPrivacyReview && identityAllowed &&
-		proto.AutonomousAllowedWithUserSender(outboundvoice.MessageSendAutonomousInteraction(meta.NeedsPrivacyReview, meta.PrepOptions, meta.DefaultSender), res, time.Now(), allowUserAutonomous)
+		proto.AutonomousAllowedWithUserSender(outboundvoice.MessageSendAutonomousInteraction(meta.NeedsPrivacyReview, meta.PrepOptions, meta.DefaultSender, preview), res, time.Now(), allowUserAutonomous)
 	if (!res.UserAllowed() && !autonomousSend) || (meta.NeedsPrivacyReview && res.Remembered) {
 		err := errors.New("the owner did not approve: nothing was sent.")
 		fail(err)

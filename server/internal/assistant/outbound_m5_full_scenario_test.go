@@ -102,7 +102,7 @@ func TestMessageSendM5DMAndSecretGroupFeedIDApprovalEditAndRecallSettlement(t *t
 				Op:            "answer",
 				InteractionID: card.ID,
 				Answer: standingJSON(t, proto.Resolution{
-					Allow: &yes, SelectedSender: "extim:acct:1", EditedText: "Quick sync at 4pm?",
+					Allow: &yes, SelectedSender: "extim:acct:1", EditedText: "Quick sync at 4pm?", ApprovedTextSHA256: proto.DraftSHA256("Quick sync at 4pm?"),
 				}),
 			}); err != nil {
 				t.Fatalf("DM approve failed: %v", err)

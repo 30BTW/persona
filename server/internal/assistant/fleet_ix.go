@@ -2397,10 +2397,15 @@ func honest(ix proto.Interaction, r proto.Resolution) proto.Resolution {
 // scopes), nowhere else, and the tool gets its name for people when the catalog has one. No card the manager asks itself
 // has a computer terminal to hand back to, a question no more than a permission (#23250), so NoHandBack is always set.
 func (s *Service) ownCard(ctx context.Context, ix proto.Interaction) proto.Interaction {
+	priorReview := ix.RequiresReview
 	ix = s.resolveInteractionSessionTitle(ctx, ix)
 	ix.LoopPathsVerified, ix.WorkspaceWriteVerified, ix.ReadPathsVerified, ix.ExternalReadVerified = false, false, false, false
 	ix.PlanSelfEntered = false
 	ix.NoHandBack, ix.ReadOnlyCommand, ix.ReadPathsUnconfirmed, ix.RequiresReview = true, false, false, false // only a node's shell card carries the manager's read-only proof
+	if priorReview && ix.IsOutwardCard() {
+		ix.RequiresReview = true
+	}
+	ix.EnforceMessagePreviewReviewFloor()
 	if ix.Kind != proto.IxPermission {
 		return ix
 	}

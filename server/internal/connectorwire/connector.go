@@ -112,6 +112,8 @@ type Action struct {
 	Name    string `json:"name,omitempty"`
 	Visible string `json:"visible,omitempty"`
 	Format  string `json:"format,omitempty"`
+	// Preview is the optional canonical outbound message preview (proto.ApprovalMessagePreview).
+	Preview *proto.ApprovalMessagePreview `json:"preview,omitempty"`
 }
 
 // FormatMarkdown is the one Action.Format a card draws as Markdown (proto.Interaction.Format's "markdown"); any other

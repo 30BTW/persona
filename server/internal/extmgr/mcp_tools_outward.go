@@ -480,6 +480,31 @@ func mcpOutwardCard(ix *proto.Interaction, item wire.MCPToolItem, args json.RawM
 	return field
 }
 
+// mcpOutwardPreview builds the canonical additive message preview for an outward MCP write: the
+// describe summary is the card's outgoing body, cut at the 500-rune summary cap with explicit metadata.
+func mcpOutwardPreview(name, extName, fullSummary, summary, textField string) *proto.ApprovalMessagePreview {
+	p := &proto.ApprovalMessagePreview{
+		Channel:        "mcp_outward",
+		Operation:      "write",
+		TargetName:     extName,
+		TargetID:       proto.ApprovalMessageTargetID(name),
+		SenderIdentity: "user",
+		BodyFormat:     "plain",
+		Body:           summary,
+		BodySHA256:     proto.DraftSHA256(summary),
+		Editable:       textField != "",
+		OriginalRunes:  len([]rune(fullSummary)),
+	}
+	if p.TargetName == "" {
+		p.TargetName = name
+	}
+	if len([]rune(fullSummary)) > len([]rune(summary)) {
+		p.Truncated = true
+		p.TruncationReason = proto.MessagePreviewTruncationSummary
+	}
+	return p
+}
+
 // OutwardWrite reports whether name is an outward write offered to assistant conversations (mcpOutward) and, when it
 // also declares sensitivity outward, lintText: the text a call of it with args sends to people (mcpOutwardSentText),
 // which the assistant lints on its card (exttools.OutwardWriter).

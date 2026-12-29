@@ -124,6 +124,8 @@ func TestMessagePreviewTruncatedFlagAtCap(t *testing.T) {
 	c := larkCall{Method: "POST", Path: "/conversations/oc_1/messages", Body: `{"text":"` + strings.Repeat("x", larkPreviewMaxBodyRunes+10) + `"}`}
 	if p := previewOf(t, c, larkCardContext{}); p == nil || !p.Truncated {
 		t.Errorf("over-cap send must be Truncated: %+v", p)
+	} else if p.TruncationReason != proto.MessagePreviewTruncationPreview || p.OriginalRunes != larkPreviewMaxBodyRunes+10 {
+		t.Errorf("truncated preview metadata = reason %q original %d, want preview_cap/%d", p.TruncationReason, p.OriginalRunes, larkPreviewMaxBodyRunes+10)
 	}
 }
 

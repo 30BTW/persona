@@ -133,6 +133,10 @@ REACT_DONE = "DONE"
 # The send key a hook delivery claims, once per message id: a message with one is a hook command, not an /agent.
 HOOK_KEY = "hook:"
 HOOK_REPLY_KEY = "hook-reply:"
+# Canonical outbound preview limits (U1-V5): bodies past 8000 runes are cut with explicit metadata.
+PREVIEW_MAX_RUNES = 8000
+PREVIEW_EDIT_ORIGINAL_MAX_RUNES = 120
+PREVIEW_QUOTE_MAX_RUNES = 200
 # A card's files, by its action and args, from actions.describe to actions.do: what the user confirmed is what is sent.
 CARD_SECONDS = 86400
 CARD_MOST = 64
@@ -3110,15 +3114,121 @@ class Connector:
             raise RpcError("只能编辑本人发出且未撤回的已知消息。", "invalid_params")
         return row, text, mentions
 
+    def _preview_common(
+        self,
+        channel,
+        operation,
+        body,
+        *,
+        target_name="",
+        target_id="",
+        target_kind="",
+        mentions=None,
+        reply_to="",
+        reply_preview="",
+        extra_truncated=False,
+        extra_reason="",
+        extra_runes=0,
+        attachments=None,
+        editable=False,
+    ):
+        full = body or ""
+        normalized = full.replace("\r\n", "\n").replace("\r", "\n")
+        shown = full
+        truncated = False
+        reason = ""
+        original = len(full)
+        if len(full) > PREVIEW_MAX_RUNES:
+            shown = full[:PREVIEW_MAX_RUNES]
+            truncated = True
+            reason = "preview_cap"
+            original = len(full)
+        elif extra_truncated:
+            truncated = True
+            reason = extra_reason or "card_cap"
+            original = extra_runes or len(full)
+        preview = {
+            "channel": channel,
+            "operation": operation,
+            "body": shown,
+            "truncated": truncated,
+            "original_runes": original,
+            "body_format": "plain",
+            "body_sha256": hashlib.sha256(normalized.encode("utf-8")).hexdigest(),
+            "sender_identity": "user",
+            "sender_label": "\u4f60\u672c\u4eba",
+            "editable": editable,
+        }
+        if truncated:
+            preview["truncation_reason"] = reason
+        if target_name:
+            preview["target_name"] = target_name
+        if target_id:
+            preview["target_id"] = target_id
+        if target_kind:
+            preview["target_kind"] = target_kind
+        if mentions:
+            preview["mentions"] = mentions
+        if reply_to:
+            preview["reply_to"] = reply_to
+        if reply_preview:
+            preview["reply_preview"] = reply_preview
+        if attachments:
+            preview["attachments"] = attachments
+        return preview
+
+    def _quoted_preview(self, reply_to):
+        m = self.store.message(reply_to)
+        if m is None:
+            return reply_to, "", False, 0
+        full = (m["text"] or "[\u6d88\u606f]").replace("\n", " ")
+        if len(full) > PREVIEW_QUOTE_MAX_RUNES:
+            return reply_to, full[:PREVIEW_QUOTE_MAX_RUNES] + "\u2026", True, len(full)
+        return reply_to, full, False, len(full)
+
+    def _edit_preview(self, row, chat_row, title, text, args):
+        kind = chat_row.get("kind") or "group"
+        target_kind = "dm" if kind == "dm" else "group"
+        original = row["text"] or ""
+        original_cut = len(original) > PREVIEW_EDIT_ORIGINAL_MAX_RUNES
+        reply_to = ""
+        reply_preview = ""
+        quote_trunc = False
+        quote_runes = 0
+        if args.get("reply_to"):
+            reply_to, reply_preview, quote_trunc, quote_runes = self._quoted_preview(args["reply_to"])
+        else:
+            root = row.get("root") or row.get("parent") or ""
+            if root and root not in ("0", row["id"]):
+                reply_to, reply_preview, quote_trunc, quote_runes = self._quoted_preview(root)
+        extra_truncated = original_cut or quote_trunc
+        extra_runes = len(original) if original_cut else quote_runes
+        return self._preview_common(
+            "larkx_edit",
+            "edit",
+            text,
+            target_name=title,
+            target_id=row["id"],
+            target_kind=target_kind,
+            mentions=_preview_mentions(args),
+            reply_to=reply_to,
+            reply_preview=reply_preview,
+            extra_truncated=extra_truncated,
+            extra_reason="card_cap",
+            extra_runes=extra_runes,
+        )
+
     def actions_describe(self, p):
         name, args = p.get("name"), p.get("args") or {}
         if name == "larkx_edit":
             row, text, _ = self._edit_target(args)
-            title = _title(self.store.chat(row["chat"]) or {})
+            chat_row = self.store.chat(row["chat"]) or {}
+            title = _title(chat_row)
             return {
                 "action": {"name": name, "visible": title},
                 "summary": "以你的身份编辑『%s』里你发出的消息。\n原内容：%s\n\n修改后（全文）：\n%s" % (
                     title, (row["text"] or "")[:120], text),
+                "preview": self._edit_preview(row, chat_row, title, text, args),
             }
         if name == "larkx_mark_read":
             row = self._read_target(args)
@@ -3133,6 +3243,10 @@ class Connector:
             return {"action": {"name": name, "visible": title}, "summary": summary}
         text, specs = _content(args)
         quoted = ""
+        reply_to = ""
+        reply_preview = ""
+        quote_trunc = False
+        quote_runes = 0
         if name == "larkx_send":
             chat = _required(args, "chat")
             row = self.store.chat(chat) or {}
@@ -3143,18 +3257,28 @@ class Connector:
             else:
                 where = "『%s』一个人" % title if kind == "dm" else "群『%s』里的所有人" % title
             target = "%s〔%s〕" % (title, _kind_label(kind))
+            target_name, target_id, target_kind = title, chat, "dm" if kind == "dm" else "group"
             if args.get("reply_to"):
                 quoted = self._quoted(args["reply_to"])
+                reply_to, reply_preview, quote_trunc, quote_runes = self._quoted_preview(args["reply_to"])
         elif name == "larkx_send_dm":
             user = _required(args, "user")
             title = self.store.name(user) or user
             where = "『%s』一个人" % title
             target = "%s〔私聊〕" % title
+            target_name, target_id, target_kind = title, user, "dm"
         else:
             raise RpcError("没有这个操作：%s" % name)
+        mentions = _preview_mentions(args)
         if not specs:
             summary = "以你本人的身份发飞书消息\n发给：%s\n%s内容（全文）：\n%s" % (target, quoted, text)
-            return {"action": {"name": name, "visible": where}, "summary": summary}
+            preview = self._preview_common(
+                name, "send", text,
+                target_name=target_name, target_id=target_id, target_kind=target_kind,
+                mentions=mentions, reply_to=reply_to, reply_preview=reply_preview,
+                extra_truncated=quote_trunc, extra_reason="card_cap", extra_runes=quote_runes,
+            )
+            return {"action": {"name": name, "visible": where}, "summary": summary, "preview": preview}
         # Read here, never uploaded here: the card shows what will be sent, and actions.do sends only that.
         media = _loaded(specs, self.private_dirs, args)
         self._remember_card(name, args, media)
@@ -3164,7 +3288,14 @@ class Connector:
         # The text comes last, as without media: nothing it says can pass for a line above it.
         body = "内容（全文）：\n%s" % text if text else "内容：没有文字"
         summary = "以你本人的身份发飞书消息\n发给：%s\n%s%s\n%s" % (target, quoted, "\n".join(lines), body)
-        return {"action": {"name": name, "visible": where}, "summary": summary}
+        preview = self._preview_common(
+            name, "send", text,
+            target_name=target_name, target_id=target_id, target_kind=target_kind,
+            mentions=mentions, reply_to=reply_to, reply_preview=reply_preview,
+            extra_truncated=quote_trunc, extra_reason="card_cap", extra_runes=quote_runes,
+            attachments=[item["name"] for item in media],
+        )
+        return {"action": {"name": name, "visible": where}, "summary": summary, "preview": preview}
 
     def _remember_card(self, name, args, media):
         now = time.time()
@@ -4674,6 +4805,16 @@ def _channel_image_refs(sources):
 
 def _kind_label(kind):
     return {"dm": "私聊", "group": "群", "bot": "机器人", "official": "服务号", "system": "系统"}.get(kind, "群")
+
+
+def _preview_mentions(args):
+    out = []
+    for item in args.get("mentions") or []:
+        if isinstance(item, dict):
+            name = item.get("name")
+            if isinstance(name, str) and name.strip():
+                out.append(name.strip())
+    return out
 
 
 def _send_action_result(text):

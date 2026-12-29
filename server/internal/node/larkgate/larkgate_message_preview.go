@@ -121,27 +121,42 @@ func LarkMessagePreviewWithLimit(c LarkCall, meta LarkCardContext, maxBodyRunes 
 		kind = proto.ApprovalMessageTargetDM
 	}
 	p := &proto.ApprovalMessagePreview{
+		Channel:    "larkcli",
+		Operation:  "send",
 		TargetName: LarkExcerpt(meta.Chat, 120),
 		TargetID:   proto.ApprovalMessageTargetID(LarkExcerpt(id, 128)),
 		TargetKind: kind,
 		Mentions:   LarkPreviewMentions(mentions, body),
+		BodyFormat: "plain",
+		BodySHA256: proto.DraftSHA256(body),
 	}
-	p.Body, p.Truncated = LarkPreviewBody(body, maxBodyRunes)
+	var original int
+	p.Body, p.Truncated, original = larkPreviewBodyWithRunes(body, maxBodyRunes)
+	if p.Truncated {
+		p.TruncationReason = proto.MessagePreviewTruncationPreview
+		p.OriginalRunes = original
+	}
 	return p
 }
 
 // LarkPreviewBody keeps the body's newlines and cuts only past maxRunes, reporting the cut.
 func LarkPreviewBody(body string, maxRunes int) (string, bool) {
+	cut, truncated, _ := larkPreviewBodyWithRunes(body, maxRunes)
+	return cut, truncated
+}
+
+func larkPreviewBodyWithRunes(body string, maxRunes int) (string, bool, int) {
 	if maxRunes <= 0 {
 		maxRunes = LarkPreviewMaxBodyRunes
 	}
 	body = strings.ReplaceAll(body, "\r\n", "\n")
 	body = strings.ReplaceAll(body, "\r", "\n")
 	body = strings.TrimSpace(body)
+	original := len([]rune(body))
 	if r := []rune(body); len(r) > maxRunes {
-		return string(r[:maxRunes]), true
+		return string(r[:maxRunes]), true, original
 	}
-	return body, false
+	return body, false, original
 }
 
 // LarkPreviewMentions merges the explicit mention list with `<at>` tags and plain `@name` words in the text,

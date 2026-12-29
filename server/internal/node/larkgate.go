@@ -65,6 +65,18 @@ func (n *Node) larkCheck(ctx context.Context, session, cwd, command string, ix p
 	return out.decision, out.reason, err
 }
 
+// enforceLarkOutboundPreviewReviewFloor requires full-card review for outward lark-cli cards that
+// produce no usable preview (multi-call, dynamic, inline preview off) or a truncated/empty body.
+func enforceLarkOutboundPreviewReviewFloor(ix *proto.Interaction) {
+	if ix == nil || !ix.OutwardWrite {
+		return
+	}
+	ix.EnforceMessagePreviewReviewFloor()
+	if p := ix.MessagePreview; p == nil || p.Truncated || strings.TrimSpace(p.Body) == "" {
+		ix.RequiresReview = true
+	}
+}
+
 func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command string, ix proto.Interaction) (larkCheckOutcome, error) {
 	return n.larkCheckOutcomeWithMode(ctx, session, cwd, command, ix, "")
 }
@@ -381,6 +393,7 @@ func (n *Node) larkCheckOutcomeCore(ctx context.Context, session, cwd, command s
 			ix.WriteOperation = knownGateWrite || slices.ContainsFunc(v.Calls, larkgate.LarkKnownWrite)
 			ix.OutwardWrite = larkgate.WholeCommandOutwardWrite(cfg.Gates, v, write, title)
 			ix.MessagePreview = n.larkMessagePreviewForVerdict(ctx, cfg, v)
+			enforceLarkOutboundPreviewReviewFloor(&ix)
 			larkgate.DescribeLarkDownloadApproval(&ix, cfg.Gates, v, command, write, i18n.From(ctx))
 			if familyScope && !confirmWrites {
 				ix.FamilyKeys = larkgate.LarkFamilyKeys(v.Calls, staticBound)
@@ -488,6 +501,7 @@ func (n *Node) larkCheckOutcomeCore(ctx context.Context, session, cwd, command s
 		ix.FamilyKeys = larkgate.LarkFamilyKeys(ask, staticBound)
 	}
 	ix.OutwardWrite = slices.ContainsFunc(ask, func(c larkCall) bool { return larkgate.LarkCallOutwardWrite(cfg.Gates, c) })
+	enforceLarkOutboundPreviewReviewFloor(&ix)
 	larkgate.DescribeLarkDownloadApproval(&ix, cfg.Gates, v, command, false, lang)
 	out, err := n.confirmLark(ctx, session, ix, remember, confirmWrites, cfg.OutboundVoiceGate == proto.OutboundVoiceGateModeStrict, ix.ToolName)
 	if out.decision == "allow" {
@@ -531,6 +545,7 @@ func (n *Node) confirmCustomRule(ctx context.Context, snapshot execpolicy.Snapsh
 	ix.WriteOperation = knownGateWrite || slices.ContainsFunc(v.Calls, larkgate.LarkKnownWrite)
 	ix.OutwardWrite = larkgate.WholeCommandOutwardWrite(cfg.Gates, v, write, title)
 	ix.MessagePreview = n.larkMessagePreviewForVerdict(ctx, cfg, v)
+	enforceLarkOutboundPreviewReviewFloor(&ix)
 	out, err := n.confirmLark(ctx, session, ix, nil, confirmWrites, cfg.OutboundVoiceGate == proto.OutboundVoiceGateModeStrict, title)
 	if err != nil || out.decision != "allow" {
 		return out, err

@@ -605,6 +605,7 @@ type PreparedAction struct {
 	connectorID         string
 	action              string
 	summary             string
+	preview             *proto.ApprovalMessagePreview
 	format              string
 	input               json.RawMessage
 	approvedPayloadHash string
@@ -625,6 +626,9 @@ func (p *PreparedAction) Action() string { return p.action }
 
 // Summary returns the card summary prepared by the connector and gate.
 func (p *PreparedAction) Summary() string { return p.summary }
+
+// Preview returns the optional canonical outbound message preview prepared by the connector.
+func (p *PreparedAction) Preview() *proto.ApprovalMessagePreview { return p.preview }
 
 // Format returns how the card draws Summary: connectorwire.FormatMarkdown, or "" for literal text.
 func (p *PreparedAction) Format() string { return p.format }
@@ -868,6 +872,7 @@ func (r *Registry) PrepareCall(ctx context.Context, name string, args json.RawMe
 			connectorID:         c.ID(),
 			action:              name,
 			summary:             plan.summary,
+			preview:             plan.preview,
 			format:              plan.format,
 			input:               frozenInput,
 			approvedPayloadHash: PayloadHash(c.ID(), name, frozenInput),

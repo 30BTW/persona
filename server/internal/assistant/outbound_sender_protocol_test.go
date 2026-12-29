@@ -210,7 +210,7 @@ func TestOutboundSenderSecurityWhitelistAndNoAutoPromotion(t *testing.T) {
 		plainCard := proto.Interaction{
 			ID: "ix_plain", Kind: proto.IxPermission, EditableText: "hello",
 		}
-		if editedAnswerAllowed(plainCard, proto.Resolution{Allow: &yes, EditedText: "edited", SelectedSender: "plug:user"}) {
+		if editedAnswerAllowed(plainCard, proto.Resolution{Allow: &yes, EditedText: "edited", ApprovedTextSHA256: proto.DraftSHA256("edited"), SelectedSender: "plug:user"}) {
 			t.Fatal("editedAnswerAllowed must reject SelectedSender on non-sender card")
 		}
 		if err := validateSenderSelection(plainCard, proto.Resolution{Allow: &yes, SelectedSender: "plug:user"}); !errors.Is(err, errInvalidSenderSelection) {
@@ -323,8 +323,8 @@ func TestMessageSendExternalPluginEditMentionsPruningAndSettlement(t *testing.T)
 			Op:            "answer",
 			InteractionID: card.ID,
 			Answer: standingJSON(t, proto.Resolution{
-				Allow:          &yes,
-				EditedText:     "@Alice please review only.",
+				Allow:      &yes,
+				EditedText: "@Alice please review only.", ApprovedTextSHA256: proto.DraftSHA256("@Alice please review only."),
 				SelectedSender: "plugone:user",
 			}),
 		}); err != nil {
@@ -389,7 +389,7 @@ func TestMessageSendExternalPluginEditMentionsPruningAndSettlement(t *testing.T)
 		yes := true
 		const edited = "Owner edited text kept on identity read error."
 		if _, err := h.Service.Action(context.Background(), Action{
-			Op: "answer", InteractionID: card.ID, Answer: standingJSON(t, proto.Resolution{Allow: &yes, EditedText: edited}),
+			Op: "answer", InteractionID: card.ID, Answer: standingJSON(t, proto.Resolution{Allow: &yes, EditedText: edited, ApprovedTextSHA256: proto.DraftSHA256(edited)}),
 		}); !answerEnded(err, "approval_not_applied") { // nothing was sent: the owner's answer is 410 (#35410)
 			t.Fatalf("identity-error answer = %v, want approval_not_applied", err)
 		}
@@ -726,7 +726,7 @@ func TestMessageSendExternalPluginEditByteLimitThreadMergeAndDefaultIdentityDefe
 	yes := true
 	if _, err := h.Service.Action(context.Background(), Action{
 		Op: "answer", InteractionID: card.ID,
-		Answer: standingJSON(t, proto.Resolution{Allow: &yes, SelectedSender: "plugone:user", EditedText: nearLimitEdit}),
+		Answer: standingJSON(t, proto.Resolution{Allow: &yes, SelectedSender: "plugone:user", EditedText: nearLimitEdit, ApprovedTextSHA256: proto.DraftSHA256(nearLimitEdit)}),
 	}); err != nil {
 		t.Fatalf("edited external plugin answer failed: %v", err)
 	}
@@ -940,13 +940,13 @@ func TestNonSenderResolutionPathsRejectSelectedSenderWithoutSideEffects(t *testi
 		if code := post(proto.Resolution{Answers: sendAns, SelectedSender: "plug:user"}); code != http.StatusBadRequest {
 			t.Fatalf("sessionReview HTTP resolve with SelectedSender status = %d, want 400", code)
 		}
-		if code := post(proto.Resolution{Answers: sendAns, EditedText: "spoof"}); code != http.StatusBadRequest {
+		if code := post(proto.Resolution{Answers: sendAns, EditedText: "spoof", ApprovedTextSHA256: proto.DraftSHA256("spoof")}); code != http.StatusBadRequest {
 			t.Fatalf("sessionReview HTTP resolve with EditedText status = %d, want 400", code)
 		}
 		if handled, err := fx.ft.s.sessionReviewAction(ctx, e.ID, proto.Resolution{Answers: sendAns, SelectedSender: "plug:user"}); !handled || !errors.Is(err, errInvalidSenderSelection) {
 			t.Fatalf("sessionReviewAction with SelectedSender = (%v, %v), want (true, errInvalidSenderSelection)", handled, err)
 		}
-		if handled, err := fx.ft.s.sessionReviewAction(ctx, e.ID, proto.Resolution{Answers: sendAns, EditedText: "spoof"}); !handled || !errors.Is(err, errInvalidEditedAnswer) {
+		if handled, err := fx.ft.s.sessionReviewAction(ctx, e.ID, proto.Resolution{Answers: sendAns, EditedText: "spoof", ApprovedTextSHA256: proto.DraftSHA256("spoof")}); !handled || !errors.Is(err, errInvalidEditedAnswer) {
 			t.Fatalf("sessionReviewAction with EditedText = (%v, %v), want (true, errInvalidEditedAnswer)", handled, err)
 		}
 		fx.ft.f.mu.Lock()
@@ -1184,7 +1184,7 @@ func TestMessageSendNumericUserIDDualConnectorParityAndReplay(t *testing.T) {
 			t.Fatalf("unexpected sender options: cli=%+v plug=%+v", cliOpt, plugOpt)
 		}
 		yes := true
-		if err := h.Service.resolve(card.ID, proto.Resolution{Allow: &yes, SelectedSender: "lark:acct:1:user", EditedText: "请@Alice Chen今天看下，抄送 @Bob"}); err != nil {
+		if err := h.Service.resolve(card.ID, proto.Resolution{Allow: &yes, SelectedSender: "lark:acct:1:user", EditedText: "\u8bf7@Alice Chen\u4eca\u5929\u770b\u4e0b\uff0c\u6284\u9001 @Bob", ApprovedTextSHA256: proto.DraftSHA256("\u8bf7@Alice Chen\u4eca\u5929\u770b\u4e0b\uff0c\u6284\u9001 @Bob")}); err != nil {
 			t.Fatal(err)
 		}
 		if res := <-done; res.err != nil {
@@ -1210,7 +1210,7 @@ func TestMessageSendNumericUserIDDualConnectorParityAndReplay(t *testing.T) {
 		}
 		h.f.setSessions("server", proto.Session{MachineID: "server", SessionID: "s1", Assistant: true, Agent: "claude", Status: proto.StatusIdle})
 		yes := true
-		if err := h.Service.resolve(card.ID, proto.Resolution{Allow: &yes, SelectedSender: "larkcli:bot", EditedText: "请@Alice Chen今天看下，抄送 @Bob"}); err != nil {
+		if err := h.Service.resolve(card.ID, proto.Resolution{Allow: &yes, SelectedSender: "larkcli:bot", EditedText: "\u8bf7@Alice Chen\u4eca\u5929\u770b\u4e0b\uff0c\u6284\u9001 @Bob", ApprovedTextSHA256: proto.DraftSHA256("\u8bf7@Alice Chen\u4eca\u5929\u770b\u4e0b\uff0c\u6284\u9001 @Bob")}); err != nil {
 			t.Fatal(err)
 		}
 		_ = waitFakeApprovalResult(t, h.f, card.ID)
@@ -1283,7 +1283,7 @@ func TestMessageSendNumericUserIDDualConnectorParityAndReplay(t *testing.T) {
 				}, "replaced", "denied", "unanswered")
 				yes := true
 				if _, err := h.Service.executeDurableMessageSend(context.Background(), *durable, proto.Resolution{
-					Allow: &yes, SelectedSender: tc.selectedSender, EditedText: "请@Alice Chen今天看下，抄送 @Bob",
+					Allow: &yes, SelectedSender: tc.selectedSender, EditedText: "\u8bf7@Alice Chen\u4eca\u5929\u770b\u4e0b\uff0c\u6284\u9001 @Bob", ApprovedTextSHA256: proto.DraftSHA256("\u8bf7@Alice Chen\u4eca\u5929\u770b\u4e0b\uff0c\u6284\u9001 @Bob"),
 				}); err != nil {
 					t.Fatalf("executeDurableMessageSend: %v", err)
 				}
@@ -1463,7 +1463,7 @@ esac
 		}
 		h.f.setSessions("server", proto.Session{MachineID: "server", SessionID: "s1", Assistant: true, Agent: "claude", Status: proto.StatusIdle})
 		yes := true
-		if err := h.Service.resolve(card.ID, proto.Resolution{Allow: &yes, SelectedSender: "larkcli:bot", EditedText: "请@Alice Chen、@Bob 和 @Helper Bot 今天看下"}); err != nil {
+		if err := h.Service.resolve(card.ID, proto.Resolution{Allow: &yes, SelectedSender: "larkcli:bot", EditedText: "\u8bf7@Alice Chen\u3001@Bob \u548c @Helper Bot \u4eca\u5929\u770b\u4e0b", ApprovedTextSHA256: proto.DraftSHA256("\u8bf7@Alice Chen\u3001@Bob \u548c @Helper Bot \u4eca\u5929\u770b\u4e0b")}); err != nil {
 			t.Fatal(err)
 		}
 		_ = waitFakeApprovalResult(t, h.f, card.ID)

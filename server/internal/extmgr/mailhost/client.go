@@ -185,8 +185,13 @@ func (c *Client) CallJSON(ctx context.Context, name string, args json.RawMessage
 	return out.Data, out.Available || err != nil, err
 }
 
-func (c *Client) describe(ctx context.Context, name string, args json.RawMessage) (sdk.Approval, error) {
-	var out sdk.Approval
+type describeApproval struct {
+	sdk.Approval
+	Preview *proto.ApprovalMessagePreview `json:"preview,omitempty"`
+}
+
+func (c *Client) describe(ctx context.Context, name string, args json.RawMessage) (describeApproval, error) {
+	var out describeApproval
 	err := c.Invoke(ctx, "actions.describe", params(ctx, name, args), &out)
 	return out, err
 }
@@ -194,6 +199,12 @@ func (c *Client) describe(ctx context.Context, name string, args json.RawMessage
 func (c *Client) SendSummary(args json.RawMessage) (string, error) {
 	out, err := c.describe(context.Background(), mailwire.ToolSend, args)
 	return out.Summary, err
+}
+
+// SendPreview returns mail_send's summary and optional canonical preview from actions.describe.
+func (c *Client) SendPreview(args json.RawMessage) (string, *proto.ApprovalMessagePreview, error) {
+	out, err := c.describe(context.Background(), mailwire.ToolSend, args)
+	return out.Summary, out.Preview, err
 }
 
 func (c *Client) apply(ctx context.Context, name string, args json.RawMessage, token string, files bool) (sdk.Result, error) {
@@ -233,7 +244,7 @@ func (c *Client) PrepareMove(ctx context.Context, args json.RawMessage) (string,
 type approvalFunc = func(context.Context, string, json.RawMessage) bool
 
 func (c *Client) CallApprovedSend(ctx context.Context, args json.RawMessage, files approvalFunc) (proto.ToolResult, string) {
-	var p sdk.Approval
+	var p describeApproval
 	if files != nil {
 		var err error
 		p, err = c.describe(ctx, mailwire.ToolSend, args)

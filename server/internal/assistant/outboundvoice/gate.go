@@ -375,7 +375,11 @@ func ValidateVoiceGateResolution(ix proto.Interaction, r proto.Resolution, sourc
 		edited = normalizeLineEndings(r.EditedText) != normalizeLineEndings(ix.EditableText)
 	}
 
-	if sha := strings.TrimSpace(r.ApprovedTextSHA256); sha != "" {
+	sha := strings.TrimSpace(r.ApprovedTextSHA256)
+	if sha == "" && r.EditedText != "" && outwardPreviewCard(ix) {
+		return ErrApprovedTextMismatch
+	}
+	if sha != "" {
 		if ix.EditableText == "" && ix.DraftSHA256 == "" {
 			return ErrApprovedTextMismatch
 		}
@@ -419,4 +423,13 @@ func nonEmptyReport(rep proto.VoiceLintReport) *proto.VoiceLintReport {
 func normalizeLineEndings(s string) string {
 	s = strings.ReplaceAll(s, "\r\n", "\n")
 	return strings.ReplaceAll(s, "\r", "\n")
+}
+
+// outwardPreviewCard reports whether ix is an editable outward message-preview card.
+func outwardPreviewCard(ix proto.Interaction) bool {
+	if proto.OutwardMessageChannel(ix.ToolName) {
+		return true
+	}
+	p := ix.MessagePreview
+	return p != nil && (p.Editable || proto.OutwardMessageChannel(p.Channel))
 }

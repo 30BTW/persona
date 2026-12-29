@@ -193,7 +193,7 @@ func TestToneAdaptedSendNamesTheAdaptationsCard(t *testing.T) {
 		t.Fatalf("adapt: %d %v", rec.Code, out)
 	}
 	yes := true
-	if _, err := h.Service.Action(context.Background(), Action{Op: "answer", InteractionID: card.ID, Answer: standingJSON(t, proto.Resolution{Allow: &yes, EditedText: adapted})}); err != nil {
+	if _, err := h.Service.Action(context.Background(), Action{Op: "answer", InteractionID: card.ID, Answer: standingJSON(t, proto.Resolution{Allow: &yes, EditedText: adapted, ApprovedTextSHA256: proto.DraftSHA256(adapted)})}); err != nil {
 		t.Fatal(err)
 	}
 	if res := <-done; res.err != nil || len(st.audit) != 1 || st.audit[0].ToneCard != "tc_00000000000000e3" || st.audit[0].ToneCardVersion != 4 {

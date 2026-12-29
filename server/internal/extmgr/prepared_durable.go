@@ -32,6 +32,8 @@ type extConnectorDurableMeta struct {
 	ApprovedPayloadHash string `json:"approved_payload_hash,omitempty"`
 	// AutoAllowOptions are the "always allow" choices the card offered (auto_allow.go), checked again on a replay.
 	AutoAllowOptions []proto.AutoAllowOption `json:"auto_allow_options,omitempty"`
+	// Preview is the canonical outbound message preview the card showed, kept for autonomous replay checks.
+	Preview *proto.ApprovalMessagePreview `json:"preview,omitempty"`
 	// The original call's connector context and owner mark (connector_call_origin.go), restored for actions.do.
 	connectorCallOriginMeta
 }
@@ -77,6 +79,7 @@ func buildConnectorDurable(
 		PayloadHashVersion:      1,
 		ApprovedPayloadHash:     prep.ApprovedPayloadHash(),
 		AutoAllowOptions:        ix.AutoAllowOptions,
+		Preview:                 ix.MessagePreview,
 		connectorCallOriginMeta: origin.meta(),
 	})
 	if err != nil {
@@ -162,15 +165,16 @@ func (h *Manager) executeDurableConnector(ctx context.Context, d approval.Durabl
 	by := asker{machine: d.MachineID(), session: d.SessionID()}
 	inPrivacySpace := inSpace(h.askerCwd(by))
 	ix := proto.Interaction{
-		ID:            d.InteractionID(),
-		MachineID:     d.MachineID(),
-		SessionID:     d.SessionID(),
-		Kind:          proto.IxPermission,
-		ToolName:      d.ToolName(),
-		ToolInput:     d.CanonicalArgs(),
-		DecisionClass: d.DecisionClass(),
-		OutwardWrite:  d.DecisionClass() == proto.DecisionOutward,
-		Private:       d.Private() || meta.PrivacyReview || meta.ConfirmEach || inPrivacySpace,
+		ID:             d.InteractionID(),
+		MachineID:      d.MachineID(),
+		SessionID:      d.SessionID(),
+		Kind:           proto.IxPermission,
+		ToolName:       d.ToolName(),
+		ToolInput:      d.CanonicalArgs(),
+		DecisionClass:  d.DecisionClass(),
+		OutwardWrite:   d.DecisionClass() == proto.DecisionOutward,
+		Private:        d.Private() || meta.PrivacyReview || meta.ConfirmEach || inPrivacySpace,
+		MessagePreview: meta.Preview,
 	}
 	if !r.UserAllowed() && !proto.MaintenanceAllowed(ix, r, time.Now()) && !(!meta.PrivacyReview && !meta.ConfirmEach && !d.Private() && !inPrivacySpace && proto.AutonomousAllowed(ix, r, time.Now())) {
 		return "", fmt.Errorf("%w: owner confirmation is required", approval.ErrNotApplied)

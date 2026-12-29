@@ -1043,7 +1043,7 @@ func TestOutboundMessageSendLearnsBotStandingRuleAndBlocksUserIdentity(t *testin
 			allow := true
 			if _, err := h.Service.Action(ctx, Action{
 				Op: "answer", InteractionID: card.ID,
-				Answer: standingJSON(t, proto.Resolution{Allow: &allow, EditedText: fmt.Sprintf("Owner edited text %d.", i)}),
+				Answer: standingJSON(t, proto.Resolution{Allow: &allow, EditedText: fmt.Sprintf("Owner edited text %d.", i), ApprovedTextSHA256: proto.DraftSHA256(fmt.Sprintf("Owner edited text %d.", i))}),
 			}); err != nil {
 				t.Fatal(err)
 			}

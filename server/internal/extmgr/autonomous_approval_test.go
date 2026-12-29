@@ -148,7 +148,7 @@ func TestDurableConnectorAutonomousAndPrivacySpaceIsolation(t *testing.T) {
 		t.Helper()
 		h1 := newTestManager(t)
 		h1.mail = &sendingMail{replyMail: *newReplyMail(t), id: "msg-auto@example.com"}
-		sample1 := &toggleStatusConnector{status: connector.Status{State: connector.StateOK}}
+		sample1 := &toggleStatusConnector{status: connector.Status{State: connector.StateOK}, preview: &proto.ApprovalMessagePreview{Channel: "larkx_send", Operation: "send", Body: "hello team"}}
 		h1.connectors = h1.newConnectors(nil)
 		h1.registerConnectors()
 		if err := h1.addConnector(sample1); err != nil {
@@ -185,7 +185,7 @@ func TestDurableConnectorAutonomousAndPrivacySpaceIsolation(t *testing.T) {
 		durable := prepareDurable(t, "/home/dev/work", false)
 		h2 := newTestManager(t)
 		h2.store = newSentLedgerStore()
-		sample2 := &toggleStatusConnector{status: connector.Status{State: connector.StateOK}}
+		sample2 := &toggleStatusConnector{status: connector.Status{State: connector.StateOK}, preview: &proto.ApprovalMessagePreview{Channel: "larkx_send", Operation: "send", Body: "hello team"}}
 		h2.connectors = h2.newConnectors(nil)
 		h2.registerConnectors()
 		if err := h2.addConnector(sample2); err != nil {
@@ -202,7 +202,7 @@ func TestDurableConnectorAutonomousAndPrivacySpaceIsolation(t *testing.T) {
 		h2 := newTestManager(t)
 		h2.store = newSentLedgerStore()
 		seedSessionCwd(t, h2, "/home/dev/.persona/health")
-		sample2 := &toggleStatusConnector{status: connector.Status{State: connector.StateOK}}
+		sample2 := &toggleStatusConnector{status: connector.Status{State: connector.StateOK}, preview: &proto.ApprovalMessagePreview{Channel: "larkx_send", Operation: "send", Body: "hello team"}}
 		h2.connectors = h2.newConnectors(nil)
 		h2.registerConnectors()
 		if err := h2.addConnector(sample2); err != nil {
@@ -233,7 +233,7 @@ func TestDurableConnectorAutonomousAndPrivacySpaceIsolation(t *testing.T) {
 		}
 		h2 := newTestManager(t)
 		h2.store = newSentLedgerStore()
-		sample2 := &toggleStatusConnector{status: connector.Status{State: connector.StateOK}}
+		sample2 := &toggleStatusConnector{status: connector.Status{State: connector.StateOK}, preview: &proto.ApprovalMessagePreview{Channel: "larkx_send", Operation: "send", Body: "hello team"}}
 		h2.connectors = h2.newConnectors(nil)
 		h2.registerConnectors()
 		if err := h2.addConnector(sample2); err != nil {
