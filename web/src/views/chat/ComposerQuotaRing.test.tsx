@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { COMPOSER_QUOTA_WINDOW_KEY, setComposerQuotaWindow } from "../../lib/composer-quota-window";
 import { SIDEBAR_USAGE_ALERT_KEY, usageAlertAt } from "../../lib/sidebar-usage";
+import { ComposerQuotaWindowRow } from "../settings/LookSettings";
 import { HOVER_OPEN_MS } from "../../ui/useHoverPopover";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as usage from "../../lib/usage-windows";
@@ -78,6 +80,7 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   localStorage.removeItem(SIDEBAR_USAGE_ALERT_KEY);
+  localStorage.removeItem(COMPOSER_QUOTA_WINDOW_KEY);
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -252,4 +255,55 @@ it("counts a direct click with the active form factor", () => {
   show("codex");
   act(() => button().click());
   expect(seen).toEqual([{ id: "core/composer.quota-ring", form: "compact", surface: "direct" }]);
+});
+
+it("switches between tightest, 5h, and 7d windows and syncs with storage events and Settings", () => {
+  // Claude Pro: 5h has 58% left (tighter), 7d has 90% left.
+  act(() => root.render(<><ComposerQuotaRing machineId="desktop" selection={{ engine: "claude", provider: "claude" }} /><ComposerQuotaWindowRow /></>));
+  const ringButton = () => host.querySelector<HTMLButtonElement>('[data-ui-placement="core/composer.quota-ring"]')!;
+  const radios = () => [...host.querySelectorAll<HTMLButtonElement>('[data-settings-row="composer-quota-window"] [role="radio"]')];
+
+  expect(ringButton().textContent).toBe("58%");
+  expect(radios().map((b) => b.getAttribute("aria-checked"))).toEqual(["true", "false", "false"]);
+
+  // Pick 7 days in Settings -> ring immediately shows 90% and highlights the 7d row in the popover.
+  act(() => radios()[2].click());
+  expect(ringButton().textContent).toBe("90%");
+  expect(localStorage.getItem(COMPOSER_QUOTA_WINDOW_KEY)).toBe("7d");
+  act(() => ringButton().click());
+  expect(dialog()?.querySelector('[data-active-window="true"]')?.textContent).toContain("7d");
+
+  // Cross-tab storage event switching to 5h updates both ring and Settings row.
+  act(() => {
+    localStorage.setItem(COMPOSER_QUOTA_WINDOW_KEY, "5h");
+    window.dispatchEvent(new StorageEvent("storage", { key: COMPOSER_QUOTA_WINDOW_KEY, newValue: "5h" }));
+  });
+  expect(ringButton().textContent).toBe("58%");
+  expect(radios().map((b) => b.getAttribute("aria-checked"))).toEqual(["false", "true", "false"]);
+  expect(dialog()?.querySelector('[data-active-window="true"]')?.textContent).toContain("5h");
+
+  // Codex Plus has 5h=83% left, 7d=8% left: 5h preference shows 83% (green), tightest shows 8% (orange/red).
+  act(() => root.render(<ComposerQuotaRing machineId="desktop" selection={{ engine: "codex", provider: "codex" }} />));
+  expect(button().textContent).toBe("83%");
+  act(() => setComposerQuotaWindow("tightest"));
+  expect(button().textContent).toBe("8%");
+  expect(localStorage.getItem(COMPOSER_QUOTA_WINDOW_KEY)).toBeNull();
+});
+
+it("falls back to the tightest window when the selected cycle is absent or storage is corrupted", () => {
+  const resets_at = new Date(Date.now() + 600_000).toISOString();
+  const weeklyOnly: usage.UsageAccount = {
+    id: "agy-weekly", provider: "antigravity", name: "Google AI Pro", local: true, sampled_at: new Date().toISOString(),
+    windows: [{ label: "7d", window_minutes: 10080, used_percent: 35, resets_at, model: "Gemini" }],
+  };
+  vi.mocked(usage.useUsageWindows).mockReturnValue([weeklyOnly]);
+  act(() => setComposerQuotaWindow("5h"));
+  show("agy", "agy", "Gemini");
+  expect(button().textContent).toBe("65%");
+
+  vi.mocked(usage.useUsageWindows).mockReturnValue([account("codex", "Codex Plus", 83, 8)]);
+  localStorage.setItem(COMPOSER_QUOTA_WINDOW_KEY, "invalid-mode");
+  act(() => { window.dispatchEvent(new StorageEvent("storage", { key: COMPOSER_QUOTA_WINDOW_KEY })); });
+  show("codex");
+  expect(button().textContent).toBe("8%");
 });

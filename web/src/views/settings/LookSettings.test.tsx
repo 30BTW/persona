@@ -23,8 +23,9 @@ import { BUILTIN_PERSONA, type PersonaInfo } from "../../lib/persona";
 import { ACCENT_PRESETS, applyLook, REPLY_HIGHLIGHT_KEY, REPLY_HIGHLIGHTS, savedPersonaAccent, setAccentChoice, setGlassTranslucency, setPersonaAccent, setReplyHighlight, setSurfaceStyle } from "../../ui/look";
 import { TONES } from "../../ui/tone";
 import { choosePersona, refreshPersonas } from "../assistant/Persona";
-import { AgentIconStyleRows, AssistantTokenSpeedRow, ConversationTopicsBarRow, FontRows, NavRailSideRow, ReplyHighlightRow, SurfaceStyleRow, ThemeColorPicker, ToneRow, TurnLoadingStyleRows } from "./LookSettings";
+import { AgentIconStyleRows, AssistantTokenSpeedRow, ComposerQuotaWindowRow, ConversationTopicsBarRow, FontRows, NavRailSideRow, ReplyHighlightRow, SurfaceStyleRow, ThemeColorPicker, ToneRow, TurnLoadingStyleRows } from "./LookSettings";
 import { ASSISTANT_TOKEN_SPEED_KEY, setAssistantTokenSpeedShown } from "../../lib/assistant-token-speed";
+import { COMPOSER_QUOTA_WINDOW_KEY, setComposerQuotaWindow } from "../../lib/composer-quota-window";
 import { setAgentEngineBadgeShown, setAgentIconBackdrop } from "../../lib/agent-avatar-style";
 import { setTurnLoadingIcon, setTurnLoadingSurface } from "../../lib/turn-loading-style";
 import { NAV_RAIL_SIDE_KEY, navRailSide, setNavRailSide } from "../../lib/nav-rail-side";
@@ -649,6 +650,62 @@ describe("Show token speed (TPS) in Assistant chats setting (#26174)", () => {
     });
     expect(searchV2Settings("tok/s").items).toContainEqual(
       expect.objectContaining({ category: "appearance", anchor: "assistant-token-speed" }),
+    );
+    expect(detectModifiedCategories().has("appearance")).toBe(true);
+  });
+});
+
+describe("ComposerQuotaWindowRow", () => {
+  let host: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(async () => {
+    localStorage.clear();
+    setComposerQuotaWindow("tightest");
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => root.render(<ComposerQuotaWindowRow />));
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+    localStorage.clear();
+    setComposerQuotaWindow("tightest");
+  });
+
+  it("defaults to tightest, persists 5h/7d, syncs across tabs, and integrates with Settings v2 search", async () => {
+    const radios = () => [...host.querySelectorAll<HTMLButtonElement>('[data-settings-row="composer-quota-window"] [role="radio"]')];
+    expect(radios().map((b) => b.getAttribute("aria-checked"))).toEqual(["true", "false", "false"]);
+    expect(localStorage.getItem(COMPOSER_QUOTA_WINDOW_KEY)).toBeNull();
+
+    await act(async () => radios()[2].click());
+    expect(radios().map((b) => b.getAttribute("aria-checked"))).toEqual(["false", "false", "true"]);
+    expect(localStorage.getItem(COMPOSER_QUOTA_WINDOW_KEY)).toBe("7d");
+
+    await act(async () => radios()[1].click());
+    expect(radios().map((b) => b.getAttribute("aria-checked"))).toEqual(["false", "true", "false"]);
+    expect(localStorage.getItem(COMPOSER_QUOTA_WINDOW_KEY)).toBe("5h");
+
+    await act(async () => radios()[0].click());
+    expect(radios().map((b) => b.getAttribute("aria-checked"))).toEqual(["true", "false", "false"]);
+    expect(localStorage.getItem(COMPOSER_QUOTA_WINDOW_KEY)).toBeNull();
+
+    localStorage.setItem(COMPOSER_QUOTA_WINDOW_KEY, "7d");
+    await act(async () => {
+      dispatchEvent(new StorageEvent("storage", { key: COMPOSER_QUOTA_WINDOW_KEY, newValue: "7d" }));
+    });
+    expect(radios().map((b) => b.getAttribute("aria-checked"))).toEqual(["false", "false", "true"]);
+
+    const { resolveSettingsV2Route } = await import("../../lib/settings/compat-routes");
+    const { detectModifiedCategories, searchV2Settings } = await import("../settings-v2/registry");
+    expect(resolveSettingsV2Route(new URL("/settings#composer-quota-window", "https://example.invalid"))).toEqual({
+      category: "appearance",
+      anchor: "composer-quota-window",
+    });
+    expect(searchV2Settings("7d").items).toContainEqual(
+      expect.objectContaining({ category: "appearance", anchor: "composer-quota-window" }),
     );
     expect(detectModifiedCategories().has("appearance")).toBe(true);
   });

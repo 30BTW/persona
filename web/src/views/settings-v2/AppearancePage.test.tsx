@@ -87,6 +87,7 @@ const deepLinks = [
     "sidebar-conversation-tree",
     "sidebar-usage",
     "sidebar-usage-alert",
+    "composer-quota-window",
     "usage",
     "phone-nav",
     "conversation-topics-bar",

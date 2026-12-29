@@ -1,6 +1,7 @@
 import { useLayoutEffect } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../../i18n";
+import { pickComposerQuotaWindow, useComposerQuotaWindow } from "../../lib/composer-quota-window";
 import { antigravityPoolFamily, localSubscriptionAccount } from "../../lib/panel-quotas";
 import type { PillSetup } from "../../lib/session-models";
 import { useUsageAlertAt } from "../../lib/sidebar-usage";
@@ -37,22 +38,23 @@ function percent(value: number) {
 export function ComposerQuotaRing({ machineId, selection }: { machineId: string; selection: PillSetup }) {
   const accounts = displayUsageAccounts(useUsageWindows()).filter((a) => a.windows.length);
   const machine = useStore((s) => s.machines.find((m) => m.id === machineId)?.name);
+  const windowMode = useComposerQuotaWindow();
   const account = localSubscriptionAccount(accounts, selection.engine, machine, { machineId, launcherName: selection.provider });
   if (!account) return null;
   const bindings = account.machine_launchers?.[machineId];
   if (bindings?.length && !bindings.includes(selection.provider)) return null;
   const windows = applicableWindows(account, selection.model);
-  if (!windows.length) return null;
-  const tightest = windows.reduce((best, w) => w.used_percent > best.used_percent ? w : best);
-  return <QuotaDisclosure accounts={accounts} active={account} tightest={tightest} />;
+  const selected = pickComposerQuotaWindow(windows, windowMode);
+  if (!selected) return null;
+  return <QuotaDisclosure accounts={accounts} active={account} selected={selected} />;
 }
 
-function QuotaDisclosure({ accounts, active, tightest }: { accounts: UsageAccount[]; active: UsageAccount; tightest: UsageWindow }) {
+function QuotaDisclosure({ accounts, active, selected }: { accounts: UsageAccount[]; active: UsageAccount; selected: UsageWindow }) {
   const placements = usePublicUIPlacements();
   const compact = useMedia(PHONE);
   const ring = projectComposerQuotaRing(placements, compact ? "compact" : "regular");
   const alertAt = useUsageAlertAt();
-  const { remaining, tone } = windowReading(tightest, alertAt);
+  const { remaining, tone } = windowReading(selected, alertAt);
   const pop = useHoverPopover();
   const toggleExpanded = pop.toggle;
   const { open, byKeyboard, anchorRef, popRef } = pop;
@@ -78,7 +80,9 @@ function QuotaDisclosure({ accounts, active, tightest }: { accounts: UsageAccoun
     <>
       {ring.showRing && (
         <button type="button" ref={anchorRef} data-ui-placement={COMPOSER_QUOTA_RING} aria-haspopup="dialog" aria-expanded={!!open}
-          aria-label={t("usage.remaining_label", { name: active.name, percent: percent(remaining) })}
+          aria-label={selected.label
+            ? t("usage.window_remaining_label", { name: active.name, window: selected.label, percent: percent(remaining) })
+            : t("usage.remaining_label", { name: active.name, percent: percent(remaining) })}
           className={cx("touch-hit inline-flex h-7 w-16 shrink-0 items-center justify-center gap-1 rounded-full text-xs tabular-nums hover:bg-hover", open && "bg-hover", TONE_TEXT[tone])}
           onPointerEnter={pop.enter} onPointerLeave={pop.leave} onClick={(event) => { if (!open) countUse(COMPOSER_QUOTA_RING, false, compact ? "compact" : "regular"); toggleExpanded(event); }}>
           <svg viewBox="0 0 22 22" className="size-5 -rotate-90" fill="none" strokeWidth="3" aria-hidden="true">
@@ -97,7 +101,14 @@ function QuotaDisclosure({ accounts, active, tightest }: { accounts: UsageAccoun
             <section key={account.id} aria-current={account === active}
               className={cx("space-y-1 rounded-control px-2 py-1.5", account === active && "bg-green/5 ring-1 ring-green/40")}>
               <div className="break-words font-medium">{account.name} {account.account_label} {account.stale && t("usage.stale_title")}</div>
-              {account.windows.map((w) => <WindowRow key={[w.model, w.label, w.window_minutes, w.group].join(":")} window={w} alertAt={alertAt} />)}
+              {account.windows.map((w) => (
+                <WindowRow
+                  key={[w.model, w.label, w.window_minutes, w.group].join(":")}
+                  window={w}
+                  alertAt={alertAt}
+                  active={account === active && w === selected}
+                />
+              ))}
             </section>
           ))}
         </div>, document.body)}
@@ -105,15 +116,15 @@ function QuotaDisclosure({ accounts, active, tightest }: { accounts: UsageAccoun
   );
 }
 
-function WindowRow({ window: w, alertAt }: { window: UsageWindow; alertAt: number }) {
+function WindowRow({ window: w, alertAt, active = false }: { window: UsageWindow; alertAt: number; active?: boolean }) {
   const { remaining, tone } = windowReading(w, alertAt);
   return (
-    <div className="flex items-center gap-2 text-submeta text-ink-2">
-      <span className="w-1/4 break-words">{w.title || [w.model, w.label].filter(Boolean).join(" ")}</span>
+    <div data-active-window={active || undefined} className="flex items-center gap-2 text-submeta text-ink-2">
+      <span className={cx("w-1/4 break-words", active && "font-medium text-ink")}>{w.title || [w.model, w.label].filter(Boolean).join(" ")}</span>
       <span className="h-1.5 flex-1 rounded-full bg-hover">
         <span className={cx("block h-full rounded-full bg-current", TONE_TEXT[tone])} style={{ width: `${remaining}%` }} />
       </span>
-      <span className={cx("w-10 text-right tabular-nums", tone !== "green" && TONE_TEXT[tone])}>{percent(remaining)}</span>
+      <span className={cx("w-10 text-right tabular-nums", tone !== "green" ? TONE_TEXT[tone] : active && "font-medium text-ink")}>{percent(remaining)}</span>
       <span className="w-1/3 text-right">{resetLabel(w.resets_at)}</span>
     </div>
   );

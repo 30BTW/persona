@@ -39,6 +39,12 @@ import {
 } from "../../lib/sidebar-time-sort";
 import { USAGE_ALERT_MAX, USAGE_ALERT_MIN, useSidebarUsageMode, useUsageAlertAt, type SidebarUsageMode } from "../../lib/sidebar-usage";
 import { setSidebarUsageMode, setUsageAlertAt, SIDEBAR_USAGE_MODES, USAGE_ALERT_STEP } from "../../lib/sidebar-usage-settings";
+import {
+  COMPOSER_QUOTA_WINDOWS,
+  setComposerQuotaWindow,
+  useComposerQuotaWindow,
+  type ComposerQuotaWindow,
+} from "../../lib/composer-quota-window";
 import { setSidebarIconMode, useSidebarIconMode } from "../../lib/sidebar-icons";
 import {
   AGENT_ICON_BACKDROPS,
@@ -637,6 +643,22 @@ export function SidebarUsageRow() {
         onCommit={() => undefined /* stored as it moves: a late commit would undo another tab's newer choice */}
       />
     </>
+  );
+}
+
+/** "Message box quota ring": which usage window the ring beside the message box tracks (lib/composer-quota-window.ts). */
+export function ComposerQuotaWindowRow() {
+  const mode = useComposerQuotaWindow();
+  const label = t("ui-look.composer_quota_window");
+  return (
+    <Row label={label} hint={t("ui-look.composer_quota_window_hint")} wrapHint wrapLabel stackOnNarrow anchor="composer-quota-window">
+      <Segmented<ComposerQuotaWindow>
+        label={label}
+        value={mode}
+        options={COMPOSER_QUOTA_WINDOWS.map((v) => ({ v, label: t(`ui-look.composer_quota_window_${v}`) }))}
+        onChange={setComposerQuotaWindow}
+      />
+    </Row>
   );
 }
 

@@ -16,6 +16,7 @@ import { setTheme, useTheme, type Theme } from "../theme";
 import {
   AgentIconStyleRows,
   ChatWidthRows,
+  ComposerQuotaWindowRow,
   ConversationTopicsBarRow,
   MessageReactionsRow,
   DirectionsOrderRow,
@@ -110,6 +111,7 @@ export function AppearancePage({ onOpenInterfaceLayout }: { onOpenInterfaceLayou
         <SidebarConversationTreeRow />
         <SettledFeatureSetting target="appearance.sidebar-keep-place" />
         <SidebarUsageRow />
+        <ComposerQuotaWindowRow />
         <UsageSettingsRow />
         <PhoneNavRow />
         <div>
