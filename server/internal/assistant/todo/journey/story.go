@@ -49,7 +49,6 @@ func buildStory(in Input, projected assistantwire.TodoJourney) *assistantwire.To
 		Origin:               storyOrigin(t),
 		Current:              storyCurrent(t, taskEvidence),
 		NextAction:           assistantwire.TodoStoryNextAction{TodoJourneyNextAction: projected.NextAction, Evidence: storyActionEvidence(in, projected)},
-		LatestChange:         latestStoryChange(in, projected.Events),
 		BlockersKnown:        in.Blockers != nil,
 		PendingDecisionKnown: in.PendingDecisionKnown,
 		PriorDecisionsKnown:  in.Decisions != nil,
@@ -60,6 +59,7 @@ func buildStory(in Input, projected assistantwire.TodoJourney) *assistantwire.To
 		RelationsKnown:       !projected.Graph.Truncated,
 		RelationsTruncated:   projected.Graph.Truncated,
 	}
+	recordStoryChanges(out, in, projected.Events)
 	out.CriteriaKnown, out.Criteria = storyCriteria(t)
 	out.Blockers = storyBlockers(in.Blockers)
 	out.PriorDecisions = storyDecisions(in.Decisions)
@@ -165,6 +165,7 @@ func storyOrigin(t Todo) assistantwire.TodoStoryOrigin {
 		return out
 	}
 	out.BriefID, out.StartedBy, out.Trigger, out.Reason = brief.ID, brief.StartedBy, brief.Trigger, brief.Reason
+	out.TriggerTitle = strings.TrimSpace(brief.TriggerTitle)
 	out.Evidence = appendStoryEvidence(out.Evidence, assistantwire.TodoStoryEvidence{Kind: assistantwire.TodoStoryEvidenceBrief, Ref: storyBriefRef(t)})
 	if out.ConversationID == "" {
 		out.ConversationID = assistantwire.TodoJourneyID(brief.Conversation)
@@ -175,7 +176,7 @@ func storyOrigin(t Todo) assistantwire.TodoStoryOrigin {
 			MessageID: brief.Request.MessageID, Truncated: brief.Request.Truncated, Part: brief.Request.Part,
 		}
 	}
-	if out.StartedBy != "" && out.StartedBy != "unknown" || out.Trigger != "" || out.Reason != "" || out.ConversationID != "" || out.Request != nil {
+	if out.StartedBy != "" && out.StartedBy != "unknown" || out.Trigger != "" || out.TriggerTitle != "" || out.Reason != "" || out.ConversationID != "" || out.Request != nil {
 		out.Known = true
 	}
 	return out
@@ -374,14 +375,27 @@ func storyActionEvidence(in Input, projected assistantwire.TodoJourney) []assist
 	return out
 }
 
-func latestStoryChange(in Input, events []assistantwire.TodoJourneyEvent) *assistantwire.TodoStoryChange {
-	var latest *assistantwire.TodoStoryChange
+// Keep the full history's latest event, but never let a newer question or
+// report displace independent evidence about the current round of work.
+func recordStoryChanges(out *assistantwire.TodoStory, in Input, events []assistantwire.TodoJourneyEvent) {
+	record := func(change *assistantwire.TodoStoryChange) {
+		out.LatestChange = preferStoryChange(out.LatestChange, change)
+		if !change.At.After(in.Todo.ReopenedAt) {
+			return
+		}
+		switch change.Verification {
+		case assistantwire.TodoStoryVerificationVerified, assistantwire.TodoStoryVerificationObserved:
+			out.LatestVerifiedChange = preferStoryChange(out.LatestVerifiedChange, change)
+		case assistantwire.TodoStoryVerificationReported:
+			out.LatestReport = preferStoryChange(out.LatestReport, change)
+		}
+	}
 	for _, event := range events {
 		switch event.Code {
 		case assistantwire.TodoJourneyEventCreated, assistantwire.TodoJourneyEventSeen, assistantwire.TodoJourneyEventLifecycleObserved:
 			continue
 		}
-		latest = preferStoryChange(latest, &assistantwire.TodoStoryChange{EventID: event.ID, Code: event.Code, At: event.At,
+		record(&assistantwire.TodoStoryChange{EventID: event.ID, Code: event.Code, At: event.At,
 			Params: event.Params, Verification: storyEventVerification(event), Evidence: []assistantwire.TodoStoryEvidence{storyEventEvidence(event)}})
 	}
 	if brief := in.Todo.Brief; brief != nil {
@@ -390,21 +404,21 @@ func latestStoryChange(in Input, events []assistantwire.TodoJourneyEvent) *assis
 				continue
 			}
 			ref := fmt.Sprintf("%s/log:%06d", storyBriefRef(in.Todo), i)
-			latest = preferStoryChange(latest, &assistantwire.TodoStoryChange{EventID: assistantwire.TodoJourneyEventID(ref),
+			record(&assistantwire.TodoStoryChange{EventID: assistantwire.TodoJourneyEventID(ref),
 				Code: assistantwire.TodoJourneyEventBriefScopeChanged, At: entry.At.UTC(),
 				Params: assistantwire.TodoJourneyEventParams{Note: entry.Change, Reason: entry.Why, DoneBy: entry.By}, Verification: assistantwire.TodoStoryVerificationRecorded,
 				Evidence: []assistantwire.TodoStoryEvidence{{Kind: assistantwire.TodoStoryEvidenceBrief, Ref: ref}}})
 		}
 		if result := storyOwnedBriefResult(in.Todo); result != nil && !result.At.IsZero() {
 			ref := storyBriefRef(in.Todo) + "/result"
-			latest = preferStoryChange(latest, &assistantwire.TodoStoryChange{EventID: assistantwire.TodoJourneyEventID(ref),
+			record(&assistantwire.TodoStoryChange{EventID: assistantwire.TodoJourneyEventID(ref),
 				Code: assistantwire.TodoJourneyEventBriefResultRecorded, At: result.At.UTC(), Params: assistantwire.TodoJourneyEventParams{Verdict: result.Verdict},
 				Verification: storyCriterionVerification(assistantwire.TodoStoryCriterionMet, result.By, true),
 				Evidence:     []assistantwire.TodoStoryEvidence{{Kind: assistantwire.TodoStoryEvidenceBrief, Ref: ref}}})
 		}
 	}
 	if pending := in.PendingDecision; pendingDecisionApplies(in) && !pending.AskedAt.IsZero() {
-		latest = preferStoryChange(latest, &assistantwire.TodoStoryChange{EventID: assistantwire.TodoJourneyEventID(pending.AskID),
+		record(&assistantwire.TodoStoryChange{EventID: assistantwire.TodoJourneyEventID(pending.AskID),
 			Code: assistantwire.TodoJourneyEventDecisionAsked, At: pending.AskedAt.UTC(),
 			Params:       assistantwire.TodoJourneyEventParams{Question: pending.Ask.Question, Note: pending.Ask.Headline, Reason: pending.Ask.WhyOwner},
 			Verification: assistantwire.TodoStoryVerificationRecorded,
@@ -421,10 +435,9 @@ func latestStoryChange(in Input, events []assistantwire.TodoJourneyEvent) *assis
 			}
 			evidence = appendStoryEvidence(evidence, assistantwire.TodoStoryEvidence{Kind: assistantwire.TodoStoryEvidenceAgentArtifact, Ref: artifact, URL: safeURL(artifact)})
 		}
-		latest = preferStoryChange(latest, &assistantwire.TodoStoryChange{Code: assistantwire.TodoJourneyEventAgentProgress, At: report.At.UTC(),
+		record(&assistantwire.TodoStoryChange{Code: assistantwire.TodoJourneyEventAgentProgress, At: report.At.UTC(),
 			Text: report.Text, Verification: assistantwire.TodoStoryVerificationReported, Evidence: evidence})
 	}
-	return latest
 }
 
 func preferStoryChange(current, candidate *assistantwire.TodoStoryChange) *assistantwire.TodoStoryChange {

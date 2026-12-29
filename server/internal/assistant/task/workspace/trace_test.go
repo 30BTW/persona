@@ -123,7 +123,7 @@ func TestJourneyRouteScopedWithholdsStoryDetailsAndFullReads(t *testing.T) {
 	base.SetStore(st)
 	h := newHost(base)
 	h.tasks["t1"] = fakeTask{id: "t1", title: "Scoped task", dto: map[string]any{"id": "t1", "title": "Scoped task",
-		"category_id": "private-category", "category_known": true, "brief": map[string]any{"id": "private-brief", "goal": "private goal"},
+		"category_id": "private-category", "category_known": true, "brief": map[string]any{"id": "private-brief", "goal": "private goal", "trigger_title": "private trigger"},
 		"supervision": map[string]any{"done_when": []string{"private criterion"}, "criteria": []map[string]any{{"criterion": "private criterion", "state": "met", "by": "supervisor:private"}},
 			"progress": map[string]any{"text": "private progress", "at": time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)}}}}
 	New(h).JourneyRoutes()
@@ -141,7 +141,7 @@ func TestJourneyRouteScopedWithholdsStoryDetailsAndFullReads(t *testing.T) {
 		story.PriorDecisions[0].SourceMessage != "" || len(story.PriorDecisions[0].DropsFindings) != 0 {
 		t.Fatalf("scoped decision evidence leaked: %+v", story.PriorDecisions)
 	}
-	for _, private := range []string{"private-category", "private goal", "private criterion", "private progress", "private owner reason", "private-session", "private-message", "private-finding"} {
+	for _, private := range []string{"private-category", "private goal", "private trigger", "private criterion", "private progress", "private owner reason", "private-session", "private-message", "private-finding"} {
 		if strings.Contains(w.Body.String(), private) {
 			t.Errorf("scoped response contains %q: %s", private, w.Body)
 		}

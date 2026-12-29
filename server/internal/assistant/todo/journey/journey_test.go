@@ -552,6 +552,45 @@ func TestBuildStoryRetainsDroppedCriteria(t *testing.T) {
 	}
 }
 
+func TestBuildStoryKeepsIndependentEvidence(t *testing.T) {
+	in, err := DecodeInput(map[string]any{
+		"id": "trip", "created_at": t0, "brief": map[string]any{"id": "plan", "trigger_title": "Trip reminder"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.Todo.Supervision = &Supervision{
+		Reviews:  []Review{{At: t1, Verdict: "accepted", Note: "Schedule verified"}, {At: t3, Verdict: "parked"}},
+		Progress: &assistantwire.TodoJourneyProgressReport{Text: "Booked", At: t2},
+	}
+	story := Build(in).Story
+	if !story.Origin.Known || story.Origin.TriggerTitle != "Trip reminder" || story.Goal.Known || story.Origin.Reason != "" {
+		t.Fatalf("trigger must remain distinct from the reason and goal: %+v", story.Origin)
+	}
+	if c := story.LatestChange; c == nil || c.Code != "parked" {
+		t.Fatalf("latest event changed: %+v", c)
+	}
+	if c := story.LatestVerifiedChange; c == nil || c.Code != "review_accepted" || c.Verification != "verified" {
+		t.Fatalf("missing independent review: %+v", c)
+	}
+	if c := story.LatestReport; c == nil || c.Text != "Booked" || c.Verification != "reported" {
+		t.Fatalf("missing report: %+v", c)
+	}
+	in.Todo.Brief.TriggerTitle = "Return trip reminder"
+	if Build(in).Story.SourceRevision == story.SourceRevision {
+		t.Fatal("a trigger title change did not refresh the story")
+	}
+	in.Todo.Brief.TriggerTitle = "Trip reminder"
+	in.Todo.Supervision.Progress.Text = "Booking requested"
+	if Build(in).Story.SourceRevision == story.SourceRevision {
+		t.Fatal("an updated report behind a newer event did not refresh the story")
+	}
+	in.Todo.ReopenedAt = t2
+	if fresh := Build(in).Story; fresh.LatestReport != nil || fresh.LatestVerifiedChange != nil {
+		t.Fatal("earlier reports and acceptance do not apply to reopened work")
+	}
+}
+
 func TestBuildStoryReopenFiltersSupervisionAndDelivery(t *testing.T) {
 	story := Build(Input{Todo: Todo{ID: "reopened-evidence", CreatedAt: t0, ReopenedAt: t2,
 		Delivery: &assistantwire.TodoJourneyDelivery{State: "live", At: t1},
@@ -732,8 +771,10 @@ func assertStoryEvidence(t *testing.T, story *assistantwire.TodoStory) {
 	if story.Goal.Known && len(story.Goal.Evidence) == 0 || story.Origin.Known && len(story.Origin.Evidence) == 0 {
 		t.Fatalf("goal/origin evidence missing: %+v / %+v", story.Goal, story.Origin)
 	}
-	if story.LatestChange != nil && len(story.LatestChange.Evidence) == 0 {
-		t.Fatalf("latest change evidence missing: %+v", story.LatestChange)
+	for _, change := range []*assistantwire.TodoStoryChange{story.LatestChange, story.LatestVerifiedChange, story.LatestReport} {
+		if change != nil && len(change.Evidence) == 0 {
+			t.Fatalf("change evidence missing: %+v", change)
+		}
 	}
 	if story.PendingDecision != nil && len(story.PendingDecision.Evidence) == 0 {
 		t.Fatalf("pending decision evidence missing: %+v", story.PendingDecision)

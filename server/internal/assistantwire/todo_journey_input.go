@@ -233,6 +233,7 @@ type TodoJourneyBrief struct {
 	Request       *TodoJourneyBriefRequest `json:"request"`
 	StartedBy     string                   `json:"started_by"`
 	Trigger       string                   `json:"trigger"`
+	TriggerTitle  string                   `json:"trigger_title,omitempty"`
 	Reason        string                   `json:"reason"`
 	Conversation  string                   `json:"conversation"`
 	Goal          string                   `json:"goal"`

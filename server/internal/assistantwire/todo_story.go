@@ -85,6 +85,7 @@ type TodoStoryOrigin struct {
 	PlanID         TodoJourneyID       `json:"plan_id,omitempty"`
 	StartedBy      string              `json:"started_by,omitempty"`
 	Trigger        string              `json:"trigger,omitempty"`
+	TriggerTitle   string              `json:"trigger_title,omitempty"`
 	Reason         string              `json:"reason,omitempty"`
 	Request        *TodoStoryRequest   `json:"request,omitempty"`
 	Evidence       []TodoStoryEvidence `json:"evidence"`
@@ -246,6 +247,8 @@ type TodoStory struct {
 	Current              TodoStorySituation        `json:"current"`
 	NextAction           TodoStoryNextAction       `json:"next_action"`
 	LatestChange         *TodoStoryChange          `json:"latest_change"`
+	LatestVerifiedChange *TodoStoryChange          `json:"latest_verified_change,omitempty"`
+	LatestReport         *TodoStoryChange          `json:"latest_report,omitempty"`
 	BlockersKnown        bool                      `json:"blockers_known"`
 	Blockers             []TodoStoryBlocker        `json:"blockers"`
 	PendingDecisionKnown bool                      `json:"pending_decision_known"`
