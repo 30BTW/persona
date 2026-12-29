@@ -1,12 +1,15 @@
-import { lazy, Suspense } from "react";
+import { Suspense } from "react";
+import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { t } from "../../i18n";
+import { lazyPage } from "../../lib/lazy-page";
 import { Dialog, Loading, toast } from "../../ui/atoms";
 import { OverlayBoundary } from "../LazyOverlay";
 import type { Changelog } from "./hub-changelog";
 import type { ChangelogOpening } from "./open-whats-new";
 
-const WhatsNewDialog = lazy(() => import("./WhatsNewDialog"));
+const WhatsNewDialog = lazyPage(() => import("./WhatsNewDialog").then((module) => module.default), { listed: false });
+export const preloadWhatsNewDialog = WhatsNewDialog.preload;
 let root: Root | undefined;
 let active = false;
 let opening = 0;
@@ -41,5 +44,7 @@ export function showWhatsNew(request: ChangelogOpening) {
       </OverlayBoundary>,
     );
   };
-  render(true);
+  // The automatic path preloads the dialog and checks for a pending refresh. Mount it in that same turn.
+  if (request.initial) flushSync(() => render(true));
+  else render(true);
 }

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   appTooOldCoordinator, CHECK_GAP_MS, hasDraft, hasOverlay, hasVerifiedSavedDraft, holdReload, isNewBuild,
   KEEP_SHELL_MESSAGE, mayReload, newVersionChecker, PREPARE_MAX_MS, prepareShell, QUIET_MS, reloadHeld,
-  runningEntry, shellEntry, shellFingerprint, type Calm,
+  runningEntry, shellEntry, shellFingerprint, SHELL_CHECK_MAX_MS, type Calm,
 } from "./new-version";
 import { KEEP_SHELL_MESSAGE as WORKER_KEEP_SHELL_MESSAGE } from "./sw-shell";
 
@@ -82,10 +82,10 @@ describe("the page's drafts and dialogs", () => {
 });
 
 describe("the checker", () => {
-  function setup(o: { served?: string | Error; calm?: Partial<Calm>; prepare?: () => Promise<unknown> } = {}) {
+  function setup(o: { served?: string | Error | Promise<string>; calm?: Partial<Calm>; prepare?: () => Promise<unknown> } = {}) {
     const log: string[] = [];
     let now = 1_000_000;
-    let served: string | Error = o.served ?? shell("index-A.js");
+    let served: string | Error | Promise<string> = o.served ?? shell("index-A.js");
     let calm: Calm = { hidden: false, draft: false, overlay: false, quietMs: QUIET_MS, ...o.calm };
     const c = newVersionChecker({
       running: () => "/assets/index-A.js",
@@ -181,6 +181,53 @@ describe("the checker", () => {
     await t.c.check(true);
     expect(t.log).toEqual(["fetch", "fetch", "fetch"]);
     expect(t.c.waiting()).toBe(false);
+  });
+
+  it("waits for overlapping shell checks before reporting the reload state", async () => {
+    let answer!: (html: string) => void;
+    const t = setup({ served: new Promise<string>((resolve) => { answer = resolve; }) });
+    const initial = t.c.check(true);
+    t.serve(shell("index-A.js"));
+    const reconnect = t.c.check(true);
+    const checked = vi.fn();
+    const wait = t.c.whenChecked()!.then(() => checked(t.c.waiting()));
+    await reconnect;
+    expect(checked).not.toHaveBeenCalled();
+    answer(shell("index-B.js"));
+    await initial;
+    await wait;
+    expect(checked).toHaveBeenCalledWith(true);
+    expect(t.c.whenChecked()).toBeUndefined();
+  });
+
+  it("releases a waiter when a stalled shell read is aborted at the deadline", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchShell = vi.fn((signal: AbortSignal) => new Promise<string>((_, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      }));
+      const reload = vi.fn();
+      const notify = vi.fn();
+      const checker = newVersionChecker({
+        running: () => "/assets/index-A.js", fetchShell,
+        calm: () => ({ hidden: true, draft: false, overlay: false, quietMs: 0 }),
+        now: Date.now, reload, notify,
+      });
+      const check = checker.check(true);
+      const finished = vi.fn();
+      const wait = checker.whenChecked()!.then(finished);
+      await vi.advanceTimersByTimeAsync(SHELL_CHECK_MAX_MS - 1);
+      expect(finished).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await check;
+      await wait;
+      expect(fetchShell.mock.calls[0][0].aborted).toBe(true);
+      expect(checker.waiting()).toBe(false);
+      expect(reload).not.toHaveBeenCalled();
+      expect(notify).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   describe("preparing a new build", () => {
@@ -336,6 +383,7 @@ describe("old-tab app_too_old draft protection", () => {
     vi.advanceTimersByTime(QUIET_MS + 1);
     const repeated = rejectedPage("index-A.js");
     expect(repeated.notify).toHaveBeenCalledOnce();
+    expect(repeated.pending()).toBe(true);
     vi.advanceTimersByTime(6 * 60_000);
     repeated.tick();
     repeated.trigger();

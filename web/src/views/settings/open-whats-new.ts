@@ -1,6 +1,7 @@
 import { currentLanguage, i18nRest } from "../../i18n";
 import { BASE } from "../../lib/base";
 import { whenFirstMessages } from "../../lib/first-screen-gate";
+import { pendingShellCheck, webReloadPending } from "../../lib/new-version";
 import { appSocketReady, getState, onAppSocket } from "../../lib/store";
 import { autoPopupPreference, HUB_CHANGELOG_FEATURE, loadChangelog, type Changelog } from "./hub-changelog";
 
@@ -44,14 +45,19 @@ export interface ChangelogOpening {
   onDismiss: (data?: Changelog) => void;
 }
 
-async function open(previous: Seen | undefined, lang: string, initial?: Changelog, current = () => true) {
-  const [{ showWhatsNew }] = await Promise.all([import("./WhatsNewOverlay"), i18nRest()]);
-  if (!current()) return;
+async function open(previous: Seen | undefined, lang: string, initial?: Changelog, current?: () => boolean) {
+  const [{ preloadWhatsNewDialog, showWhatsNew }] = await Promise.all([import("./WhatsNewOverlay"), i18nRest()]);
+  if (current) {
+    if (!current()) return;
+    await preloadWhatsNewDialog();
+    await pendingShellCheck();
+    if (!current()) return;
+  }
   showWhatsNew({
     since: initial ? previous?.head : previous?.since,
     lang,
     initial,
-    onDismiss: (data) => { if (data) acknowledge(data, previous); },
+    onDismiss: (data) => { if (data && (!initial || !webReloadPending())) acknowledge(data, previous); },
   });
 }
 
@@ -61,12 +67,13 @@ export function openLatestWhatsNew() {
 
 /** A new browser records its first head quietly. Only a later head with visible changes can open the dialog. */
 export async function checkForWhatsNew(signal: AbortSignal) {
-  if (signal.aborted) return;
+  if (signal.aborted || webReloadPending()) return;
   const previous = seen();
   const lang = currentLanguage();
-  const current = () => !signal.aborted && seen()?.head === previous?.head;
+  const current = () => !signal.aborted && !webReloadPending() && seen()?.head === previous?.head;
   try {
     const data = await loadChangelog(previous?.head, lang, signal, true);
+    await pendingShellCheck();
     if (!current() || !data.head_sha || data.head_sha === previous?.head) return;
     const automatic = () => data.auto_popup_enabled === true && autoPopupPreference().enabled !== false;
     if (previous && automatic() && data.has_user_facing_changes === true) {
