@@ -78,6 +78,77 @@ final class InboxProjection {
         ($0.doneAt ?? .distantPast) > ($1.doneAt ?? .distantPast)
     }
 
+    private struct GroupingKey: Equatable {
+        var grouping: String
+        var timeDay: Date?
+        var timeZoneID: String?
+        var accountOrder: [String]
+    }
+    private var cachedGroupingKey: GroupingKey?
+    private var cachedTierGroups: [InboxItem.Tier: [InboxGroups.Group]] = [:]
+    /// Diagnostics counter verifying `groups(for:grouping:accounts:now:)` cache reuse in unit tests.
+    private(set) var groupComputeCountForTests = 0
+
+    private struct DoneMergeKey: Equatable {
+        var historyRevision: UInt64
+        var filter: Filter
+    }
+    private var cachedDoneMergeKey: DoneMergeKey?
+    private var cachedMergedDone: [InboxItem]?
+    /// Diagnostics counter verifying `mergedDone(history:historyRevision:filter:)` cache reuse in unit tests.
+    private(set) var doneMergeSortCountForTests = 0
+
+    /// Cached per-tier grouping (by source, by channel, or by calendar day) scoped to this `InboxProjection` snapshot.
+    /// Avoids re-grouping the same tier multiple times within a single `body` pass or across unrelated redraws (P4).
+    func groups(for tier: InboxItem.Tier, grouping: String, accounts: [MailAccount], now: Date, calendar: Calendar = .current) -> [InboxGroups.Group] {
+        guard tier != .working else { return [] }
+        let key: GroupingKey
+        if grouping == InboxGroups.Grouping.time.rawValue {
+            key = GroupingKey(grouping: grouping, timeDay: calendar.startOfDay(for: now), timeZoneID: calendar.timeZone.identifier, accountOrder: [])
+        } else if grouping == InboxGroups.Grouping.channel.rawValue {
+            key = GroupingKey(grouping: grouping, timeDay: nil, timeZoneID: nil, accountOrder: [])
+        } else {
+            key = GroupingKey(grouping: grouping, timeDay: nil, timeZoneID: nil, accountOrder: accounts.map { "\($0.id)=\($0.email)" })
+        }
+        if cachedGroupingKey != key {
+            cachedGroupingKey = key
+            cachedTierGroups.removeAll(keepingCapacity: true)
+        }
+        if let cached = cachedTierGroups[tier] {
+            return cached
+        }
+        groupComputeCountForTests += 1
+        let items = byTier[tier] ?? []
+        let result: [InboxGroups.Group]
+        if grouping == InboxGroups.Grouping.time.rawValue {
+            result = InboxGroups.byTime(items, now: now, at: \.updatedAt, calendar: calendar)
+        } else if grouping == InboxGroups.Grouping.channel.rawValue {
+            result = InboxGroups.byChannel(items)
+        } else {
+            let order = ["lark"] + accounts.map { "mail:\($0.id)" } + connectorSources.map { "c:\($0.id)" }
+            let emails = Dictionary(accounts.map { ($0.id, $0.email) }, uniquingKeysWith: { first, _ in first })
+            result = InboxGroups.bySource(items, order: order) { id in emails[id] ?? id }
+        }
+        cachedTierGroups[tier] = result
+        return result
+    }
+
+    /// Cached merge & newest-done-first sort of listed Done items plus paginated Done `history` (P4).
+    func mergedDone(history: [InboxItem], historyRevision: UInt64, filter: Filter) -> [InboxItem] {
+        let key = DoneMergeKey(historyRevision: historyRevision, filter: filter)
+        if cachedDoneMergeKey == key, let cached = cachedMergedDone {
+            return cached
+        }
+        doneMergeSortCountForTests += 1
+        let listed = sortedDoneItems
+        let have = Set(listed.map(\.key))
+        let older = history.filter { $0.isDone && !have.contains($0.key) && filter.matches($0) }
+        let result = older.isEmpty ? listed : (listed + older).sorted { ($0.doneAt ?? .distantPast) > ($1.doneAt ?? .distantPast) }
+        cachedDoneMergeKey = key
+        cachedMergedDone = result
+        return result
+    }
+
     init(items: [InboxItem], filter: Filter) {
         var open: [InboxItem] = []
         var retryableOpenKeys = Set<String>()

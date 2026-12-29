@@ -181,8 +181,8 @@ struct SharedChromeConsolidationTests {
             #expect(source.contains(".duoSplitDetailChrome("), "\(path) should use .duoSplitDetailChrome")
         }
 
-        let inboxSource = try String(contentsOf: Self.appleRoot.appending(path: "Persona/Views/Inbox/InboxView.swift"), encoding: .utf8)
-        #expect(inboxSource.contains(".duoSplitDetailHeaderChrome("))
+        let inboxViewSource = try String(contentsOf: Self.appleRoot.appending(path: "Persona/Views/Inbox/InboxView.swift"), encoding: .utf8)
+        #expect(inboxViewSource.contains(".duoSplitDetailHeaderChrome("))
 
         let directionSource = try String(contentsOf: Self.appleRoot.appending(path: "Persona/Views/Assistant/DirectionPage.swift"), encoding: .utf8)
         #expect(directionSource.contains("private func directionList("))
@@ -281,18 +281,22 @@ struct SharedChromeConsolidationTests {
         #expect(!knowledgeSource.contains("Section { ProgressView().frame(maxWidth: .infinity)"))
 
         let inboxSource = try String(contentsOf: Self.appleRoot.appending(path: "Persona/Views/Inbox/InboxView.swift"), encoding: .utf8)
-        let inboxPlaceholderCount = inboxSource.components(separatedBy: "SplitPlaceholder(").count - 1
-        #expect(inboxPlaceholderCount == 1, "InboxView should define SplitPlaceholder once via InboxSplitPlaceholder, found \(inboxPlaceholderCount)")
+        let inboxDetailSource = try String(contentsOf: Self.appleRoot.appending(path: "Persona/Views/Inbox/InboxDetailView.swift"), encoding: .utf8)
+        let inboxRowSource = try String(contentsOf: Self.appleRoot.appending(path: "Persona/Views/Inbox/InboxRowViews.swift"), encoding: .utf8)
+        let inboxFiltersSource = try String(contentsOf: Self.appleRoot.appending(path: "Persona/Views/Inbox/InboxFiltersAndEmpty.swift"), encoding: .utf8)
+        let combinedInbox = [inboxSource, inboxDetailSource, inboxRowSource, inboxFiltersSource].joined(separator: "\n")
+        let inboxPlaceholderCount = combinedInbox.components(separatedBy: "SplitPlaceholder(").count - 1
+        #expect(inboxPlaceholderCount == 1, "Inbox views should define SplitPlaceholder once via InboxSplitPlaceholder, found \(inboxPlaceholderCount)")
         #expect(inboxSource.contains("DuoSplitRowLink("))
         #expect(inboxSource.contains("SearchCapsuleField("))
-        #expect(!inboxSource.contains(".textFieldStyle(.roundedBorder)"))
-        let coordinatorCalls = inboxSource.components(separatedBy: ".inboxActionSheets(").count - 1
+        #expect(!combinedInbox.contains(".textFieldStyle(.roundedBorder)"))
+        let coordinatorCalls = combinedInbox.components(separatedBy: ".inboxActionSheets(").count - 1
         #expect(coordinatorCalls == 2, "InboxPage and InboxDetailView should both mount .inboxActionSheets, found \(coordinatorCalls)")
-        #expect(!inboxSource.contains("InboxMoveFolderSheet("))
-        #expect(!inboxSource.contains("InboxPolicySheet("))
-        #expect(!inboxSource.contains("InboxDueSheet("))
-        #expect(!inboxSource.contains("InboxLinkTaskSheet("))
-        #expect(!inboxSource.contains("InboxCreateTaskSheet("))
+        #expect(!combinedInbox.contains("InboxMoveFolderSheet("))
+        #expect(!combinedInbox.contains("InboxPolicySheet("))
+        #expect(!combinedInbox.contains("InboxDueSheet("))
+        #expect(!combinedInbox.contains("InboxLinkTaskSheet("))
+        #expect(!combinedInbox.contains("InboxCreateTaskSheet("))
 
         let coordinatorSource = try String(contentsOf: Self.appleRoot.appending(path: "Persona/Views/Inbox/InboxSheetsCoordinator.swift"), encoding: .utf8)
         #expect(coordinatorSource.contains("struct InboxSheetsCoordinator: ViewModifier"))

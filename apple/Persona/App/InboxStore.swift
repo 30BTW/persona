@@ -27,10 +27,29 @@ final class InboxStore {
     }
 
     private(set) var items: [InboxItem] {
-        didSet { itemsRevision &+= 1 }
+        didSet {
+            itemsRevision &+= 1
+            syncItemsIndexAndCells()
+        }
     }
     /// A synchronous cache stamp for every assignment and in-place optimistic item mutation.
     @ObservationIgnored private(set) var itemsRevision: UInt64 = 0
+    /// A synchronous cache stamp for every mutation to paginated Done `history`.
+    @ObservationIgnored private(set) var historyRevision: UInt64 = 0
+
+    /// Per-item observable box so `InboxDetailView` observes only its displayed item's key rather than the whole
+    /// `items` and `history` arrays (P5).
+    @MainActor @Observable
+    final class ItemCell {
+        var item: InboxItem?
+        init(_ item: InboxItem?) { self.item = item }
+    }
+
+    @ObservationIgnored private var itemsByKey: [String: InboxItem] = [:]
+    @ObservationIgnored private var historyByKey: [String: InboxItem] = [:]
+    @ObservationIgnored private var itemCells: [String: ItemCell] = [:]
+    @ObservationIgnored private var itemCellOrder: [String] = []
+    @ObservationIgnored var itemCellCacheLimit = 256
     /// How triage stands on the hub (new items held back until the model sorts them), with every list; nil from an
     /// older hub, and until the first list of this run (it is not kept on disk: an old count must not show offline).
     private(set) var triage: InboxTriageStatus?
@@ -101,9 +120,68 @@ final class InboxStore {
         self.cacheOwner = cacheOwner
         items = saved.items
         self.history = history
+        rebuildItemIndexes()
         if !saved.items.isEmpty, let stored = saved.storedCursor {
             cursor = stored
             cursorRevision = itemsRevision
+        }
+    }
+
+    /// Narrow per-item lookup for `InboxDetailView`: subscribes only to changes of `key` across `items` and `history`.
+    func item(for key: String, fallback: InboxItem) -> InboxItem {
+        itemCell(for: key).item ?? fallback
+    }
+
+    /// Returns a bounded per-key observable cell for `key`.
+    func itemCell(for key: String) -> ItemCell {
+        if let existing = itemCells[key] {
+            touchItemCell(key)
+            return existing
+        }
+        let cell = ItemCell(itemsByKey[key] ?? historyByKey[key])
+        itemCells[key] = cell
+        touchItemCell(key)
+        evictItemCellsIfNeeded()
+        return cell
+    }
+
+    private func rebuildItemIndexes() {
+        itemsByKey = Dictionary(items.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        historyByKey = Dictionary(history.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private func syncItemsIndexAndCells() {
+        itemsByKey = Dictionary(items.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        syncItemCells()
+    }
+
+    private func syncHistoryIndexAndCells() {
+        historyByKey = Dictionary(history.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        syncItemCells()
+    }
+
+    private func syncItemCells() {
+        guard !itemCells.isEmpty else { return }
+        for (key, cell) in itemCells {
+            let next = itemsByKey[key] ?? historyByKey[key]
+            if cell.item != next {
+                cell.item = next
+            }
+        }
+    }
+
+    private func touchItemCell(_ key: String) {
+        if let idx = itemCellOrder.firstIndex(of: key) {
+            itemCellOrder.remove(at: idx)
+        }
+        itemCellOrder.append(key)
+    }
+
+    private func evictItemCellsIfNeeded() {
+        let limit = max(1, itemCellCacheLimit)
+        while itemCells.count > limit, !itemCellOrder.isEmpty {
+            let oldest = itemCellOrder.removeFirst()
+            itemCells.removeValue(forKey: oldest)
         }
     }
 
@@ -218,7 +296,12 @@ final class InboxStore {
 
     /// Done items older than the list's few days, from the hub's history (GET /api/v1/inbox/done), newest done first:
     /// the current assistant's, as the history is one manager's (its cursor is, docs/protocol/protocol.md "Paged lists").
-    private(set) var history: [InboxItem] = []
+    private(set) var history: [InboxItem] = [] {
+        didSet {
+            historyRevision &+= 1
+            syncHistoryIndexAndCells()
+        }
+    }
     /// The hub may have more history: true until a page comes back without a next one, or a hub without it (404).
     private(set) var historyMore = true
     private(set) var historyLoading = false
