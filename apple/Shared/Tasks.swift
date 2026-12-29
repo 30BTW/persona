@@ -2196,7 +2196,7 @@ nonisolated extension APIClient {
     /// header on every page; an older Hub that ignores the parameter falls back to the complete legacy `/api/v1/todos`
     /// ledger. Pages are followed through `next_cursor` so no active or closed row is left behind.
     func todos(etag: String?) async throws -> TodosPage {
-        guard taskContractsReadable else { return try await legacyTodos(etag: etag) }
+        guard taskReadCanonical else { return try await legacyTodos(etag: etag) }
         let legacyEtag = Self.legacyETag(from: etag)
         let core: CoreTaskListRead
         do {
@@ -2335,8 +2335,10 @@ nonisolated extension APIClient {
 
     private func personalTodosForList() async throws -> (items: [TodoItem], due: TodoBoardDue?)? {
         let route = taskRouteFeatures.personalTodosRoute
-        if route == .disabled { return (items: [], due: nil) }
-        guard route == .module else { return nil }
+        if route == .disabled || route == .moduleOffRemembered { return (items: [], due: nil) }
+        // Unknown target (roster not arrived/missing): try the module list once; a proven missing route means an old
+        // Hub, whose complete legacy ledger is already read through the Core list's fallback.
+        guard route == .module || route == .unknown else { return nil }
         let targets: [(api: APIClient, stamp: String?)]
         if let managerID, !managerID.isEmpty {
             targets = [(self, managerID)]
@@ -2354,12 +2356,17 @@ nonisolated extension APIClient {
         var dues: [TodoBoardDue] = []
         for target in targets {
             // An explicit module-off returns an empty list; an interface failure propagates so the store keeps its old
-            // snapshot instead of clearing the user's personal to-dos.
-            let reply = try await target.api.getDecodedOffMain("/api/v1/modules/personal-todos/items",
-                                                               as: PersonalTodoListEnvelope.self)
-            if let due = reply.due { dues.append(due) }
-            for wire in reply.items ?? [] where wire.scheduleOnly != true {
-                items.append(wire.todo(manager: target.stamp))
+            // snapshot instead of clearing the user's personal to-dos. For an unknown target, a proven missing
+            // module route is an old Hub and its legacy ledger already came through the Core fallback.
+            do {
+                let reply = try await target.api.getDecodedOffMain("/api/v1/modules/personal-todos/items",
+                                                                   as: PersonalTodoListEnvelope.self)
+                if let due = reply.due { dues.append(due) }
+                for wire in reply.items ?? [] where wire.scheduleOnly != true {
+                    items.append(wire.todo(manager: target.stamp))
+                }
+            } catch let error where route == .unknown && TaskRouteFallback.isUnavailable(error) {
+                continue
             }
         }
         return (items, TodoBoardDue.merging(dues))
@@ -2414,7 +2421,7 @@ nonisolated extension APIClient {
     /// The hub-wide to-do revision: Core `GET /api/v1/tasks/revision` (`X-Persona-Tasks-Revision`) when the hub
     /// advertises Task contracts, else the legacy `/api/v1/todos/revision`. Whether it is still `known` (a 304).
     func todoRevision(known: String) async throws -> TodoRevisionAnswer {
-        if taskContractsReadable {
+        if taskReadCanonical {
             do {
                 let answer = try await conditionalGet("/api/v1/tasks/revision", query: [:], etag: known,
                                                       header: Self.tasksRevisionHeader)
@@ -2515,7 +2522,8 @@ nonisolated extension APIClient {
         // since #25875 closes it at once and says what still runs.
         let body = Body(askedAt: askedAt, option: option, response: response,
                         executionMode: executionMode, executionRevision: executionRevision)
-        let data = try await TaskRouteFallback.write(canonical: taskWriteRoutes) {
+        let data = try await TaskRouteFallback.write(canonical: taskWriteCanonical,
+                                                     allowPreHandlerReplay: taskRouteFeatures.targetUnknown) {
             try await request("POST", "/api/v1/tasks/\(Self.pathPart(id))/accept", body: body, timeout: Self.todoCloseConfirmWait)
         } legacy: {
             try await request("POST", "/api/v1/todos/\(Self.pathPart(id))/accept", body: body, timeout: Self.todoCloseConfirmWait)
@@ -2534,7 +2542,7 @@ nonisolated extension APIClient {
         func send(_ path: String) async throws -> AcceptVerificationsReply {
             try await client.post(path, body: body, timeout: Self.todoCloseConfirmWait, as: AcceptVerificationsReply.self)
         }
-        return try await TaskRouteFallback.twinWrite(canonical: client.taskWriteRoutes) {
+        return try await TaskRouteFallback.twinWrite(canonical: client.taskWriteCanonical) {
             try await send("/api/v1/tasks/accept-verifications")
         } legacy: {
             try await send("/api/v1/todos/accept-verifications")
@@ -2550,7 +2558,8 @@ nonisolated extension APIClient {
             enum CodingKeys: String, CodingKey { case reviewAt = "review_at" }
         }
         let body = Body(reviewAt: reviewAt)
-        return try await TaskRouteFallback.write(canonical: taskWriteRoutes) {
+        return try await TaskRouteFallback.write(canonical: taskWriteCanonical,
+                                                 allowPreHandlerReplay: taskRouteFeatures.targetUnknown) {
             try await post("/api/v1/tasks/\(Self.pathPart(id))/decision-dismiss", body: body, as: DecisionReview.self)
         } legacy: {
             try await post("/api/v1/todos/\(Self.pathPart(id))/decision-dismiss", body: body, as: DecisionReview.self)
@@ -2565,7 +2574,8 @@ nonisolated extension APIClient {
             enum CodingKeys: String, CodingKey { case reviewAt = "review_at", dismissalID = "dismissal_id" }
         }
         let body = Body(reviewAt: reviewAt, dismissalID: receipt)
-        _ = try await TaskRouteFallback.write(canonical: taskWriteRoutes) {
+        _ = try await TaskRouteFallback.write(canonical: taskWriteCanonical,
+                                              allowPreHandlerReplay: taskRouteFeatures.targetUnknown) {
             try await post("/api/v1/tasks/\(Self.pathPart(id))/decision-undo-dismiss", body: body)
         } legacy: {
             try await post("/api/v1/todos/\(Self.pathPart(id))/decision-undo-dismiss", body: body)
@@ -2586,7 +2596,8 @@ nonisolated extension APIClient {
             // would turn a nil body into `{}`, so this branch goes through `request` directly.
             return try JSON.decoder.decode(Response.self, from: await request("POST", path)).todo
         }
-        return try await TaskRouteFallback.write(canonical: taskWriteRoutes) {
+        return try await TaskRouteFallback.write(canonical: taskWriteCanonical,
+                                                 allowPreHandlerReplay: taskRouteFeatures.targetUnknown) {
             try await send("/api/v1/tasks/\(Self.pathPart(id))/retry")
         } legacy: {
             try await send("/api/v1/todos/\(Self.pathPart(id))/retry")
@@ -2598,7 +2609,8 @@ nonisolated extension APIClient {
         struct Body: Encodable { var choice: String }
         struct Response: Decodable { var todo: TodoItem? }
         let body = Body(choice: choice)
-        return try await TaskRouteFallback.write(canonical: taskWriteRoutes) {
+        return try await TaskRouteFallback.write(canonical: taskWriteCanonical,
+                                                 allowPreHandlerReplay: taskRouteFeatures.targetUnknown) {
             try await post("/api/v1/tasks/\(Self.pathPart(id))/start/answer", body: body, as: Response.self).todo
         } legacy: {
             try await post("/api/v1/todos/\(Self.pathPart(id))/start/answer", body: body, as: Response.self).todo
@@ -2607,7 +2619,7 @@ nonisolated extension APIClient {
 
     func todoHandoffRecords(_ todoID: String) async throws -> [TodoContextHandoff] {
         struct Reply: Decodable, Sendable { var handoffs: [TodoContextHandoff]? }
-        return try await TaskRouteFallback.read(canonical: taskWriteRoutes) {
+        return try await TaskRouteFallback.read(canonical: taskReadCanonical) {
             try await getDecodedOffMain("/api/v1/tasks/\(Self.pathPart(todoID))/handoffs", as: Reply.self).handoffs ?? []
         } legacy: {
             try await getDecodedOffMain("/api/v1/todos/\(Self.pathPart(todoID))/handoffs", as: Reply.self).handoffs ?? []
@@ -2622,7 +2634,8 @@ nonisolated extension APIClient {
             }.value
         }
         do {
-            let data = try await TaskRouteFallback.write(canonical: taskWriteRoutes) {
+            let data = try await TaskRouteFallback.write(canonical: taskWriteCanonical,
+                                                         allowPreHandlerReplay: taskRouteFeatures.targetUnknown) {
                 try await request("POST", "/api/v1/tasks/\(Self.pathPart(todoID))/handoffs", body: body, timeout: 90)
             } legacy: {
                 try await request("POST", "/api/v1/todos/\(Self.pathPart(todoID))/handoff", body: body, timeout: 90)

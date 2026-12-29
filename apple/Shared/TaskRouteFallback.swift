@@ -14,6 +14,10 @@ nonisolated struct TaskRouteFeatures: Equatable, Sendable {
     /// The hub reported the module system itself (`"modules"`), so a missing `module.*` flag means the module is
     /// explicitly switched off rather than an older hub that has never heard of modules.
     var modulesSupported = false
+    /// The target Manager's capabilities are unknown: its roster entry has not arrived or is missing, or the answer
+    /// was restored from a previous hello outside the live connection (Intents, notification actions). Absent flags
+    /// then mean unknown, not an older hub (#34278).
+    var targetUnknown = false
 
     init() {}
 
@@ -40,10 +44,16 @@ nonisolated struct TaskRouteFeatures: Equatable, Sendable {
     /// The hub explicitly reported its module system but not Personal To-dos: the module is off, not an older hub.
     var personalTodosDisabled: Bool { modulesSupported && !personalTodos }
 
-    /// Which personal-todos route a write or read should use. An explicit off state must not fall back to `/todos`.
+    /// Which personal-todos route a write or read should use. An explicit off state must not fall back to `/todos`;
+    /// an unknown target tries the module route first and only falls back on a proven missing route.
     var personalTodosRoute: PersonalTodosRoute {
         if personalTodos { return .module }
-        if personalTodosDisabled { return .disabled }
+        if modulesSupported {
+            // A live hello is authoritative: the module is switched off. Restored memory is stale, so try the route
+            // once (it may have been re-enabled); a missing route is the off state, not an older hub.
+            return targetUnknown ? .moduleOffRemembered : .disabled
+        }
+        if targetUnknown { return .unknown }
         return .legacy
     }
 }
@@ -52,6 +62,13 @@ nonisolated enum PersonalTodosRoute: Equatable, Sendable {
     case module
     case legacy
     case disabled
+    /// The target's capabilities are not known yet (roster missing, or a remembered hello outside the live
+    /// connection). Try the module route first and use the single pre-handler legacy fallback on an old hub.
+    case unknown
+    /// The last hello carried the `"modules"` marker but no personal-todos feature, from memory outside the live
+    /// connection. Try the module route once for a re-enable; if the route is missing, surface the module-off error
+    /// and never fall back to the legacy `/todos` write.
+    case moduleOffRemembered
 }
 
 /// Capabilities a Hub advertises in its authenticated hello that decide the `/api/v1/tasks…` and module routes an
@@ -87,6 +104,18 @@ nonisolated enum TaskRouteCapabilities {
         api.helloTaskRouteFeatures = TaskRouteFeatures(listed)
     }
 
+    /// Apply capabilities restored from a previous hello outside the live connection (Intents and notification
+    /// actions). Positive flags and the `"modules"` marker are kept: a hub that ever reported the module system is
+    /// not an older hub, so a missing personal-todos flag means the module was off (or re-enabled since). The
+    /// remembered hello is not current proof, so the route is tried once; a route-level miss becomes the
+    /// module-off error instead of a legacy `/todos` write. Without the marker, absent flags are genuinely unknown
+    /// and the normal legacy fallback applies (#34278).
+    static func applyRemembered(_ listed: Set<String>, to api: inout APIClient) {
+        var features = TaskRouteFeatures(listed)
+        features.targetUnknown = true
+        api.helloTaskRouteFeatures = features
+    }
+
     /// The capabilities of each Manager in the roster (`GET /api/v1/managers`) and the roster's default Manager; an
     /// explicit target is gated by its own entry instead of the hub hello aggregate.
     static func apply(managers: [String: TaskRouteFeatures], defaultManager: String?, to api: inout APIClient) {
@@ -102,12 +131,13 @@ nonisolated enum TaskRouteCapabilities {
 /// A **write** chooses its prefix before sending, from the target Manager's advertised capability. It is never
 /// replayed under the other path after a handler failure (docs/protocol/rolling-upgrade-compatibility.md, "Negotiation
 /// rules"): a handler can answer 404/405 for an unknown task or a refused action, and repeating a side-effecting
-/// request could apply it twice. A Wave 0 twin write (`twinWrite`) may try the identical legacy call once only when
-/// the first answer is provably from before any handler ran: the router's missing-route 404/405 signature or the
-/// Task Kernel's pre-handler `409 tasks_contracts_unavailable` gate.
+/// request could apply it twice. When capabilities are unknown (roster not arrived or missing, or a remembered hello
+/// outside the connection) the canonical route is tried first, and the same pre-handler proof permits one identical
+/// legacy call, so an old Hub keeps working. A Wave 0 twin write (`twinWrite`) uses that identical gate; a handler
+/// 404/405/501 is never replayed.
 ///
-/// A **read** may try the canonical route when advertised and fall back to the legacy route only when the Hub answers
-/// that the route or Task Kernel contract is missing; it has no side effect.
+/// A **read** may try the canonical route when advertised or unknown and fall back to the legacy route only when the
+/// Hub answers that the route or Task Kernel contract is missing; it has no side effect.
 nonisolated enum TaskRouteFallback {
     static let contractsUnavailable = "tasks_contracts_unavailable"
     /// The Hub reported the module system (`"modules"`) without `module.personal-todos`: the module is off. Its routes
@@ -133,10 +163,23 @@ nonisolated enum TaskRouteFallback {
         return isPreHandlerRouteMissing(api)
     }
 
-    /// A side-effecting request: pick the path before sending and never retry it under the other path.
-    nonisolated static func write<Value>(canonical: Bool, _ task: () async throws -> Value,
+    /// A side-effecting request: pick the path before sending. By default the chosen prefix is never replayed after a
+    /// failure (docs/protocol/rolling-upgrade-compatibility.md, "Negotiation rules"): a handler can answer 404/405 for
+    /// an unknown task or a refused action, and repeating a side-effecting request could apply it twice. When the
+    /// target's capabilities are unknown, pass `allowPreHandlerReplay: true`: the canonical route is tried first and
+    /// the identical request is replayed once under the legacy prefix only for a provably pre-handler answer (the
+    /// router's missing-route 404/405 signature or the Task Kernel's pre-handler `409
+    /// tasks_contracts_unavailable` gate), so an old Hub keeps working. Handler errors, timeouts and business errors
+    /// are thrown without a second execution.
+    nonisolated static func write<Value>(canonical: Bool, allowPreHandlerReplay: Bool = false,
+                                         _ task: () async throws -> Value,
                                          legacy: () async throws -> Value) async throws -> Value {
-        try await (canonical ? task() : legacy())
+        guard canonical else { return try await legacy() }
+        do {
+            return try await task()
+        } catch let error where allowPreHandlerReplay && allowsTwinLegacyRetry(error) {
+            return try await legacy()
+        }
     }
 
     /// The Hub router's standard texts for a missing route or method (localized through `Accept-Language`). A handler
@@ -201,12 +244,7 @@ nonisolated enum TaskRouteFallback {
     /// real refusal and is never replayed (docs/protocol/rolling-upgrade-compatibility.md, "Negotiation rules").
     nonisolated static func twinWrite<Value>(canonical: Bool, _ task: () async throws -> Value,
                                              legacy: () async throws -> Value) async throws -> Value {
-        guard canonical else { return try await legacy() }
-        do {
-            return try await task()
-        } catch let error where allowsTwinLegacyRetry(error) {
-            return try await legacy()
-        }
+        try await write(canonical: canonical, allowPreHandlerReplay: true, task, legacy: legacy)
     }
 
     private static func allowsTwinLegacyRetry(_ error: Error) -> Bool {
@@ -215,13 +253,22 @@ nonisolated enum TaskRouteFallback {
         return api.status == 409 && api.code == contractsUnavailable
     }
 
-    /// A personal-todos write: the module route when advertised (one pre-handler N-1 fallback only), the legacy route
-    /// only when the hub never advertised modules, and a surfaced refusal when the module is explicitly off.
+    /// A personal-todos write: the module route when advertised or unknown (one pre-handler N-1 fallback only), the
+    /// legacy route only when the hub is known never to have advertised modules, and a surfaced refusal when the
+    /// module is explicitly off.
     nonisolated static func personalWrite<Value>(api: APIClient, module: () async throws -> Value,
                                                  legacy: () async throws -> Value) async throws -> Value {
         switch api.taskRouteFeatures.personalTodosRoute {
-        case .module:
+        case .module, .unknown:
             return try await twinWrite(canonical: true, module, legacy: legacy)
+        case .moduleOffRemembered:
+            do {
+                return try await module()
+            } catch let error where isPreHandlerRouteMissing(error) {
+                // The module route is not registered because Personal To-dos is switched off. The hub is not an old
+                // one (its modules marker was remembered), so never post to the legacy route.
+                throw PersonalTodosModuleOffError()
+            }
         case .disabled:
             throw PersonalTodosModuleOffError()
         case .legacy:

@@ -744,11 +744,42 @@ extension APIClient {
         return .personal
     }
 
+    /// Resolve the write domain for an id the caller's list did not classify (an offline outbox entry whose row left
+    /// the list, a manager roster that has not arrived, or a direct call without a domain). When the target's
+    /// capabilities are unknown, read the detail first — the same read Android's `resolveWriteDomain` uses — instead
+    /// of guessing personal and losing a task write to a Personal-module 404. Detail failures propagate so the
+    /// outbox classifies the write as not sent rather than marking it done.
+    func resolveTodoWriteDomain(id: String) async throws -> TodoDomain {
+        guard taskRouteFeatures.targetUnknown else { return defaultTodoWriteDomain }
+        do {
+            let viewed = try await todo(id: id)
+            return viewed.todo.domain
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error where TaskRouteFallback.isPersonalTodosModuleOff(error) {
+            throw error
+        } catch let api as APIError where api.status == 404 {
+            // The row is genuinely absent: keep the original error so deleted-row handling (404 -> done) applies.
+            throw api
+        } catch {
+            // The write request has not been sent yet. Reuse the hub's "nothing delivered" receipt convention so
+            // TodoOutbox classifies a 5xx/timeout/connection failure as .notSent instead of guessing a domain.
+            if var api = error as? APIError {
+                var fields = api.fields
+                fields["delivered"] = "none"
+                api.fields = fields
+                throw api
+            }
+            throw APIError(status: 0, message: error.localizedDescription,
+                           fields: ["delivered": "none"])
+        }
+    }
+
     /// Link or unlink a whole project on a to-do (`PUT`/`DELETE …/tasks/{id}/spaces…` when advertised, `/todos/…` on an older hub).
     private func setTodoSpaceLink(todoID: String, machineID: String, space: String, method: String) async throws {
         let legacy = TodosLogic.spacePath(todoID: todoID, machineID: machineID, space: space)
         let task = TodosLogic.spacePath(todoID: todoID, machineID: machineID, space: space, prefix: "/api/v1/tasks")
-        _ = try await TaskRouteFallback.twinWrite(canonical: taskWriteRoutes) {
+        _ = try await TaskRouteFallback.twinWrite(canonical: taskWriteCanonical) {
             try await request(method, task)
         } legacy: {
             try await request(method, legacy)
@@ -813,7 +844,13 @@ extension APIClient {
         }
         switch target {
         case .task:
-            return try await TaskRouteFallback.twinWrite(canonical: taskWriteRoutes) {
+            // The task create boundary rejects due_date (and null schedule fields) with a non-replayable 400.
+            // On an unknown target that may be an older hub, a date-bearing create stays on the legacy route.
+            let dateBearing = dueAt != nil || dueDate != nil
+            if taskRouteFeatures.targetUnknown && dateBearing {
+                return try await createLegacy()
+            }
+            return try await TaskRouteFallback.twinWrite(canonical: taskWriteCanonical) {
                 let data = try await request("POST", "/api/v1/tasks", body: body, opID: opID)
                 return try JSON.decoder.decode(CoreTaskWriteReply.self, from: data).task.todo()
             } legacy: {
@@ -849,14 +886,19 @@ extension APIClient {
         let encId = HubPath.segment(id)
         let body = UpdateTodoRequest(title: title, notes: notes, done: done)
         let timeout: TimeInterval = done == true ? Self.todoCloseConfirmWait : 30
-        let target = domain ?? defaultTodoWriteDomain
+        let target: TodoDomain
+        if let domain {
+            target = domain
+        } else {
+            target = try await resolveTodoWriteDomain(id: id)
+        }
         func patchLegacy() async throws -> TodoWriteReply {
             let data = try await request("PATCH", "/api/v1/todos/\(encId)", body: body, timeout: timeout, opID: opID)
             return try decodeLegacyTodoWrite(data, expected: id)
         }
         switch target {
         case .task:
-            return try await TaskRouteFallback.twinWrite(canonical: taskWriteRoutes) {
+            return try await TaskRouteFallback.twinWrite(canonical: taskWriteCanonical) {
                 let data = try await request("PATCH", "/api/v1/tasks/\(encId)", body: body, timeout: timeout, opID: opID)
                 return try decodeCoreTaskWrite(data, expected: id)
             } legacy: {
@@ -917,18 +959,35 @@ extension APIClient {
             if let priority { try c.encode(priority, forKey: .priority) }
             if let project { try c.encode(project, forKey: .project) }
         }
+
+        /// Fields the Core Task write boundary rejects with 400 even when present as null: `due_date`,
+        /// `remind_at` and `someday_until` (`RejectPersonalFields`). An unknown-capability target that may still be
+        /// an older hub must send such a task-domain write to the legacy route instead of `/tasks`.
+        var rejectsTaskRoute: Bool {
+            if case .day = due { return true }
+            if remindAt != nil { return true }
+            return false
+        }
     }
 
     public func updateTodoPlan(id: String, _ change: TodoPlanChange, domain: TodoDomain? = nil) async throws -> TodoItem {
         let encId = HubPath.segment(id)
-        let target = domain ?? defaultTodoWriteDomain
+        let target: TodoDomain
+        if let domain {
+            target = domain
+        } else {
+            target = try await resolveTodoWriteDomain(id: id)
+        }
         func patchLegacy() async throws -> TodoItem {
             let data = try await request("PATCH", "/api/v1/todos/\(encId)", body: change)
             return try decodeLegacyTodoWrite(data, expected: id).todo
         }
         switch target {
         case .task:
-            return try await TaskRouteFallback.twinWrite(canonical: taskWriteRoutes) {
+            if taskRouteFeatures.targetUnknown && change.rejectsTaskRoute {
+                return try await patchLegacy()
+            }
+            return try await TaskRouteFallback.twinWrite(canonical: taskWriteCanonical) {
                 let data = try await request("PATCH", "/api/v1/tasks/\(encId)", body: change)
                 return try decodeCoreTaskWrite(data, expected: id).todo
             } legacy: {
@@ -973,7 +1032,7 @@ extension APIClient {
         let method = seen ? "PUT" : "DELETE"
         let legacy = "/api/v1/todos/\(encId)/seen"
         let task = "/api/v1/tasks/\(encId)/seen"
-        let data = try await TaskRouteFallback.twinWrite(canonical: taskWriteRoutes) {
+        let data = try await TaskRouteFallback.twinWrite(canonical: taskWriteCanonical) {
             try await request(method, task)
         } legacy: {
             try await request(method, legacy)
@@ -1001,10 +1060,15 @@ extension APIClient {
 
     public func deleteTodo(id: String, domain: TodoDomain? = nil, opID: UUID? = nil) async throws {
         let encId = HubPath.segment(id)
-        let target = domain ?? defaultTodoWriteDomain
+        let target: TodoDomain
+        if let domain {
+            target = domain
+        } else {
+            target = try await resolveTodoWriteDomain(id: id)
+        }
         switch target {
         case .task:
-            _ = try await TaskRouteFallback.twinWrite(canonical: taskWriteRoutes) {
+            _ = try await TaskRouteFallback.twinWrite(canonical: taskWriteCanonical) {
                 try await request("DELETE", "/api/v1/tasks/\(encId)", opID: opID)
             } legacy: {
                 try await request("DELETE", "/api/v1/todos/\(encId)", opID: opID)
@@ -1022,7 +1086,8 @@ extension APIClient {
         let encTodo = HubPath.segment(todoID)
         let encMid = HubPath.segment(machineID)
         let encSid = HubPath.segment(sessionID)
-        _ = try await TaskRouteFallback.write(canonical: taskWriteRoutes) {
+        _ = try await TaskRouteFallback.write(canonical: taskWriteCanonical,
+                                              allowPreHandlerReplay: taskRouteFeatures.targetUnknown) {
             try await request(method, "/api/v1/tasks/\(encTodo)/agents/\(encMid)/\(encSid)")
         } legacy: {
             try await request(method, "/api/v1/todos/\(encTodo)/agents/\(encMid)/\(encSid)")

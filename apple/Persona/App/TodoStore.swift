@@ -541,10 +541,6 @@ final class TodoStore {
     }
 
     /// The client a change to to-do `id` goes through: the one given (tests) or the hub's, naming the to-do's manager.
-    private func taskRouteFallbackDomain(_ api: APIClient) -> TodoDomain {
-        api.taskWriteRoutes ? .task : .personal
-    }
-
     func client(for id: String, api injected: APIClient? = nil) -> APIClient? {
         (injected ?? AppModel.shared.api)?.manager(named(id))
     }
@@ -1434,7 +1430,12 @@ final class TodoStore {
         let api = try requireClient(for: id, api: injected)
         let targetGeneration = generation
         let owner = byID[id]?.manager
-        let domain = byID[id]?.domain ?? taskRouteFallbackDomain(api)
+        let domain: TodoDomain
+        if let knownDomain = byID[id]?.domain {
+            domain = knownDomain
+        } else {
+            domain = try await api.resolveTodoWriteDomain(id: id)
+        }
         let reply = try await api.updateTodoReply(id: id, title: title, notes: notes, done: done, domain: domain)
         let res = stamped(reply.todo, as: owner, routes: api.taskRouteFeatures)
         if notice, done == true, let work = reply.stillRunning {
@@ -1451,7 +1452,12 @@ final class TodoStore {
         let api = try requireClient(for: id, api: injected)
         let targetGeneration = generation
         let owner = byID[id]?.manager
-        let domain = byID[id]?.domain ?? taskRouteFallbackDomain(api)
+        let domain: TodoDomain
+        if let knownDomain = byID[id]?.domain {
+            domain = knownDomain
+        } else {
+            domain = try await api.resolveTodoWriteDomain(id: id)
+        }
         let res = try await stamped(api.updateTodoPlan(id: id, change, domain: domain), as: owner,
                                     routes: api.taskRouteFeatures)
         guard generation == targetGeneration else { return res }
@@ -1608,7 +1614,12 @@ final class TodoStore {
     func delete(id: String, api injected: APIClient? = nil) async throws {
         let api = try requireClient(for: id, api: injected)
         let targetGeneration = generation
-        let domain = byID[id]?.domain ?? taskRouteFallbackDomain(api)
+        let domain: TodoDomain
+        if let knownDomain = byID[id]?.domain {
+            domain = knownDomain
+        } else {
+            domain = try await api.resolveTodoWriteDomain(id: id)
+        }
         try await api.deleteTodo(id: id, domain: domain)
         guard generation == targetGeneration else { return }
         mutationRevision += 1
@@ -1619,6 +1630,7 @@ final class TodoStore {
 
     private func validateSomedayDomain(id: String, on: Bool, domain: TodoDomain, api: APIClient) throws {
         let legacyRoutes = api.taskRouteFeatures.personalTodosRoute == .legacy
+            || api.taskRouteFeatures.personalTodosRoute == .unknown
         if on {
             guard domain == .personal || legacyRoutes else { throw TodoDomainUnsupportedError(operation: "someday") }
         } else {
@@ -1681,14 +1693,20 @@ final class TodoStore {
         let targetGeneration = generation
         var created: String?
         var delivered: String?
-        let rowDomain: TodoDomain = byID[id]?.domain ?? {
-            switch write {
-            case .create(_, _, _, _, let project):
-                return project?.isEmpty == false ? .task : .personal
-            default:
-                return taskRouteFallbackDomain(api)
-            }
-        }()
+        let rowDomain: TodoDomain
+        if let knownDomain = byID[id]?.domain {
+            rowDomain = knownDomain
+        } else if case .create(_, _, _, _, let project) = write {
+            rowDomain = project?.isEmpty == false ? .task : .personal
+        } else if case .answer = write {
+            // The answer branch chooses the ask/accept route itself and never reads rowDomain; skip the detail
+            // probe so a transient detail failure cannot block an answer whose POST was never sent yet.
+            rowDomain = .personal
+        } else {
+            // An offline/outbox row missing from the list has no classification: read detail on an unknown
+            // target first (as Android does); a failed read throws so the write stays not-sent.
+            rowDomain = try await api.resolveTodoWriteDomain(id: id)
+        }
         switch write {
         case .done(let done):
             let reply = try await api.setTodoDoneReply(id: id, done: done, opID: opID, domain: rowDomain)

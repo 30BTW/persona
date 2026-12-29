@@ -100,13 +100,13 @@ nonisolated extension APIClient {
             }
         }
         let path = Self.todoPath(id)
-        let target = domain ?? (taskContractsReadable ? .task : .personal)
+        let target = domain ?? (taskReadCanonical ? .task : .personal)
         func viewed(_ todo: TodoItem, view: TodoSummary? = nil) -> ViewedTodo {
             var todo = todo
             todo.applyTaskRouteFeatures(taskRouteFeatures)
             return ViewedTodo(todo: todo, view: view)
         }
-        if target == .task, taskContractsReadable {
+        if target == .task, taskReadCanonical {
             do {
                 var answer = try await getDecodedOffMain("/api/v1/tasks/\(path)", as: CoreAnswer.self)
                 answer.task.itemType = .task
@@ -116,18 +116,25 @@ nonisolated extension APIClient {
                 let legacy = try await getDecodedOffMain("/api/v1/todos/\(path)", as: LegacyAnswer.self)
                 return viewed(try checkedTodoIdentity(legacy.todo, expected: id), view: legacy.view)
             } catch let error as APIError where domain == nil && error.status == 404 {
-                // A Personal To-do has no Core task row: try the Personal module when it is on.
-                if taskRouteFeatures.personalTodosRoute == .module {
-                    let data = try await getDecodedOffMain("/api/v1/modules/personal-todos/items/\(path)", as: PersonalTodoReply.self)
-                    let item = try checkedTodoIdentity(data.item.todo(manager: managerID), expected: id)
-                    return viewed(item)
+                // A Personal To-do has no Core task row: try the module when it is on, unknown, or only
+                // remembered as off (it may have been re-enabled).
+                let route = taskRouteFeatures.personalTodosRoute
+                if route == .module || route == .unknown || route == .moduleOffRemembered {
+                    do {
+                        let data = try await getDecodedOffMain("/api/v1/modules/personal-todos/items/\(path)", as: PersonalTodoReply.self)
+                        let item = try checkedTodoIdentity(data.item.todo(manager: managerID), expected: id)
+                        return viewed(item)
+                    } catch let moduleError where route == .moduleOffRemembered
+                        && TaskRouteFallback.isPreHandlerRouteMissing(moduleError) {
+                        throw TaskRouteFallback.PersonalTodosModuleOffError()
+                    }
                 }
                 throw error
             }
         }
         if target == .personal {
             switch taskRouteFeatures.personalTodosRoute {
-            case .module:
+            case .module, .unknown:
                 do {
                     let data = try await getDecodedOffMain("/api/v1/modules/personal-todos/items/\(path)",
                                                            as: PersonalTodoReply.self)
@@ -135,6 +142,15 @@ nonisolated extension APIClient {
                     return ViewedTodo(todo: item, view: nil)
                 } catch let error where TaskRouteFallback.isUnavailable(error) {
                     // Older Hub missing the module route: the single read fallback to the legacy detail.
+                }
+            case .moduleOffRemembered:
+                do {
+                    let data = try await getDecodedOffMain("/api/v1/modules/personal-todos/items/\(path)",
+                                                           as: PersonalTodoReply.self)
+                    let item = try checkedTodoIdentity(data.item.todo(manager: managerID), expected: id)
+                    return ViewedTodo(todo: item, view: nil)
+                } catch let error where TaskRouteFallback.isPreHandlerRouteMissing(error) {
+                    throw TaskRouteFallback.PersonalTodosModuleOffError()
                 }
             case .disabled:
                 throw TaskRouteFallback.PersonalTodosModuleOffError()
@@ -153,7 +169,7 @@ nonisolated extension APIClient {
     /// hub's merged read that stamps each project place with its manager. A single-manager hub uses the module route,
     /// with the legacy route as its N-1 fallback; a multi-manager hub keeps the merged read.
     func todoPlaces(viaTaskWorkspaceModule: Bool = true) async throws -> TodoPlaces {
-        try await TaskRouteFallback.read(canonical: viaTaskWorkspaceModule && taskWorkspaceModule) {
+        try await TaskRouteFallback.read(canonical: viaTaskWorkspaceModule && taskWorkspaceCanonical) {
             try await getDecodedOffMain("/api/v1/modules/task-workspace/places", as: TodoPlaces.self)
         } legacy: {
             try await getDecodedOffMain("/api/v1/todos/places", as: TodoPlaces.self)
@@ -165,10 +181,16 @@ nonisolated extension APIClient {
     /// `opID`: the list's held write's (`TodoOutbox`), the same on every send of it.
     func setSomeday(id: String, until: Date?, opID: UUID? = nil, domain: TodoDomain = .personal) async throws -> TodoItem {
         struct Body: Encodable { var until: Date? }
-        guard domain == .personal || taskRouteFeatures.personalTodosRoute == .legacy else {
+        guard domain == .personal
+                || taskRouteFeatures.personalTodosRoute == .legacy
+                || taskRouteFeatures.personalTodosRoute == .unknown else {
             throw TodoDomainUnsupportedError(operation: "someday")
         }
         let path = Self.todoPath(id)
+        if domain == .task {
+            let data = try await request("PUT", "/api/v1/todos/\(path)/someday", body: Body(until: until), opID: opID)
+            return try checkedTodoIdentity(try JSON.decoder.decode(TodoResponse.self, from: data).todo, expected: id)
+        }
         return try await TaskRouteFallback.personalWrite(api: self) {
             let data = try await request("PUT", "/api/v1/modules/personal-todos/items/\(path)/someday",
                                          body: Body(until: until), opID: opID)
@@ -233,7 +255,8 @@ nonisolated extension APIClient {
     /// answer carries the row as it reads after it, which says whether the ask still waits.
     func answerAsk(todo id: String, ask: String, _ answer: TodoAskAnswer, opID: UUID) async throws -> TodoAskAnswered {
         let suffix = "\(Self.todoPath(id))/asks/\(Self.todoPath(ask))/answer"
-        let data = try await TaskRouteFallback.write(canonical: taskWriteRoutes) {
+        let data = try await TaskRouteFallback.write(canonical: taskWriteCanonical,
+                                                     allowPreHandlerReplay: taskRouteFeatures.targetUnknown) {
             try await request("POST", "/api/v1/tasks/\(suffix)", body: answer, timeout: Self.todoRelayWait, opID: opID)
         } legacy: {
             try await request("POST", "/api/v1/todos/\(suffix)", body: answer, timeout: Self.todoRelayWait, opID: opID)

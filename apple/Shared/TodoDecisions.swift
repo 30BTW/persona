@@ -157,7 +157,7 @@ extension APIClient {
 
     /// Every decision of a todo, oldest first, the revised ones included (`all=1`).
     func todoDecisions(todoID: String) async throws -> [TodoDecision] {
-        try await TaskRouteFallback.read(canonical: taskWriteRoutes) {
+        try await TaskRouteFallback.read(canonical: taskReadCanonical) {
             try await get(TodoDecisionsLogic.listPath(todoID: todoID), query: ["all": "1"], as: TodoDecisionsResponse.self).decisions ?? []
         } legacy: {
             try await get(TodoDecisionsLogic.legacyListPath(todoID: todoID), query: ["all": "1"], as: TodoDecisionsResponse.self).decisions ?? []
@@ -172,7 +172,8 @@ extension APIClient {
                                           choice: choice.trimmingCharacters(in: .whitespacesAndNewlines),
                                           reason: reason.isEmpty ? nil : reason,
                                           supersedesID: supersedesID.isEmpty ? nil : supersedesID)
-        return try await TaskRouteFallback.write(canonical: taskWriteRoutes) {
+        return try await TaskRouteFallback.write(canonical: taskWriteCanonical,
+                                                 allowPreHandlerReplay: taskRouteFeatures.targetUnknown) {
             try await post(TodoDecisionsLogic.listPath(todoID: todoID), body: body, as: TodoDecisionResponse.self).decision
         } legacy: {
             try await post(TodoDecisionsLogic.legacyListPath(todoID: todoID), body: body, as: TodoDecisionResponse.self).decision
@@ -182,7 +183,8 @@ extension APIClient {
     /// Marks decision `id` as revising the earlier `supersedesID`; "" undoes it.
     func setTodoDecisionSupersedes(todoID: String, id: String, supersedesID: String) async throws -> TodoDecision {
         let body = TodoDecisionSupersedesRequest(supersedesID: supersedesID)
-        let data = try await TaskRouteFallback.write(canonical: taskWriteRoutes) {
+        let data = try await TaskRouteFallback.write(canonical: taskWriteCanonical,
+                                                     allowPreHandlerReplay: taskRouteFeatures.targetUnknown) {
             try await request("PATCH", TodoDecisionsLogic.path(todoID: todoID, id: id), body: body)
         } legacy: {
             try await request("PATCH", TodoDecisionsLogic.legacyPath(todoID: todoID, id: id), body: body)
