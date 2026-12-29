@@ -19,6 +19,7 @@
 
 | Item | Priority | Kind | Server | Web | iOS | Android | Harmony |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| [mobile-chats-first](#mobile-chats-first) | `P2` | `feature` | `n/a` | `n/a` | `experiment` | `gap` | `gap` |
 | [inbox-twin-computer-and-retry](#inbox-twin-computer-and-retry) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `shipped` |
 | [workspace-project-groups](#workspace-project-groups) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `shipped` | `gap` |
 | [orca-bot-rows](#orca-bot-rows) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `gap` |
@@ -101,6 +102,27 @@
 | [assistant-computer-migration](#assistant-computer-migration) | `P1` | `feature` | `experiment` | `experiment` | `experiment` | `gap` | `gap` |
 
 ## Item profiles
+
+### mobile-chats-first
+
+**Title:** Mobile Chats first layout trial (follow iOS) · **Priority:** `P2` · **Kind:** `feature`
+
+1. **Client changes** (`feature`):
+   - Offer an opt-in, device-local Chats first toggle in Labs that resumes Main Chat or the last selected conversation, draft and reading position without mutating shared navigation layout, console templates, shared pins or Messages placement.
+   - Open full-width conversation history from the two-stroke history button or leading-edge swipe over a stationary chat, keeping Main Chat separate from Pinned and Recent chats with search and New Chat.
+   - Provide the Chats-to-More bottom strip with up to four editable shortcuts (drag and tap-based editing, Done to commit, Cancel/interruption/owner change to discard), keeping Agents reachable in More and restoring the previous layout when turned off.
+2. **Impact**: Mobile users on Android and HarmonyOS cannot yet try the iOS conversation-first phone layout and editable More shortcut bar, leaving mobile UX trials fragmented across platforms.
+3. **Rollout**: Device-local opt-in Labs trial (default off). Turning it off restores the previous navigation layout without changing server state or shared sidebar preferences.
+4. **Client status**:
+   - **Server** (`n/a`): Device-local mobile shell presentation trial; adds no server routes, wire fields or shared profile writes.
+   - **Web** (`n/a`): Web shipped its own default chat-first home screen and progressive Agents sidebar disclosure separately (#48955); this entry tracks the mobile device-local Chats first trial aligned to iOS.
+   - **iOS** (`experiment`): Opt-in iPhone trial behind Settings › About & Labs › Labs › This Device › Chats first (#42803, #43491): resumes conversations over a stationary chat with full-width history, editable up-to-four-shortcut More strip and reversible rollback.
+   - **Android** (`gap`): Not yet implemented; follow the iOS Chats first contract (#42803, #43491) in `docs/design/DESIGN_SYSTEM.md`.
+   - **Harmony** (`gap`): Not yet implemented; follow the iOS Chats first contract (#42803, #43491) in `docs/design/DESIGN_SYSTEM.md`.
+5. **Exit bar**: Android and HarmonyOS ship the opt-in device-local Chats first trial matching the iOS reference contract (history layer, stationary chat, four-shortcut More bar, reversible rollback) with light/dark verification.
+6. **Evidence**:
+   - Issues: [#42803](https://github.com/nwverse/persona/issues/42803), [#43491](https://github.com/nwverse/persona/issues/43491), [#48955](https://github.com/nwverse/persona/issues/48955)
+   - Paths: `docs/design/DESIGN_SYSTEM.md`, `apple/Persona/App/PhoneChatResume.swift`, `apple/Persona/DesignSystem/PhoneChats.swift`, `apple/Persona/DesignSystem/ShellTabBar.swift`, `apple/Persona/Views/Settings/LabsSettingsView.swift`, `apple/Persona/Views/Shell/MoreTab.swift`, `apple/Persona/Views/Shell/PhoneBarEditor.swift`, `apple/Persona/Views/Shell/PhoneChatTabs.swift`
 
 ### inbox-twin-computer-and-retry
 
