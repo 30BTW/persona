@@ -270,10 +270,20 @@ func TestConcurrentWritersKeepTheSharedQuota(t *testing.T) {
 	for i := range scopes {
 		_, scopes[i] = record(t, d, fmt.Sprintf("example-quota-%d", i))
 	}
+	// Migrations seed at least the detached health-migration parent space, which counts toward the
+	// global budget; fill only to the same "one slot free" baseline instead of assuming an empty table.
+	var seeded int64
+	if err := observer.QueryRow(ctx, `SELECT count(*) FROM extension_storage_spaces`).Scan(&seeded); err != nil {
+		t.Fatal(err)
+	}
+	fill := most - room - int(seeded)
+	if fill < 0 {
+		fill = 0
+	}
 	if _, err := observer.Exec(ctx, fmt.Sprintf(`INSERT INTO extension_storage_spaces(id,extension_key,retained,retired_at,state)
 		SELECT 'example-retained-space-'||n, 'example-retired', true, now(), '{}' FROM generate_series(1,%d) n;
 		CREATE FUNCTION example_overlap() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(0.1); RETURN NEW; END $$;
-		CREATE TRIGGER example_overlap AFTER INSERT ON extension_storage_spaces FOR EACH ROW EXECUTE FUNCTION example_overlap()`, most-room)); err != nil {
+		CREATE TRIGGER example_overlap AFTER INSERT ON extension_storage_spaces FOR EACH ROW EXECUTE FUNCTION example_overlap()`, fill)); err != nil {
 		t.Fatal(err)
 	}
 	errs := make([]error, writers)

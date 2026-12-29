@@ -735,6 +735,18 @@ func TestMemorySourcesEventDrivenRefreshAndStructuredLogs(t *testing.T) {
 		logs = nil
 		return out
 	}
+	// Changed events also emit an accepted/changed telemetry line; assertions about pulls keep only the
+	// memory.entries lines so that telemetry does not shift their indexes.
+	pullLogsFrom := func(in []string) []string {
+		var pulls []string
+		for _, line := range in {
+			if strings.Contains(line, "memory.entries") {
+				pulls = append(pulls, line)
+			}
+		}
+		return pulls
+	}
+	takePullLogs := func() []string { return pullLogsFrom(takeLogs()) }
 
 	loc := time.FixedZone("UTC+8", 8*3600)
 	var clockMu sync.Mutex
@@ -820,7 +832,12 @@ func TestMemorySourcesEventDrivenRefreshAndStructuredLogs(t *testing.T) {
 	if reads[0].Pages[0].Entries[0].Text != "alpha v2" || callerB.calls != 1 {
 		t.Fatalf("after gen=1: A=%+v callsB=%d", reads[0].Pages, callerB.calls)
 	}
-	genLogs := takeLogs()
+	genRaw := takeLogs()
+	if len(genRaw) != 2 ||
+		!strings.Contains(genRaw[0], "memory.changed accepted contribution=\"memory-a\" data_generation=1 reason=\"mark_wrong\" changed=true notified=true") {
+		t.Fatalf("unexpected accepted-event logs: %v", genRaw)
+	}
+	genLogs := pullLogsFrom(genRaw)
 	if len(genLogs) != 1 || !strings.Contains(genLogs[0], "contribution=memory-a reason=generation_changed duration=120ms pages=2 ok=true") {
 		t.Fatalf("unexpected generation_changed logs: %v", genLogs)
 	}
@@ -837,7 +854,7 @@ func TestMemorySourcesEventDrivenRefreshAndStructuredLogs(t *testing.T) {
 		t.Fatalf("empty event notified=%d, want 2", notified)
 	}
 	_ = h.MemorySourceReads(ctx, memoryTestBounds())
-	eventLogs := takeLogs()
+	eventLogs := takePullLogs()
 	if len(eventLogs) != 1 || !strings.Contains(eventLogs[0], "contribution=memory-a reason=event duration=120ms pages=2 ok=true") {
 		t.Fatalf("unexpected event logs: %v", eventLogs)
 	}
@@ -850,7 +867,7 @@ func TestMemorySourcesEventDrivenRefreshAndStructuredLogs(t *testing.T) {
 	setClock(time.Date(2026, 12, 27, 0, 2, 0, 0, loc))
 	h.extensions.memoryHost().Changed(hpA, pA, json.RawMessage(`{"contribution": "memory-a", "data_generation": 2}`))
 	_ = h.MemorySourceReads(ctx, memoryTestBounds())
-	rolloverLogs := takeLogs()
+	rolloverLogs := takePullLogs()
 	if len(rolloverLogs) != 2 || !strings.Contains(rolloverLogs[1], "contribution=memory-b reason=day_rollover duration=40ms pages=1 ok=true") {
 		t.Fatalf("unexpected day_rollover logs: %v", rolloverLogs)
 	}
@@ -885,7 +902,7 @@ func TestMemorySourcesEventDrivenRefreshAndStructuredLogs(t *testing.T) {
 	if reads[0].Err == nil {
 		t.Fatal("expected page-2 failure")
 	}
-	failLogs := takeLogs()
+	failLogs := takePullLogs()
 	if len(failLogs) < 1 || !strings.Contains(failLogs[0], "contribution=memory-a reason=generation_changed duration=120ms pages=1 ok=false") {
 		t.Fatalf("unexpected failure logs: %v", failLogs)
 	}

@@ -100,7 +100,8 @@ func TestOutwardWriteTakesOwnerAnswerWithEditableTextAndAudit(t *testing.T) {
 	h.opts.AskPrepared = func(ctx context.Context, ix proto.Interaction, op approval.Operation) (approval.Outcome, error) {
 		got, gotOp = ix, op
 		allow := true
-		text, err := op.Apply(ctx, proto.Resolution{Allow: &allow, EditedText: "Plan B, ETA Friday."})
+		text, err := op.Apply(ctx, proto.Resolution{Allow: &allow, EditedText: "Plan B, ETA Friday.",
+			ApprovedTextSHA256: proto.DraftSHA256("Plan B, ETA Friday.")})
 		return approval.Outcome{Text: text}, err
 	}
 	res, handled := h.CallTool(t.Context(), "server", "sess-outward", "mcptest_send", json.RawMessage(`{"to":"design","text":"Plan B."}`), true)
@@ -201,7 +202,8 @@ func TestOutwardWriteChecksItsWholeTextAgainstTheCardLint(t *testing.T) {
 		exttools.LintOutwardIngress(&ix, &op, proto.OutboundVoiceGateModeStrict, i18n.En, text)
 		card = ix
 		allow := true
-		out, err := op.Apply(ctx, proto.Resolution{Allow: &allow, EditedText: "Quick sync today", AckHardBlocks: ack})
+		out, err := op.Apply(ctx, proto.Resolution{Allow: &allow, EditedText: "Quick sync today",
+			ApprovedTextSHA256: proto.DraftSHA256("Quick sync today"), AckHardBlocks: ack})
 		return approval.Outcome{Text: out}, err
 	}
 	res, _ := h.CallTool(t.Context(), "server", "sess-lint", "mcptest_mail", args, true)

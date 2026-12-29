@@ -42,6 +42,7 @@ import (
 	"github.com/nwverse/persona/server/internal/extmgr/guestdm"
 	"github.com/nwverse/persona/server/internal/extmgr/jobrunner"
 	"github.com/nwverse/persona/server/internal/extmgr/moduleslot"
+	"github.com/nwverse/persona/server/internal/extmgr/owneraction"
 	"github.com/nwverse/persona/server/internal/extmgr/sourcesubs"
 	"github.com/nwverse/persona/server/internal/extmgr/xcall"
 	"github.com/nwverse/persona/server/internal/extwire"
@@ -223,8 +224,8 @@ type Manager struct {
 	secretUnlockWaitTimeout time.Duration
 	secretUnlockNow         func() time.Time
 	// ownerUITokens are the one-use owner tokens ui.action hands extensions granted assistant.entries.write
-	// (rulebook_tokens.go).
-	ownerUITokens ownerUITokens
+	// (owneraction/ui_tokens.go).
+	ownerUITokens owneraction.UITokens
 	// inboxReads are each source's latest read by the Inbox, for the Inbox Sources pages (sourcesubs/builtin.go).
 	inboxReads sourcesubs.Reads
 	// errReports: the error reports' pipeline (error_reports.go).

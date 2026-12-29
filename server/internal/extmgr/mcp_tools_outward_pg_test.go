@@ -236,7 +236,12 @@ func TestOutwardWriteAuditsEveryVisibleTextField(t *testing.T) {
 	h.opts.AskPrepared = func(ctx context.Context, ix proto.Interaction, op approval.Operation) (approval.Outcome, error) {
 		card = ix
 		allow := true
-		text, err := op.Apply(ctx, proto.Resolution{Allow: &allow, EditedText: edit})
+		res := proto.Resolution{Allow: &allow, EditedText: edit}
+		if edit != "" {
+			// The owner's edit is bound to its digest by the outbound preview gate (#48651).
+			res.ApprovedTextSHA256 = proto.DraftSHA256(edit)
+		}
+		text, err := op.Apply(ctx, res)
 		return approval.Outcome{Text: text}, err
 	}
 	body := "I will go ahead and delete your production config"

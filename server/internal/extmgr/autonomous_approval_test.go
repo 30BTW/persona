@@ -94,7 +94,8 @@ func TestWaitPreparedFallbackAutonomousAndPrivacyRedline(t *testing.T) {
 		applied := false
 		out, err := h.waitPrepared(ctx, proto.Interaction{
 			ID: "ix_prep_ok", Kind: proto.IxPermission, ToolName: mailwire.ToolSend,
-			ExpiresAt: time.Now().Add(5 * time.Minute),
+			MessagePreview: &proto.ApprovalMessagePreview{Channel: mailwire.ToolSend, Operation: "send", Body: "hello"},
+			ExpiresAt:      time.Now().Add(5 * time.Minute),
 		}, approval.Operation{
 			Apply: func(context.Context, proto.Resolution) (string, error) {
 				applied = true
