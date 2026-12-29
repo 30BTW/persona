@@ -704,6 +704,11 @@ func collectAuthHeaderSpans(spans *[]redactSpan, text string) {
 				for spanEnd < lineEnd && !strings.ContainsRune(",}])", rune(text[spanEnd])) {
 					spanEnd++
 				}
+				if spanEnd == lineEnd {
+					// An unclosed quote that runs to the end of the line keeps
+					// fail-closed folded continuation lines covered.
+					spanEnd = extendFoldedContinuation(text, lineEnd)
+				}
 			}
 		}
 		switch {
