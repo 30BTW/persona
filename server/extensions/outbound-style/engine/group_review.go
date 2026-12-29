@@ -573,15 +573,41 @@ func textHasReplyTime(cleaned string) bool {
 }
 
 func stripHTTPURLsForReview(s string) string {
-	urls := extractDraftHTTPURLs(s)
-	if len(urls) == 0 {
+	n := len(s)
+	var b strings.Builder
+	last := 0
+	for i := 0; i < n; {
+		if (i == 0 || !isASCIILetter(s[i-1])) &&
+			((n-i >= 8 && strings.EqualFold(s[i:i+8], "https://")) ||
+				(n-i >= 7 && strings.EqualFold(s[i:i+7], "http://"))) {
+			end := scanDraftURLTokenEnd(s, i)
+			trimmedEnd := end
+			for trimmedEnd > i {
+				switch s[trimmedEnd-1] {
+				case '.', ',', ';', ':', '!', '?':
+					trimmedEnd--
+					continue
+				}
+				break
+			}
+			if trimmedEnd > i {
+				if b.Cap() == 0 {
+					b.Grow(n)
+				}
+				b.WriteString(s[last:i])
+				b.WriteByte(' ')
+				last = trimmedEnd
+			}
+			i = end
+			continue
+		}
+		i++
+	}
+	if last == 0 {
 		return s
 	}
-	out := s
-	for _, u := range urls {
-		out = strings.ReplaceAll(out, u, " ")
-	}
-	return out
+	b.WriteString(s[last:])
+	return b.String()
 }
 
 func hasASCIIWord(lowerHaystack, lowerWord string) bool {

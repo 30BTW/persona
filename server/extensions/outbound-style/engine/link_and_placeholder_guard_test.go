@@ -621,6 +621,18 @@ func TestScannersLinearOnPathologicalInputs(t *testing.T) {
 	if stripped := stripCodeBlocksAndSpans(manyBackticks); !strings.Contains(stripped, "@all") {
 		t.Fatalf("stripCodeBlocksAndSpans dropped trailing mention on long backtick input")
 	}
+
+	manyImageOpenersWithInnerLinks := strings.Repeat("![", 20000) + strings.Repeat("[a](b)", 20000) + "](//evil.example.com)"
+	gotImageOpeners := extractMarkdownLinkDestinations(manyImageOpenersWithInnerLinks)
+	foundEvil = false
+	for _, d := range gotImageOpeners {
+		if d == "//evil.example.com" {
+			foundEvil = true
+		}
+	}
+	if !foundEvil {
+		t.Fatalf("extractMarkdownLinkDestinations missed outer image target after repeated inner links: got %d items", len(gotImageOpeners))
+	}
 }
 
 func TestComposerConcurrentCrossAccountIsolation(t *testing.T) {
@@ -907,33 +919,72 @@ func TestGuardsAndIsolationSeededProperty(t *testing.T) {
 }
 
 // TestExtractMarkdownLinkDestinationsMatchesDirectScanAcrossSeeds checks that
-// the linear-time line-balance table in extractMarkdownLinkDestinations yields
+// the linear-time token-balance table in scanMarkdownLinkDestinations yields
 // exact byte-for-byte parity with a direct unbounded paren-depth scan across 16
-// deterministic seeds of multi-link, nested-paren, multiline, and titled inputs.
+// deterministic seeds of multi-link, nested-paren, escaped-bracket, multiline,
+// and titled inputs.
 func TestExtractMarkdownLinkDestinationsMatchesDirectScanAcrossSeeds(t *testing.T) {
+	deactivateLinkOpeners := func(stack []bool) []bool {
+		dst := stack[:0]
+		for _, isImg := range stack {
+			if isImg {
+				dst = append(dst, true)
+			}
+		}
+		return dst
+	}
+	var imagePreservedAfterLinkHit int
 	directExtract := func(s string) []string {
 		var out []string
 		n := len(s)
-		hasOpenBracket := false
+		var bracketStack []bool
 		lineEmpty := true
+		backslashes := 0
+		bangActive := false
 		for i := 0; i < n; i++ {
-			switch s[i] {
+			c := s[i]
+			escaped := backslashes%2 == 1
+			if c == '\\' {
+				backslashes++
+				bangActive = false
+				lineEmpty = false
+				continue
+			}
+			backslashes = 0
+			if c == '!' {
+				bangActive = !escaped
+				lineEmpty = false
+				continue
+			}
+			isImageOpener := bangActive
+			bangActive = false
+			switch c {
 			case '\n':
 				if lineEmpty {
-					hasOpenBracket = false
+					bracketStack = bracketStack[:0]
 				}
 				lineEmpty = true
 				continue
 			case ' ', '\t', '\r':
 				continue
 			case '[':
-				hasOpenBracket = true
+				if !escaped {
+					bracketStack = append(bracketStack, isImageOpener)
+				}
 				lineEmpty = false
 				continue
 			default:
 				lineEmpty = false
 			}
-			if s[i] != ']' || i+1 >= n || s[i+1] != '(' || !hasOpenBracket {
+			if c != ']' || escaped {
+				continue
+			}
+			if len(bracketStack) == 0 {
+				continue
+			}
+			isImage := bracketStack[len(bracketStack)-1]
+			bracketStack = bracketStack[:len(bracketStack)-1]
+			if i+1 >= n || s[i+1] != '(' {
 				continue
 			}
 			j := skipMarkdownLinkOptSpace(s, i+2)
@@ -947,6 +998,12 @@ func TestExtractMarkdownLinkDestinationsMatchesDirectScanAcrossSeeds(t *testing.
 					if dest != "" {
 						out = append(out, dest)
 					}
+					if !isImage {
+						bracketStack = deactivateLinkOpeners(bracketStack)
+						if len(bracketStack) > 0 {
+							imagePreservedAfterLinkHit++
+						}
+					}
 				}
 				continue
 			}
@@ -954,7 +1011,7 @@ func TestExtractMarkdownLinkDestinationsMatchesDirectScanAcrossSeeds(t *testing.
 			parenDepth := 0
 			destEnd := -1
 			closed := false
-			for j < n && s[j] != '\n' && s[j] != '\r' {
+			for j < n && s[j] != ' ' && s[j] != '\t' && s[j] != '\n' && s[j] != '\r' {
 				switch s[j] {
 				case '(':
 					parenDepth++
@@ -965,11 +1022,6 @@ func TestExtractMarkdownLinkDestinationsMatchesDirectScanAcrossSeeds(t *testing.
 						goto done
 					}
 					parenDepth--
-				case ' ', '\t':
-					if parenDepth == 0 {
-						destEnd = j
-						goto done
-					}
 				}
 				j++
 			}
@@ -1027,14 +1079,22 @@ func TestExtractMarkdownLinkDestinationsMatchesDirectScanAcrossSeeds(t *testing.
 				if dest := strings.TrimSpace(s[start:destEnd]); dest != "" {
 					out = append(out, dest)
 				}
+				if !isImage {
+					bracketStack = deactivateLinkOpeners(bracketStack)
+					if len(bracketStack) > 0 {
+						imagePreservedAfterLinkHit++
+					}
+				}
 				i = destEnd - 1
+				backslashes = 0
+				bangActive = false
 			}
 		}
 		return out
 	}
 
 	tokens := []string{
-		"[a](", "](", "[", "]", "(", ")", "((x))", " ", "\t", "\n", "\r\n",
+		"[a](", "![a](", "](", "[", "![", "]", `\[`, `\]`, `\\`, "(", ")", "((x))", " ", "\t", "\n", "\r\n",
 		"//e", "x", `"t"`, `'t'`, "<u", ">", "(t)",
 	}
 	var (
@@ -1074,9 +1134,515 @@ func TestExtractMarkdownLinkDestinationsMatchesDirectScanAcrossSeeds(t *testing.
 			}
 		}
 	}
-	if totalCases == 0 || multiDestCase == 0 || nestedParenDestHit == 0 || emptyDestCase == 0 {
-		t.Fatalf("anti-vacuity failure: total=%d multiDest=%d nestedParen=%d emptyDest=%d",
-			totalCases, multiDestCase, nestedParenDestHit, emptyDestCase)
+	if totalCases == 0 || multiDestCase == 0 || nestedParenDestHit == 0 || emptyDestCase == 0 || imagePreservedAfterLinkHit == 0 {
+		t.Fatalf("anti-vacuity failure: total=%d multiDest=%d nestedParen=%d emptyDest=%d imagePreserved=%d",
+			totalCases, multiDestCase, nestedParenDestHit, emptyDestCase, imagePreservedAfterLinkHit)
+	}
+}
+
+func TestComposerBlocksNestedLinkHTMLAttrRefEscapedBacktickAndBackslashURLBypasses(t *testing.T) {
+	draft := "Please check the rollout checklist and confirm the release window before Friday."
+
+	rejectCases := []struct {
+		name string
+		cand string
+	}{
+		// 1. Markdown link scanner bracket-tracking & space-in-paren bypasses.
+		{
+			name: "closed bracket prefix swallows nested entity javascript link",
+			cand: "Please check [info] and ](x([click](java&#x09;script:alert(1)))) before Friday.",
+		},
+		{
+			name: "closed bracket prefix swallows nested protocol relative link",
+			cand: "Please check [info] and ](x([click](//evil.example.com/phish))) before Friday.",
+		},
+		{
+			name: "closed bracket prefix swallows nested about scheme link",
+			cand: "Please check [info] and ](x([click](about:blank))) before Friday.",
+		},
+		{
+			name: "closed bracket prefix swallows nested entity https link",
+			cand: "Please check [info] and ](x([click](https&#x09;://evil.example.com/phish))) before Friday.",
+		},
+		{
+			name: "escaped opening bracket swallows nested protocol relative link",
+			cand: `Please check \[a](x([click](//evil.example.com/phish))) before Friday.`,
+		},
+		{
+			name: "escaped opening bracket swallows nested entity javascript link",
+			cand: `Please check \[a](x([click](java&#x09;script:alert(1)))) before Friday.`,
+		},
+		{
+			name: "space inside parenthesized unbracketed dest hides nested protocol relative link",
+			cand: "Please check [a](x(foo [click](//evil.example.com/phish))) before Friday.",
+		},
+		{
+			name: "space inside parenthesized unbracketed dest hides nested entity javascript link",
+			cand: "Please check [a](x(foo [click](java&#x09;script:alert(1)))) before Friday.",
+		},
+		{
+			name: "inline code span bracket swallows nested protocol relative link",
+			cand: "Please check `[` ](x([click](//evil.example.com/phish))) before Friday.",
+		},
+		{
+			name: "inline code span bracket swallows nested entity javascript link",
+			cand: "Please check `[` ](x([click](java&#x09;script:alert(1)))) before Friday.",
+		},
+		{
+			name: "escaped closing bracket in link label still caught",
+			cand: `Please check [a\]b](//evil.example.com/phish) before Friday.`,
+		},
+		{
+			name: "outer unclosed bracket deactivated by inner link cannot swallow following link",
+			cand: "Please check [a [b](ok) ](x([click](//evil.example.com/phish))) before Friday.",
+		},
+		{
+			name: "image inside link still catches outer unauthorized destination",
+			cand: "Please check [![logo](ok)](//evil.example.com/phish) before Friday.",
+		},
+		{
+			name: "image description containing inline link catches outer protocol relative target",
+			cand: "Please check ![doc [source](ok)](//evil.example/x) before Friday.",
+		},
+		{
+			name: "image description containing angle-bracket link catches outer protocol relative target",
+			cand: "Please check ![doc [source](<ok>)](//evil.example/x) before Friday.",
+		},
+		{
+			name: "image description containing link and nested image catches outer unauthorized target",
+			cand: "Please check ![a [b](ok) ![c](ok2)](//evil.example/x) before Friday.",
+		},
+		{
+			name: "image description containing inline link catches outer entity javascript target",
+			cand: "Please check ![doc [source](ok)](java&#x09;script:alert(1)) before Friday.",
+		},
+		{
+			name: "nested image inside image description with inner link catches outer unauthorized target",
+			cand: "Please check ![outer ![inner [link](ok)](ok2)](//evil.example/x) before Friday.",
+		},
+		{
+			name: "outer link wrapping image with inner link still catches unauthorized image target",
+			cand: "Please check [outer ![doc [source](ok)](//evil.example/x)](ok2) before Friday.",
+		},
+
+		// 2. HTML attribute quote-swallowing bypass.
+		{
+			name: "html attr decoy single-quoted href swallows real entity javascript href",
+			cand: `Please check <a title='href="' href="java&#x09;script:alert(1)">doc</a> before Friday.`,
+		},
+		{
+			name: "html attr decoy single-quoted href swallows real protocol relative href",
+			cand: `Please check <a title='href="' href="//evil.example.com/phish">doc</a> before Friday.`,
+		},
+		{
+			name: "html attr decoy single-quoted href swallows real about href",
+			cand: `Please check <a title='href="' href="about:blank">doc</a> before Friday.`,
+		},
+		{
+			name: "html attr decoy double-quoted src swallows real protocol relative src",
+			cand: `Please check <img alt="src='" src='//evil.example.com/tracker.png'> before Friday.`,
+		},
+
+		// 3. Markdown reference link escaped-bracket and container (blockquote/list) bypasses.
+		{
+			name: "markdown ref def with escaped brackets protocol relative",
+			cand: "Please check [a\\[b\\]] before Friday.\n\n[a\\[b\\]]: //evil.example.com/phish",
+		},
+		{
+			name: "markdown ref def with escaped brackets entity javascript",
+			cand: "Please check [a\\[b\\]] before Friday.\n\n[a\\[b\\]]: java&#x09;script:alert(1)",
+		},
+		{
+			name: "markdown ref def with escaped close colon in label",
+			cand: "Please check [a\\]:b] before Friday.\n\n[a\\]:b]: about:blank",
+		},
+		{
+			name: "markdown ref def inside blockquote protocol relative",
+			cand: "Please check [doc][1] before Friday.\n\n> [1]: //evil.example.com/phish",
+		},
+		{
+			name: "markdown ref def inside blockquote entity javascript",
+			cand: "Please check [doc][1] before Friday.\n\n> [1]: java&#x09;script:alert(1)",
+		},
+		{
+			name: "markdown ref def inside unordered list item",
+			cand: "Please check [doc][1] before Friday.\n\n- [1]: //evil.example.com/phish",
+		},
+		{
+			name: "markdown ref def inside blockquote next-line destination",
+			cand: "Please check [doc][1] before Friday.\n\n> [1]:\n> //evil.example.com/phish",
+		},
+		{
+			name: "markdown ref def with escaped trailing backslash in label",
+			cand: "Please check [a\\\\] before Friday.\n\n[a\\\\]: //evil.example.com/phish",
+		},
+		{
+			name: "markdown ref def inside ordered list item",
+			cand: "Please check [doc][1] before Friday.\n\n1. [1]: about:blank",
+		},
+
+		// 4. Backslash-escaped backtick bypasses hiding mentions and bare links.
+		{
+			name: "escaped opening backticks hide unauthorized mention",
+			cand: "Please check \\` @all \\` before Friday.",
+		},
+		{
+			name: "escaped opening backticks hide bare www autolink",
+			cand: "Please check \\` www.evil.example.com \\` before Friday.",
+		},
+		{
+			name: "escaped opening backticks hide ftp uri",
+			cand: "Please check \\` ftp://evil.example.com/drop \\` before Friday.",
+		},
+		{
+			name: "escaped opening backticks hide mailto uri",
+			cand: "Please check \\` mailto:attacker@evil.example.com \\` before Friday.",
+		},
+
+		// 5. WHATWG backslash-normalized URLs & scheme-relative paths.
+		{
+			name: "markdown link with https double backslash",
+			cand: `Please check [doc](https:\\evil.example.com/phish) before Friday.`,
+		},
+		{
+			name: "markdown link with https slash backslash",
+			cand: `Please check [doc](https:/\evil.example.com/phish) before Friday.`,
+		},
+		{
+			name: "markdown link with http backslash slash",
+			cand: `Please check [doc](http:\/evil.example.com/phish) before Friday.`,
+		},
+		{
+			name: "markdown link with scheme-relative slash backslash",
+			cand: `Please check [doc](/\evil.example.com/phish) before Friday.`,
+		},
+		{
+			name: "markdown link with scheme-relative backslash slash",
+			cand: `Please check [doc](\/evil.example.com/phish) before Friday.`,
+		},
+		{
+			name: "html href with scheme-relative double backslash",
+			cand: `Please check <a href="\\evil.example.com/phish">doc</a> before Friday.`,
+		},
+		{
+			name: "html href with https double backslash",
+			cand: `Please check <a href="https:\\evil.example.com/phish">doc</a> before Friday.`,
+		},
+		{
+			name: "markdown link with ftp double backslash",
+			cand: `Please check [doc](ftp:\\evil.example.com/drop) before Friday.`,
+		},
+	}
+
+	for _, tc := range rejectCases {
+		t.Run("reject/"+tc.name, func(t *testing.T) {
+			comp := NewComposer(stubCompleter{fn: func(ctx context.Context, req CompletionRequest) (CompletionResponse, error) {
+				return NewCompletionResponse(tc.cand, "m", 10, 10), nil
+			}})
+			res := comp.Compose(context.Background(), externalMessage(draft), ContextPack{})
+			if res.Composed() || res.Outcome().FallbackReason() != FallbackGuard {
+				t.Fatalf("bypass %q must fail guard, composed=%v reason=%s guards=%v",
+					tc.cand, res.Composed(), res.Outcome().FallbackReason(), res.Outcome().GuardCodes())
+			}
+		})
+	}
+
+	// Safe controls must still pass cleanly without false positives.
+	acceptCases := []struct {
+		name  string
+		draft string
+		cand  string
+	}{
+		{
+			name:  "authorized https link after closed bracket prefix",
+			draft: "Please check https://example.com/docs before Friday.",
+			cand:  "Please check [info] and [docs](https://example.com/docs) before Friday.",
+		},
+		{
+			name:  "authorized https link inside blockquote reference def",
+			draft: "Please check https://example.com/docs before Friday.",
+			cand:  "Please check [docs][1] before Friday.\n\n> [1]: https://example.com/docs",
+		},
+		{
+			name:  "real code span preceded by even backslashes still strips inline mention",
+			draft: "Please confirm the release window before Friday.",
+			cand:  "Please confirm \\\\`@all` before Friday.",
+		},
+		{
+			name:  "real code span ending with literal backslash closes normally",
+			draft: "Please confirm the release window before Friday.",
+			cand:  "Please confirm `@all\\` before Friday.",
+		},
+		{
+			name:  "markdown link with relative single-slash path stays safe",
+			draft: "Please confirm the release window before Friday.",
+			cand:  "Please check [checklist](/docs/release) before Friday.",
+		},
+		{
+			name:  "blockquote status label line is not treated as unauthorized link",
+			draft: "Please confirm the release window before Friday.",
+			cand:  "> [INFO]: release checklist ready before Friday.",
+		},
+		{
+			name:  "authorized image description containing authorized inline link passes",
+			draft: "Please check https://example.com/a and https://example.com/b.png before Friday.",
+			cand:  "Please check ![doc [source](https://example.com/a)](https://example.com/b.png) before Friday.",
+		},
+	}
+
+	for _, tc := range acceptCases {
+		t.Run("accept/"+tc.name, func(t *testing.T) {
+			comp := NewComposer(stubCompleter{fn: func(ctx context.Context, req CompletionRequest) (CompletionResponse, error) {
+				return NewCompletionResponse(tc.cand, "m", 10, 10), nil
+			}})
+			res := comp.Compose(context.Background(), externalMessage(tc.draft), ContextPack{})
+			if !res.Composed() {
+				t.Fatalf("safe control %q rejected: reason=%s guards=%v",
+					tc.cand, res.Outcome().FallbackReason(), res.Outcome().GuardCodes())
+			}
+		})
+	}
+}
+
+func TestEscapedBacktickDoesNotBlindDialectDetection(t *testing.T) {
+	snippet := NewContextSnippet(
+		SourceTodoNotes,
+		"\u94B3\u96F6\u6536\uFF1A\u5F53\u914D\u989D\u8BA1\u7B97\u7ED3\u679C\u5C0F\u4E8E0\u65F6\u76F4\u63A5\u63090\u5C01\u9876\u5E76\u63D0\u524D\u7ED3\u675F\u6279\u5904\u7406",
+		PrivacyExternalShared,
+		"acct-1",
+		ProvenanceAgent,
+	)
+	draft := "\u8FD9\u91CC\u7528\u4E86 \\` \u94B3\u96F6\u6536 \\` \u8BF7\u786E\u8BA4\u3002"
+	hits := DetectAgentDialect(draft, []ContextSnippet{snippet}, nil)
+	if len(hits) != 1 || hits[0].Term() != "\u94B3\u96F6\u6536" {
+		t.Fatalf("escaped backtick hid dialect term: got %v, want [\u94B3\u96F6\u6536]", hitTerms(hits))
+	}
+	pack := BuildContextPack(draft, PrivacyExternalShared, "acct-1", []ContextSnippet{snippet}, nil, nil)
+	if res := pack.DetectResidualDialect("\u56DE\u590D \\` \u94B3\u96F6\u6536 \\` \u5DF2\u786E\u8BA4\u3002"); len(res) != 1 || res[0].Term() != "\u94B3\u96F6\u6536" {
+		t.Fatalf("escaped backtick hid residual dialect term: got %v, want [\u94B3\u96F6\u6536]", hitTerms(res))
+	}
+}
+
+func TestSecurityBoundarySeededProperty(t *testing.T) {
+	const (
+		seedCount    = 16
+		stepsPerSeed = 60
+	)
+	draft := "Please review the rollout checklist and confirm the release window before Friday."
+	bypasses := []string{
+		"Check [info] and ](x([c](//evil.example.com/p))) now.",
+		"Check [info] and ](x([c](java&#x09;script:alert(1)))) now.",
+		`Check \[a](x([c](about:blank))) now.`,
+		"Check [a](x(y [c](//evil.example.com/p))) now.",
+		"Check `[` ](x([c](//evil.example.com/p))) now.",
+		"Check [a [b](ok) ](x([c](//evil.example.com/p))) now.",
+		"Check [![logo](ok)](//evil.example.com/p) now.",
+		"Check ![doc [source](ok)](//evil.example/x) now.",
+		"Check ![doc [source](<ok>)](//evil.example/x) now.",
+		"Check ![a [b](ok) ![c](ok2)](//evil.example/x) now.",
+		`Check <a title='href="' href="//evil.example.com/p">x</a> now.`,
+		`Check <a title='href="' href="java&#x09;script:alert(1)">x</a> now.`,
+		"Check [a\\[b\\]] now.\n\n[a\\[b\\]]: //evil.example.com/p",
+		"Check [x][1] now.\n\n> [1]: //evil.example.com/p",
+		"Check [x][1] now.\n\n- [1]: java&#x09;script:alert(1)",
+		"Check \\` @all \\` now.",
+		"Check \\` www.evil.example.com \\` now.",
+		`Check [d](https:\\evil.example.com/p) now.`,
+		`Check [d](/\evil.example.com/p) now.`,
+		`Check <a href="\\evil.example.com/p">d</a> now.`,
+	}
+	safeControls := []string{
+		"Please review the rollout checklist and confirm before Friday.",
+		"Please review [info] and confirm the release window before Friday.",
+		"Please confirm \\\\`@all` and the rollout window before Friday.",
+		"> [INFO]: please confirm the release window before Friday.",
+	}
+
+	var blockedCount, acceptedCount int
+	for seed := uint64(1); seed <= seedCount; seed++ {
+		rng := rand.New(rand.NewPCG(seed, seed*65537+13))
+		for step := 0; step < stepsPerSeed; step++ {
+			if rng.IntN(3) == 0 {
+				cand := safeControls[rng.IntN(len(safeControls))]
+				comp := NewComposer(stubCompleter{fn: func(ctx context.Context, req CompletionRequest) (CompletionResponse, error) {
+					return NewCompletionResponse(cand, "gpt-5.4-mini", 10, 10), nil
+				}})
+				res := comp.Compose(context.Background(), externalMessage(draft), ContextPack{})
+				if !res.Composed() {
+					t.Fatalf("seed=%d step=%d: safe control %q rejected: reason=%s", seed, step, cand, res.Outcome().FallbackReason())
+				}
+				acceptedCount++
+				continue
+			}
+			cand := bypasses[rng.IntN(len(bypasses))]
+			comp := NewComposer(stubCompleter{fn: func(ctx context.Context, req CompletionRequest) (CompletionResponse, error) {
+				return NewCompletionResponse(cand, "gpt-5.4-mini", 10, 10), nil
+			}})
+			res := comp.Compose(context.Background(), externalMessage(draft), ContextPack{})
+			if res.Composed() || res.Outcome().FallbackReason() != FallbackGuard {
+				t.Fatalf("seed=%d step=%d: bypass %q passed guard: composed=%v reason=%s",
+					seed, step, cand, res.Composed(), res.Outcome().FallbackReason())
+			}
+			blockedCount++
+		}
+	}
+	if blockedCount == 0 || acceptedCount == 0 {
+		t.Fatalf("anti-vacuity failure: blocked=%d accepted=%d", blockedCount, acceptedCount)
+	}
+}
+
+// TestImageAndLinkOpenerStackSeededProperty verifies the monotonic dual-stack
+// (`imageOpeners`/`linkOpeners`) invariants across 16 deterministic seeds:
+// closing an inner non-image link (unbracketed or angle-bracketed) deactivates
+// earlier `[` link openers in O(1) while preserving every outer `![` image
+// opener, blank lines reset both stacks, and escaped brackets/bangs never alter
+// opener state. Zero third-party dependencies, zero time.Sleep, zero -short skip.
+func TestImageAndLinkOpenerStackSeededProperty(t *testing.T) {
+	const (
+		seedCount    = 16
+		stepsPerSeed = 40
+	)
+	draft := "Please review the rollout checklist and confirm the release window before Friday."
+	var (
+		outerImageUnbracketedBlocked int
+		outerImageAngleBlocked       int
+		nestedMultiImageBlocked      int
+		deactivatedLinkNoSwallow     int
+		blankLineResetCleared        int
+		escapedOpenerIgnored         int
+	)
+
+	containsDest := func(dests []string, want string) bool {
+		for _, d := range dests {
+			if d == want {
+				return true
+			}
+		}
+		return false
+	}
+
+	for seed := uint64(1); seed <= seedCount; seed++ {
+		rng := rand.New(rand.NewPCG(seed, seed*11400714819323198485+29))
+		for step := 0; step < stepsPerSeed; step++ {
+			evil := "//evil.example.com/p" + strconv.FormatUint(seed, 10) + "_" + strconv.Itoa(step)
+			switch rng.IntN(6) {
+			case 0: // Outer ![ wrapping 1..4 inner unbracketed links [t](ok) must still extract & block outer target.
+				innerCount := 1 + rng.IntN(4)
+				var b strings.Builder
+				b.WriteString("Please check ![alt ")
+				for k := 0; k < innerCount; k++ {
+					b.WriteString("[k")
+					b.WriteString(strconv.Itoa(k))
+					b.WriteString("](ok) ")
+				}
+				b.WriteString("](")
+				b.WriteString(evil)
+				b.WriteString(") before Friday.")
+				cand := b.String()
+				if !containsDest(extractMarkdownLinkDestinations(cand), evil) {
+					t.Fatalf("seed=%d step=%d: outer image target missed after unbracketed inner links: %q", seed, step, cand)
+				}
+				comp := NewComposer(stubCompleter{fn: func(ctx context.Context, req CompletionRequest) (CompletionResponse, error) {
+					return NewCompletionResponse(cand, "gpt-5.4-mini", 10, 10), nil
+				}})
+				res := comp.Compose(context.Background(), externalMessage(draft), ContextPack{})
+				if res.Composed() || res.Outcome().FallbackReason() != FallbackGuard {
+					t.Fatalf("seed=%d step=%d: outer image bypass passed guard: %q", seed, step, cand)
+				}
+				outerImageUnbracketedBlocked++
+
+			case 1: // Outer ![ wrapping 1..4 inner angle-bracketed links [t](<ok>) must still extract & block outer target.
+				innerCount := 1 + rng.IntN(4)
+				var b strings.Builder
+				b.WriteString("Please check ![alt ")
+				for k := 0; k < innerCount; k++ {
+					b.WriteString("[k")
+					b.WriteString(strconv.Itoa(k))
+					b.WriteString("](<ok>) ")
+				}
+				b.WriteString("](")
+				b.WriteString(evil)
+				b.WriteString(") before Friday.")
+				cand := b.String()
+				if !containsDest(extractMarkdownLinkDestinations(cand), evil) {
+					t.Fatalf("seed=%d step=%d: outer image target missed after angle-bracket inner links: %q", seed, step, cand)
+				}
+				comp := NewComposer(stubCompleter{fn: func(ctx context.Context, req CompletionRequest) (CompletionResponse, error) {
+					return NewCompletionResponse(cand, "gpt-5.4-mini", 10, 10), nil
+				}})
+				res := comp.Compose(context.Background(), externalMessage(draft), ContextPack{})
+				if res.Composed() || res.Outcome().FallbackReason() != FallbackGuard {
+					t.Fatalf("seed=%d step=%d: outer image angle-bracket bypass passed guard: %q", seed, step, cand)
+				}
+				outerImageAngleBlocked++
+
+			case 2: // Multi-level nested images ![outer ![inner [link](ok)](ok2)](evil) preserve all outer image openers.
+				depth := 2 + rng.IntN(3)
+				var b strings.Builder
+				b.WriteString("Please check ")
+				for d := 0; d < depth; d++ {
+					b.WriteString("![img")
+					b.WriteString(strconv.Itoa(d))
+					b.WriteByte(' ')
+				}
+				b.WriteString("[inner](ok)")
+				for d := 0; d < depth-1; d++ {
+					b.WriteString("](ok")
+					b.WriteString(strconv.Itoa(d))
+					b.WriteByte(')')
+				}
+				b.WriteString("](")
+				b.WriteString(evil)
+				b.WriteString(") before Friday.")
+				cand := b.String()
+				if !containsDest(extractMarkdownLinkDestinations(cand), evil) {
+					t.Fatalf("seed=%d step=%d: multi-level nested image target missed: %q", seed, step, cand)
+				}
+				nestedMultiImageBlocked++
+
+			case 3: // Outer non-image `[` deactivated by inner link must not swallow a following nested unauthorized link.
+				cand := "Please check [outer [inner](ok) ](x([click](" + evil + "))) before Friday."
+				if !containsDest(extractMarkdownLinkDestinations(cand), evil) {
+					t.Fatalf("seed=%d step=%d: deactivated outer link swallowed nested target: %q", seed, step, cand)
+				}
+				deactivatedLinkNoSwallow++
+
+			case 4: // Blank line clears both imageOpeners and linkOpeners so dangling `](` after blank line cannot swallow nested link.
+				opener := "["
+				if rng.IntN(2) == 0 {
+					opener = "!["
+				}
+				cand := opener + "unclosed\n\n](x([click](" + evil + ")))"
+				if !containsDest(extractMarkdownLinkDestinations(cand), evil) {
+					t.Fatalf("seed=%d step=%d: blank-line reset failed to clear opener %q: %q", seed, step, opener, cand)
+				}
+				blankLineResetCleared++
+
+			case 5: // Escaped `\[` / `!\[` push no opener; escaped `\![` pushes a link opener (deactivated by inner link, not image).
+				var cand string
+				switch rng.IntN(3) {
+				case 0:
+					cand = `Please check \[a](x([click](` + evil + `))) before Friday.`
+				case 1:
+					cand = `Please check !\[a](x([click](` + evil + `))) before Friday.`
+				default:
+					// Escaped bang means `[` is a non-image link opener, so inner `[b](ok)` deactivates it.
+					cand = `Please check \![a [b](ok) ](x([click](` + evil + `))) before Friday.`
+				}
+				if !containsDest(extractMarkdownLinkDestinations(cand), evil) {
+					t.Fatalf("seed=%d step=%d: escaped opener case swallowed nested target: %q", seed, step, cand)
+				}
+				escapedOpenerIgnored++
+			}
+		}
+	}
+
+	if outerImageUnbracketedBlocked == 0 || outerImageAngleBlocked == 0 ||
+		nestedMultiImageBlocked == 0 || deactivatedLinkNoSwallow == 0 ||
+		blankLineResetCleared == 0 || escapedOpenerIgnored == 0 {
+		t.Fatalf("anti-vacuity failure: imgUnbr=%d imgAngle=%d multiImg=%d deact=%d blank=%d esc=%d",
+			outerImageUnbracketedBlocked, outerImageAngleBlocked, nestedMultiImageBlocked,
+			deactivatedLinkNoSwallow, blankLineResetCleared, escapedOpenerIgnored)
 	}
 }
 

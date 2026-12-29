@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -163,5 +165,57 @@ func TestVerbatimSignalRequiresContext(t *testing.T) {
 		if ok, reason := CheckEligibility(m, false, false); ok || reason != "verbatim_requested" {
 			t.Errorf("verbatim ask %q = (%v,%s), want (false,verbatim_requested)", ask, ok, reason)
 		}
+	}
+}
+
+func TestStripHTTPURLsForReviewLinearAndExact(t *testing.T) {
+	// Equivalence check across realistic URLs and trailing punctuation.
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{
+			in:   "请看 https://example.com/a(b)?x=1, 再确认 http://example.org/p.",
+			want: "请看  , 再确认  .",
+		},
+		{
+			in:   "prefixhttps://not-a-standalone-url.example/x and https://real.example/y!",
+			want: "prefixhttps://not-a-standalone-url.example/x and  !",
+		},
+		{
+			in:   "no urls here at all",
+			want: "no urls here at all",
+		},
+	}
+	for _, tc := range cases {
+		if got := stripHTTPURLsForReview(tc.in); got != tc.want {
+			t.Fatalf("stripHTTPURLsForReview(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	// Allocation and runtime linearity check with 2,500 distinct non-overlapping
+	// short URLs: quadratic ReplaceAll allocates thousands of full-string copies,
+	// whereas a single-pass builder allocates O(1) objects.
+	var b strings.Builder
+	for i := 0; i < 2500; i++ {
+		if i > 0 {
+			b.WriteByte(' ')
+		}
+		b.WriteString("https://example.com/p")
+		s := strconv.Itoa(i)
+		for pad := 4 - len(s); pad > 0; pad-- {
+			b.WriteByte('0')
+		}
+		b.WriteString(s)
+	}
+	manyURLs := b.String()
+	allocs := testing.AllocsPerRun(2, func() {
+		out := stripHTTPURLsForReview(manyURLs)
+		if strings.Contains(out, "https://") {
+			t.Fatalf("URL remained after stripHTTPURLsForReview")
+		}
+	})
+	if allocs > 20 {
+		t.Fatalf("stripHTTPURLsForReview allocated %.0f objects on 2500 URLs (expected O(1) single-pass <= 20)", allocs)
 	}
 }
