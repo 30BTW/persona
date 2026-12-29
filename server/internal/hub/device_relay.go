@@ -5,7 +5,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"sort"
 	"strings"
 	"time"
@@ -18,8 +17,8 @@ import (
 )
 
 const (
-	deviceRelayFrameCall   = "device_relay_call"
-	deviceRelayFrameCancel = "device_relay_cancel"
+	deviceRelayFrameCall   = extwire.DeviceRelayFrameCall
+	deviceRelayFrameCancel = extwire.DeviceRelayFrameCancel
 )
 
 // deviceRelayChannel is one named channel registered in memory by a paired full-access device over /api/v1/ws
@@ -84,6 +83,15 @@ func deliverRelayResult(ch chan deviceRelayWireResult, res deviceRelayWireResult
 	}
 }
 
+func readRelayResult(ch <-chan deviceRelayWireResult) (deviceRelayWireResult, bool) {
+	select {
+	case res := <-ch:
+		return res, true
+	default:
+		return deviceRelayWireResult{}, false
+	}
+}
+
 func (h *Hub) verifyDeviceRelayOrigin(from, extID string, origin *wire.DeviceRelayOriginBinding, proof string) (*wire.DeviceRelayOriginBinding, error) {
 	return extwire.VerifyDeviceRelayOrigin(h.busProofKey(from), from, extID, origin, proof, time.Now())
 }
@@ -104,13 +112,10 @@ func clientClosed(c *client) bool {
 }
 
 func deviceRelayDeviceID(c *client, reg *deviceRelayChannel) wireids.DeviceID {
-	if id := strings.TrimSpace(c.device); id != "" {
+	if id := strings.TrimSpace(c.device); id != "" || reg == nil {
 		return wireids.DeviceID(id)
 	}
-	if reg != nil {
-		return wireids.DeviceID(strings.TrimSpace(string(reg.DeviceID)))
-	}
-	return ""
+	return wireids.DeviceID(strings.TrimSpace(string(reg.DeviceID)))
 }
 
 func clientMatchesRelayDevice(c *client, deviceID wireids.DeviceID) bool {
@@ -135,33 +140,32 @@ func deviceRelayNewer(a *client, regA *deviceRelayChannel, b *client, regB *devi
 	return a.activeAt.After(b.activeAt)
 }
 
-func sendDeviceRelayFrame(c *client, frame any) bool {
-	b, err := json.Marshal(frame)
+func marshalDeviceRelayCancel(channel string, callID wire.DeviceRelayCallID, reason string, origin *wire.DeviceRelayOriginBinding) []byte {
+	b, err := json.Marshal(deviceRelayCancelFrame{Type: deviceRelayFrameCancel, Channel: channel, CallID: callID, Reason: reason, OriginBinding: origin})
 	if err != nil {
+		return nil
+	}
+	return b
+}
+
+func (h *Hub) relayClientActiveLocked(c *client) bool {
+	_, active := h.clients[c]
+	return active && !clientClosed(c) && !c.stopping.Load() && !c.dropped.Load()
+}
+
+func (h *Hub) queueDeviceRelayFrameLocked(c *client, channel string, raw []byte) bool {
+	if len(raw) == 0 || !h.relayClientActiveLocked(c) || c.relayChannels[channel] == nil {
 		return false
 	}
 	// Bypass compat.ProjectJSON so opaque channel payloads are forwarded verbatim.
-	return c.queueProjected(b)
-}
-
-func sendDeviceRelayCancel(c *client, channel string, callID wire.DeviceRelayCallID, reason string, origin *wire.DeviceRelayOriginBinding) bool {
-	return sendDeviceRelayFrame(c, deviceRelayCancelFrame{Type: deviceRelayFrameCancel, Channel: channel, CallID: callID, Reason: reason, OriginBinding: origin})
+	return c.queueProjected(raw)
 }
 
 func (h *Hub) onDeviceRelayRegister(c *client, data []byte) {
 	if !deviceRelayClientAllowed(c) {
 		return
 	}
-	var msg struct {
-		Channel         string                         `json:"channel"`
-		ProtocolVersion int                            `json:"protocol_version"`
-		DeviceID        wire.DeviceRelayDeviceID       `json:"device_id"`
-		DeviceName      string                         `json:"device_name"`
-		Platform        string                         `json:"platform"`
-		AppVersion      string                         `json:"app_version"`
-		Meta            wire.DeviceRelayMeta           `json:"meta"`
-		OriginBinding   *wire.DeviceRelayOriginSupport `json:"origin_binding"`
-	}
+	var msg extwire.DeviceRelayRegisterMessage
 	if json.Unmarshal(data, &msg) != nil || !extwire.ValidDeviceRelayChannel(msg.Channel) {
 		return
 	}
@@ -226,9 +230,7 @@ func (h *Hub) onDeviceRelayUnregister(c *client, data []byte) {
 	if !deviceRelayClientAllowed(c) {
 		return
 	}
-	var msg struct {
-		Channel string `json:"channel"`
-	}
+	var msg extwire.DeviceRelayUnregisterMessage
 	if json.Unmarshal(data, &msg) != nil || !extwire.ValidDeviceRelayChannel(msg.Channel) {
 		return
 	}
@@ -242,13 +244,7 @@ func (h *Hub) onDeviceRelayResult(c *client, data []byte) {
 	if !deviceRelayClientAllowed(c) {
 		return
 	}
-	var msg struct {
-		Channel string                 `json:"channel"`
-		CallID  wire.DeviceRelayCallID `json:"call_id"`
-		OK      bool                   `json:"ok"`
-		Result  wire.DeviceRelayResult `json:"result"`
-		Error   *wire.DeviceRelayError `json:"error"`
-	}
+	var msg extwire.DeviceRelayResultMessage
 	if json.Unmarshal(data, &msg) != nil || !extwire.ValidDeviceRelayChannel(msg.Channel) {
 		return
 	}
@@ -256,11 +252,28 @@ func (h *Hub) onDeviceRelayResult(c *client, data []byte) {
 	if wireID == "" {
 		return
 	}
-	var pending *deviceRelayPending
+	trimmed := bytes.TrimSpace(json.RawMessage(msg.Result))
+	var wireRes deviceRelayWireResult
+	if len(trimmed) > deviceRelayMaxResultBytes {
+		wireRes.internalErr = relayErr("response_too_large", "device relay result exceeds 4 MiB limit")
+	} else {
+		wireRes.OK = msg.OK
+		if len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+			wireRes.Result = wire.DeviceRelayResult(bytes.Clone(trimmed))
+		}
+		if msg.Error != nil {
+			wireRes.Error = &wire.DeviceRelayError{
+				Code:    textfmt.ClipBytes(strings.TrimSpace(msg.Error.Code), deviceRelayMaxFieldBytes),
+				Message: textfmt.ClipBytes(strings.TrimSpace(msg.Error.Message), deviceRelayMaxErrorMessageBytes),
+			}
+		}
+	}
 	h.mu.Lock()
 	for callID, cur := range h.deviceRelayCalls {
 		if cur.wireID == wireID && cur.client == c && cur.channel == msg.Channel {
-			pending = h.removeDeviceRelayCallLocked(callID)
+			deliverRelayResult(cur.ch, wireRes)
+			cur.gate.Close()
+			h.removeDeviceRelayCallLocked(callID)
 			if reg := c.relayChannels[msg.Channel]; reg != nil {
 				reg.LastSeen = time.Now().UTC()
 			}
@@ -268,27 +281,6 @@ func (h *Hub) onDeviceRelayResult(c *client, data []byte) {
 		}
 	}
 	h.mu.Unlock()
-	if pending == nil {
-		return
-	}
-
-	trimmed := bytes.TrimSpace(json.RawMessage(msg.Result))
-	if len(trimmed) > deviceRelayMaxResultBytes {
-		deliverRelayResult(pending.ch, deviceRelayWireResult{internalErr: relayErr("response_too_large", "device relay result exceeds 4 MiB limit")})
-		return
-	}
-	var result wire.DeviceRelayResult
-	if len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
-		result = wire.DeviceRelayResult(bytes.Clone(trimmed))
-	}
-	var devErr *wire.DeviceRelayError
-	if msg.Error != nil {
-		devErr = &wire.DeviceRelayError{
-			Code:    textfmt.ClipBytes(strings.TrimSpace(msg.Error.Code), deviceRelayMaxFieldBytes),
-			Message: textfmt.ClipBytes(strings.TrimSpace(msg.Error.Message), deviceRelayMaxErrorMessageBytes),
-		}
-	}
-	deliverRelayResult(pending.ch, deviceRelayWireResult{OK: msg.OK, Result: result, Error: devErr})
 }
 
 // removeDeviceRelayCallLocked removes callID and updates all concurrency counters. Caller holds h.mu.
@@ -317,8 +309,9 @@ func (h *Hub) failClientDeviceRelayCallsLocked(c *client, channel, code, message
 		if pending.client != c || (channel != "" && pending.channel != channel) {
 			continue
 		}
-		h.removeDeviceRelayCallLocked(id)
 		deliverRelayResult(pending.ch, deviceRelayWireResult{internalErr: relayErr(code, message)})
+		pending.gate.Close()
+		h.removeDeviceRelayCallLocked(id)
 	}
 }
 
@@ -371,17 +364,7 @@ func (h *Hub) hubDeviceRelayDevices(raw json.RawMessage) (wire.DeviceRelayDevice
 		list = append(list, cand)
 	}
 	sort.Slice(list, func(i, j int) bool {
-		a, b := list[i], list[j]
-		if a.sim != b.sim {
-			return !a.sim
-		}
-		if a.device.Primary != b.device.Primary {
-			return a.device.Primary
-		}
-		if !a.device.LastSeen.Equal(b.device.LastSeen) {
-			return a.device.LastSeen.After(b.device.LastSeen)
-		}
-		return a.device.DeviceID < b.device.DeviceID
+		return extwire.DeviceRelayDeviceLess(list[i].sim, list[j].sim, list[i].device, list[j].device)
 	})
 	devices := make([]wire.DeviceRelayDevice, len(list))
 	for i, cand := range list {
@@ -394,40 +377,99 @@ func (h *Hub) hubDeviceRelayCall(ctx context.Context, from, extID string, raw js
 	return h.hubDeviceRelayCallOrigin(ctx, from, extID, raw, nil)
 }
 
+func (h *Hub) finishPendingLocked(callID string, pending *deviceRelayPending) {
+	pending.gate.Close()
+	if h.deviceRelayCalls[callID] == pending {
+		h.removeDeviceRelayCallLocked(callID)
+	}
+}
+
+func (h *Hub) dispatchDeviceRelayCall(ctx context.Context, callID string, pending *deviceRelayPending, frame deviceRelayCallFrame) error {
+	raw, err := json.Marshal(frame)
+	if err != nil {
+		return relayErr("internal_error", "failed to encode device relay call")
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var fail error
+	if res, ok := readRelayResult(pending.ch); ok && res.internalErr != nil {
+		fail = res.internalErr
+	} else if !h.relayClientActiveLocked(pending.client) {
+		fail = relayErr("device_disconnected", "target device disconnected mid-call")
+	} else if pending.client.relayChannels[pending.channel] == nil {
+		fail = relayErr("channel_unavailable", "relay channel unregistered on target device")
+	} else if ctx.Err() != nil {
+		fail = relayErr("cancelled", "device relay call cancelled")
+	} else {
+		switch pending.gate.Dispatch(func() bool { return h.queueDeviceRelayFrameLocked(pending.client, pending.channel, raw) }) {
+		case extwire.DeviceRelayWithdrawn:
+			fail = relayErr("cancelled", "device relay call cancelled")
+		case extwire.DeviceRelayQueueFull:
+			fail = relayErr("device_disconnected", "target device outbound queue full")
+		}
+	}
+	if fail != nil {
+		h.finishPendingLocked(callID, pending)
+	}
+	return fail
+}
+
+func (h *Hub) waitDeviceRelayCall(ctx context.Context, callID string, pending *deviceRelayPending, timeoutMs int, originSupport *wire.DeviceRelayOriginSupport) (wire.DeviceRelayCallResult, error) {
+	callCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutMs)*time.Millisecond)
+	defer cancel()
+	settle := func(res deviceRelayWireResult) (wire.DeviceRelayCallResult, error) {
+		if res.internalErr != nil {
+			return wire.DeviceRelayCallResult{}, res.internalErr
+		}
+		return wire.DeviceRelayCallResult{CallID: wire.DeviceRelayCallID(callID), DeviceID: wire.DeviceRelayDeviceID(pending.deviceID), Channel: pending.channel, Ok: res.OK, Result: res.Result, Error: res.Error}, nil
+	}
+	if res, ok := readRelayResult(pending.ch); ok {
+		return settle(res)
+	}
+	select {
+	case res := <-pending.ch:
+		return settle(res)
+	case <-pending.client.done:
+		if res, ok := readRelayResult(pending.ch); ok {
+			return settle(res)
+		}
+		h.mu.Lock()
+		if res, ok := readRelayResult(pending.ch); ok {
+			h.mu.Unlock()
+			return settle(res)
+		}
+		h.finishPendingLocked(callID, pending)
+		h.mu.Unlock()
+		return wire.DeviceRelayCallResult{}, relayErr("device_disconnected", "target device disconnected mid-call")
+	case <-callCtx.Done():
+		if res, ok := readRelayResult(pending.ch); ok {
+			return settle(res)
+		}
+		reason, code, msg := extwire.DeviceRelayCancelOutcome(ctx.Err(), callCtx.Err())
+		raw := marshalDeviceRelayCancel(pending.channel, pending.wireID, reason, extwire.DeviceRelayAutoCancelOrigin(pending.origin, originSupport, extwire.DeviceRelayCancelOriginTTL))
+		h.mu.Lock()
+		if res, ok := readRelayResult(pending.ch); ok {
+			h.mu.Unlock()
+			return settle(res)
+		}
+		pending.gate.Cancel(func() { h.queueDeviceRelayFrameLocked(pending.client, pending.channel, raw) })
+		h.finishPendingLocked(callID, pending)
+		h.mu.Unlock()
+		return wire.DeviceRelayCallResult{}, relayErr(code, msg)
+	}
+}
+
 func (h *Hub) hubDeviceRelayCallOrigin(ctx context.Context, from, extID string, raw json.RawMessage, origin *wire.DeviceRelayOriginBinding) (wire.DeviceRelayCallResult, error) {
-	var p wire.DeviceRelayCallParams
-	if err := extwire.DecodeStrictDeviceRelayJSON(raw, &p); err != nil {
-		return wire.DeviceRelayCallResult{}, relayErr("invalid_params", err.Error())
-	}
-	rawDeviceID := strings.TrimSpace(string(p.DeviceID))
-	if rawDeviceID == "" || len(rawDeviceID) > deviceRelayMaxFieldBytes || !extwire.ValidDeviceRelayChannel(p.Channel) {
-		return wire.DeviceRelayCallResult{}, relayErr("invalid_params", "device_id and valid channel are required")
-	}
-	deviceID := wireids.DeviceID(rawDeviceID)
-	if err := extwire.CheckDeviceRelayOriginTarget(origin, extwire.HubDeviceRelayCall, p.Channel, rawDeviceID); err != nil {
+	p, err := extwire.ParseDeviceRelayCallParams(raw, origin, deviceRelayMaxFieldBytes, deviceRelayDefaultTimeoutMs, deviceRelayMinTimeoutMs, deviceRelayMaxTimeoutMs, deviceRelayMaxPayloadBytes)
+	if err != nil {
 		return wire.DeviceRelayCallResult{}, err
 	}
-	timeoutMs := deviceRelayDefaultTimeoutMs
-	if p.TimeoutMs != 0 {
-		if p.TimeoutMs < deviceRelayMinTimeoutMs || p.TimeoutMs > deviceRelayMaxTimeoutMs {
-			return wire.DeviceRelayCallResult{}, relayErr("invalid_params", "timeout_ms must be 0 or in [1000, 60000]")
-		}
-		timeoutMs = p.TimeoutMs
-	}
-	deadlineMs := timeoutMs
-	if timeoutMs > 2_000 {
-		deadlineMs = max(1_000, timeoutMs-2_000)
-	}
-	payload, err := extwire.NormalizeDeviceRelayObject(json.RawMessage(p.Payload), deviceRelayMaxPayloadBytes, true)
-	if err != nil {
-		return wire.DeviceRelayCallResult{}, relayErr("invalid_params", "payload: "+err.Error())
-	}
-	callID := strings.TrimSpace(string(p.CallID))
-	if len(callID) > deviceRelayMaxFieldBytes {
-		return wire.DeviceRelayCallResult{}, relayErr("invalid_params", "call_id too long")
-	}
+	rawDeviceID, deviceID, timeoutMs, deadlineMs, payload, callID := string(p.DeviceID), p.DeviceID, p.TimeoutMs, p.DeadlineMs, p.Payload, string(p.CallID)
 	if callID == "" {
 		callID = "dr_" + randomHex(8)
+	}
+	if ctx.Err() != nil {
+		return wire.DeviceRelayCallResult{}, relayErr("cancelled", "device relay call cancelled")
 	}
 	owner := extwire.BoundDeviceRelayOwner(from, extID, origin)
 
@@ -451,10 +493,7 @@ func (h *Hub) hubDeviceRelayCallOrigin(ctx context.Context, from, extID string, 
 	if target == nil {
 		knownOffline := h.deviceRelaySeen[deviceID]
 		for _, reg := range h.phoneTools {
-			if knownOffline || reg.CredentialID == rawDeviceID || reg.DeviceID == rawDeviceID {
-				knownOffline = true
-				break
-			}
+			knownOffline = knownOffline || reg.CredentialID == rawDeviceID || reg.DeviceID == rawDeviceID
 		}
 		h.mu.Unlock()
 		if connectedNoChannel {
@@ -485,9 +524,7 @@ func (h *Hub) hubDeviceRelayCallOrigin(ctx context.Context, from, extID string, 
 		h.mu.Unlock()
 		return wire.DeviceRelayCallResult{}, relayErr("invalid_params", "duplicate in-flight call_id")
 	}
-	if len(h.deviceRelayCalls) >= deviceRelayMaxInFlightGlobal ||
-		h.deviceRelayByExt[owner] >= deviceRelayMaxInFlightPerExt ||
-		h.deviceRelayByDevice[deviceID] >= deviceRelayMaxInFlightPerDevice {
+	if len(h.deviceRelayCalls) >= deviceRelayMaxInFlightGlobal || h.deviceRelayByExt[owner] >= deviceRelayMaxInFlightPerExt || h.deviceRelayByDevice[deviceID] >= deviceRelayMaxInFlightPerDevice {
 		h.mu.Unlock()
 		return wire.DeviceRelayCallResult{}, relayErr("busy", "device relay concurrency limit reached")
 	}
@@ -500,48 +537,14 @@ func (h *Hub) hubDeviceRelayCallOrigin(ctx context.Context, from, extID string, 
 
 	defer func() {
 		h.mu.Lock()
-		if h.deviceRelayCalls[callID] == pending {
-			h.removeDeviceRelayCallLocked(callID)
-		}
+		h.finishPendingLocked(callID, pending)
 		h.mu.Unlock()
 	}()
 
-	switch pending.gate.Dispatch(func() bool {
-		return sendDeviceRelayFrame(target, deviceRelayCallFrame{Type: deviceRelayFrameCall, Channel: p.Channel, CallID: pending.wireID, DeadlineMs: deadlineMs, OriginBinding: frameOrigin, Payload: wire.DeviceRelayPayload(payload)})
-	}) {
-	case extwire.DeviceRelayWithdrawn:
-		return wire.DeviceRelayCallResult{}, relayErr("cancelled", "device relay call cancelled")
-	case extwire.DeviceRelayQueueFull:
-		return wire.DeviceRelayCallResult{}, relayErr("device_disconnected", "target device outbound queue full")
+	if err := h.dispatchDeviceRelayCall(ctx, callID, pending, deviceRelayCallFrame{Type: deviceRelayFrameCall, Channel: p.Channel, CallID: pending.wireID, DeadlineMs: deadlineMs, OriginBinding: frameOrigin, Payload: wire.DeviceRelayPayload(payload)}); err != nil {
+		return wire.DeviceRelayCallResult{}, err
 	}
-
-	callCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutMs)*time.Millisecond)
-	defer cancel()
-	var res deviceRelayWireResult
-	select {
-	case res = <-ch:
-	case <-target.done:
-		select {
-		case res = <-ch:
-		default:
-			return wire.DeviceRelayCallResult{}, relayErr("device_disconnected", "target device disconnected mid-call")
-		}
-	case <-callCtx.Done():
-		reason, code, msg := "caller_cancelled", "cancelled", "device relay call cancelled"
-		if ctx.Err() == nil && errors.Is(callCtx.Err(), context.DeadlineExceeded) {
-			reason, code, msg = "timeout", "timeout", "timed out waiting for target device"
-		}
-		if !clientClosed(target) {
-			pending.gate.Cancel(func() {
-				sendDeviceRelayCancel(target, p.Channel, pending.wireID, reason, extwire.DeviceRelayAutoCancelOrigin(pending.origin, originSupport, extwire.DeviceRelayCancelOriginTTL))
-			})
-		}
-		return wire.DeviceRelayCallResult{}, relayErr(code, msg)
-	}
-	if res.internalErr != nil {
-		return wire.DeviceRelayCallResult{}, res.internalErr
-	}
-	return wire.DeviceRelayCallResult{CallID: wire.DeviceRelayCallID(callID), DeviceID: wire.DeviceRelayDeviceID(deviceID), Channel: p.Channel, Ok: res.OK, Result: res.Result, Error: res.Error}, nil
+	return h.waitDeviceRelayCall(ctx, callID, pending, timeoutMs, originSupport)
 }
 
 func (h *Hub) hubDeviceRelayCancel(from, extID string, raw json.RawMessage) (wire.DeviceRelayCancelResult, error) {
@@ -549,27 +552,16 @@ func (h *Hub) hubDeviceRelayCancel(from, extID string, raw json.RawMessage) (wir
 }
 
 func (h *Hub) hubDeviceRelayCancelOrigin(from, extID string, raw json.RawMessage, origin *wire.DeviceRelayOriginBinding) (wire.DeviceRelayCancelResult, error) {
-	var p wire.DeviceRelayCancelParams
-	if err := extwire.DecodeStrictDeviceRelayJSON(raw, &p); err != nil {
-		return wire.DeviceRelayCancelResult{}, relayErr("invalid_params", err.Error())
-	}
-	rawDeviceID, callID := strings.TrimSpace(string(p.DeviceID)), strings.TrimSpace(string(p.CallID))
-	if rawDeviceID == "" || len(rawDeviceID) > deviceRelayMaxFieldBytes || callID == "" || len(callID) > deviceRelayMaxFieldBytes || !extwire.ValidDeviceRelayChannel(p.Channel) {
-		return wire.DeviceRelayCancelResult{}, relayErr("invalid_params", "valid device_id, channel, and call_id are required")
-	}
-	deviceID := wireids.DeviceID(rawDeviceID)
-	if err := extwire.CheckDeviceRelayOriginTarget(origin, extwire.HubDeviceRelayCancel, p.Channel, rawDeviceID); err != nil {
+	p, err := extwire.ParseDeviceRelayCancelParams(raw, origin, deviceRelayMaxFieldBytes)
+	if err != nil {
 		return wire.DeviceRelayCancelResult{}, err
 	}
-	reason := cmp.Or(strings.TrimSpace(p.Reason), "caller_cancelled")
-	if len(reason) > deviceRelayMaxFieldBytes {
-		return wire.DeviceRelayCancelResult{}, relayErr("invalid_params", "reason too long")
-	}
+	deviceID, callID, reason := p.DeviceID, string(p.CallID), p.Reason
 	owner := extwire.BoundDeviceRelayOwner(from, extID, origin)
 
 	h.mu.Lock()
 	cur := h.deviceRelayCalls[callID]
-	if cur == nil {
+	if cur == nil || (cur.owner == owner && (cur.deviceID != deviceID || cur.channel != p.Channel)) {
 		h.mu.Unlock()
 		return wire.DeviceRelayCancelResult{Cancelled: false}, nil
 	}
@@ -577,23 +569,28 @@ func (h *Hub) hubDeviceRelayCancelOrigin(from, extID string, raw json.RawMessage
 		h.mu.Unlock()
 		return wire.DeviceRelayCancelResult{Cancelled: false}, relayErr("permission_denied", "cannot cancel another extension's relay call")
 	}
-	if cur.deviceID != deviceID || cur.channel != p.Channel {
-		h.mu.Unlock()
-		return wire.DeviceRelayCancelResult{Cancelled: false}, nil
+	var originSupport *wire.DeviceRelayOriginSupport
+	if targetReg := cur.client.relayChannels[p.Channel]; targetReg != nil {
+		originSupport = targetReg.OriginBinding
 	}
-	targetReg := cur.client.relayChannels[p.Channel]
-	forwardOrigin, bindErr := extwire.AuthorizeDeviceRelayCancel(targetReg.OriginBinding, p.OriginBinding, cur.origin != nil, origin != nil)
+	forwardOrigin, bindErr := extwire.AuthorizeDeviceRelayCancel(originSupport, p.OriginBinding, cur.origin != nil, origin != nil)
 	if bindErr != nil {
 		h.mu.Unlock()
 		return wire.DeviceRelayCancelResult{Cancelled: false}, bindErr
 	}
 	frameOrigin := extwire.DeviceRelayFrameOriginWhen(origin, forwardOrigin, extwire.DeviceRelayCancelOriginTTL)
-	h.removeDeviceRelayCallLocked(callID)
+	wireID := cur.wireID
 	h.mu.Unlock()
 
-	deliverRelayResult(cur.ch, deviceRelayWireResult{internalErr: relayErr("cancelled", "device relay call cancelled")})
-	if !clientClosed(cur.client) {
-		cur.gate.Cancel(func() { sendDeviceRelayCancel(cur.client, p.Channel, cur.wireID, reason, frameOrigin) })
+	cancelRaw := marshalDeviceRelayCancel(p.Channel, wireID, reason, frameOrigin)
+	h.mu.Lock()
+	if h.deviceRelayCalls[callID] != cur {
+		h.mu.Unlock()
+		return wire.DeviceRelayCancelResult{Cancelled: false}, nil
 	}
+	deliverRelayResult(cur.ch, deviceRelayWireResult{internalErr: relayErr("cancelled", "device relay call cancelled")})
+	cur.gate.Cancel(func() { h.queueDeviceRelayFrameLocked(cur.client, p.Channel, cancelRaw) })
+	h.removeDeviceRelayCallLocked(callID)
+	h.mu.Unlock()
 	return wire.DeviceRelayCancelResult{Cancelled: true}, nil
 }
