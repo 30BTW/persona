@@ -1,3 +1,4 @@
+import { navExtractIndexProse, safeSliceUtf16, boundNavAnswerText } from "./navigation-prose.js";
 import { isMemoryNote, memoryPrompt } from "../../runtime-sdk/lib/assistant-memory.js";
 import { AGY_RULE_MAX_BYTES } from "./policy.js";
 import { execFile } from "node:child_process";
@@ -39,7 +40,7 @@ import {
   MAX_SHARED_ADMISSION_WAIT_MS,
   resolveSharedAcpMax,
 } from "./start-gate.js";
-import{createTurnLiveTracker,turnOutputTokensFromSteps,turnRetryFromSteps}from"./live-tps.js";import{createSessionStateStore}from"./session-state.js";import{createPendingModels,PENDING_MODEL}from"./pending-model.js";import{createSummaryStateStore,isAgentIntroducedHead,isOrcaWorkerHead,isScheduledHead,resolveEffectiveContextWindow}from"./summary-db.js";import{createFileVersions}from"./file-versions.js";import{fileMtimeMs,historyMs,scanBrainIds}from"./history.js";import{nonDaemonShell,backgroundNotice,backgroundRow,backgroundStart,extractBackground,isFailedPlannerStep,isServerRestartNotice,toolName}from"./background.js";import{daemonBinary,mcpServers,contextOpening,fileTagPattern}from"./compat.js";import{MCP_SERVER_NAMES,wirePackageName}from"../../runtime-sdk/lib/compat.js";import{createHash,randomBytes}from"node:crypto";import{closeSync,constants,existsSync,fstatSync,lstatSync,mkdirSync,openSync,readdirSync,readFileSync,readSync,realpathSync,rmSync,statSync,writeFileSync}from"node:fs";import{homedir}from"node:os";import{isAbsolute,basename,join,resolve}from"node:path";import"node:sqlite";import{setTimeout as delay}from"node:timers/promises";import{pathToFileURL}from"node:url";import{createRuntime,installCurrent,interactionId,isPagePrompt,page,RpcError,snippet,summaryOf,verifyPackage}from"../../runtime-sdk/index.js";import{isAssistantDir,stateDir}from"../../runtime-sdk/lib/identity.js";import{AgyAcpClient,isPidDead,sanitizeCancelToken,sweepOrphanLaunchDirs}from"./acp.js";import{createCompatProbe,incompatibleError}from"./probe.js";import{readMediaImage}from"./media.js";import{discoverModels,EFFORT_SUFFIX,findConfiguredModel,isOrchestratorModel,mapModels,SIGNIN_TIMEOUT}from"./models.js";import{acpErrorLog,acpModelId,isAuthenticationRequired,isInlineMediaBudgetError,isInterruptedErrorText,nativeErrorStep,streamedErrorInfo,streamedNotFound}from"./errors.js";import{clearMediaBudget,GUARD_PLUGIN}from"./media-guard.js";import{credentialStampReader}from"./sign-in.js";import { usageAccountFromQuota } from "./usage.js";
+import{createTurnLiveTracker,turnOutputTokensFromSteps,turnRetryFromSteps}from"./live-tps.js";import{createSessionStateStore}from"./session-state.js";import{createPendingModels,PENDING_MODEL}from"./pending-model.js";import{createSummaryStateStore,isAgentIntroducedHead,isOrcaWorkerHead,isScheduledHead,resolveEffectiveContextWindow}from"./summary-db.js";import{createFileVersions}from"./file-versions.js";import{fileMtimeMs,historyMs,scanBrainIds}from"./history.js";import{nonDaemonShell,backgroundNotice,backgroundRow,backgroundStart,extractBackground,isFailedPlannerStep,isServerRestartNotice,toolName}from"./background.js";import{daemonBinary,mcpServers,contextOpening}from"./compat.js";import{MCP_SERVER_NAMES,wirePackageName}from"../../runtime-sdk/lib/compat.js";import{createHash,randomBytes}from"node:crypto";import{closeSync,constants,existsSync,fstatSync,lstatSync,mkdirSync,openSync,readdirSync,readFileSync,readSync,realpathSync,rmSync,statSync,writeFileSync}from"node:fs";import{homedir}from"node:os";import{isAbsolute,basename,join,resolve}from"node:path";import"node:sqlite";import{setTimeout as delay}from"node:timers/promises";import{pathToFileURL}from"node:url";import{createRuntime,installCurrent,interactionId,isPagePrompt,page,RpcError,snippet,summaryOf,verifyPackage}from"../../runtime-sdk/index.js";import{isAssistantDir,stateDir}from"../../runtime-sdk/lib/identity.js";import{AgyAcpClient,isPidDead,sanitizeCancelToken,sweepOrphanLaunchDirs}from"./acp.js";import{createCompatProbe,incompatibleError}from"./probe.js";import{readMediaImage}from"./media.js";import{discoverModels,EFFORT_SUFFIX,findConfiguredModel,isOrchestratorModel,mapModels,SIGNIN_TIMEOUT}from"./models.js";import{acpErrorLog,acpModelId,isAuthenticationRequired,isInlineMediaBudgetError,isInterruptedErrorText,nativeErrorStep,streamedErrorInfo,streamedNotFound}from"./errors.js";import{clearMediaBudget,GUARD_PLUGIN}from"./media-guard.js";import{credentialStampReader}from"./sign-in.js";import { usageAccountFromQuota } from "./usage.js";
 import { createUsageWindows } from "./usage-windows.js";
 import{API_KEY_METHOD,discoverProviderModels,geminiKeyMode,redactLog}from"./provider.js";import{AgyAcpPool,isNativeOAuthChannel,NativeOAuthRecovery,NATIVE_UNSET,normalizeChannel}from"./pool.js";import{isPolicyDir,parsePolicyVersion,POLICY_DIR_NAME,policyDigest,policyDirOf,policyDirsOf,policyTemplateKey,readPolicy,readPolicyMeta,removePolicy,splitPolicyChunks,splitPolicyNotes,SUPERVISION_ERROR_CODE,sweepOrphanPolicies,syncPolicy}from"./policy.js";import{buildInboxAgyArgs,GUEST_POLICY_ERROR_CODE,INBOX_ORIGIN,INBOX_PERMISSION_MODES,INBOX_POLICY_ERROR_CODE,isGuestToolAllowed,isInboxKnowledgeReadAllowed,isInboxOwnStepsReadAllowed,isInboxPersonaMcpAllowed,isInboxPersonaMcpEnvelope,isInboxToolPermissionDenied,isIsolatedPersonaMcpSchemaReadAllowed,normalizeGuestPolicy,normalizeInboxPolicy,removeInboxSettings,SAFE_TOKEN_RE,writeGuestSettings,writeInboxSettings}from"./inbox-policy.js";import{HUGE_TRANSCRIPT_READ_BYTES,agyModeToPersona,applyHandoffIdentities,captureTranscriptCursor,cleanAssistantText,cleanUserText,clearCheckpointIndexes,clearExtOutputSizeCache,clearItemsStateCache,completedReply,repeatedStreamTimeout,stalledContextError,externalOutputMetaOf,finishTurnDuration,forkReplyPosition,forkStepIndex,getCachedTranscriptSteps,getCheckpointIndex,getTranscriptRawCheckpoints,hasCachedItems,hasCachedTranscript,hydrateExternalSizesAsync,hydrateExternalSizesSync,insertTurnDuration,isCompactCommand,isObservedWake,isUpdateStepsTool,itemWeight,itemsStateCacheStats,LABEL,LIVE_TOOL_USE_ID,MAX_TRANSCRIPT_CACHE_BYTES,abortErr,beginHighWork,clearPagingBrain,makeWorkCtrl,mapElicitationAnswer,mapElicitationRequest,mapPermissionToolCall,markImmutableSteps,hasExternalOutput,nativeWorking,normalizePriority,personaModeToAgy,pinPagingBrain,promoteWorkCtrl,lookupCachedItem,PREFIX,protectActiveTranscript,protectBrainDir,readCheckpointSliceAsync,readTranscript,readTranscriptAsync,readTranscriptDeltaAsync,readTranscriptDeltaSync,releaseColdTranscriptCaches,rememberObservedWake,RUNTIME,saveCheckpointIndex,isSilentFinishTailNoise,silentFinishDisposition,captureStepIds,STEP_IDENTITY,copyStepSymbols,handoffReceiptKey,rememberHandoffIdentities,stepIdentity,stepWeight,stepsMaxSeq,stepsPrefixMatchesIds,stepsToItems,stepsToItemsAsync,stepsWeightRange,transcriptState,transcriptStateEvidence,transcriptStateFromEvidence,transcriptVersion,touchTranscriptRevision,verifiedTranscriptVersion,workspacePathOf}from"./map.js";const UNKNOWN_MODEL=/\bunknown model\b|\bmodel_not_found\b/i,SIGNED_IN_AGAIN="the Antigravity CLI signed in again",SIGN_IN_ERROR="agy reported a sign-in error",SIGNED_OUT=/\b(?:signed out|logged out|not signed in|not logged in|(?:log|sign)[ -]?in required|please (?:sign|log)[ -]?in|invalid_grant|re-?authenticat\w*|refresh[ _-]?token\b.*\b(?:expired|revoked|invalid)|(?:expired|revoked|invalid) refresh[ _-]?token|revoked\b.*\b(?:log[ -]?in|credentials?))\b/i,AUTO_REFUSAL_NOTICE="agy \u62D2\u7EDD\u4E86 Auto \u6A21\u5F0F\uFF0C\u5DF2\u6539\u7531 Persona \u81EA\u52A8\u6279\u51C6\u6743\u9650\u8BF7\u6C42",AUTO_MODE_REFUSAL=/\bauto(?:\s+mode)?\b.*\b(?:not available|unavailable|unsupported|disabled|not rolled out|sandbox)\b|\b(?:invalid|unknown|unsupported)\s+mode(?:\s*id)?\b/i,AGY_NO_AUTO_MODES=["default","acceptEdits","plan","bypassPermissions"],MODE_NOTICE_STEP="PERSONA_MODE_NOTICE",HISTORY_EPOCH=".persona-history-epoch",STEERED_INPUTS=".persona-steered-inputs",SESSION_MODE=".persona-permission-mode",SESSION_MODEL=".persona-model",PERSONA_DRIVEN=".persona-driven",PERSONA_TITLE=".persona-title",VALID_MODES=new Set(["default","acceptEdits","plan","auto","bypassPermissions"]),RUNTIME_ID_RE=/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/,LAUNCHER_RE=/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/,PREFIX_RE=/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/,ASSISTANT_FOR_RE=/^[A-Za-z_][A-Za-z0-9_-]*$/,newToken=()=>randomBytes(4).toString("hex");function previewTitle(preview){const line=cleanUserText(preview).split(/\s*\n/)[0];if(/^Content of \S+:$/.test(line)||contextOpening(line))return"";const chars=[...line];return chars.length>60?chars.slice(0,60).join("").trimEnd()+"\u2026":chars.join("")}
 const AGY_FAILED_STEP_STATUSES = new Set(["ERROR", "CANCELLED", "CANCELED", "CORTEX_STEP_STATUS_ERROR", "CORTEX_STEP_STATUS_CANCELLED", "CORTEX_STEP_STATUS_CANCELED"]);
@@ -4080,76 +4081,6 @@ function navHighlightToolKind(toolName) {
   }
   if (NAV_DECISION_TOOLS.has(canon) || (isPersonaMcp && NAV_DECISION_TOOLS.has(bare))) return bare;
   return "";
-}
-
-const NAV_CLIPPED_NOTE_RE = /\n?…（已截断(?:，点开看全文)?，共 \d+ 字节）/g;
-const NAV_INDEX_META_RE = /<ADDITIONAL_METADATA\b[^<>]*>[\s\S]*?(?:<\/ADDITIONAL_METADATA>|$)/gi;
-const NAV_INDEX_FEEDBACK_RE = /<persona-view-errors\b[^<>]*>[\s\S]*?(?:<\/persona-view-errors>|$)/gi;
-const NAV_INDEX_REMINDER_RE = /<system-reminder\b[^<>]*>[\s\S]*?(?:<\/system-reminder>|$)/gi;
-const NAV_INDEX_COMMENT_RE = /<!--[\s\S]*?(?:-->|$)/g;
-const NAV_INDEX_PHOTO_RE = /<attached_images>[\s\S]*?(?:<\/attached_images>|$)/gi;
-const NAV_INDEX_FILE_RE = new RegExp(`<${fileTagPattern}\\b[^<>]*(?:>|$)(?:\\s*<\\/${fileTagPattern}>)?`, "gi");
-const NAV_INDEX_INLINE_IMG_RE = /!\[(?:[^\]!\r\n]|!(?!\[))*\](?:\([^\r\n)]*(?:\)|$)|\[[^\]\r\n]*\])|<img\b[^<>]*(?:>|$)/gi;
-const NAV_INDEX_DATA_IMG_RE = /\bdata:image\/[^\s<>'")]+/gi;
-const NAV_REPLY_PLACEHOLDERS = new Set(["no response requested", "(no content)", "no content", "[no content]"]);
-
-function safeSliceUtf16(s, maxLen) {
-  if (typeof s !== "string" || s.length <= maxLen) return s;
-  let end = maxLen;
-  const code = s.charCodeAt(end - 1);
-  if (code >= 0xD800 && code <= 0xDBFF) end--;
-  return s.slice(0, end);
-}
-
-function navExtractIndexProse(raw) {
-  if (typeof raw !== "string" || !raw.trim()) return "";
-  let cleaned = raw;
-  if (cleaned.includes("…（已截断")) cleaned = cleaned.replace(NAV_CLIPPED_NOTE_RE, "");
-  if (cleaned.includes("<")) {
-    const low = cleaned.toLowerCase();
-    if (low.includes("<additional_metadata")) cleaned = cleaned.replace(NAV_INDEX_META_RE, "");
-    if (low.includes("<persona-view-errors")) cleaned = cleaned.replace(NAV_INDEX_FEEDBACK_RE, "");
-    if (low.includes("<system-reminder")) cleaned = cleaned.replace(NAV_INDEX_REMINDER_RE, "");
-    if (low.includes("<attached_images>")) cleaned = cleaned.replace(NAV_INDEX_PHOTO_RE, "");
-    if (low.includes("-file")) cleaned = cleaned.replace(NAV_INDEX_FILE_RE, "");
-    if (cleaned.includes("<!--")) cleaned = cleaned.replace(NAV_INDEX_COMMENT_RE, "");
-  }
-  const lines = cleaned.split(/\r?\n/);
-  const kept = [];
-  let fenceChar = "";
-  let fenceLen = 0;
-  for (let i = 0; i < lines.length; i++) {
-    const trimmed = lines[i].trimStart();
-    if (!fenceChar) {
-      const m = /^(`{3,}|~{3,})/.exec(trimmed);
-      if (m) {
-        fenceChar = m[1][0];
-        fenceLen = m[1].length;
-        continue;
-      }
-      kept.push(lines[i]);
-    } else {
-      const closeRe = fenceChar === "`" ? /^`+\s*$/ : /^~+\s*$/;
-      if (closeRe.test(trimmed) && trimmed.trimEnd().length >= fenceLen) {
-        fenceChar = "";
-        fenceLen = 0;
-      }
-    }
-  }
-  let joined = kept.join("\n");
-  if (joined.includes("![") || joined.includes("<")) joined = joined.replace(NAV_INDEX_INLINE_IMG_RE, " ");
-  if (joined.includes(":")) joined = joined.replace(NAV_INDEX_DATA_IMG_RE, " ");
-  const prose = joined.replace(/\s+/g, " ").trim();
-  if (!prose) return "";
-  let end = prose.length;
-  while (end > 0 && ".。!！ ".includes(prose[end - 1])) end--;
-  return end <= 24 && NAV_REPLY_PLACEHOLDERS.has(prose.slice(0, end).toLowerCase()) ? "" : prose;
-}
-
-function boundNavAnswerText(raw, prose, maxLen) {
-  if (raw.length <= maxLen) return raw;
-  const head = safeSliceUtf16(raw, maxLen);
-  return navExtractIndexProse(head) ? head : safeSliceUtf16(prose, maxLen);
 }
 
 function splitWindowItems(prefixItems, fullItems, fallbackCount) {

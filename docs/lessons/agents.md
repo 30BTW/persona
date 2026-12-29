@@ -93,6 +93,10 @@ An empty package hash can pass in a source checkout and fail during the handshak
 For an origin or availability check, give the simulated companion the current package hash. Keep a different
 instance when checking external access, and exercise outdated companions in their own refusal tests.
 
+Run `bash scripts/ci/dist_budget_check.sh` for companion changes, including small fixes (#48870).
+The release check measures all packed runtimes together. Moving self-contained helpers from the runtime
+entry point into the existing source build can save space while keeping their implementation readable.
+
 ## Reconnect a fresh node when testing the first message (#34460)
 
 A runtime can remember the first input ID in memory. A test that reads the same process twice will miss a lost Hub record.

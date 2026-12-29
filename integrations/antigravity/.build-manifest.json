@@ -89,6 +89,11 @@
       "out": "lib/models.js",
       "outSha256": "6f0f5fa4d531390c210797b2310f3fb6d74881538a46b62d6c4e10c11ca4bfca"
     },
+    "src/navigation-prose.js": {
+      "srcSha256": "2a8beed4a3a4821a6ed6744fc1d2f46ef65263a029c37ce8cc147033bd4df35b",
+      "out": "lib/navigation-prose.js",
+      "outSha256": "ea9091204fb3772d7ea3ff5bfb5a3859ece30ceb10bff644b80e914b09f7076d"
+    },
     "src/oauth-account.js": {
       "srcSha256": "540244d06ccff6147838c6ab41d27ef7aebe2ee87f13873b97a90a905521a925",
       "out": "lib/oauth-account.js",
