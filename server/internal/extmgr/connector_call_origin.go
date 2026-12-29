@@ -16,17 +16,16 @@ import (
 // extension sees an empty origin_device_id on actions.do and takes the approved write for an unattended background
 // call. The mcp_tools write path snapshots the same context for the same reason (assistant_tools_write.go).
 type connectorCallOrigin struct {
-	cc    connector.CallContext
-	hasCC bool
-	owner bool
+	cc           connector.CallContext
+	hasCC, owner bool
 }
 
 // snapshotConnectorCallOrigin copies ctx's connector context; Categories is cloned so a later change to the caller's
 // slice cannot alter what the write is sent with, and nil (not known) stays distinct from empty (general).
 func snapshotConnectorCallOrigin(ctx context.Context) connectorCallOrigin {
 	cc, ok := connector.CallContextOf(ctx)
-	if ok && cc.Categories != nil {
-		cc.Categories = slices.Clone(cc.Categories)
+	if ok {
+		cc.Categories, cc.CallerRoles = slices.Clone(cc.Categories), slices.Clone(cc.CallerRoles)
 	}
 	return connectorCallOrigin{cc: cc, hasCC: ok, owner: connector.OwnerCallerOf(ctx)}
 }
@@ -36,11 +35,10 @@ func snapshotConnectorCallOrigin(ctx context.Context) connectorCallOrigin {
 // fields, Categories absent means not known), and it masks any context the resolution request may carry, so a
 // background call is never upgraded to an attended one. The owner mark is set either way, never inherited.
 func (o connectorCallOrigin) restore(applyCtx context.Context) context.Context {
-	cc := connector.CallContext{}
-	if o.hasCC {
-		cc = o.cc
+	if !o.hasCC {
+		o.cc = connector.CallContext{}
 	}
-	applyCtx = connector.WithCallContext(applyCtx, cc)
+	applyCtx = connector.WithCallContext(applyCtx, o.cc)
 	if o.owner {
 		return connector.WithOwnerCaller(applyCtx)
 	}
@@ -82,10 +80,7 @@ func (m connectorCallOriginMeta) origin() connectorCallOrigin {
 		return o
 	}
 	o.hasCC = true
-	o.cc = connector.CallContext{
-		Track: m.CallTrack, TrackKind: m.CallTrackKind,
-		ConversationID: m.CallConversationID, OriginDeviceID: m.CallOriginDeviceID,
-	}
+	o.cc = connector.CallContext{Track: m.CallTrack, TrackKind: m.CallTrackKind, ConversationID: m.CallConversationID, OriginDeviceID: m.CallOriginDeviceID}
 	if m.CallCategories != nil {
 		o.cc.Categories = append([]string{}, *m.CallCategories...)
 	}

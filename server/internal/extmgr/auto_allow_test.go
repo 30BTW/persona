@@ -99,26 +99,11 @@ func (e *autoEnv) lastCard(t *testing.T) proto.Interaction {
 }
 
 func (e *autoEnv) autoRules(t *testing.T) []map[string]any {
-	t.Helper()
-	code, out := call(t, e.mux, "GET", "/api/v1/connectors/sent/auto-allow-rules", e.master(), "")
-	if code != 200 {
-		t.Fatalf("list: %d %v", code, out)
-	}
-	var list []map[string]any
-	for _, r := range out["rules"].([]any) {
-		list = append(list, r.(map[string]any))
-	}
-	return list
+	return e.rulesAt(t, "/api/v1/connectors/sent/auto-allow-rules")
 }
 
 func auditOf(rows []auditRow, action string) []auditRow {
-	var out []auditRow
-	for _, r := range rows {
-		if r.Action == action {
-			out = append(out, r)
-		}
-	}
-	return out
+	return slices.DeleteFunc(slices.Clone(rows), func(r auditRow) bool { return r.Action != action })
 }
 
 // "Always allow in this conversation" on a card: the write runs, a rule is kept and audited, the next write of the
@@ -337,33 +322,64 @@ func TestAutoAllowRuleFromARow(t *testing.T) {
 }
 
 type namedAutoConn struct {
+	autoExt
 	id      string
 	actions []string
 }
 
 func (c *namedAutoConn) ID() string   { return c.id }
 func (c *namedAutoConn) Name() string { return c.id }
-func (c *namedAutoConn) Manifest() connector.Manifest {
-	return connector.Manifest{Capabilities: []connector.Capability{connector.CapStatus, connector.CapActions}}
-}
-func (c *namedAutoConn) Status(context.Context) connector.Status {
-	return connector.Status{State: connector.StateOK}
-}
 func (c *namedAutoConn) Actions() []proto.Tool {
 	out := make([]proto.Tool, len(c.actions))
 	for i, name := range c.actions {
-		out[i] = proto.Tool{
-			Name:        name,
-			InputSchema: json.RawMessage(`{"type":"object","properties":{"account_id":{"type":"string"},"text":{"type":"string"}}}`),
-		}
+		out[i] = c.autoExt.Actions()[0]
+		out[i].Name = name
 	}
 	return out
 }
-func (c *namedAutoConn) Describe(_ context.Context, name string, args json.RawMessage) (connector.Action, string, error) {
-	return connector.Action{Name: name}, name + " " + string(args), nil
+
+func TestSentLedgerCallerRolesAndAutoAllow(t *testing.T) {
+	CheckCallerRoleWrites(t, nil)
 }
-func (c *namedAutoConn) Do(_ context.Context, _ string, _ json.RawMessage) (string, error) {
-	return "done", nil
+
+func CheckCallerRoleWrites(t *testing.T, write func(*testing.T, *Manager)) {
+	h, st, c := newTestManager(t), newAuditingStore(), &autoExt{}
+	h.store = st
+	h.cfg.ConnectorGate = []connector.Rule{{Connector: c.ID(), Action: "ext_update", Decision: connector.Allow, CallerRoles: []string{"main"}}}
+	h.connectors = h.newConnectors(h.cfg.ConnectorGate)
+	if err := h.addConnector(c); err != nil {
+		t.Fatal(err)
+	}
+	ctx := connector.WithCallContext(connector.WithOwnerCaller(t.Context()), connector.CallContext{ConversationID: "conv1", CallerRoles: []string{"main"}})
+	args := json.RawMessage(`{"text":"private sample"}`)
+	if write == nil {
+		write = func(t *testing.T, h *Manager) {
+			if !h.NeedsCallerRoles() || h.connectors.Call(ctx, "ext_update", args, nil).IsError {
+				t.Fatal("role write did not run")
+			}
+		}
+	}
+	write(t, h)
+	if rows := st.take(); len(c.did) != 1 || len(rows) != 1 || rows[0].Action != connector.CallerRoleAuditAction || rows[0].ID != c.ID() || rows[0].Actor != "conversation:conv1" || rows[0].Detail["matched_role"] != "main" || strings.Contains(string(mustJSON(rows)), "private sample") {
+		t.Fatalf("unexpected role audit: %+v", rows)
+	}
+	st.fail = true
+	if !h.connectors.Call(ctx, "ext_update", args, nil).IsError || len(c.did) != 1 || len(st.take()) != 0 {
+		t.Fatal("failed audit allowed another write")
+	}
+	t.Run("Postgres", func(t *testing.T) {
+		database := storagePostgres(t)
+		h.store = database
+		write(t, h)
+		if rows, err := database.ExtensionAudits(ctx, c.ID(), 1); err != nil || len(rows) != 1 || rows[0].Action != connector.CallerRoleAuditAction || objectOf(t, rows[0].Detail)["matched_role"] != "main" {
+			t.Fatalf("missing role audit: %v", err)
+		}
+	})
+	h.store = st
+	h.cfg.ConnectorGate[0].Decision = connector.Confirm
+	if len(h.autoAllowOptions(ctx, asker{}, "ext_update", args, false)) != 0 || len(h.autoAllowOptions(connector.WithCallContext(ctx, connector.CallContext{ConversationID: "conv1"}), asker{}, "ext_update", args, false)) == 0 {
+		t.Fatal("role confirmation offered auto-allow")
+	}
 }
 
 func TestAutoAllowLarkMailClubAndRedLines(t *testing.T) {

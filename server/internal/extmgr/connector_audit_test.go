@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -61,26 +62,21 @@ func actions(rows []auditRow) []string {
 }
 
 func sameActions(rows []auditRow, want ...string) bool {
-	got := actions(rows)
-	if len(got) != len(want) {
-		return false
-	}
-	for i := range got {
-		if got[i] != want[i] {
-			return false
-		}
-	}
-	return true
+	return slices.Equal(actions(rows), want)
+}
+
+func newAuditManager(t *testing.T) (*Manager, *auditingStore) {
+	t.Helper()
+	h, st := newTestManager(t), newAuditingStore()
+	h.store, h.connectors = st, connector.NewRegistry(nil)
+	return h, st
 }
 
 // Signing in and out of a connector is recorded like an extension's own sign-in: the start, the account once it is
 // done, and the sign-out, with who did it; nothing the user typed (phone number, code, password) or the session
 // itself ends up in the record, a mistyped code included (#5281).
 func TestConnectorSignInIsAudited(t *testing.T) {
-	h := newTestManager(t)
-	st := newAuditingStore()
-	h.store = st
-	h.connectors = connector.NewRegistry(nil)
+	h, st := newAuditManager(t)
 	if err := h.addConnector(&signInConnector{secrets: h.secretsFor("example")}); err != nil {
 		t.Fatal(err)
 	}
@@ -130,10 +126,7 @@ func TestConnectorSignInIsAudited(t *testing.T) {
 // The switch and the feeds are recorded when they change, not when the app sends what they already are; the
 // connector's own settings are recorded when they change, without their values.
 func TestConnectorSwitchesAreAudited(t *testing.T) {
-	h := newTestManager(t)
-	st := newAuditingStore()
-	h.store = st
-	h.connectors = connector.NewRegistry(nil)
+	h, st := newAuditManager(t)
 	_ = h.addConnector(&optionsConnector{})
 	mux := h.routes()
 	put := func(body string) {
@@ -166,10 +159,7 @@ func TestConnectorSwitchesAreAudited(t *testing.T) {
 // Deleting a connector's data or its knowledge base content is recorded with what went (and switching it off, which
 // comes first); a deletion that only partly happened says so.
 func TestConnectorDeletionsAreAudited(t *testing.T) {
-	h := newTestManager(t)
-	st := newAuditingStore()
-	h.store = st
-	h.connectors = connector.NewRegistry(nil)
+	h, st := newAuditManager(t)
 	_ = h.addConnector(&feedConnector{})
 	mux := h.routes()
 	forgettingAssistant(h)
@@ -205,10 +195,7 @@ func TestConnectorDeletionsAreAudited(t *testing.T) {
 
 // Choosing where GitHub's token comes from is recorded with the choice.
 func TestGitHubSourceIsAudited(t *testing.T) {
-	h := newTestManager(t)
-	st := newAuditingStore()
-	h.store = st
-	h.connectors = connector.NewRegistry(nil)
+	h, st := newAuditManager(t)
 	gh := proc.New(proc.Config{ID: "github", Name: "GitHub", Manifest: connector.Manifest{Capabilities: []connector.Capability{connector.CapStatus}}})
 	if err := h.addConnector(gh); err != nil {
 		t.Fatal(err)
@@ -229,10 +216,7 @@ func TestGitHubSourceIsAudited(t *testing.T) {
 
 // The record names the device that asked; a record that cannot be written does not undo or refuse the action.
 func TestConnectorAuditActorAndFailure(t *testing.T) {
-	h := newTestManager(t)
-	st := newAuditingStore()
-	h.store = st
-	h.connectors = connector.NewRegistry(nil)
+	h, st := newAuditManager(t)
 	_ = h.addConnector(&exampleConnector{})
 	ctx := withPrincipal(context.Background(), principal{ID: "dev_phone", Role: roleFull})
 	if err := h.setConnectorEnabled(ctx, "example", false); err != nil {

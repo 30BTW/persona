@@ -81,8 +81,12 @@ func (e *chatRouteEnv) master() string { return e.h.cfg.Token }
 
 // rules is GET /chat-rules as the owner, the list as the app gets it.
 func (e *chatRouteEnv) rules(t *testing.T) []map[string]any {
+	return e.rulesAt(t, chatRulesPath)
+}
+
+func (e *chatRouteEnv) rulesAt(t *testing.T, path string) []map[string]any {
 	t.Helper()
-	code, out := call(t, e.mux, "GET", chatRulesPath, e.master(), "")
+	code, out := call(t, e.mux, "GET", path, e.master(), "")
 	if code != 200 {
 		t.Fatalf("list: %d %v", code, out)
 	}

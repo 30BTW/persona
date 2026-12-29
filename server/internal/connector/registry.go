@@ -56,6 +56,8 @@ type Registry struct {
 	workers   sync.WaitGroup
 	// sent is told of every gated write that went out (SetSent).
 	sent func(ctx context.Context, s Sent)
+	// callerRoleAudit persists safe attribution when a caller_roles rule lets a write through without a card.
+	callerRoleAudit CallerRoleAuditSink
 	// ledgerGuard authorizes writes of declared ledger policies (SetLedgerGuard); batches are the write batches the
 	// user allowed with one card (write_policy_gate.go).
 	ledgerGuard LedgerGuard
@@ -122,6 +124,12 @@ func (r *Registry) autoAllowedHook() func(ctx context.Context, ruleID, connector
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.autoAllowed
+}
+
+func (r *Registry) callerRoleAuditHook() CallerRoleAuditSink {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.callerRoleAudit
 }
 
 func (r *Registry) userRuleUsed() func(ctx context.Context, id string, used int) {
@@ -862,7 +870,7 @@ func (r *Registry) PrepareCall(ctx context.Context, name string, args json.RawMe
 		res := proto.TextResult("unknown tool "+name, true)
 		return nil, &res
 	}
-	plan := prepareGate(ctx, r.gateRules(), r.autoConfirmPolicies(), gatePolicy{ledger: r.ledger(), batches: &r.batches, autoAllowed: r.autoAllowedHook()}, c, a, name, args, r.userRuleUsed())
+	plan := prepareGate(ctx, r.gateRules(), r.autoConfirmPolicies(), gatePolicy{ledger: r.ledger(), batches: &r.batches, autoAllowed: r.autoAllowedHook(), callerRoleAudit: r.callerRoleAuditHook()}, c, a, name, args, r.userRuleUsed())
 	if plan.result != nil {
 		return nil, plan.result
 	}

@@ -128,6 +128,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/writerlease"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/captureshost"
+	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/execpoolhost"
@@ -354,7 +355,7 @@ type Service struct {
 	humanSent humanSends
 	// originDevices tracks the hub-authenticated paired device ID of the latest user turn per conversation
 	// (connector_context.go).
-	originDevices  conversationOriginDevices
+	originDevices  connector.OriginDevices
 	storeApprovals secrets.Approvals
 	ownerWaits     ownerActionWaits
 	durables       approvalDurableRef // the durable prepared approvals, made on first use (approvaldurable_wire.go)

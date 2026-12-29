@@ -480,6 +480,9 @@ func (s *Service) mcpCallWithOrigin(ctx context.Context, machine, session, name 
 			if assistant && machine != "" && session != "" && !s.isRoom(session) && guestErr == nil && !callerGuest && visitor == "" {
 				if !s.isBackgroundSession(ctx, session) && (ctx.Value(asideCallerKey{}) == nil || connector.WorkspaceOperation(name) == "") {
 					cc.ConversationID = session
+					if gate, ok := s.ext.(interface{ NeedsCallerRoles() bool }); ok && gate.NeedsCallerRoles() {
+						cc.CallerRoles = s.connectorCallerRoles(ctx, machine, session, origin, spaceKnown && callerSpace == "" && cc.Track == connectorMainTrack)
+					}
 				}
 				ctx = connector.WithOwnerCaller(ctx)
 			} else {

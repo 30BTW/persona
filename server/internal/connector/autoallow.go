@@ -324,6 +324,7 @@ func (r *Rule) UserRuleID() string {
 type gateCall struct {
 	conversation string
 	owner        bool
+	roles        []string
 }
 
 // matchAutoAllow reports whether auto-allow rule r matches a call to action name of connector id with args' fields.

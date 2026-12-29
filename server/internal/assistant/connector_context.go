@@ -2,8 +2,6 @@ package assistant
 
 import (
 	"context"
-	"strings"
-	"sync"
 
 	"github.com/nwverse/persona/server/internal/connector"
 )
@@ -11,45 +9,46 @@ import (
 // connectorMainTrack is the main track's name in a connector call's context, as PERSONA_SPACE says it.
 const connectorMainTrack = "main"
 
-type conversationOriginDevices struct {
-	mu   sync.RWMutex
-	byID map[string]string
+func (s *Service) connectorCallerRoles(ctx context.Context, machine, session, origin string, mainTrack bool) []string {
+	if !mainTrack || session == "" || machine == "" || ctx.Value(asideCallerKey{}) != nil || (origin != "" && origin != OriginUser) ||
+		isOutwardReader(ctx) || s.isBackgroundSession(ctx, session) {
+		return nil
+	}
+	o, known := s.originOf(ctx, session)
+	if !known || o == nil || o.By != originByStart || o.Origin != OriginUser || o.Ext != "" || o.Visitor || o.DM != "" {
+		return nil
+	}
+	canon := s.canonical(machine)
+	if canon == "" || (o.MachineID != "" && !s.sameMachine(canon, o.MachineID)) ||
+		!s.schedule().InteractiveConnectorTurn(ctx, machine, session) {
+		return nil
+	}
+	cfg, ok := s.savedSettings(ctx)
+	cfg = s.effective(ctx, cfg)
+	if !ok || s.isInboxSession(ctx, session) || s.isBackgroundRound(session) ||
+		s.outwardReader(ctx, machine, session) || s.autopullReplenishTurnActive(machine, session) {
+		return nil
+	}
+	if session == cfg.Main {
+		if !s.sameMachine(canon, cfg.mainRouteMachine()) {
+			return nil
+		}
+	} else if d, found, loaded := s.directions().Snapshot(ctx, session); !loaded || !found || d.EndedAt != nil ||
+		d.Outside != nil || d.MachineID == "" || !s.sameMachine(canon, d.MachineID) {
+		return nil
+	}
+	return s.rulebooks().CallerRoles(context.WithValue(ctx, &s.prefs.profile, &cfg), session)
 }
 
 func sanitizeOriginDeviceID(raw string) string { return connector.SanitizeOriginDeviceID(raw) }
 
 func (s *Service) setConversationOriginDevice(sid, deviceID string) {
-	sid = strings.TrimSpace(sid)
-	if sid == "" {
-		return
-	}
-	clean := sanitizeOriginDeviceID(deviceID)
-	s.originDevices.mu.Lock()
-	defer s.originDevices.mu.Unlock()
-	if clean == "" {
-		delete(s.originDevices.byID, sid)
-		return
-	}
-	if s.originDevices.byID == nil {
-		s.originDevices.byID = map[string]string{}
-	}
-	s.originDevices.byID[sid] = clean
+	s.originDevices.Set(sid, deviceID)
 }
 
-func (s *Service) clearConversationOriginDevice(sid string) {
-	s.setConversationOriginDevice(sid, "")
-}
+func (s *Service) clearConversationOriginDevice(sid string) { s.originDevices.Set(sid, "") }
 
-func (s *Service) conversationOriginDevice(sid string) string {
-	sid = strings.TrimSpace(sid)
-	if sid == "" {
-		return ""
-	}
-	s.originDevices.mu.RLock()
-	id := s.originDevices.byID[sid]
-	s.originDevices.mu.RUnlock()
-	return id
-}
+func (s *Service) conversationOriginDevice(sid string) string { return s.originDevices.Get(sid) }
 
 // connectorCallContext is where a connector call from conversation sid comes from (#13246,
 // docs/protocol/connector-protocol.md "Call context"): its track, the track's kind, the conversation's
@@ -61,10 +60,7 @@ func (s *Service) connectorCallContext(ctx context.Context, sid string) connecto
 	if !known {
 		return connector.CallContext{}
 	}
-	out := connector.CallContext{
-		Track:          connectorMainTrack,
-		OriginDeviceID: s.conversationOriginDevice(sid),
-	}
+	out := connector.CallContext{Track: connectorMainTrack, OriginDeviceID: s.conversationOriginDevice(sid)}
 	if space != "" {
 		out.Track = space
 		if e, ok := s.trackEntryOf(ctx, space); ok {

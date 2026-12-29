@@ -343,7 +343,7 @@ func (h *Manager) clubFollowCardRule(ctx context.Context, by asker, tool string,
 	if h.cfg != nil && len(h.cfg.ConnectorGate) > 0 {
 		// If a hand-written rule explicitly denies or confirms this call, a user rule could never override it.
 		allowCheck := append(slices.Clone(h.cfg.ConnectorGate), connector.Rule{Connector: "club", Action: "*", Decision: connector.Allow})
-		if connector.Decide(allowCheck, m, "club", tool, input) != connector.Allow {
+		if connector.DecideContext(ctx, allowCheck, m, "club", tool, input) != connector.Allow {
 			return connector.UserRule{}, false
 		}
 	}

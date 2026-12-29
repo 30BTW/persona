@@ -66,6 +66,9 @@ type CallContext struct {
 	// ConversationID is the calling assistant conversation's canonical logical id ("" when not known or not an
 	// owner assistant conversation).
 	ConversationID string
+	// CallerRoles are the authoritative main/leader grants the assistant resolved for this call. They are used only
+	// inside the hub/manager write gate and are never written to the extension-facing CallFrom wire message.
+	CallerRoles []string `json:"-"`
 	// OriginDeviceID is the hub-authenticated paired device ID (for example "dev_...") that originated the current
 	// user turn, or "" when the turn was not initiated by a paired user device (scheduled task, channel, extension,
 	// or legacy master token). Set exclusively by the hub/manager from verified credentials; never client-supplied.
@@ -95,6 +98,7 @@ type callContextKey struct{}
 // WithCallContext is ctx for a call from c.
 func WithCallContext(ctx context.Context, c CallContext) context.Context {
 	c.Categories = slices.Clone(c.Categories)
+	c.CallerRoles = slices.Clone(c.CallerRoles)
 	return context.WithValue(ctx, callContextKey{}, c)
 }
 

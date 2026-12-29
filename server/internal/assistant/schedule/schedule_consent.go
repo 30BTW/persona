@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/sharedelegation"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/lazyre"
@@ -117,10 +118,16 @@ func (c *Component) verifiedOwnerTurn(ctx context.Context, machine, session stri
 			return nil, false
 		}
 		turnItems = res.TurnOrigin.UserItems
+		// The opening item must be the same input the hub will verify below.
+		opening, first := res.TurnOrigin.Opening, turnItems[0]
+		if opening.ID != first.ID || opening.ClientMsgID != first.ClientMsgID ||
+			opening.Kind != first.Kind || opening.Text != first.Text {
+			return nil, false
+		}
 	} else if len(res.Items) >= sharedelegation.HandoffTurnMost {
 		return nil, false
 	}
-	if scheduledTurn(turnItems) {
+	if prov, _ := turnPageProvenance(res); prov != TurnInteractive || scheduledTurn(turnItems) {
 		return nil, false
 	}
 	if first := turnItems[0]; first.Role != "user" || (first.Kind != proto.KindText && first.Kind != proto.KindImage) || first.Queued {
@@ -131,10 +138,13 @@ func (c *Component) verifiedOwnerTurn(ctx context.Context, machine, session stri
 		if it.Wake {
 			return nil, false
 		}
-		if it.Role != "user" || it.Kind == proto.KindToolResult || it.ToolUseID != "" {
+		if it.Role != "user" || it.Kind == proto.KindToolResult {
 			continue
 		}
 		if it.Source != nil || it.Injected != nil || it.From != "" || it.Task != nil || it.Wake || prompts.ItemSource(it) != nil {
+			return nil, false
+		}
+		if it.ToolUseID != "" || cardpolicy.IsHubDispatchedClientMsgID(it.ClientMsgID) || strings.HasPrefix(it.ClientMsgID, "ci-") {
 			return nil, false
 		}
 		line := sharedelegation.HandoffLine(it.ID)
