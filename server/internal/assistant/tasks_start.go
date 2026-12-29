@@ -1847,6 +1847,7 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 }
 
 var (
+	errRemedyStarting   = errors.New("it is starting again already")
 	errTaskNotRetryable = i18n.Err("assistant-tasks.not_retryable")
 	errTaskNotInPlan    = i18n.Err("assistant-tasks.not_in_plan")
 	errMachineOffline   = errors.New("machine offline") // matched with errors.Is; the text is machineOffline's
@@ -2011,24 +2012,14 @@ func (s *Service) findPlanAssignment(ctx context.Context, todo Todo, history fun
 		history, planHistoryLimit, s.planAssignmentCandidates, planIsStarted, eachPlanTaskTodoID, errTaskNotInPlan)
 }
 
-// retryTask starts again the agent of a task that did not start (#1396): the same task as its plan has it (machine,
-// directory, prompt, launcher, model, permission, title), in the same todo — reopened, its error and the plan's
-// cleared — so the task shows as starting where it was, not as a second one. A task already
-// starting again, or started since, is answered as it is: a double tap starts one agent. A machine that is offline is
-// refused before anything changes. A task that is open is not started again: one whose agent the model service cut
-// off is told to go on (continueTask).
-// The todo it answers is as the apps get it.
+// retryTask reopens a failed start on its existing task and plan (#1396). Offline machines leave it unchanged.
+// A repeated tap returns the current task. An open task may instead continue a cut-off agent (continueTask).
 func (s *Service) retryTask(ctx context.Context, todoID string) (json.RawMessage, error) {
 	return s.retryTaskWith(ctx, todoID, retryWith{})
 }
 
-// retryTaskWith is retryTask, on another launcher of the same computer when with names one (retryOn, #10365): checked
-// before the to-do is reopened, a refusal changes nothing. The same launcher goes back to the tab its last start
-// stopped in while the computer keeps it (keptTabOf), so a shell question answered there meanwhile does not stop it
-// again in a new tab; another launcher opens a new one. With an answer, that answer is typed into the tab first
-// (answerKeptTab), and only a failed start whose question it answers starts again: refused, nothing changes. So with a
-// launcher: when another start of the task is on its way (a Retry, task_retry, a plan taking the to-do over) or it
-// started since, nothing starts on the launcher asked for, and that is refused rather than answered as if it had.
+// retryTaskWith validates a launcher switch (#10365) before reopening. A switch needs a new tab and must
+// actually start. A same-launcher retry can reuse the kept tab, including after an explicit answer (answerKeptTab).
 func (s *Service) retryTaskWith(ctx context.Context, todoID string, with retryWith) (json.RawMessage, error) {
 	view, started, err := s.retryTaskStart(ctx, todoID, with)
 	if err == nil && !started && with.launcher != "" {
@@ -2069,15 +2060,18 @@ func (s *Service) retryTaskStart(ctx context.Context, todoID string, with retryW
 					if m, ok := s.machineByName(ctx, pt.Machine); pt.Machine == "" || !ok || !s.sameMachine(pt.Start.Machine, m.ID) ||
 						s.todoStages(ctx)[todoID].Readonly && !pt.Readonly && pt.Continues != todoID {
 						return nil, false, permconfirm.ErrExecutionPermissionChanged
+					} else if !m.Reachable {
+						return nil, false, machineUnavailable(m)
 					}
 					if err = s.checkRetryPermissions(ctx, pt); err != nil {
 						return nil, false, err
 					}
-					if _, err = s.retryRemedy(ctx, cur, p, i, with, ""); err != nil {
-						return nil, false, err
+					_, retryErr := s.retryRemedy(ctx, cur, p, i, with, "")
+					if retryErr != nil && !errors.Is(retryErr, errRemedyStarting) {
+						return nil, false, retryErr
 					}
 					view, err := s.todoView(ctx, todoID)
-					return view, true, err
+					return view, retryErr == nil, err
 				}
 			}
 		}

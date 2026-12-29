@@ -249,6 +249,9 @@ func (s *Service) toolTaskRetry(ctx context.Context, self string, args json.RawM
 
 func (s *Service) retryRemedy(ctx context.Context, todo Todo, p *TaskPlan, i int, with retryWith, reason string) (string, error) {
 	pt := p.Tasks[i]
+	if with.by == "user" && (pt.Queue != nil || s.tasks.starts.TaskStartOnWay(todo.ID)) {
+		return "", errRemedyStarting
+	}
 	if pt.RequestGate != "" || s.planRequestGate(pt) != "" {
 		return "", i18n.Err("assistant-tasks.request_new_plan")
 	}
@@ -359,7 +362,7 @@ func (s *Service) retryRemedy(ctx context.Context, todo Todo, p *TaskPlan, i int
 	}
 	st, claimed := s.tasks.starts.Claim(todo.ID)
 	if !claimed {
-		return "", errors.New("it is starting again already")
+		return "", errRemedyStarting
 	}
 	moved := pt.Launcher != p.Tasks[i].Launcher || pt.Model != p.Tasks[i].Model || pt.Tier != p.Tasks[i].Tier // retryOn pinned another launch or cleared its tier
 	switched := pt.Launcher != p.Tasks[i].Launcher && pt.Launcher != from                                     // not the launcher that failed

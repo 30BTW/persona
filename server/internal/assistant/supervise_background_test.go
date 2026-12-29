@@ -106,16 +106,41 @@ func TestIndependentKeptTerminalWaitsForOwner(t *testing.T) {
 				_, err := runJSON(t, s, bg, tool, map[string]any{"todo_id": task.ID, "reason": "retry", "keys": []string{"enter"}})
 				failSupervisionIf(t, err == nil, "reviewer used %s", tool)
 			}
-			// The owner request must not race an already claimed retry.
-			claim, claimed := s.tasks.starts.Claim(task.ID)
-			_, busy := s.retryTaskWith(ctx, task.ID, retryWith{by: "user"})
-			s.tasks.starts.Finish(claim, proto.Session{}, false)
-			failSupervisionIf(t, !claimed || busy == nil || len(f.started()) != 1, "a competing start was admitted")
-			f.setFailStart(nil)
-			_, err := s.retryTaskWith(ctx, task.ID, retryWith{by: "user"})
-			requireSupervisionOK(t, err)
+			retry := func(want int, code string, duplicate bool) {
+				t.Helper()
+				before, history := *remedyState(t, s, p.ID), remedyHistory(t, s, task.ID)
+				status, body := serveJSON(t, s, "POST", "/api/v1/todos/"+task.ID+"/retry", "en", "")
+				current, _ := body["todo"].(map[string]any)
+				failSupervisionIf(t, status != want || code != "" && body["code"] != code || want == 200 && current["id"] != task.ID, "retry returned %d %v", status, body)
+				if want == 409 || duplicate {
+					failSupervisionIf(t, *remedyState(t, s, p.ID) != before || !slices.Equal(history, remedyHistory(t, s, task.ID)) || len(f.started()) != 1 || todoNow(s, task.ID).DoneAt != nil, "a refused or duplicate retry changed the task")
+					failSupervisionIf(t, s.tasks.starts.TaskStartOnWay(task.ID) != duplicate, "retry changed the active claim")
+				}
+			}
+			f.mu.Lock()
+			saved := f.devices
+			f.devices = []Device{{ID: "box", Name: "box"}, {ID: "server", Name: "server", Online: true, Reachable: true}}
+			f.mu.Unlock()
+			retry(409, "", false)
+			f.mu.Lock()
+			f.devices, f.failStart = saved, nil
+			f.mu.Unlock()
+			original := *remedyState(t, s, p.ID)
+			requireSupervisionOK(t, s.patchPlanTask(ctx, p.ID, 0, func(pt *PlanTask) { pt.Start.Until = time.Now().Add(-time.Second) }))
+			retry(409, "start_tab_gone", false)
+			requireSupervisionOK(t, s.patchPlanTask(ctx, p.ID, 0, func(pt *PlanTask) { pt.Start.Until, pt.Start.Pane = original.Until, "other" }))
+			retry(409, "start_tab_gone", false)
+			requireSupervisionOK(t, s.patchPlanTask(ctx, p.ID, 0, func(pt *PlanTask) { pt.Start = &original }))
+			entered, gate := make(chan struct{}, 1), make(chan struct{})
+			release := sync.OnceFunc(func() { close(gate) })
+			defer release()
+			f.beforeNodeCall(DeviceSessionStart, func(context.Context, DeviceCall) error { entered <- struct{}{}; <-gate; return nil })
+			retry(200, "", false)
+			waitSignal(t, entered, "owner retry at the node")
+			retry(200, "", true)
+			release()
 			waitFor(t, "owner resumed the same task", func() bool { return len(todoNow(s, task.ID).Agents) == 1 && !s.tasks.starts.TaskStartOnWay(task.ID) })
-			failSupervisionIf(t, len(f.started()) != 2 || f.started()[1]["in_pane"] != "w1:p2" || remedyState(t, s, p.ID).By != "user", "owner did not resume in the same terminal")
+			failSupervisionIf(t, len(f.started()) != 2 || f.started()[1]["in_pane"] != "w1:p2" || remedyState(t, s, p.ID).By != "user" || remedyState(t, s, p.ID).Attempt != 1, "owner did not resume exactly once in the same terminal")
 		})
 	}
 }

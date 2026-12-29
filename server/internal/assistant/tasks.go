@@ -1470,6 +1470,8 @@ func (s *Service) taskRoutes() {
 			writeTypedNothing(w, http.StatusConflict, "execution_permission_changed", err)
 		case apierr.WriteStartUnavailable(w, err):
 			return
+		case errors.Is(err, errAnswerTabGone), errors.Is(err, errAnswerNotWaiting):
+			apierr.Call(w, err)
 		case errors.Is(err, errTaskNotRetryable), errors.Is(err, errTaskNotInPlan), errors.Is(err, errMachineOffline), errors.As(err, &refused):
 			apierr.Write(w, http.StatusConflict, err)
 		default:
