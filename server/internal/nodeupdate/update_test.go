@@ -442,8 +442,18 @@ func TestBeginSizeDiagnosticNamesActualSizeAndLimit(t *testing.T) {
 
 func TestSameVersionCannotHideDifferentLoadedCodeFromRollbackBarrier(t *testing.T) {
 	m, data, _ := testManager(t)
-	if _, err := m.Begin(spec(data, "old")); err == nil {
+	_, err := m.Begin(spec(data, "old"))
+	if err == nil {
 		t.Fatal("same-version reinstall would make loaded-code rollback identity ambiguous")
+	}
+	if !IsAlreadyRunsTarget(err) {
+		t.Fatalf("IsAlreadyRunsTarget(%v) = false, want true", err)
+	}
+	if IsAlreadyRunsTarget(errors.New("another node update is in progress")) {
+		t.Fatal("IsAlreadyRunsTarget matched unrelated error")
+	}
+	if IsAlreadyRunsTarget(errors.New("diagnostic note: " + AlreadyRunsTargetMessage)) {
+		t.Fatal("IsAlreadyRunsTarget matched wrapped/unrelated diagnostic text")
 	}
 }
 

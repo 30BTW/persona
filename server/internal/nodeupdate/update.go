@@ -34,7 +34,17 @@ const (
 	MaxChunk       = proto.UploadChunkBytes
 	UploadTTL      = 10 * time.Minute
 	ConfirmTimeout = 3 * time.Minute
+
+	// AlreadyRunsTargetMessage is returned by node.update.begin when the resident
+	// node already runs the requested target version.
+	AlreadyRunsTargetMessage = "node already runs the target version"
 )
+
+// IsAlreadyRunsTarget reports whether err from node.update.begin indicates that
+// the node is already running the requested target version.
+func IsAlreadyRunsTarget(err error) bool {
+	return err != nil && strings.TrimSpace(err.Error()) == AlreadyRunsTargetMessage
+}
 
 // Check is emitted by node-update-check, without opening sockets or loading node state.
 type Check struct {
@@ -395,7 +405,7 @@ func (m *Manager) Begin(p proto.NodeUpdateBeginParams) (proto.NodeUpdateBeginRes
 	// The startup rollback barrier identifies loaded code by version. Refuse
 	// reinstalling different bytes under the running version's same identity.
 	if p.Version == m.version {
-		return proto.NodeUpdateBeginResult{}, errors.New("node already runs the target version")
+		return proto.NodeUpdateBeginResult{}, errors.New(AlreadyRunsTargetMessage)
 	}
 	if err := checkPendingSwap(m.exe); err != nil {
 		return proto.NodeUpdateBeginResult{}, err

@@ -325,7 +325,7 @@ func (m *Machine) startDeployOf(auto, resend bool) (*deployRun, error) {
 		return nil, i18n.Err("hub-machine.deploy_local")
 	}
 	if linked {
-		return m.startRPCDeploymentRunOf(pkg, nil, auto, resend)
+		return m.startRPCDeploymentRunWithBaseline(pkg, nil, auto, resend, info)
 	}
 	m.mu.Lock()
 	if m.deploying {
