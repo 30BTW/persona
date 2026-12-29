@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { afterPaintIn, afterPaintTag, ASSET_LIMIT, assetsIn } from "./sw-routes";
-import { broughtByPage, dropShellIfMissingAsset, isShell, keepCompleteShell, mustFollow, onKeepShellMessage, pageFirst, shellKeeper, shellResponse, trimAssetCache, verifiedCachedShell, type CacheLike, type ShellDeps } from "./sw-shell";
+import { broughtByPage, dropShellIfMissingAsset, ensureKeptShell, isShell, keepCompleteShell, mustFollow, onKeepShellMessage, pageFirst, putLiveShell, restoreShellIfCached, shellKeeper, shellResponse, trimAssetCache, verifiedCachedShell, type CacheLike, type ShellDeps } from "./sw-shell";
 
 const html = (body = "<html>new</html>", status = 200) => new Response(body, { status, headers: { "Content-Type": "text/html; charset=utf-8" } });
 // What a navigation fetch (redirect: "manual") returns for a redirect: status 0, type "opaqueredirect"; not constructible.
@@ -673,5 +673,150 @@ describe("the chunk the page asks for right after its first render (afterPaintIn
     expect(assets2.store.has("/assets/urgent-calls-new.js")).toBe(true);
     expect(assets2.store.has("/assets/slots-new.js")).toBe(true);
     expect(await verifiedCachedShell(shells2, assets2, assetsIn)).toBeDefined();
+  });
+});
+
+// Simulates browser CacheStorage semantics: deleting the named cache unlinks it while already-opened handles stay
+// writable as detached instances whose puts never appear in subsequent caches.open() calls (#48590).
+function cacheStorageSlot(initial: [string, Response][] = []) {
+  let live = memoryCache(initial);
+  let opens = 0;
+  return {
+    open: async () => {
+      opens++;
+      return live;
+    },
+    deleteBucket: () => {
+      live = memoryCache();
+    },
+    current: () => live,
+    opens: () => opens,
+  };
+}
+
+describe("surviving concurrent CacheStorage.delete during deploy (#48590)", () => {
+  it("putLiveShell re-opens and rewrites `/` when the first handle is detached mid-put", async () => {
+    const slot = cacheStorageSlot([["/", html(shellWithDynamicChunks("old"))]]);
+    let detachedOnce = false;
+    const openShell = async (): Promise<CacheLike> => {
+      const handle = await slot.open();
+      if (!detachedOnce) {
+        detachedOnce = true;
+        return {
+          ...handle,
+          async put(req, res) {
+            // Another tab deletes the bucket while this handle is writing.
+            slot.deleteBucket();
+            await handle.put(req, res);
+            // The detached handle itself still reports "/" in keys(), hiding the loss unless re-opened.
+            expect((await handle.keys()).map((k) => new URL(k.url).pathname)).toContain("/");
+          },
+        };
+      }
+      return handle;
+    };
+
+    await putLiveShell(openShell, html(shellWithDynamicChunks("new")));
+    const liveSaved = await slot.current().match("/", { ignoreVary: true });
+    expect(await liveSaved?.text()).toContain("main-new.js");
+  });
+
+  it("keepCompleteShell defers opening SHELL_CACHE until assets finish and heals deletions during after-paint fetches", async () => {
+    const slot = cacheStorageSlot([["/", html(shellWithAfterPaint("old"))]]);
+    const assets = memoryCache();
+    const deployed = shellWithAfterPaint("new");
+    let sawStartupDelete = false;
+    let sawAfterPaintDelete = false;
+
+    const ok = await keepCompleteShell(
+      html(deployed),
+      slot.open,
+      assets,
+      async (u) => {
+        if (!sawStartupDelete && u.includes("main-new.js")) {
+          sawStartupDelete = true;
+          // No shell handle should have been opened yet during startup asset downloads.
+          expect(slot.opens()).toBe(0);
+          slot.deleteBucket();
+        }
+        if (!sawAfterPaintDelete && u.includes("after-paint-new.js")) {
+          sawAfterPaintDelete = true;
+          // Even if a stale tab wipes the bucket after `/` was put, after-paint completion heals it.
+          slot.deleteBucket();
+        }
+        return js();
+      },
+      ASSET_LIMIT,
+      assetsIn,
+      afterPaintIn,
+    );
+
+    expect(ok).toBe(true);
+    expect(sawStartupDelete).toBe(true);
+    expect(sawAfterPaintDelete).toBe(true);
+    const liveSaved = await slot.current().match("/", { ignoreVary: true });
+    expect(await liveSaved?.text()).toContain("main-new.js");
+  });
+
+  it("keepCompleteShell restores the new shell if an older worker overwrites `/` during after-paint fetches", async () => {
+    const slot = cacheStorageSlot([["/", html(shellWithAfterPaint("old"))]]);
+    const assets = memoryCache();
+    const ok = await keepCompleteShell(
+      html(shellWithAfterPaint("new")),
+      slot.open,
+      assets,
+      async (u) => {
+        if (u.includes("after-paint-new.js")) {
+          await slot.current().put("/", html(shellWithAfterPaint("old")));
+        }
+        return js();
+      },
+      ASSET_LIMIT,
+      assetsIn,
+      afterPaintIn,
+    );
+    expect(ok).toBe(true);
+    expect(await (await slot.current().match("/", { ignoreVary: true }))?.text()).toContain("main-new.js");
+  });
+
+  it("ensureKeptShell restores a shell wiped or overwritten between install and activate without refetching", async () => {
+    const slot = cacheStorageSlot();
+    const kept = html(shellWithDynamicChunks("new"));
+    const fallback = vi.fn(async () => true);
+
+    // Deleted between install and activate: restored directly from `kept`.
+    await ensureKeptShell(slot.open, kept, fallback);
+    expect(fallback).not.toHaveBeenCalled();
+    expect(await (await slot.current().match("/", { ignoreVary: true }))?.text()).toContain("main-new.js");
+
+    // Overwritten by an older worker: restored directly from `kept`.
+    await slot.current().put("/", html(shellWithDynamicChunks("old")));
+    await ensureKeptShell(slot.open, kept, fallback);
+    expect(fallback).not.toHaveBeenCalled();
+    expect(await (await slot.current().match("/", { ignoreVary: true }))?.text()).toContain("main-new.js");
+
+    // No `kept` response and empty cache: invokes fallback once.
+    slot.deleteBucket();
+    await ensureKeptShell(slot.open, undefined, fallback);
+    expect(fallback).toHaveBeenCalledTimes(1);
+  });
+
+  it("restoreShellIfCached writes `/` immediately only when the shell cache is empty and all startup assets are cached", async () => {
+    const newHtml = shellWithDynamicChunks("new");
+    const slot = cacheStorageSlot();
+    const assets = memoryCache();
+
+    // Missing startup assets: does not cache an incomplete shell.
+    expect(await restoreShellIfCached(slot.open, assets, html(newHtml), assetsIn)).toBe(false);
+    expect(slot.current().store.has("/")).toBe(false);
+
+    // All startup assets already in ASSET_CACHE: restores `/` with zero network fetches.
+    for (const u of assetsIn(newHtml)) assets.store.set(u, js());
+    expect(await restoreShellIfCached(slot.open, assets, html(newHtml), assetsIn)).toBe(true);
+    expect(await (await slot.current().match("/", { ignoreVary: true }))?.text()).toContain("main-new.js");
+
+    // Already populated: leaves existing entry untouched.
+    expect(await restoreShellIfCached(slot.open, assets, html(shellWithDynamicChunks("other")), assetsIn)).toBe(false);
+    expect(await (await slot.current().match("/", { ignoreVary: true }))?.text()).toContain("main-new.js");
   });
 });

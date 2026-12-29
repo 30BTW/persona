@@ -42,10 +42,26 @@ function lastReload(): number | null {
 /** Reloads the current page (extracted so jsdom tests can observe chunk-recovery reloads without mutating window.location). */
 export const reloadPage = () => location.reload();
 
-/** Drops the cached built-in shell so a recovery reload cannot boot the same stale HTML from Service Worker cache. */
+/** Drops this page's stale cached built-in shell entry so a recovery reload cannot boot the same stale HTML from
+ *  Service Worker cache, without deleting the whole cache bucket (which detaches concurrent worker handles, #48590)
+ *  or wiping a newer build's shell that the worker has already cached. */
 export async function clearShellCache(): Promise<void> {
   try {
-    if ("caches" in globalThis) await caches.delete(SHELL_CACHE_NAME);
+    if (!("caches" in globalThis)) return;
+    if (typeof caches.open !== "function") {
+      await caches.delete(SHELL_CACHE_NAME);
+      return;
+    }
+    const cache = await caches.open(SHELL_CACHE_NAME);
+    const saved = await cache.match("/", { ignoreVary: true });
+    if (!saved) return;
+    const src = typeof document === "undefined"
+      ? ""
+      : document.querySelector<HTMLScriptElement>('script[type="module"][src*="assets/"]')?.src ?? "";
+    const entry = /\/assets\/[^"'?#\s]+/.exec(src)?.[0];
+    const html = await saved.text();
+    if (entry && html.includes("/assets/") && !html.includes(entry)) return;
+    await cache.delete("/", { ignoreVary: true });
   } catch {
     // CacheStorage blocked or unavailable
   }

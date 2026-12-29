@@ -9,7 +9,7 @@ import { bounded, cachedAsset, fetchAsset, openCache } from "./lib/sw-assets";
 import { clickNotification, type ClickClients } from "./lib/sw-click";
 import { pushedNotification } from "./lib/sw-push";
 import { afterPaintIn, ASSET_CACHE, ASSET_LIMIT, assetsIn, SHELL_CACHE, SHELL_TIMEOUT_MS, strategy } from "./lib/sw-routes";
-import { dropShellIfMissingAsset, isCacheableAsset, keepCompleteShell, onKeepShellMessage, pageFirst, shellKeeper, shellResponse, trimAssetCache, verifiedCachedShell, type CacheLike } from "./lib/sw-shell";
+import { dropShellIfMissingAsset, ensureKeptShell, isCacheableAsset, keepCompleteShell, onKeepShellMessage, pageFirst, restoreShellIfCached, shellKeeper, shellResponse, trimAssetCache, verifiedCachedShell, type CacheLike } from "./lib/sw-shell";
 
 // The tsconfig has the DOM's types, not the worker's: the few this file uses.
 interface ExtendableEvent extends Event {
@@ -49,23 +49,32 @@ const downloading = new Map<string, Promise<unknown>>();
 let askedAt = 0;
 const pageRequests = { pending: (url: string) => downloading.get(url), lastAsked: () => askedAt };
 
+let isUpdate = false;
+let lastKeptShell: Response | undefined;
+const openShellCache = () => openCache(SHELL_CACHE);
+
 // Startup assets are required. Keep the after-paint files on a best-effort basis for offline visits.
-async function keepShell(res: Response) {
-  const [shells, assets] = await Promise.all([openCache(SHELL_CACHE), openCache(ASSET_CACHE)]);
-  const download = pageFirst(assets, 2000, fetchAsset, [], pageRequests);
-  return bounded(keepCompleteShell(res, shells, assets, download, ASSET_LIMIT, assetsIn, afterPaintIn), 25_000);
+async function keepShell(res: Response, patience = 0) {
+  const copy = res.clone();
+  const assets = await openCache(ASSET_CACHE);
+  const download = patience > 0 ? pageFirst(assets, patience, fetchAsset, [], pageRequests) : fetchAsset;
+  const ok = await bounded(
+    keepCompleteShell(res, openShellCache, assets, download, ASSET_LIMIT, assetsIn, afterPaintIn),
+    25_000,
+  );
+  if (ok && isUpdate) lastKeptShell = copy;
+  return ok;
 }
 
 // Give the hub the same response budget as a navigation so a stalled fetch cannot block later messages.
-const keepNow = shellKeeper(
-  () => fetch("/", { cache: "no-cache", signal: AbortSignal.timeout(SHELL_TIMEOUT_MS) }),
-  keepShell,
-);
+const fetchShell = () => fetch("/", { cache: "no-cache", signal: AbortSignal.timeout(SHELL_TIMEOUT_MS) });
+const keepNow = shellKeeper(fetchShell, (r) => keepShell(r, 0));
+const keepDeferred = shellKeeper(fetchShell, (r) => keepShell(r, 2000));
 // Read the current shell after the delay so an old navigation cannot overwrite a newer build.
 let scheduled: Promise<boolean> | undefined;
 function keepLater() {
   scheduled ??= new Promise<void>((resolve) => setTimeout(resolve, KEEP_DELAY_MS))
-    .then(keepNow).finally(() => { scheduled = undefined; });
+    .then(keepDeferred).finally(() => { scheduled = undefined; });
   return scheduled;
 }
 worker.addEventListener("message", (e) => {
@@ -91,8 +100,25 @@ async function trim(cache: CacheLike) {
   await trimAssetCache(cache, ASSET_LIMIT, keep);
 }
 
+// Verify after claiming clients that an open stale tab did not delete or overwrite the shell kept during install (#48590).
+async function ensureUpdateShell() {
+  isUpdate = false;
+  const kept = lastKeptShell;
+  lastKeptShell = undefined;
+  try {
+    await ensureKeptShell(openShellCache, kept, keepNow);
+  } catch {
+    // Best effort: never block activation on transient storage or network errors.
+  }
+}
+
 worker.addEventListener("install", (e) => {
-  e.waitUntil(worker.skipWaiting());
+  // Cold first visits defer shell caching to keep-later off the first screen (#48615); deploy updates keep the new shell.
+  isUpdate = Boolean(worker.registration.active || worker.registration.waiting);
+  e.waitUntil(
+    (isUpdate ? keepNow().catch(() => {}) : Promise.resolve())
+      .then(() => worker.skipWaiting()),
+  );
 });
 
 worker.addEventListener("activate", (e) => {
@@ -100,7 +126,8 @@ worker.addEventListener("activate", (e) => {
   e.waitUntil(
     bounded(caches.keys()
       .then((names) => Promise.all(names.filter((n) => n.startsWith("persona-") && !mine.includes(n)).map((n) => caches.delete(n))))).catch(() => {})
-      .then(() => worker.clients.claim()),
+      .then(() => worker.clients.claim())
+      .then(() => (isUpdate ? ensureUpdateShell() : undefined)),
   );
 });
 
@@ -154,6 +181,15 @@ async function hasActiveCustomShellCookie(): Promise<boolean> {
   }
 }
 
+async function keepFromNavigation(res: Response) {
+  try {
+    await restoreShellIfCached(openShellCache, await openCache(ASSET_CACHE), res, assetsIn);
+  } catch {
+    // Fall through to the normal delayed refresh.
+  }
+  return keepLater();
+}
+
 // The hub's shell when it answers within SHELL_TIMEOUT_MS (and it's kept for next time); the cached one when it's slow,
 // unreachable or fails; a redirect or 401/403 (an expired sign-in) goes to the browser so it follows it
 // (lib/sw-shell.ts). Without a verified bootable cached shell, whatever the hub does.
@@ -165,7 +201,7 @@ function shell(e: FetchEvent): Promise<Response> {
       const [shells, assets] = await Promise.all([openCache(SHELL_CACHE), openCache(ASSET_CACHE)]);
       return verifiedCachedShell(shells, assets, assetsIn);
     })(), 1200).catch(() => undefined),
-    keep: keepLater,
+    keep: keepFromNavigation,
     onCustomShell: () => dropBuiltInCaches(),
     waitUntil: (p) => e.waitUntil(p),
     timeoutMs: SHELL_TIMEOUT_MS,
@@ -202,12 +238,15 @@ async function asset(event: FetchEvent): Promise<Response> {
 
 // The icons and the manifest: the hub's, kept with the shell; the kept copy when the hub can't be reached.
 async function fresh(req: Request): Promise<Response> {
-  const cache = await openCache(SHELL_CACHE).catch(() => undefined);
   try {
     const r = await fetchAsset(req);
-    if (isCacheableAsset(r)) await cache?.put(req, r.clone()).catch(() => {});
+    if (isCacheableAsset(r)) {
+      const cache = await openCache(SHELL_CACHE).catch(() => undefined);
+      await cache?.put(req, r.clone()).catch(() => {});
+    }
     return r;
   } catch {
+    const cache = await openCache(SHELL_CACHE).catch(() => undefined);
     return (await cache?.match(req, { ignoreVary: true }).catch(() => undefined)) ?? Response.error();
   }
 }
