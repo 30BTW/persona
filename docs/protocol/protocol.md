@@ -9988,6 +9988,13 @@ every device of theirs follows it.
   - Under `navigation_sidebar_visibility_v2`, **all built-in sidebar pages — including the sidebar `settings` row — are hidden from the sidebar and More by default** on both fresh and upgraded accounts. A built-in page is shown in the sidebar / More only when explicitly listed in `sidebar_enabled` (and not listed in `sidebar_omitted`). Extension pages (`p:<extension>/<page>`) remain shown by default unless listed in `sidebar_omitted`.
   - `PATCH /api/v1/navigation` accepts `{"op":"enable_page"|"disable_page","page":"<key>"}` (updating `sidebar_enabled`) and `{"op":"omit_page"|"restore_page","page":"<key>"}` (updating `sidebar_omitted`). Canonical aliases (`knowledge` -> `kb`, `schedules` -> `routines`) are normalized on both read and write. `settings` is accepted as an ordinary page key on both fields; clients must keep Settings reachable outside the sidebar (assistant switcher menu, `⌘,` / `⌘K`, mobile tab bar).
   - Resetting visibility writes `PUT /api/v1/navigation {"sidebar_enabled": [], "sidebar_omitted": []}` (or omits unchanged fields), returning to all built-in pages hidden and extension pages shown. Shared cross-client contract fixtures live in `spec/fixtures/navigation/sidebar-default-hidden.json` and `spec/fixtures/ui-placements/behavior.json`.
+- While the Manager serves Personal To-dos, the split sidebar uses `personal-todos`. Earlier Android drawers and
+  organizers used `todos` for that same shortcut (#48633). Navigation reads and pushes carry both spellings for a
+  saved opt-in or omission. An omission wins. A visibility PATCH edits both in one operation, so disabling the
+  shortcut survives a reload. An order, group or placement alone never opts a page in. The two spellings occupy
+  adjacent slots in the projected order. Clients display only their own spelling. A placement edit takes precedence
+  over the unchanged spelling, with `personal-todos` resolving conflicting choices. Full lists are never truncated
+  to make room for a compatibility key. Start pages, pinned tabs, Tasks and Scheduled Tasks keep their own keys.
 - `PUT` `{start?, pages?, sidebar_omitted?, sidebar_enabled?, overview?, tabs?}` (at least one) changes only the fields it carries and pushes only those, so an app with an unsent
   change of another field keeps it. It requires `full` (an `answer` credential gets 403; extension tokens never reach it,
   `extwire.RouteScopes` does not list it); and broadcasts `{"type":"navigation","start"?:"<page>","pages"?:{…},"sidebar_omitted"?:[…],"sidebar_enabled"?:[…],"overview"?:[…],"tabs"?:[…]}`.

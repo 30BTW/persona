@@ -137,6 +137,34 @@ class SidebarPagesSettingsPageTest {
 
     private val allSampleBuiltIns = listOf("inbox", "todos", "routines", "settings")
 
+    @Test fun personalChecklistEditsKeepOtherTasksAndTheWebKey() {
+        val key = "todos"
+        val other = listOf("tasks", "routines", "personal-todos")
+        val prefs = SidebarPrefs(order = other + key, shown = other, hidden = listOf(key))
+        val store = FakeStore(SidebarNavigationState(
+            prefs = prefs, sidebarEnabled = other + key, syncStatus = NavigationSyncStatus.Synced,
+            sidebarVisibilityAvailable = true, sidebarVisibilityV2Available = true,
+        ))
+        val pages = listOf(
+            SidebarOrganizerPage("tasks", "Tasks", PersonaIcons.goal),
+            SidebarOrganizerPage(key, "Personal To-dos", PersonaIcons.todo),
+            SidebarOrganizerPage("routines", "Scheduled tasks", PersonaIcons.schedule),
+        )
+        rule.setContent { PersonaTheme(reduceMotion = true) { SidebarPagesSettingsPage(store, pages, {}) } }
+        val list = rule.onNode(hasScrollToNodeAction())
+        list.performScrollToNode(hasTestTag("sidebar-organizer-row-$key"))
+        rule.onNodeWithTag("sidebar-organizer-toggle-$key").assertIsOff().performClick()
+        rule.waitForIdle()
+        assertEquals(prefs.copy(shown = other + key, hidden = emptyList()), store.state.value.prefs)
+        rule.onNodeWithContentDescription("Hide Personal To-dos from the sidebar and More").performScrollTo().performClick()
+        list.performScrollToNode(hasContentDescription("Restore Personal To-dos to its previous location"))
+        rule.onNodeWithContentDescription("Restore Personal To-dos to its previous location").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf(key to false, key to true), store.enabledEdits)
+        assertEquals(other + key, store.state.value.prefs.order)
+        assertEquals(other + key, store.state.value.sidebarEnabled)
+    }
+
     @Test fun hiddenEntriesCanBeRestoredWithoutChangingMoreOrTheGroupOrder() {
         val prefs = SidebarPrefs(order = listOf("todos", "inbox"), hidden = listOf("inbox"))
         val store = FakeStore(

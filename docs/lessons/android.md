@@ -1,5 +1,11 @@
 # Lessons: Android
 
+## Check the drawer key and the organizer key together (#48633)
+
+A route can open the right checklist while its shortcut edits a different page on another device. Test with
+the key the other client sends, then with both spellings, an omission and an older server. Include a hide,
+reload and restore. A fixture that enables every built-in page hides this failure.
+
 ## Exercise the drawer with the older server’s own response (#48458)
 
 A test that sets both `pages.shown` and `sidebar_enabled` can pass even when no real phone on a v1 server can

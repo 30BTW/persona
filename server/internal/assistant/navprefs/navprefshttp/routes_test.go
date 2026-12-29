@@ -32,6 +32,10 @@ func (e *navigationEvents) take() []map[string]any {
 }
 
 func navigationService(t *testing.T, st Store) (*http.ServeMux, *navigationEvents) {
+	return navigationWithSplit(t, st, false)
+}
+
+func navigationWithSplit(t *testing.T, st Store, split bool) (*http.ServeMux, *navigationEvents) {
 	t.Helper()
 	mux, events := http.NewServeMux(), &navigationEvents{}
 	Routes(func(pattern string, handler http.HandlerFunc) { mux.Handle(pattern, handler) },
@@ -46,7 +50,7 @@ func navigationService(t *testing.T, st Store) (*http.ServeMux, *navigationEvent
 				t.Fatal(err)
 			}
 			events.sent = append(events.sent, m)
-		})
+		}, func(context.Context) bool { return split })
 	return mux, events
 }
 

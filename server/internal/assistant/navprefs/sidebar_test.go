@@ -9,6 +9,22 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/navprefs"
 )
 
+func TestShowPagesKeepsTheStoredChecklistWhilePublishingBothKeys(t *testing.T) {
+	record := navprefs.Record{Pages: &navprefs.Pages{Hidden: []string{"todos", "inbox"}}}
+	changed, err := record.ShowPages([]string{"inbox"})
+	if err != nil || !changed || !slices.Equal(record.Pages.Shown, []string{"inbox"}) {
+		t.Fatalf("show inbox: %+v, %v", record.Pages, err)
+	}
+	view := record.SplitView()
+	if !slices.Equal(view.Pages.Hidden, []string{"personal-todos", "todos"}) ||
+		!slices.Equal(record.Pages.Hidden, []string{"todos"}) || view.SidebarEnabled != nil {
+		t.Fatalf("projection changed stored pages or opted in: %+v, %+v", record.Pages, view)
+	}
+	if changed, err := record.ShowPages([]string{"inbox"}); err != nil || changed {
+		t.Fatalf("show twice: %v, %v", changed, err)
+	}
+}
+
 func TestSidebarOmittedRecord(t *testing.T) {
 	for _, wire := range []string{`{}`, `{"sidebar_omitted":[]}`, `{"sidebar_omitted":["inbox"]}`, `{"sidebar_omitted":["settings"]}`, `{"sidebar_enabled":[]}`, `{"sidebar_enabled":["home","settings"]}`} {
 		var record navprefs.Record

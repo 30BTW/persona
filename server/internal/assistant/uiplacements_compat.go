@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/uiplacements/uiplacementshttp"
 	"github.com/nwverse/persona/server/internal/extmgr"
+	"github.com/nwverse/persona/server/internal/modapi"
 )
 
 const navigationKey = navprefshttp.Key
@@ -23,6 +24,8 @@ type navigationChangedEvent struct {
 func (s *Service) navigationRoutes() {
 	navprefshttp.Routes(s.handle, func() navprefshttp.Store { return s.store() }, &s.navMu, func(ctx context.Context, changed navprefs.Record) {
 		s.broadcastEvent(ctx, navigationChangedEvent{Type: "navigation", Record: changed})
+	}, func(ctx context.Context) bool {
+		return s.moduleKernel(ctx).Loaded(modapi.PersonalTodosModule)
 	})
 }
 
@@ -48,35 +51,18 @@ func (s *Service) showInSidebar(ctx context.Context, keys []string) error {
 	if _, err := st.Setting(ctx, navigationKey, &n); err != nil {
 		return err
 	}
-	pages := navprefs.Pages{Order: []string{}, Shown: []string{}, Hidden: []string{}}
-	if n.Pages != nil {
-		pages = *n.Pages
-	}
-	shown := slices.Clone(pages.Shown)
-	for _, k := range keys {
-		if !slices.Contains(shown, k) {
-			shown = append(shown, k)
-		}
-	}
-	hidden := slices.DeleteFunc(slices.Clone(pages.Hidden), func(k string) bool { return slices.Contains(keys, k) })
-	if len(shown) == len(pages.Shown) && len(hidden) == len(pages.Hidden) {
-		return nil
-	}
-	pages.Shown, pages.Hidden = shown, hidden
-	if pages.Order == nil {
-		pages.Order = []string{}
-	}
-	if pages.Hidden == nil {
-		pages.Hidden = []string{}
-	}
-	if err := pages.Check(); err != nil {
+	updated, err := n.ShowPages(keys)
+	if err != nil || !updated {
 		return err
 	}
-	n.Pages = &pages
 	if err := st.PutSetting(ctx, navigationKey, n); err != nil {
 		return err
 	}
-	s.broadcastEvent(ctx, navigationChangedEvent{Type: "navigation", Record: navprefs.Record{Pages: n.Pages}})
+	changed := navprefs.Record{Pages: n.Pages}
+	if s.moduleKernel(ctx).Loaded(modapi.PersonalTodosModule) {
+		changed = changed.SplitView()
+	}
+	s.broadcastEvent(ctx, navigationChangedEvent{Type: "navigation", Record: changed})
 	return nil
 }
 
