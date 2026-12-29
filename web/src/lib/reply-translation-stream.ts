@@ -401,6 +401,7 @@ export class ReplyTranslationEntry {
   /** Asks again in the same run: the hub sends at once what it translated before. */
   private restart(run: { abort: AbortController; id?: string }, opts?: { busyRetried?: boolean; goneRetried?: boolean }) {
     if (!this.current(run)) return;
+    this.dropPartial();
     this.start(opts);
   }
 }

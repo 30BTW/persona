@@ -364,3 +364,602 @@ describe("failures", () => {
     expect(entry.ended.has("old1")).toBe(false);
   });
 });
+
+describe("restart partial cleanup", () => {
+  interface Deferred<T> {
+    promise: Promise<T>;
+    resolve: (value: T) => void;
+    reject: (reason?: unknown) => void;
+  }
+
+  function deferred<T>(): Deferred<T> {
+    let resolve!: (value: T) => void;
+    let reject!: (reason?: unknown) => void;
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  }
+
+  const restartReply = "# Install\n\nRun build first.\n\nKeep verbatim.\n\nFinish check.\n";
+  const restartBlocks: TranslationBlock[] = [
+    { id: "1", kind: "heading", prefix: "# ", source: "Install" },
+    { id: "2", kind: "paragraph", prefix: "\n\n", source: "Run build first." },
+    { id: "3", kind: "paragraph", prefix: "\n\n", source: "Keep verbatim." },
+    { id: "4", kind: "paragraph", prefix: "\n\n", source: "Finish check." },
+  ];
+  const restartSuffix = "\n";
+  const restartStart = { type: "start", target: "en", blocks: restartBlocks, suffix: restartSuffix };
+  const goneError = () =>
+    new ApiError(404, "translation gone", { code: "translation_gone", error: "translation gone" }, true, undefined, "/translate/message");
+
+  it("drops unfinished partial text before restarting on translation_gone while preserving ended and kept blocks", async () => {
+    const sent: Record<string, unknown>[] = [];
+    const round1Poll = deferred<unknown>();
+    const round2Start = deferred<unknown>();
+    const round2DeltaPoll = deferred<unknown>();
+    const round2EndPoll = deferred<unknown>();
+    let starts = 0;
+
+    request.mockImplementation(async (_path: string, init: { json: Record<string, unknown> }) => {
+      sent.push(init.json);
+      if (init.json.cancel) return { id: init.json.id, events: [], next: 0 };
+      if (init.json.stream) {
+        if (++starts === 1) {
+          return {
+            id: "gone-1",
+            events: [
+              restartStart,
+              { type: "end", id: "1", text: "Setup" },
+              { type: "end", id: "3", kept: true },
+              { type: "delta", id: "2", text: "First " },
+            ],
+            next: 4,
+          };
+        }
+        return round2Start.promise;
+      }
+      if (init.json.id === "gone-1") return round1Poll.promise;
+      if (init.json.id === "fresh-2" && init.json.after === 1) return round2DeltaPoll.promise;
+      if (init.json.id === "fresh-2" && init.json.after === 2) return round2EndPoll.promise;
+      return new Promise(() => {});
+    });
+
+    const entry = replyTranslationEntry(restartReply, "en", "assistant");
+    entry.show();
+
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toEqual({ id: "gone-1", after: 4 });
+    expect(entry.texts.get("1")).toBe("Setup");
+    expect(entry.ended.has("1")).toBe(true);
+    expect(entry.ended.has("3")).toBe(true);
+    expect(entry.kept.has("3")).toBe(true);
+    expect(entry.texts.has("3")).toBe(false);
+    expect(entry.texts.get("2")).toBe("First ");
+
+    round1Poll.reject(goneError());
+    await vi.waitFor(() => expect(starts).toBe(2));
+
+    // Partial text from the discarded stream is cleared before the restarted stream emits anything,
+    // while already ended and kept blocks remain intact.
+    expect(entry.texts.has("2")).toBe(false);
+    expect(entry.texts.get("1")).toBe("Setup");
+    expect(entry.ended.has("1")).toBe(true);
+    expect(entry.ended.has("3")).toBe(true);
+    expect(entry.kept.has("3")).toBe(true);
+    expect(entry.texts.has("3")).toBe(false);
+
+    round2Start.resolve({ id: "fresh-2", events: [restartStart], next: 1 });
+    await vi.waitFor(() => expect(sent.at(-1)).toEqual({ id: "fresh-2", after: 1 }));
+
+    round2DeltaPoll.resolve({ id: "fresh-2", events: [{ type: "delta", id: "2", text: "First run" }], next: 2 });
+    await vi.waitFor(() => expect(sent.at(-1)).toEqual({ id: "fresh-2", after: 2 }));
+
+    // Held before round 2 sends `end`: the first delta must be clean without any stale prefix,
+    // ended and kept blocks must stay preserved, and translatedText/copiedText must match.
+    expect(entry.phase).toBe("streaming");
+    expect(entry.running).toBe(true);
+    expect(entry.texts.get("2")).toBe("First run");
+    expect(entry.texts.get("1")).toBe("Setup");
+    expect(entry.ended.has("1")).toBe(true);
+    expect(entry.ended.has("3")).toBe(true);
+    expect(entry.kept.has("3")).toBe(true);
+    expect(entry.texts.has("3")).toBe(false);
+    expect(translatedText(entry)).toBe("# Setup\n\nFirst run");
+
+    const requestsBeforeModeSwitch = sent.length;
+    entry.setMode("translation");
+    expect(copiedText(entry)).toBe("# Setup\n\nFirst run");
+    expect(entry.copied()).toBe(translatedText(entry));
+
+    entry.setMode("bilingual");
+    expect(copiedText(entry)).toBe("# Install\nSetup\n\nRun build first.\n\nKeep verbatim.\n\nFinish check.\n");
+    expect(entry.copied()).toBe(copiedText(entry));
+    expect(sent).toHaveLength(requestsBeforeModeSwitch);
+
+    round2EndPoll.resolve({
+      id: "fresh-2",
+      events: [
+        { type: "end", id: "2", text: "First run build." },
+        { type: "end", id: "4", text: "Done check." },
+        { type: "done" },
+      ],
+      next: 5,
+    });
+    await until(entry, "done");
+
+    expect(translatedText(entry)).toBe("# Setup\n\nFirst run build.\n\nKeep verbatim.\n\nDone check.\n");
+    entry.setMode("translation");
+    expect(copiedText(entry)).toBe(translatedText(entry));
+    expect(entry.copied()).toBe(translatedText(entry));
+    entry.setMode("bilingual");
+    expect(copiedText(entry)).toBe(
+      "# Install\nSetup\n\nRun build first.\nFirst run build.\n\nKeep verbatim.\n\nFinish check.\nDone check.\n",
+    );
+    expect(sent).toEqual([
+      { text: restartReply, target: "en", stream: true },
+      { id: "gone-1", after: 4 },
+      { text: restartReply, target: "en", stream: true },
+      { id: "fresh-2", after: 1 },
+      { id: "fresh-2", after: 2 },
+    ]);
+  });
+
+  it("preserves partial text and resumes with the same task id and cursor on transient network failure", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const sent: Record<string, unknown>[] = [];
+    const endPoll = deferred<unknown>();
+    let polls = 0;
+
+    request.mockImplementation(async (_path: string, init: { json: Record<string, unknown> }) => {
+      sent.push(init.json);
+      if (init.json.cancel) return { id: init.json.id, events: [], next: 0 };
+      if (init.json.stream) {
+        return {
+          id: "net-1",
+          events: [
+            restartStart,
+            { type: "end", id: "1", text: "Setup" },
+            { type: "delta", id: "2", text: "First " },
+          ],
+          next: 3,
+        };
+      }
+      polls++;
+      if (polls === 1) throw new TypeError("Failed to fetch");
+      if (polls === 2) return { id: "net-1", events: [{ type: "delta", id: "2", text: "run" }], next: 4 };
+      return endPoll.promise;
+    });
+
+    const entry = replyTranslationEntry(restartReply, "en", "assistant");
+    entry.show();
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sent).toEqual([
+      { text: restartReply, target: "en", stream: true },
+      { id: "net-1", after: 3 },
+    ]);
+    // During backoff after a transient network error, unfinished partial text stays intact.
+    expect(entry.texts.get("2")).toBe("First ");
+    expect(entry.phase).toBe("streaming");
+
+    await vi.advanceTimersByTimeAsync(299);
+    expect(polls).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(sent).toEqual([
+      { text: restartReply, target: "en", stream: true },
+      { id: "net-1", after: 3 },
+      { id: "net-1", after: 3 },
+      { id: "net-1", after: 4 },
+    ]);
+    expect(entry.texts.get("2")).toBe("First run");
+    expect(translatedText(entry)).toBe("# Setup\n\nFirst run");
+    entry.setMode("translation");
+    expect(copiedText(entry)).toBe("# Setup\n\nFirst run");
+
+    endPoll.resolve({
+      id: "net-1",
+      events: [
+        { type: "end", id: "2", text: "First run build." },
+        { type: "end", id: "3", kept: true },
+        { type: "end", id: "4", text: "Done check." },
+        { type: "done" },
+      ],
+      next: 8,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    await until(entry, "done");
+    expect(sent.filter((s) => s.stream)).toHaveLength(1);
+    expect(translatedText(entry)).toBe("# Setup\n\nFirst run build.\n\nKeep verbatim.\n\nDone check.\n");
+  });
+
+  it("fails on a second translation_gone without exceeding the restart cap and drops round-2 partial text", async () => {
+    const sent: Record<string, unknown>[] = [];
+    const round2Poll = deferred<unknown>();
+    let starts = 0;
+
+    request.mockImplementation(async (_path: string, init: { json: Record<string, unknown> }) => {
+      sent.push(init.json);
+      if (init.json.cancel) return { id: init.json.id, events: [], next: 0 };
+      if (init.json.stream) {
+        if (++starts > 5) throw new Error("unbounded translation_gone restart");
+        if (starts === 1) {
+          return {
+            id: "gone-1",
+            events: [
+              restartStart,
+              { type: "end", id: "1", text: "Setup" },
+              { type: "end", id: "3", kept: true },
+              { type: "delta", id: "2", text: "Old " },
+            ],
+            next: 4,
+          };
+        }
+        return {
+          id: `gone-${starts}`,
+          events: [restartStart, { type: "delta", id: "2", text: "Retry " }],
+          next: 2,
+        };
+      }
+      if (init.json.id === "gone-1") throw goneError();
+      if (init.json.id === "gone-2") return round2Poll.promise;
+      throw goneError();
+    });
+
+    const entry = replyTranslationEntry(restartReply, "en", "assistant");
+    entry.show();
+
+    await vi.waitFor(() => expect(sent.at(-1)).toEqual({ id: "gone-2", after: 2 }));
+    expect(starts).toBe(2);
+    expect(entry.texts.get("2")).toBe("Retry ");
+    expect(translatedText(entry)).toBe("# Setup\n\nRetry ");
+
+    round2Poll.reject(goneError());
+    await until(entry, "failed");
+
+    expect(starts).toBe(2);
+    expect(entry.error).toContain("translation gone");
+    expect(entry.texts.has("2")).toBe(false);
+    expect(entry.texts.get("1")).toBe("Setup");
+    expect(entry.ended.has("1")).toBe(true);
+    expect(entry.kept.has("3")).toBe(true);
+    expect(entry.texts.has("3")).toBe(false);
+    expect(translatedText(entry)).toBe("# Setup\n\nRun build first.\n\nKeep verbatim.\n\nFinish check.\n");
+  });
+
+  it("ignores a stale translation_gone after manual stop and restart without dropping the active run's partial text", async () => {
+    const sent: Record<string, unknown>[] = [];
+    const stalePoll = deferred<unknown>();
+    const activePoll = deferred<unknown>();
+    let starts = 0;
+
+    request.mockImplementation(async (_path: string, init: { json: Record<string, unknown> }) => {
+      sent.push(init.json);
+      if (init.json.cancel) return { id: init.json.id, events: [], next: 0 };
+      if (init.json.stream) {
+        if (++starts === 1) {
+          return {
+            id: "stale-1",
+            events: [restartStart, { type: "end", id: "1", text: "Setup" }, { type: "delta", id: "2", text: "Old " }],
+            next: 3,
+          };
+        }
+        return {
+          id: "active-2",
+          events: [restartStart, { type: "delta", id: "2", text: "Active " }],
+          next: 2,
+        };
+      }
+      if (init.json.id === "stale-1") return stalePoll.promise;
+      return activePoll.promise;
+    });
+
+    const entry = replyTranslationEntry(restartReply, "en", "assistant");
+    entry.show();
+    await vi.waitFor(() => expect(sent.at(-1)).toEqual({ id: "stale-1", after: 3 }));
+
+    entry.hide();
+    expect(entry.phase).toBe("stopped");
+    expect(entry.texts.has("2")).toBe(false);
+    expect(sent.at(-1)).toEqual({ id: "stale-1", cancel: true });
+
+    entry.show();
+    await vi.waitFor(() => expect(sent.at(-1)).toEqual({ id: "active-2", after: 2 }));
+    expect(entry.texts.get("2")).toBe("Active ");
+
+    stalePoll.reject(goneError());
+    await tick();
+
+    expect(starts).toBe(2);
+    expect(entry.phase).toBe("streaming");
+    expect(entry.texts.get("2")).toBe("Active ");
+    expect(entry.texts.get("1")).toBe("Setup");
+    expect(translatedText(entry)).toBe("# Setup\n\nActive ");
+  });
+
+  it("does not restart when the signed-in owner changes before translation_gone arrives", async () => {
+    const sent: Record<string, unknown>[] = [];
+    const poll1 = deferred<unknown>();
+
+    request.mockImplementation(async (_path: string, init: { json: Record<string, unknown> }) => {
+      sent.push(init.json);
+      if (init.json.cancel) return { id: init.json.id, events: [], next: 0 };
+      if (init.json.stream) {
+        return {
+          id: "owner-1",
+          events: [restartStart, { type: "end", id: "1", text: "Setup" }, { type: "delta", id: "2", text: "Old " }],
+          next: 3,
+        };
+      }
+      return poll1.promise;
+    });
+
+    const entry = replyTranslationEntry(restartReply, "en", "assistant");
+    entry.show();
+    await vi.waitFor(() => expect(sent.at(-1)).toEqual({ id: "owner-1", after: 3 }));
+
+    setToken("switched-owner");
+    expect(entry.phase).toBe("stopped");
+    expect(entry.texts.has("2")).toBe(false);
+
+    poll1.reject(goneError());
+    await tick();
+
+    expect(sent.filter((s) => s.stream)).toHaveLength(1);
+    expect(entry.phase).toBe("stopped");
+    expect(entry.texts.get("1")).toBe("Setup");
+    expect(entry.texts.has("2")).toBe(false);
+    expect(replyTranslationEntry(restartReply, "en", "assistant")).not.toBe(entry);
+  });
+
+  it("holds partial-text, resume, restart, mode-switch, and copy invariants across seeded state-machine runs", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+    function mulberry32(seed: number) {
+      let state = seed >>> 0;
+      return () => {
+        state = (state + 0x6d2b79f5) >>> 0;
+        let t = Math.imul(state ^ (state >>> 15), 1 | state);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+
+    function expectedTranslated(
+      ended: Set<string>,
+      kept: Set<string>,
+      texts: Map<string, string>,
+      running: boolean,
+    ): string {
+      let out = "";
+      for (const b of restartBlocks) {
+        const value = texts.get(b.id);
+        if (ended.has(b.id)) {
+          out += b.prefix + (kept.has(b.id) || !value ? b.source : value);
+          continue;
+        }
+        if (!running) {
+          out += b.prefix + b.source;
+          continue;
+        }
+        if (value) out += b.prefix + value;
+        return out;
+      }
+      return out + restartSuffix;
+    }
+
+    function expectedBilingualCopy(ended: Set<string>, kept: Set<string>, texts: Map<string, string>): string {
+      let out = "";
+      for (const b of restartBlocks) {
+        out += b.prefix + b.source;
+        const value = ended.has(b.id) && !kept.has(b.id) ? texts.get(b.id) : undefined;
+        if (value) out += `\n${value}`;
+      }
+      return out + restartSuffix;
+    }
+
+    const rand = mulberry32(0x5eed1234);
+
+    for (let runIdx = 0; runIdx < 16; runIdx++) {
+      resetReplyTranslationsForTests();
+      setToken(`seeded-${runIdx}`);
+
+      const oracleEnded = new Set<string>();
+      const oracleKept = new Set<string>();
+      const oracleTexts = new Map<string, string>();
+      const dropOraclePartial = () => {
+        for (const id of [...oracleTexts.keys()]) {
+          if (!oracleEnded.has(id)) oracleTexts.delete(id);
+        }
+      };
+
+      const sent: Record<string, unknown>[] = [];
+      let activeTaskId = "";
+      let activeCursor = 0;
+      let taskSeq = 0;
+      let pendingPoll: Deferred<unknown> | null = null;
+      let pollReq: Record<string, unknown> | null = null;
+      let goneInCycle = 0;
+
+      request.mockImplementation(async (_path: string, init: { json: Record<string, unknown> }) => {
+        sent.push(init.json);
+        if (init.json.cancel) return { id: init.json.id, events: [], next: activeCursor };
+        if (init.json.stream) {
+          taskSeq++;
+          activeTaskId = `s${runIdx}-t${taskSeq}`;
+          activeCursor = 1;
+          return { id: activeTaskId, events: [restartStart], next: 1 };
+        }
+        pollReq = init.json;
+        pendingPoll = deferred<unknown>();
+        return pendingPoll.promise;
+      });
+
+      const flush = async () => {
+        for (let i = 0; i < 12; i++) await Promise.resolve();
+      };
+
+      const entry = replyTranslationEntry(restartReply, "en", "assistant");
+      entry.show();
+      await flush();
+
+      const assertInvariants = (label: string) => {
+        for (const b of restartBlocks) {
+          expect(entry.ended.has(b.id), `${label}: ended ${b.id}`).toBe(oracleEnded.has(b.id));
+          expect(entry.kept.has(b.id), `${label}: kept ${b.id}`).toBe(oracleKept.has(b.id));
+          expect(entry.texts.get(b.id), `${label}: text ${b.id}`).toBe(oracleTexts.get(b.id));
+        }
+        const wantTranslated = expectedTranslated(oracleEnded, oracleKept, oracleTexts, entry.running);
+        expect(translatedText(entry), `${label}: translatedText`).toBe(wantTranslated);
+
+        const reqCount = sent.length;
+        const prevMode = entry.mode;
+        entry.setMode("translation");
+        expect(copiedText(entry), `${label}: translation copy`).toBe(wantTranslated);
+        expect(entry.copied(), `${label}: entry.copied translation`).toBe(wantTranslated);
+        entry.setMode("bilingual");
+        const wantBilingual = expectedBilingualCopy(oracleEnded, oracleKept, oracleTexts);
+        expect(copiedText(entry), `${label}: bilingual copy`).toBe(wantBilingual);
+        expect(entry.copied(), `${label}: entry.copied bilingual`).toBe(wantBilingual);
+        entry.setMode(prevMode);
+        expect(sent, `${label}: mode switch sends no requests`).toHaveLength(reqCount);
+      };
+
+      assertInvariants(`run${runIdx}-init`);
+      let consecutiveNetFailures = 0;
+
+      for (let step = 0; step < 12; step++) {
+        const remaining = restartBlocks.filter((b) => !oracleEnded.has(b.id));
+        if (!remaining.length) break;
+        const roll = rand();
+        const tag = `run${runIdx}-step${step}`;
+
+        if (roll < 0.34) {
+          // Emit a delta for an un-ended block and verify accumulation.
+          const target = remaining[Math.floor(rand() * remaining.length)];
+          const chunk = `r${taskSeq}s${step}_`;
+          const poll = pendingPoll!;
+          expect(poll, `${tag}: pending poll before delta`).not.toBeNull();
+          pendingPoll = null;
+          expect(pollReq).toEqual({ id: activeTaskId, after: activeCursor });
+          activeCursor += 1;
+          consecutiveNetFailures = 0;
+          oracleTexts.set(target.id, (oracleTexts.get(target.id) ?? "") + chunk);
+          poll.resolve({ id: activeTaskId, events: [{ type: "delta", id: target.id, text: chunk }], next: activeCursor });
+          await flush();
+          assertInvariants(`${tag}-delta`);
+        } else if (roll < 0.56) {
+          // End an un-ended block (either translated or kept verbatim).
+          const target = remaining[Math.floor(rand() * remaining.length)];
+          const isKept = rand() < 0.35;
+          const finalText = `final_${runIdx}_${target.id}`;
+          const poll = pendingPoll!;
+          expect(poll, `${tag}: pending poll before end`).not.toBeNull();
+          pendingPoll = null;
+          expect(pollReq).toEqual({ id: activeTaskId, after: activeCursor });
+          activeCursor += 1;
+          consecutiveNetFailures = 0;
+          oracleEnded.add(target.id);
+          if (isKept) {
+            oracleKept.add(target.id);
+            oracleTexts.delete(target.id);
+          } else {
+            oracleKept.delete(target.id);
+            oracleTexts.set(target.id, finalText);
+          }
+          poll.resolve({
+            id: activeTaskId,
+            events: [isKept ? { type: "end", id: target.id, kept: true } : { type: "end", id: target.id, text: finalText }],
+            next: activeCursor,
+          });
+          await flush();
+          assertInvariants(`${tag}-end`);
+        } else if (roll < 0.72 && consecutiveNetFailures < 3) {
+          // Transient network failure: must keep partial text and resume with exact same task id and cursor.
+          const beforeTaskId = activeTaskId;
+          const beforeCursor = activeCursor;
+          const startsBefore = sent.filter((s) => s.stream).length;
+          const poll = pendingPoll!;
+          expect(poll, `${tag}: pending poll before net drop`).not.toBeNull();
+          pendingPoll = null;
+          consecutiveNetFailures += 1;
+          poll.reject(new TypeError("Failed to fetch"));
+          await flush();
+          assertInvariants(`${tag}-net-backoff`);
+          await vi.advanceTimersByTimeAsync(300 * consecutiveNetFailures);
+          await flush();
+          expect(sent.filter((s) => s.stream)).toHaveLength(startsBefore);
+          expect(pollReq).toEqual({ id: beforeTaskId, after: beforeCursor });
+          assertInvariants(`${tag}-net-resumed`);
+        } else if (roll < 0.88) {
+          // 404 translation_gone: first one restarts cleanly without stale partials; second one fails cleanly.
+          const prevTaskId = activeTaskId;
+          const startsBefore = sent.filter((s) => s.stream).length;
+          const poll = pendingPoll!;
+          expect(poll, `${tag}: pending poll before translation_gone`).not.toBeNull();
+          pendingPoll = null;
+          consecutiveNetFailures = 0;
+          dropOraclePartial();
+          poll.reject(goneError());
+          await flush();
+          if (goneInCycle === 0) {
+            goneInCycle = 1;
+            expect(sent.filter((s) => s.stream)).toHaveLength(startsBefore + 1);
+            expect(activeTaskId).not.toBe(prevTaskId);
+            expect(entry.phase).toBe("streaming");
+            expect(pollReq).toEqual({ id: activeTaskId, after: 1 });
+            assertInvariants(`${tag}-gone-restarted`);
+          } else {
+            expect(sent.filter((s) => s.stream)).toHaveLength(startsBefore);
+            expect(entry.phase).toBe("failed");
+            assertInvariants(`${tag}-gone-capped`);
+            // Explicit show() resets the restart cycle cleanly.
+            goneInCycle = 0;
+            entry.show();
+            await flush();
+            expect(entry.phase).toBe("streaming");
+            assertInvariants(`${tag}-gone-reshow`);
+          }
+        } else {
+          // Manual hide then show: cancels hub task, drops partial text, preserves ended and kept blocks.
+          const prevTaskId = activeTaskId;
+          pendingPoll = null;
+          consecutiveNetFailures = 0;
+          dropOraclePartial();
+          entry.hide();
+          expect(entry.phase).toBe("stopped");
+          expect(sent.at(-1)).toEqual({ id: prevTaskId, cancel: true });
+          assertInvariants(`${tag}-hidden`);
+          goneInCycle = 0;
+          entry.show();
+          await flush();
+          expect(entry.phase).toBe("streaming");
+          assertInvariants(`${tag}-reshown`);
+        }
+      }
+
+      // Finish remaining blocks and verify done state.
+      const finalEvents: Record<string, unknown>[] = [];
+      for (const b of restartBlocks) {
+        if (!oracleEnded.has(b.id)) {
+          const text = `done_${runIdx}_${b.id}`;
+          oracleEnded.add(b.id);
+          oracleKept.delete(b.id);
+          oracleTexts.set(b.id, text);
+          finalEvents.push({ type: "end", id: b.id, text });
+        }
+      }
+      finalEvents.push({ type: "done" });
+      const finalPoll = pendingPoll!;
+      expect(finalPoll, `run${runIdx}: final pending poll`).not.toBeNull();
+      pendingPoll = null;
+      activeCursor += finalEvents.length;
+      finalPoll.resolve({ id: activeTaskId, events: finalEvents, next: activeCursor });
+      await flush();
+      expect(entry.phase).toBe("done");
+      assertInvariants(`run${runIdx}-done`);
+    }
+  });
+});
