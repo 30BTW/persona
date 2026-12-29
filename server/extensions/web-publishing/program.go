@@ -42,7 +42,7 @@ var Locales = map[string][]byte{
 
 const (
 	maxRenderBodyBytes   = 4 << 20   // 4 MiB
-	maxRenderOutputBytes = 32 << 20  // 32 MiB rendered text bound against section_titles fan-out amplification
+	maxRenderOutputBytes = 32 << 20  // 32 MiB JSON-encoded render response bound against fan-out and escaping amplification
 	maxPublishArgsBytes  = 16 << 20  // 16 MiB
 	maxReviewArgsBytes   = 64 << 10  // 64 KiB
 	maxStateKeyBytes     = 128       // schema state key/prefix bound
@@ -710,6 +710,10 @@ func writeRenderDecodeError(out http.ResponseWriter, err error) {
 }
 
 func render(out http.ResponseWriter, req *http.Request) {
+	renderWithOutputLimit(out, req, maxRenderOutputBytes)
+}
+
+func renderWithOutputLimit(out http.ResponseWriter, req *http.Request, maxOutputBytes int) {
 	if req == nil || req.URL == nil {
 		out.WriteHeader(http.StatusBadRequest)
 		return
@@ -729,7 +733,10 @@ func render(out http.ResponseWriter, req *http.Request) {
 		out.WriteHeader(http.StatusRequestTimeout)
 		return
 	}
-	var text string
+	var (
+		payload []byte
+		err     error
+	)
 	switch req.URL.Path {
 	case "/shares":
 		var result reviewsListResult
@@ -737,32 +744,21 @@ func render(out http.ResponseWriter, req *http.Request) {
 			writeRenderDecodeError(out, err)
 			return
 		}
-		var err error
-		text, err = formatReviewSharesListBounded(result, maxRenderOutputBytes)
-		if err != nil {
-			out.WriteHeader(http.StatusRequestEntityTooLarge)
-			return
-		}
+		payload, err = formatReviewSharesListJSONBounded(result, maxOutputBytes)
 	case "/comments", "/summary":
 		var result reviewsGetResult
 		if err := decodeRenderBody(out, req, &result); err != nil {
 			writeRenderDecodeError(out, err)
 			return
 		}
-		var err error
-		text, err = formatReviewCommentsGetBounded(result, req.URL.Path == "/comments", maxRenderOutputBytes)
-		if err != nil {
-			out.WriteHeader(http.StatusRequestEntityTooLarge)
-			return
-		}
+		payload, err = formatReviewCommentsGetJSONBounded(result, req.URL.Path == "/comments", maxOutputBytes)
 	}
-	payload, err := json.Marshal(text)
 	if err != nil {
-		out.WriteHeader(http.StatusInternalServerError)
+		out.WriteHeader(http.StatusRequestEntityTooLarge)
 		return
 	}
 	out.Header().Set("Content-Type", "application/json")
-	_, _ = out.Write(append(payload, '\n'))
+	_, _ = out.Write(payload)
 }
 
 func Program() ext.Program {

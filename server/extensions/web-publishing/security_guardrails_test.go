@@ -1,12 +1,14 @@
 package webpublishing
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -80,6 +82,266 @@ func TestRenderRejectsSectionTitlesAmplification(t *testing.T) {
 		render(rec, req)
 		if rec.Code != http.StatusRequestTimeout {
 			t.Errorf("read error %v: status = %d, want %d", readErr, rec.Code, http.StatusRequestTimeout)
+		}
+	}
+}
+
+func TestRenderRejectsJSONEscapingAmplification(t *testing.T) {
+	buildCommentsFixture := func(t *testing.T, rawTitle string, commentCount int) string {
+		t.Helper()
+		encodedTitle, err := json.Marshal(rawTitle)
+		if err != nil {
+			t.Fatalf("marshal fixture title: %v", err)
+		}
+		var body strings.Builder
+		body.WriteString(`{"review":{"id":"rev_1","title":"Spec","status":"active"},"section_titles":{"s":`)
+		body.Write(encodedTitle)
+		body.WriteString(`},"comments":[`)
+		for i := range commentCount {
+			if i > 0 {
+				body.WriteByte(',')
+			}
+			body.WriteString(`{"section_key":"s"}`)
+		}
+		body.WriteString(`]}`)
+		if body.Len() >= maxRenderBodyBytes {
+			t.Fatalf("fixture body = %d bytes, want < %d", body.Len(), maxRenderBodyBytes)
+		}
+		return body.String()
+	}
+
+	cases := []struct {
+		name         string
+		rawTitle     string
+		commentCount int
+	}{
+		{
+			// 16 KiB '&' x 400 comments: plain rendered text is ~6.6 MiB (< 32 MiB),
+			// while JSON escaping '&' -> '\u0026' (6x) expands the response to ~39.4 MiB (> 32 MiB).
+			name:         "ampersand_6x_expansion",
+			rawTitle:     strings.Repeat("&", 16384),
+			commentCount: 400,
+		},
+		{
+			// 16 KiB '<>' x 300 comments: quoteUntrusted produces ~28.8 MiB plain text (< 32 MiB),
+			// while JSON escaping every '\' in '\u003c'/'\u003e' pushes the response to ~33.6 MiB (> 32 MiB).
+			name:         "angle_brackets_double_escape",
+			rawTitle:     strings.Repeat("<>", 8192),
+			commentCount: 300,
+		},
+		{
+			// Control characters, line separators, quotes, backslashes, and HTML-escaped chars combined:
+			// plain rendered text stays below 32 MiB while final JSON exceeds 32 MiB.
+			name:         "controls_and_quotes_expansion",
+			rawTitle:     strings.Repeat("&\x00\x1f\u2028\u2029\"\\<>", 1200),
+			commentCount: 500,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture := buildCommentsFixture(t, tc.rawTitle, tc.commentCount)
+			var parsed reviewsGetResult
+			if err := json.Unmarshal([]byte(fixture), &parsed); err != nil {
+				t.Fatalf("unmarshal fixture: %v", err)
+			}
+			plainText, err := formatReviewCommentsGetBounded(parsed, true, maxRenderOutputBytes)
+			if err != nil {
+				t.Fatalf("expected plain text to fit under %d bytes, got err=%v", maxRenderOutputBytes, err)
+			}
+			if len(plainText) >= maxRenderOutputBytes {
+				t.Fatalf("plain text len = %d, want < %d", len(plainText), maxRenderOutputBytes)
+			}
+
+			req := httptest.NewRequest(http.MethodPost, "/comments", strings.NewReader(fixture))
+			rec := httptest.NewRecorder()
+			render(rec, req)
+			if rec.Code != http.StatusRequestEntityTooLarge {
+				t.Fatalf("%s: status = %d (plain=%d, json=%d), want %d",
+					tc.name, rec.Code, len(plainText), rec.Body.Len(), http.StatusRequestEntityTooLarge)
+			}
+			if rec.Body.Len() != 0 {
+				t.Fatalf("%s: 413 response wrote %d bytes, want 0", tc.name, rec.Body.Len())
+			}
+		})
+	}
+
+	t.Run("massive_ampersand_amplification_bounded_alloc", func(t *testing.T) {
+		// 16 KiB '&' x 1,800 comments: plain text is ~29.5 MiB (< 32 MiB), while naive
+		// json.Marshal(text) would allocate a ~177 MiB JSON byte slice before checking length.
+		fixture := buildCommentsFixture(t, strings.Repeat("&", 16384), 1800)
+		var parsed reviewsGetResult
+		if err := json.Unmarshal([]byte(fixture), &parsed); err != nil {
+			t.Fatalf("unmarshal fixture: %v", err)
+		}
+		plainText, err := formatReviewCommentsGetBounded(parsed, true, maxRenderOutputBytes)
+		if err != nil {
+			t.Fatalf("expected plain text < %d bytes, got err=%v", maxRenderOutputBytes, err)
+		}
+		if len(plainText) >= maxRenderOutputBytes {
+			t.Fatalf("plain text len = %d, want < %d", len(plainText), maxRenderOutputBytes)
+		}
+
+		runtime.GC()
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		req := httptest.NewRequest(http.MethodPost, "/comments", strings.NewReader(fixture))
+		rec := httptest.NewRecorder()
+		render(rec, req)
+		runtime.ReadMemStats(&after)
+
+		if rec.Code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("massive '&' amplification status = %d (body=%d), want 413", rec.Code, rec.Body.Len())
+		}
+		if rec.Body.Len() != 0 {
+			t.Fatalf("massive '&' amplification wrote %d bytes, want 0", rec.Body.Len())
+		}
+		allocDelta := after.TotalAlloc - before.TotalAlloc
+		const maxAllowedAlloc = 128 << 20 // strictly below naive ~177 MiB JSON buffer allocation
+		if allocDelta >= maxAllowedAlloc {
+			t.Fatalf("massive '&' amplification allocated %d bytes (>= %d), expected streaming abort before oversized allocation", allocDelta, maxAllowedAlloc)
+		}
+	})
+
+	t.Run("all_endpoints_exact_json_cap_boundaries", func(t *testing.T) {
+		now := time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC)
+		tricky := "A&B<C>D\"E\\F\x00\x1f\t\n\r\u2028\u2029"
+
+		sharesPayload := reviewsListResult{
+			Reviews: []reviewShareSummary{
+				{ID: "rev_1", Title: tricky, Status: "active", CreatedAt: now, UpdatedAt: now},
+			},
+		}
+		commentsPayload := reviewsGetResult{
+			Review:        reviewShareSummary{ID: "rev_1", Title: tricky, Status: "active", CreatedAt: now, UpdatedAt: now},
+			SectionTitles: map[string]string{"s": tricky},
+			Comments: []reviewShareComment{
+				{ID: "c1", SectionKey: "s", AuthorName: "Alice & Bob", Body: tricky, CreatedAt: now},
+			},
+			Events: []reviewShareCommentEvent{
+				{ID: "e1", CommentID: "c1", ActorName: "Owner", EventKind: "status", FromStatus: "open", ToStatus: "resolved", Note: tricky, CreatedAt: now},
+			},
+		}
+
+		endpoints := []struct {
+			path     string
+			bodyObj  any
+			wantText string
+		}{
+			{"/shares", sharesPayload, formatReviewSharesList(sharesPayload)},
+			{"/comments", commentsPayload, formatReviewCommentsGet(commentsPayload, true)},
+			{"/summary", commentsPayload, formatReviewCommentsGet(commentsPayload, false)},
+		}
+
+		for _, ep := range endpoints {
+			rawReq, err := json.Marshal(ep.bodyObj)
+			if err != nil {
+				t.Fatalf("marshal %s request: %v", ep.path, err)
+			}
+			wantJSON, err := json.Marshal(ep.wantText)
+			if err != nil {
+				t.Fatalf("marshal %s expected text: %v", ep.path, err)
+			}
+			wantWire := append(wantJSON, '\n')
+			if len(wantWire) <= len(ep.wantText) {
+				t.Fatalf("%s: expected JSON expansion (%d <= %d)", ep.path, len(wantWire), len(ep.wantText))
+			}
+
+			// Exact JSON limit succeeds and matches append(json.Marshal(text), '\n') byte-for-byte.
+			req := httptest.NewRequest(http.MethodPost, ep.path, bytes.NewReader(rawReq))
+			rec := httptest.NewRecorder()
+			renderWithOutputLimit(rec, req, len(wantWire))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("%s exact JSON limit (%d): status = %d, want 200", ep.path, len(wantWire), rec.Code)
+			}
+			if !bytes.Equal(rec.Body.Bytes(), wantWire) {
+				t.Fatalf("%s exact JSON limit output mismatch:\ngot:  %q\nwant: %q", ep.path, rec.Body.Bytes(), wantWire)
+			}
+
+			// One byte under the JSON limit (even though still > len(wantText)) must fail closed with 413.
+			if len(wantWire)-1 < len(ep.wantText) {
+				t.Fatalf("%s: test fixture JSON overhead too small (%d vs %d)", ep.path, len(wantWire), len(ep.wantText))
+			}
+			req = httptest.NewRequest(http.MethodPost, ep.path, bytes.NewReader(rawReq))
+			rec = httptest.NewRecorder()
+			renderWithOutputLimit(rec, req, len(wantWire)-1)
+			if rec.Code != http.StatusRequestEntityTooLarge || rec.Body.Len() != 0 {
+				t.Fatalf("%s under JSON limit (%d): status=%d body=%d, want 413 empty", ep.path, len(wantWire)-1, rec.Code, rec.Body.Len())
+			}
+
+			// Tiny limit below the 3-byte empty JSON string response (`""\n`) fails closed with 413.
+			req = httptest.NewRequest(http.MethodPost, ep.path, bytes.NewReader(rawReq))
+			rec = httptest.NewRecorder()
+			renderWithOutputLimit(rec, req, 2)
+			if rec.Code != http.StatusRequestEntityTooLarge || rec.Body.Len() != 0 {
+				t.Fatalf("%s tiny limit (2): status=%d body=%d, want 413 empty", ep.path, rec.Code, rec.Body.Len())
+			}
+		}
+	})
+}
+
+func TestJSONContentEncodingMatchesStdlib(t *testing.T) {
+	samples := []string{
+		"",
+		"plain ASCII 123 !@#$%^*()_+-=[]{}|;:',./?",
+		`&<>"\`,
+		"\x00\x01\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x1f\x7f",
+		"\u0080\u0085\u009f\u2028\u2029\ufeff\ufffd",
+		"中文 🚀 mixed & <tag> \"quote\" \\slash\nline2",
+		"invalid\xffutf8\xfe\x80tail",
+	}
+	for b := range 256 {
+		samples = append(samples, string([]byte{byte(b)}))
+	}
+
+	for _, s := range samples {
+		wantJSON, err := json.Marshal(s)
+		if err != nil {
+			t.Fatalf("json.Marshal(%q): %v", s, err)
+		}
+		wantWire := append(wantJSON, '\n')
+		wantContentLen := len(wantJSON) - 2
+
+		gotLenStr, okStr := jsonContentLenBounded(s, -1)
+		if !okStr || gotLenStr != wantContentLen {
+			t.Fatalf("jsonContentLenBounded(string %q) = (%d, %v), want (%d, true)", s, gotLenStr, okStr, wantContentLen)
+		}
+		gotLenBytes, okBytes := jsonContentLenBounded([]byte(s), -1)
+		if !okBytes || gotLenBytes != wantContentLen {
+			t.Fatalf("jsonContentLenBounded([]byte %q) = (%d, %v), want (%d, true)", s, gotLenBytes, okBytes, wantContentLen)
+		}
+		if wantContentLen > 0 {
+			if _, ok := jsonContentLenBounded(s, wantContentLen-1); ok {
+				t.Fatalf("jsonContentLenBounded(%q, %d) unexpectedly succeeded", s, wantContentLen-1)
+			}
+		}
+
+		// Verify writeString matches stdlib byte-for-byte.
+		wStr := newBoundedJSONReviewWriter(len(wantWire))
+		wStr.writeString(s)
+		gotStr, err := wStr.finishJSON()
+		if err != nil || !bytes.Equal(gotStr, wantWire) {
+			t.Fatalf("writeString(%q): err=%v got=%q want=%q", s, err, gotStr, wantWire)
+		}
+
+		// Verify Write([]byte) matches stdlib byte-for-byte.
+		wBytes := newBoundedJSONReviewWriter(len(wantWire))
+		if _, err := wBytes.Write([]byte(s)); err != nil {
+			t.Fatalf("Write(%q): %v", s, err)
+		}
+		gotBytes, err := wBytes.finishJSON()
+		if err != nil || !bytes.Equal(gotBytes, wantWire) {
+			t.Fatalf("Write(%q): err=%v got=%q want=%q", s, err, gotBytes, wantWire)
+		}
+
+		// Verify single-byte writeByte matches stdlib for every 1-byte input.
+		if len(s) == 1 {
+			wByte := newBoundedJSONReviewWriter(len(wantWire))
+			wByte.writeByte(s[0])
+			gotByte, err := wByte.finishJSON()
+			if err != nil || !bytes.Equal(gotByte, wantWire) {
+				t.Fatalf("writeByte(0x%02x): err=%v got=%q want=%q", s[0], err, gotByte, wantWire)
+			}
 		}
 	}
 }
@@ -467,6 +729,185 @@ func TestGuardrailsRapidProperty(t *testing.T) {
 	if jsonAccept == 0 || jsonReject == 0 || structReject == 0 || mapAccept == 0 || boundAccept == 0 || boundReject == 0 {
 		t.Fatalf("anti-vacuity failure: jsonAccept=%d jsonReject=%d structReject=%d mapAccept=%d boundAccept=%d boundReject=%d",
 			jsonAccept, jsonReject, structReject, mapAccept, boundAccept, boundReject)
+	}
+}
+
+func TestRenderJSONOutputCapRapidProperty(t *testing.T) {
+	alphabet := []string{
+		"a", "Z", "0", " ", "&", "&&&", "<", ">", `"`, `\`,
+		"\x00", "\b", "\f", "\n", "\r", "\t", "\x1f", "\x7f",
+		"\u0085", "\u2028", "\u2029", "\ufeff", "\u202e",
+		"中文", "🚀", "->", "|",
+	}
+	now := time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC)
+
+	var (
+		seenSharesOK        int
+		seenCommentsOK      int
+		seenSummaryOK       int
+		seenEscapingGap413  int
+		seenExactJSONCapOK  int
+		seenUnderJSONCap413 int
+	)
+
+	drawText := func(rt *rapid.T, label string) string {
+		n := rapid.IntRange(1, 16).Draw(rt, label+"_n")
+		var sb strings.Builder
+		for i := range n {
+			sb.WriteString(rapid.SampledFrom(alphabet).Draw(rt, fmt.Sprintf("%s_%d", label, i)))
+		}
+		return sb.String()
+	}
+
+	rapid.Check(t, func(rt *rapid.T) {
+		endpoint := rapid.IntRange(0, 2).Draw(rt, "endpoint")
+		// Ensure every generated payload has at least one escaping-amplified character so
+		// len(wantWire) > len(wantText) is exercised consistently.
+		title := drawText(rt, "title") + "&<>\""
+		bodyText := drawText(rt, "body") + "&\\\n"
+
+		var (
+			path     string
+			rawReq   []byte
+			wantText string
+			err      error
+		)
+		switch endpoint {
+		case 0:
+			path = "/shares"
+			revCount := rapid.IntRange(1, 4).Draw(rt, "rev_count")
+			revs := make([]reviewShareSummary, revCount)
+			for i := range revCount {
+				revs[i] = reviewShareSummary{
+					ID:            fmt.Sprintf("r%d", i),
+					Title:         title,
+					Status:        "active",
+					SourceMachine: bodyText,
+					CreatedAt:     now,
+					UpdatedAt:     now,
+				}
+			}
+			payload := reviewsListResult{Reviews: revs}
+			wantText = formatReviewSharesList(payload)
+			rawReq, err = json.Marshal(payload)
+		case 1:
+			path = "/comments"
+			cmtCount := rapid.IntRange(1, 5).Draw(rt, "cmt_count")
+			cmts := make([]reviewShareComment, cmtCount)
+			for i := range cmtCount {
+				cmts[i] = reviewShareComment{
+					ID:         fmt.Sprintf("c%d", i),
+					SectionKey: "sec",
+					AuthorName: "User & Co",
+					Body:       bodyText,
+					CreatedAt:  now,
+				}
+			}
+			payload := reviewsGetResult{
+				Review:        reviewShareSummary{ID: "r1", Title: title, Status: "active", CreatedAt: now, UpdatedAt: now},
+				SectionTitles: map[string]string{"sec": title},
+				Comments:      cmts,
+				Events: []reviewShareCommentEvent{
+					{ID: "e1", CommentID: "c0", ActorName: "Owner", EventKind: "status", FromStatus: "open", ToStatus: "resolved", Note: bodyText, CreatedAt: now},
+				},
+			}
+			wantText = formatReviewCommentsGet(payload, true)
+			rawReq, err = json.Marshal(payload)
+		default:
+			path = "/summary"
+			payload := reviewsGetResult{
+				Review: reviewShareSummary{ID: "r1", Title: title, Status: "active", SourceMachine: bodyText, CreatedAt: now, UpdatedAt: now},
+			}
+			wantText = formatReviewCommentsGet(payload, false)
+			rawReq, err = json.Marshal(payload)
+		}
+		if err != nil {
+			rt.Fatalf("marshal %s request: %v", path, err)
+		}
+
+		wantJSON, err := json.Marshal(wantText)
+		if err != nil {
+			rt.Fatalf("marshal expected text: %v", err)
+		}
+		wantWire := append(wantJSON, '\n')
+
+		// 1. Default maxRenderOutputBytes render must succeed with final JSON length <= maxRenderOutputBytes
+		//    and match append(json.Marshal(wantText), '\n') byte-for-byte.
+		req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(rawReq))
+		rec := httptest.NewRecorder()
+		render(rec, req)
+		if rec.Code != http.StatusOK {
+			rt.Fatalf("render %s status = %d, want 200", path, rec.Code)
+		}
+		if rec.Body.Len() > maxRenderOutputBytes {
+			rt.Fatalf("render %s response %d bytes exceeds maxRenderOutputBytes (%d)", path, rec.Body.Len(), maxRenderOutputBytes)
+		}
+		if !bytes.Equal(rec.Body.Bytes(), wantWire) {
+			rt.Fatalf("render %s response bytes differ from json.Marshal(text)+'\\n'", path)
+		}
+		var roundTrip string
+		if err := json.Unmarshal(rec.Body.Bytes(), &roundTrip); err != nil || roundTrip != wantText {
+			rt.Fatalf("render %s round-trip failed: err=%v", path, err)
+		}
+		switch endpoint {
+		case 0:
+			seenSharesOK++
+		case 1:
+			seenCommentsOK++
+		default:
+			seenSummaryOK++
+		}
+
+		// 2. Exact JSON response cap accepts and strictly satisfies len(body) <= cap.
+		req = httptest.NewRequest(http.MethodPost, path, bytes.NewReader(rawReq))
+		rec = httptest.NewRecorder()
+		renderWithOutputLimit(rec, req, len(wantWire))
+		if rec.Code != http.StatusOK || rec.Body.Len() > len(wantWire) || !bytes.Equal(rec.Body.Bytes(), wantWire) {
+			rt.Fatalf("renderWithOutputLimit(%s, %d): status=%d len=%d", path, len(wantWire), rec.Code, rec.Body.Len())
+		}
+		seenExactJSONCapOK++
+
+		// 3. Any cap strictly below len(wantWire) fails closed with 413 and empty body,
+		//    specifically including caps in [len(wantText), len(wantWire)-1] (escaping amplification gap).
+		deficit := rapid.IntRange(1, min(len(wantWire)-1, 32)).Draw(rt, "cap_deficit")
+		underCap := len(wantWire) - deficit
+		req = httptest.NewRequest(http.MethodPost, path, bytes.NewReader(rawReq))
+		rec = httptest.NewRecorder()
+		renderWithOutputLimit(rec, req, underCap)
+		if rec.Code != http.StatusRequestEntityTooLarge || rec.Body.Len() != 0 {
+			rt.Fatalf("renderWithOutputLimit(%s, %d < %d): status=%d body=%d, want 413 empty",
+				path, underCap, len(wantWire), rec.Code, rec.Body.Len())
+		}
+		seenUnderJSONCap413++
+
+		if len(wantWire) > len(wantText) {
+			gapCap := rapid.IntRange(len(wantText), len(wantWire)-1).Draw(rt, "gap_cap")
+			req = httptest.NewRequest(http.MethodPost, path, bytes.NewReader(rawReq))
+			rec = httptest.NewRecorder()
+			renderWithOutputLimit(rec, req, gapCap)
+			if rec.Code != http.StatusRequestEntityTooLarge || rec.Body.Len() != 0 {
+				rt.Fatalf("escaping gap %s (plain=%d <= cap=%d < json=%d): status=%d body=%d, want 413 empty",
+					path, len(wantText), gapCap, len(wantWire), rec.Code, rec.Body.Len())
+			}
+			seenEscapingGap413++
+		}
+	})
+
+	minObs := 10
+	if testing.Short() {
+		minObs = 1
+	}
+	for name, count := range map[string]int{
+		"sharesOK":        seenSharesOK,
+		"commentsOK":      seenCommentsOK,
+		"summaryOK":       seenSummaryOK,
+		"exactJSONCapOK":  seenExactJSONCapOK,
+		"underJSONCap413": seenUnderJSONCap413,
+		"escapingGap413":  seenEscapingGap413,
+	} {
+		if count < minObs {
+			t.Fatalf("anti-vacuity failure: %s count = %d, want >= %d", name, count, minObs)
+		}
 	}
 }
 
