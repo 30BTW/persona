@@ -419,3 +419,79 @@ func TestCredentialTokenRuleKeepsCommonFilenamesAndRedactsCredentials(t *testing
 		}
 	}
 }
+
+func TestRedactNormalizedPasswordAndBase64Variants(t *testing.T) {
+	clearProxyEnv(t)
+	for _, rawPassword := range []string{
+		"synthetic\u200b-nextcloud-app-password",
+		"synthetic\u200d-nextcloud-app-password",
+		"abc\u2060def",
+		"abc\ufeffdef",
+	} {
+		if !validPassword(rawPassword) {
+			t.Fatalf("validPassword rejected invisible-format password %q", rawPassword)
+		}
+		variants := []string{}
+		for _, v := range []string{rawPassword, normalizeMultiline(rawPassword), stripAllFormat(rawPassword)} {
+			if v == "" {
+				continue
+			}
+			duplicate := false
+			for _, seen := range variants {
+				if seen == v {
+					duplicate = true
+					break
+				}
+			}
+			if !duplicate {
+				variants = append(variants, v)
+			}
+		}
+		for _, variant := range variants {
+			out := redactSecrets("line "+variant+" end", "reader", rawPassword)
+			if strings.Contains(out, variant) || strings.Contains(out, rawPassword) || !strings.Contains(out, "[REDACTED]") {
+				t.Fatalf("password %q variant %q leaked: %q", rawPassword, variant, out)
+			}
+			for _, encoded := range []string{url.QueryEscape(variant), url.PathEscape(variant)} {
+				if encoded == variant {
+					continue
+				}
+				out := redactSecrets("line "+encoded+" end", "reader", rawPassword)
+				if strings.Contains(out, encoded) || strings.Contains(out, variant) {
+					t.Fatalf("password %q encoded variant %q leaked: %q", rawPassword, encoded, out)
+				}
+			}
+			basic := base64.StdEncoding.EncodeToString([]byte("reader:" + variant))
+			out = redactSecrets("Authorization: Basic "+basic, "reader", rawPassword)
+			if strings.Contains(out, basic) || strings.Contains(out, "[REDACTED]") && strings.Contains(out, basic) {
+				t.Fatalf("password %q normalized basic %q leaked: %q", rawPassword, basic, out)
+			}
+		}
+	}
+
+	clearProxyEnv(t)
+	t.Setenv("HTTPS_PROXY", "http://proxy\u200buser:proxy\u200bpass@proxy.example:8080")
+	out := redactSecrets("via proxyuser:proxypass and proxyuser and proxypass", "reader", "unrelated-password")
+	for _, leak := range []string{"proxyuser", "proxypass"} {
+		if strings.Contains(out, leak) {
+			t.Fatalf("proxy credential with invisible format leaked %q: %q", leak, out)
+		}
+	}
+
+	rawPassword := "synthetic\u200b-nextcloud-app-password"
+	modified, _ := parseLastModified("Tue, 10 Nov 2026 10:00:00 GMT")
+	entry := digestEntry{
+		Path:        "Notes/a.md",
+		Item:        fileEntry{Href: "/remote.php/dav/files/reader/Notes/a.md", DisplayName: "name " + normalizeMultiline(rawPassword), ContentType: "text/markdown", LastModified: "Tue, 10 Nov 2026 10:00:00 GMT", FileID: 1},
+		Kind:        "markdown",
+		Modified:    modified,
+		HasModified: true,
+	}
+	report := buildDigestReport([]digestEntry{entry}, digestArgs{Query: "notes", Kind: "all", Limit: 20}, modified, "reader", rawPassword)
+	if strings.Contains(report, normalizeMultiline(rawPassword)) || strings.Contains(report, rawPassword) {
+		t.Fatalf("digest report leaked normalized password: %q", report)
+	}
+	if !strings.Contains(report, "[REDACTED]") {
+		t.Fatalf("digest report missing redaction marker: %q", report)
+	}
+}

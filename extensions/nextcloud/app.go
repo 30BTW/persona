@@ -18,18 +18,21 @@ import (
 
 const connectorID = "nextcloud"
 const pageUI = "files"
+const maxQueryRefs = 64
 
 type app struct {
-	noteDrafts  []*noteDraft
-	reviewClock func() time.Time
-	digestClock func() time.Time
-	noteGate    chan struct{}
-	mu          sync.RWMutex
-	client      *client
-	hub         hubNotifier
-	receipts    *writeStore
-	lastOK      time.Time
-	lastErr     error
+	noteDrafts    []*noteDraft
+	reviewClock   func() time.Time
+	digestClock   func() time.Time
+	noteGate      chan struct{}
+	mu            sync.RWMutex
+	client        *client
+	queryRefs     map[string]string
+	queryRefOrder []string
+	hub           hubNotifier
+	receipts      *writeStore
+	lastOK        time.Time
+	lastErr       error
 }
 
 type hubNotifier interface{ Invalidate(string) error }
@@ -63,6 +66,7 @@ func (a *app) clearCredentials() {
 	a.dropNoteLocked("")
 	a.client = newClient("", "", "")
 	a.hub = nil
+	a.queryRefs, a.queryRefOrder = nil, nil
 	a.lastOK, a.lastErr = time.Time{}, nil
 	a.mu.Unlock()
 	closeClientIdle(old)
@@ -100,6 +104,7 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 		old := a.client
 		a.dropNoteLocked("")
 		a.client, a.hub, a.receipts = newClient("", "", ""), notifier, store
+		a.queryRefs, a.queryRefOrder = nil, nil
 		a.lastOK, a.lastErr = time.Time{}, nil
 		a.mu.Unlock()
 		closeClientIdle(old)
@@ -116,6 +121,7 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 	old := a.client
 	a.dropNoteLocked("")
 	a.client, a.hub, a.receipts = next, notifier, store
+	a.queryRefs, a.queryRefOrder = nil, nil
 	a.lastOK, a.lastErr = time.Time{}, nil
 	a.mu.Unlock()
 	closeClientIdle(old)
@@ -126,6 +132,53 @@ func (a *app) snapshot() (*client, hubNotifier, *writeStore) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	return a.client, a.hub, a.receipts
+}
+
+// rememberQuery stores a raw search query under a short opaque reference and
+// returns that reference. The bounded table keeps at most maxQueryRefs entries,
+// evicting the oldest reference first.
+func (a *app) rememberQuery(raw string) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.queryRefs == nil {
+		a.queryRefs = map[string]string{}
+	}
+	var ref string
+	for {
+		ref = randomQueryRef()
+		if _, exists := a.queryRefs[ref]; !exists {
+			break
+		}
+	}
+	if len(a.queryRefs) >= maxQueryRefs {
+		for len(a.queryRefOrder) > 0 {
+			oldest := a.queryRefOrder[0]
+			a.queryRefOrder = a.queryRefOrder[1:]
+			if _, ok := a.queryRefs[oldest]; ok {
+				delete(a.queryRefs, oldest)
+				break
+			}
+		}
+		for len(a.queryRefs) >= maxQueryRefs {
+			for key := range a.queryRefs {
+				delete(a.queryRefs, key)
+				break
+			}
+		}
+	}
+	a.queryRefs[ref] = raw
+	a.queryRefOrder = append(a.queryRefOrder, ref)
+	return ref
+}
+
+func (a *app) lookupQuery(ref string) (string, bool) {
+	if a == nil || ref == "" {
+		return "", false
+	}
+	a.mu.RLock()
+	raw, ok := a.queryRefs[ref]
+	a.mu.RUnlock()
+	return raw, ok
 }
 
 func instanceURL(raw string) (string, error) {

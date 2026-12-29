@@ -38,6 +38,8 @@ const (
 	// to the view's per-string limit in both bytes and characters.
 	maxMarkdownBytes = 2000
 	maxMarkdownRunes = 2000
+	queryRefBytes    = 8
+	maxQueryRefBytes = 64
 )
 
 func boundedKey(prefix, raw string) string {
@@ -72,11 +74,33 @@ func fileTitleFor(t *texts, displayName, relPath string) string {
 type pageState struct {
 	Mode         string `json:"m,omitempty"`
 	Query        string `json:"q,omitempty"`
+	QueryRef     string `json:"r,omitempty"`
+	QueryRefAlt  string `json:"qr,omitempty"`
 	Path         string `json:"p,omitempty"`
 	DraftID      string `json:"d,omitempty"`
 	Text         string `json:"t,omitempty"`
 	Kind         string `json:"k,omitempty"`
 	ShowMarkdown bool   `json:"x,omitempty"`
+}
+
+func randomQueryRef() string {
+	var b [queryRefBytes]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(b[:])
+}
+
+func validQueryRef(ref string) error {
+	if len(ref) == 0 || len(ref) > maxQueryRefBytes || strings.TrimSpace(ref) != ref || !utf8.ValidString(ref) {
+		return errors.New("invalid query reference")
+	}
+	for _, r := range ref {
+		if unicode.IsControl(r) || isBiDiControl(r) || isLineSeparator(r) {
+			return errors.New("invalid query reference")
+		}
+	}
+	return nil
 }
 
 func validDraftID(id string) error {
@@ -108,7 +132,7 @@ func readState(r *ext.UIRequest) (pageState, error) {
 	}
 	var st pageState
 	if r.State != "" {
-		if err := decodeStrictObject([]byte(r.State), wire.StateMost, &st, "m", "q", "p", "d", "t", "k", "x"); err != nil {
+		if err := decodeStrictObject([]byte(r.State), wire.StateMost, &st, "m", "q", "r", "qr", "p", "d", "t", "k", "x"); err != nil {
 			return pageState{}, errors.New("invalid page state")
 		}
 	}
@@ -120,7 +144,18 @@ func readState(r *ext.UIRequest) (pageState, error) {
 	default:
 		return pageState{}, errors.New("invalid page state")
 	}
-	if st.Query != "" {
+	if st.QueryRefAlt != "" {
+		if st.QueryRef != "" && st.QueryRef != st.QueryRefAlt {
+			return pageState{}, errors.New("invalid page state")
+		}
+		st.QueryRef = st.QueryRefAlt
+	}
+	st.QueryRefAlt = ""
+	if st.QueryRef != "" {
+		if st.Query != "" || validQueryRef(st.QueryRef) != nil {
+			return pageState{}, errors.New("invalid page state")
+		}
+	} else if st.Query != "" {
 		if _, err := validQuery(st.Query); err != nil {
 			return pageState{}, errors.New("invalid page state")
 		}
@@ -160,7 +195,7 @@ func encodePageState(st pageState) string {
 	if raw := ext.EncodeState(st); raw != "" && len(raw) <= wire.StateMost {
 		return raw
 	}
-	st.Query = ""
+	st.Query, st.QueryRef, st.QueryRefAlt = "", "", ""
 	if raw := ext.EncodeState(st); raw != "" && len(raw) <= wire.StateMost {
 		return raw
 	}
@@ -173,6 +208,26 @@ func encodePageState(st pageState) string {
 		return raw
 	}
 	return ext.EncodeState(pageState{})
+}
+
+// queryState returns either the query itself when redaction leaves it
+// unchanged, or an opaque short reference for a query that needs redaction.
+func (a *app) queryState(raw, username, password string) (string, string) {
+	if raw == "" {
+		return "", ""
+	}
+	if redactInline(raw, username, password) == raw {
+		return raw, ""
+	}
+	return "", a.rememberQuery(raw)
+}
+
+func (a *app) searchMarkers(username, password string) []string {
+	markers := []string{redactedMarker}
+	if marker := chooseRedactionMarker(collectSecretSet(username, password)); marker != "" && marker != redactedMarker {
+		markers = append(markers, marker)
+	}
+	return markers
 }
 
 func kindActionValue(raw string) (string, bool) {
@@ -250,14 +305,21 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 				return nil, errors.New("filename search must be at most 100 characters without wildcards")
 			}
 		}
-		st = pageState{Mode: "", Query: clipText(strings.TrimSpace(rawQ), maxQueryChars)}
+		rawQuery := clipText(strings.TrimSpace(rawQ), maxQueryChars)
+		cl, _, _ := a.snapshot()
+		username, password := "", ""
+		if cl != nil {
+			username, password = cl.username, cl.password
+		}
+		query, ref := a.queryState(rawQuery, username, password)
+		st = pageState{Mode: "", Query: query, QueryRef: ref}
 	case "detail":
 		if !validRemotePath(r.Values["path"]) {
 			return nil, errors.New("invalid file path")
 		}
-		st = pageState{Mode: "detail", Query: st.Query, Path: r.Values["path"], Kind: st.Kind}
+		st = pageState{Mode: "detail", Query: st.Query, QueryRef: st.QueryRef, Path: r.Values["path"], Kind: st.Kind}
 	case "back":
-		st = pageState{Query: st.Query, Kind: st.Kind}
+		st = pageState{Query: st.Query, QueryRef: st.QueryRef, Kind: st.Kind}
 	case "create":
 		if st.Mode == "review-create" && validDraftID(st.DraftID) == nil {
 			st = pageState{Mode: "create", DraftID: st.DraftID, Path: st.Path, Text: st.Text}
@@ -306,6 +368,10 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	if r == nil {
 		return nil, errors.New("invalid page request")
 	}
+	if st.QueryRef == "" && st.QueryRefAlt != "" {
+		st.QueryRef = st.QueryRefAlt
+	}
+	st.QueryRefAlt = ""
 	t := textsFor(r.Locale)
 	cl, _, _ := a.snapshot()
 	if cl == nil || cl.base == "" || cl.username == "" || cl.password == "" {
@@ -340,15 +406,53 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		if err != nil {
 			return nil, err
 		}
-		clean := pageState{Mode: "detail", Query: clipText(redactInline(st.Query, cl.username, cl.password), maxQueryChars), Path: st.Path, Kind: st.Kind, ShowMarkdown: st.ShowMarkdown}
+		clean := pageState{Mode: "detail", Path: st.Path, Kind: st.Kind, ShowMarkdown: st.ShowMarkdown}
+		if st.QueryRef != "" {
+			if _, ok := a.lookupQuery(st.QueryRef); ok {
+				clean.QueryRef = st.QueryRef
+			}
+		} else if st.Query != "" {
+			clean.Query, clean.QueryRef = a.queryState(st.Query, cl.username, cl.password)
+		}
 		return detailViewWithCredentials(r, clean, item, text, cl.username, cl.password), nil
 	}
 	if st.Mode != "" {
 		return nil, errors.New("invalid file view")
 	}
-	rawQuery := st.Query
-	clean := pageState{Query: clipText(redactInline(rawQuery, cl.username, cl.password), maxQueryChars), Kind: st.Kind}
-	v := &wire.View{Title: t.files, State: encodePageState(clean), Search: &wire.Search{Placeholder: t.search, Value: clean.Query, Action: wire.Action{ID: "search"}}}
+	var rawQuery, displayQuery string
+	clean := pageState{Kind: st.Kind}
+	if st.QueryRef != "" {
+		if raw, ok := a.lookupQuery(st.QueryRef); ok {
+			rawQuery = raw
+			displayQuery = clipText(redactInline(raw, cl.username, cl.password), maxQueryChars)
+			clean.QueryRef = st.QueryRef
+		} else {
+			// An evicted, expired or restarted handle falls back to the empty
+			// search state and never searches a redacted placeholder.
+			clean = pageState{}
+		}
+	} else if st.Query != "" {
+		markers := a.searchMarkers(cl.username, cl.password)
+		containsMarker := false
+		for _, marker := range markers {
+			if strings.Contains(st.Query, marker) {
+				containsMarker = true
+				break
+			}
+		}
+		if !containsMarker {
+			rawQuery = st.Query
+			displayQuery = clipText(redactInline(rawQuery, cl.username, cl.password), maxQueryChars)
+			if displayQuery != rawQuery {
+				clean.QueryRef = a.rememberQuery(rawQuery)
+			} else {
+				clean.Query = rawQuery
+			}
+		} else {
+			clean = pageState{}
+		}
+	}
+	v := &wire.View{Title: t.files, State: encodePageState(clean), Search: &wire.Search{Placeholder: t.search, Value: displayQuery, Action: wire.Action{ID: "search"}}}
 	section := wire.Section{Title: t.files}
 	var kindSection *wire.Section
 	if rawQuery == "" {
@@ -393,7 +497,7 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 			if r.UIVersion == 3 {
 				// UI version 3 knows Push but not Action.Values, so old apps
 				// open the detail page through a pushed page state.
-				action.Push = &wire.Push{Title: clipText(title, wire.StringMost), State: encodePageState(pageState{Mode: "detail", Query: clean.Query, Path: relPath, Kind: clean.Kind})}
+				action.Push = &wire.Push{Title: clipText(title, wire.StringMost), State: encodePageState(pageState{Mode: "detail", Query: clean.Query, QueryRef: clean.QueryRef, Path: relPath, Kind: clean.Kind})}
 			}
 			section.Items = append(section.Items, wire.Component{
 				Type:     wire.ComponentRow,

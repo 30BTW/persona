@@ -21,6 +21,7 @@ type pageFixtureServer struct {
 	srv      *httptest.Server
 	mu       sync.Mutex
 	requests []string
+	bodies   []string
 	entries  []fileEntry
 	contents map[string]string
 	uploads  []string
@@ -38,6 +39,7 @@ func newPageFixtureServer(t *testing.T, entries []fileEntry, contents map[string
 		body, _ := io.ReadAll(r.Body)
 		f.mu.Lock()
 		f.requests = append(f.requests, r.Method+" "+r.URL.RequestURI())
+		f.bodies = append(f.bodies, string(body))
 		entries := append([]fileEntry(nil), f.entries...)
 		contents := map[string]string{}
 		for k, v := range f.contents {
@@ -104,6 +106,12 @@ func (f *pageFixtureServer) recorded() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]string(nil), f.requests...)
+}
+
+func (f *pageFixtureServer) recordedBodies() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.bodies...)
 }
 
 func pageUIRequest(locale string, version int) *ext.UIRequest {
@@ -827,8 +835,237 @@ func TestSearchSendsRawQueryAndStoresRedactedCopy(t *testing.T) {
 		t.Fatalf("display query was not redacted: %+v", res.View.Search)
 	}
 	st := decodePageViewState(t, res.View)
-	if strings.Contains(st.Query, testPassword) || !strings.Contains(st.Query, "[REDACTED]") {
-		t.Fatalf("stored query was not redacted: %+v", st)
+	if st.Query != "" || st.QueryRef == "" || validQueryRef(st.QueryRef) != nil {
+		t.Fatalf("stored query should use an opaque reference: %+v", st)
+	}
+	if strings.Contains(res.View.State, testPassword) || strings.Contains(res.View.State, "[REDACTED]") {
+		t.Fatalf("state leaked the raw query or redacted placeholder: %s", res.View.State)
+	}
+}
+
+func TestSearchQueryRefRoundTripThroughKindDetailAndBack(t *testing.T) {
+	clearProxyEnv(t)
+	f := newPageFixtureServer(t, sampleKindEntries(), map[string]string{"Notes/a.md": "# A\n\nbody"})
+	a := f.app()
+	rawQuery := "notes " + testPassword
+	search := withPageAction(pageUIRequest("en", 6), "search", pageState{}, map[string]string{"q": rawQuery})
+	res, err := a.action(t.Context(), search)
+	if err != nil || res.View == nil {
+		t.Fatalf("search: %+v %v", res, err)
+	}
+	if err := wire.CheckView(res.View); err != nil {
+		t.Fatal(err)
+	}
+	st := decodePageViewState(t, res.View)
+	if st.Query != "" || st.QueryRef == "" {
+		t.Fatalf("search state = %+v", st)
+	}
+	if strings.Contains(res.View.State, testPassword) || strings.Contains(res.View.State, "[REDACTED]") {
+		t.Fatalf("search state leaked: %s", res.View.State)
+	}
+	if res.View.Search == nil || !strings.Contains(res.View.Search.Value, "[REDACTED]") || strings.Contains(res.View.Search.Value, testPassword) {
+		t.Fatalf("search display = %+v", res.View.Search)
+	}
+	ref := st.QueryRef
+
+	kind := withPageAction(pageUIRequest("en", 6), "kind", st, map[string]string{"kind": "markdown"})
+	res, err = a.action(t.Context(), kind)
+	if err != nil || res.View == nil {
+		t.Fatalf("kind filter: %+v %v", res, err)
+	}
+	if err := wire.CheckView(res.View); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(pageRowPaths(res.View.Sections[0]), ","); got != "Notes/a.md,Notes/b.md" {
+		t.Fatalf("kind rows = %s", got)
+	}
+	st = decodePageViewState(t, res.View)
+	if st.QueryRef != ref || st.Kind != "markdown" || st.Query != "" {
+		t.Fatalf("kind state = %+v", st)
+	}
+	if strings.Contains(res.View.State, testPassword) || strings.Contains(res.View.State, "[REDACTED]") {
+		t.Fatalf("kind state leaked: %s", res.View.State)
+	}
+	if res.View.Search == nil || !strings.Contains(res.View.Search.Value, "[REDACTED]") {
+		t.Fatalf("kind display query = %+v", res.View.Search)
+	}
+	bodies := f.recordedBodies()
+	lastSearch := ""
+	for i := len(bodies) - 1; i >= 0; i-- {
+		if strings.Contains(bodies[i], "<d:searchrequest") {
+			lastSearch = bodies[i]
+			break
+		}
+	}
+	if !strings.Contains(lastSearch, rawQuery) || strings.Contains(lastSearch, "[REDACTED]") {
+		t.Fatalf("kind filter did not search raw query: %q", lastSearch)
+	}
+
+	detail := withPageAction(pageUIRequest("en", 6), "detail", st, map[string]string{"path": "Notes/a.md"})
+	res, err = a.action(t.Context(), detail)
+	if err != nil || res.View == nil {
+		t.Fatalf("detail: %+v %v", res, err)
+	}
+	if err := wire.CheckView(res.View); err != nil {
+		t.Fatal(err)
+	}
+	st = decodePageViewState(t, res.View)
+	if st.Mode != "detail" || st.Path != "Notes/a.md" || st.QueryRef != ref || st.Query != "" || st.Kind != "markdown" {
+		t.Fatalf("detail state = %+v", st)
+	}
+	if strings.Contains(res.View.State, testPassword) || strings.Contains(res.View.State, "[REDACTED]") {
+		t.Fatalf("detail state leaked: %s", res.View.State)
+	}
+
+	back := withPageAction(pageUIRequest("en", 6), "back", st, nil)
+	res, err = a.action(t.Context(), back)
+	if err != nil || res.View == nil {
+		t.Fatalf("back: %+v %v", res, err)
+	}
+	if err := wire.CheckView(res.View); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(pageRowPaths(res.View.Sections[0]), ","); got != "Notes/a.md,Notes/b.md" {
+		t.Fatalf("back rows = %s", got)
+	}
+	st = decodePageViewState(t, res.View)
+	if st.QueryRef != ref || st.Kind != "markdown" || st.Query != "" || st.Mode != "" {
+		t.Fatalf("back state = %+v", st)
+	}
+	if strings.Contains(res.View.State, testPassword) || strings.Contains(res.View.State, "[REDACTED]") {
+		t.Fatalf("back state leaked: %s", res.View.State)
+	}
+	bodies = f.recordedBodies()
+	lastSearch = ""
+	for i := len(bodies) - 1; i >= 0; i-- {
+		if strings.Contains(bodies[i], "<d:searchrequest") {
+			lastSearch = bodies[i]
+			break
+		}
+	}
+	if !strings.Contains(lastSearch, rawQuery) || strings.Contains(lastSearch, "[REDACTED]") {
+		t.Fatalf("back did not search raw query: %q", lastSearch)
+	}
+}
+
+func TestSearchQueryRefEvictedOrMissingFallsBackEmpty(t *testing.T) {
+	clearProxyEnv(t)
+	f := newPageFixtureServer(t, sampleKindEntries(), nil)
+	a := f.app()
+	search := withPageAction(pageUIRequest("en", 6), "search", pageState{}, map[string]string{"q": "notes " + testPassword})
+	res, err := a.action(t.Context(), search)
+	if err != nil || res.View == nil {
+		t.Fatalf("search: %+v %v", res, err)
+	}
+	st := decodePageViewState(t, res.View)
+	if st.QueryRef == "" {
+		t.Fatalf("search state has no ref: %+v", st)
+	}
+	before := len(f.recorded())
+	a.mu.Lock()
+	a.queryRefs, a.queryRefOrder = nil, nil
+	a.mu.Unlock()
+	v, err := a.render(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6, State: res.View.State}})
+	if err != nil {
+		t.Fatalf("render with evicted ref: %v", err)
+	}
+	if err := wire.CheckView(v); err != nil {
+		t.Fatal(err)
+	}
+	if after := len(f.recorded()); after != before {
+		t.Fatalf("evicted ref made %d new requests", after-before)
+	}
+	for _, body := range f.recordedBodies() {
+		if strings.Contains(body, "[REDACTED]") {
+			t.Fatalf("SEARCH used a redacted placeholder: %q", body)
+		}
+	}
+	fallback := decodePageViewState(t, v)
+	if fallback.Query != "" || fallback.QueryRef != "" || fallback.Kind != "" {
+		t.Fatalf("fallback state = %+v", fallback)
+	}
+	if findPageComponent(v, func(c wire.Component) bool {
+		return c.Type == wire.ComponentEmpty && c.Title == textsFor("en").searchHint
+	}) == nil {
+		t.Fatalf("fallback empty state missing: %+v", v.Sections)
+	}
+	if v.Search == nil || v.Search.Value != "" {
+		t.Fatalf("fallback search value = %+v", v.Search)
+	}
+}
+
+func TestSearchQueryRefTableIsBoundedAndConcurrentSafe(t *testing.T) {
+	a := newApp()
+	refs := make([]string, maxQueryRefs+5)
+	for i := range refs {
+		refs[i] = a.rememberQuery(fmt.Sprintf("notes secret-%d", i))
+	}
+	a.mu.RLock()
+	tableLen := len(a.queryRefs)
+	a.mu.RUnlock()
+	if tableLen > maxQueryRefs || tableLen != maxQueryRefs {
+		t.Fatalf("query ref table size = %d, want %d", tableLen, maxQueryRefs)
+	}
+	if _, ok := a.lookupQuery(refs[0]); ok {
+		t.Fatal("oldest query ref was not evicted")
+	}
+	if raw, ok := a.lookupQuery(refs[len(refs)-1]); !ok || !strings.HasPrefix(raw, "notes secret-") {
+		t.Fatalf("newest query ref = %q, %v", raw, ok)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	var wg sync.WaitGroup
+	errs := make(chan error, 16)
+	for g := range 8 {
+		wg.Add(1)
+		go func(g int) {
+			defer wg.Done()
+			for i := range 40 {
+				if ctx.Err() != nil {
+					return
+				}
+				ref := a.rememberQuery(fmt.Sprintf("notes concurrent-%d-%d", g, i))
+				if raw, ok := a.lookupQuery(ref); !ok || !strings.Contains(raw, "notes concurrent-") {
+					errs <- fmt.Errorf("concurrent lookup failed for %q", ref)
+					return
+				}
+				a.mu.RLock()
+				n := len(a.queryRefs)
+				a.mu.RUnlock()
+				if n > maxQueryRefs {
+					errs <- fmt.Errorf("table grew to %d", n)
+					return
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+}
+
+func TestSearchRefusesRedactedPlaceholderQueryInState(t *testing.T) {
+	clearProxyEnv(t)
+	f := newPageFixtureServer(t, sampleKindEntries(), nil)
+	a := f.app()
+	legacy := ext.EncodeState(pageState{Query: "[REDACTED]"})
+	v, err := a.render(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6, State: legacy}})
+	if err != nil {
+		t.Fatalf("render legacy placeholder state: %v", err)
+	}
+	if err := wire.CheckView(v); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.recorded()) != 0 {
+		t.Fatalf("legacy placeholder state made requests: %v", f.recorded())
+	}
+	if findPageComponent(v, func(c wire.Component) bool {
+		return c.Type == wire.ComponentEmpty && c.Title == textsFor("en").searchHint
+	}) == nil {
+		t.Fatalf("legacy placeholder did not fall back to empty state: %+v", v.Sections)
 	}
 }
 
@@ -879,5 +1116,51 @@ func TestCommonFilenameProseIsNotRedactedOrDropped(t *testing.T) {
 		if _, err := a.page(t.Context(), pageUIRequest("en", 6), pageState{Mode: "detail", Path: p}); err != nil {
 			t.Fatalf("direct detail page for %q: %v", p, err)
 		}
+	}
+}
+
+func TestPageStateQueryRefValidationAndDegradation(t *testing.T) {
+	valid := []string{
+		`{"q":"notes"}`,
+		`{"r":"0123456789abcdef"}`,
+		`{"qr":"0123456789abcdef"}`,
+		`{"m":"detail","p":"Notes/a.md","r":"0123456789abcdef","k":"markdown"}`,
+	}
+	for _, raw := range valid {
+		st, err := readState(&ext.UIRequest{UIParams: wire.UIParams{State: raw}})
+		if err != nil {
+			t.Fatalf("readState(%s): %v", raw, err)
+		}
+		if strings.Contains(raw, `"qr"`) && st.QueryRef != "0123456789abcdef" {
+			t.Fatalf("qr alias not normalized: %+v", st)
+		}
+	}
+	invalid := []string{
+		`{"q":"notes","r":"0123456789abcdef"}`,
+		`{"r":"bad\u202e"}`,
+		`{"r":"` + strings.Repeat("a", maxQueryRefBytes+1) + `"}`,
+		`{"r":" leading"}`,
+		`{"r":"a","qr":"b"}`,
+	}
+	for _, raw := range invalid {
+		if _, err := readState(&ext.UIRequest{UIParams: wire.UIParams{State: raw}}); err == nil {
+			t.Fatalf("readState accepted invalid state %s", raw)
+		}
+	}
+	oversized := pageState{Mode: "create", DraftID: "d1", Text: strings.Repeat("x", 17000), QueryRef: "0123456789abcdef"}
+	raw := encodePageState(oversized)
+	if len(raw) > wire.StateMost {
+		t.Fatalf("degraded state = %d bytes", len(raw))
+	}
+	var decoded pageState
+	if err := (&ext.UIRequest{UIParams: wire.UIParams{State: raw}}).DecodeState(&decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Query != "" || decoded.QueryRef != "" {
+		t.Fatalf("degraded state kept query fields: %+v", decoded)
+	}
+	normal := pageState{QueryRef: "0123456789abcdef", Kind: "markdown"}
+	if raw := encodePageState(normal); raw != ext.EncodeState(normal) {
+		t.Fatalf("normal query ref state changed: %q", raw)
 	}
 }

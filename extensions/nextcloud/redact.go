@@ -116,16 +116,35 @@ func canonicalPercentHex(s string) string {
 	return string(b)
 }
 
-func addSecretVariants(dst map[string]struct{}, s string) {
+func normalizedSecretVariants(s string) []string {
 	if s == "" {
-		return
+		return nil
 	}
-	dst[s] = struct{}{}
-	if q := url.QueryEscape(s); q != "" {
-		dst[q] = struct{}{}
+	variants := []string{s}
+	normalized := normalizeMultiline(s)
+	if normalized != "" && normalized != s {
+		variants = append(variants, normalized)
 	}
-	if p := url.PathEscape(s); p != "" {
-		dst[p] = struct{}{}
+	stripped := stripAllFormat(s)
+	if stripped != "" && stripped != s && stripped != normalized {
+		variants = append(variants, stripped)
+	}
+	return variants
+}
+
+// addSecretVariants registers the original secret and its normalized and
+// format-stripped forms, each also as QueryEscape and PathEscape variants, so
+// credentials containing invisible format characters still match normalized
+// text.
+func addSecretVariants(dst map[string]struct{}, s string) {
+	for _, variant := range normalizedSecretVariants(s) {
+		dst[variant] = struct{}{}
+		if q := url.QueryEscape(variant); q != "" {
+			dst[q] = struct{}{}
+		}
+		if p := url.PathEscape(variant); p != "" {
+			dst[p] = struct{}{}
+		}
 	}
 }
 
@@ -543,8 +562,12 @@ func collectSecretSet(username, password string) []string {
 	if password != "" {
 		addSecretVariants(secretSet, password)
 		if username != "" {
-			encoded := base64.StdEncoding.EncodeToString([]byte(username + ":" + password))
-			addSecretVariants(secretSet, encoded)
+			for _, user := range normalizedSecretVariants(username) {
+				for _, pass := range normalizedSecretVariants(password) {
+					encoded := base64.StdEncoding.EncodeToString([]byte(user + ":" + pass))
+					addSecretVariants(secretSet, encoded)
+				}
+			}
 		}
 	}
 	for _, envKey := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"} {
