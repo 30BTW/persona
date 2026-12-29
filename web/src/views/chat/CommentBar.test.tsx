@@ -1946,7 +1946,7 @@ describe("inline comment floating bar and compact composer chip (#11585)", () =>
     expect(onJump).toHaveBeenCalledTimes(1);
   });
 
-  it("dismisses unfocused empty drafts on scroll-away, while active drafts and pin edits pane-dock and jump back to source", () => {
+  it("moves unfocused empty drafts on scroll, pane-docks them on scroll-away, and re-anchors on scroll-back or jump alongside active drafts and pin edits", () => {
     vi.stubGlobal(
       "ResizeObserver",
       class {
@@ -1999,7 +1999,7 @@ describe("inline comment floating bar and compact composer chip (#11585)", () =>
       scroller.getBoundingClientRect = () => new DOMRect(260, 48, 1020, 612);
       const textNode = host.querySelector("p")!.firstChild as Text;
 
-      // 1. Unfocused empty selection -> scrolling out of bounds dismisses immediately (never docks an empty bar)
+      // 1. Unfocused empty selection -> follows scroll in-view, pane-docks on scroll-away, and re-anchors on scroll-back
       const dormantRange = origCreateRange();
       dormantRange.setStart(textNode, 6);
       dormantRange.setEnd(textNode, 16);
@@ -2009,17 +2009,44 @@ describe("inline comment floating bar and compact composer chip (#11585)", () =>
       sel.removeAllRanges();
       sel.addRange(dormantRange);
       act(() => document.dispatchEvent(new Event("selectionchange")));
-      expect(document.querySelector("[data-comment-bar]")).toBeTruthy();
+      const initialBar = document.querySelector<HTMLElement>("[data-comment-bar]")!;
+      expect(initialBar).toBeTruthy();
+      expect(initialBar.dataset.docked).toBeUndefined();
+      const initialTop = parseInt(initialBar.style.top, 10);
 
+      // Scroll while still in viewport -> floating bar tracks the selection vertically
+      act(() => {
+        rangeRect = new DOMRect(320, 260, 90, 18);
+        scroller.dispatchEvent(new Event("scroll"));
+      });
+      const movedBar = document.querySelector<HTMLElement>("[data-comment-bar]")!;
+      expect(movedBar.dataset.docked).toBeUndefined();
+      expect(parseInt(movedBar.style.top, 10)).toBeGreaterThan(initialTop);
+
+      // Scroll out of bounds -> unfocused empty bar pane-docks inside [260, 1280] above 660 with Back to quote
       act(() => {
         rangeRect = new DOMRect(320, -40, 90, 18);
         scroller.dispatchEvent(new Event("scroll"));
       });
-      expect(document.querySelector("[data-comment-bar]")).toBeNull();
+      const dockedUnfocused = document.querySelector<HTMLElement>("[data-comment-bar]")!;
+      expect(dockedUnfocused).toBeTruthy();
+      expect(dockedUnfocused.dataset.docked).toBe("true");
+      expect(dockedUnfocused.dataset.dockMode).toBe("pane");
+      expect(parseInt(dockedUnfocused.style.left, 10)).toBeGreaterThanOrEqual(260);
+      expect(parseInt(dockedUnfocused.style.left, 10) + parseInt(dockedUnfocused.style.width, 10)).toBeLessThanOrEqual(1280);
+      expect(dockedUnfocused.style.bottom).toBe("148px");
+      expect(dockedUnfocused.querySelector("[data-comment-jump]")).toBeTruthy();
+
+      // Scroll back into bounds -> undocks cleanly and floats beside the selected words again
+      act(() => {
+        rangeRect = new DOMRect(320, 140, 90, 18);
+        scroller.dispatchEvent(new Event("scroll"));
+      });
+      const returnedBar = document.querySelector<HTMLElement>("[data-comment-bar]")!;
+      expect(returnedBar.dataset.docked).toBeUndefined();
+      expect(parseInt(returnedBar.style.top, 10)).toBe(initialTop);
 
       // 2. Active focused selection -> scrolling out of bounds transitions to pane-docked inside [260, 1280] above 660
-      rangeRect = new DOMRect(320, 140, 90, 18);
-      act(() => document.dispatchEvent(new Event("selectionchange")));
       const draftField = document.querySelector<HTMLTextAreaElement>("[data-comment-bar] textarea")!;
       act(() => {
         draftField.focus();

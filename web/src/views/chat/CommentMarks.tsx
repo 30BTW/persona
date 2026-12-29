@@ -25,6 +25,7 @@ import type { CommentBarAnchor, CommentBarBounds } from "./CommentBar";
 import { CommentBarOverlay, preloadCommentBar } from "./CommentBarOverlay";
 import { NumberDot } from "./CommentNumber";
 import { useChatActions } from "./chat-actions";
+import { CHAT_SCROLLBAR } from "./useChatScrollbar";
 import { currentLanguage, t } from "../../i18n";
 import { composing } from "../../lib/send-history";
 import { whenComposer } from "../../lib/link-more";
@@ -104,18 +105,63 @@ const switchReadAt = new Map<string, number>();
 const SWITCH_FRESH_MS = 60_000;
 
 function rectInBounds(range: Range, bounds: DOMRect): CommentBarAnchor | null {
-  const rects = range.getClientRects();
-  const first = rects.length ? rects[0] : range.getBoundingClientRect();
-  const last = rects.length ? rects[rects.length - 1] : range.getBoundingClientRect();
+  const visible = Array.from(range.getClientRects()).filter((r) => r.width > 0 || r.height > 0);
+  const fallback = visible.length ? null : range.getBoundingClientRect();
+  const first = visible.length ? visible[0] : fallback!;
+  const last = visible.length ? visible[visible.length - 1] : fallback!;
   if (last.width === 0 && last.height === 0) return null;
   if (last.bottom < bounds.top || first.top > bounds.bottom - 4) return null;
   return { x: (last.left + last.right) / 2, top: first.top, bottom: last.bottom };
 }
 
+function canScrollAxis(overflow: string): boolean {
+  return overflow === "" || overflow === "auto" || overflow === "scroll" || overflow === "overlay";
+}
+
+function onScrollerScrollbar(e: PointerEvent, el: HTMLElement | null): boolean {
+  if (!el || e.pointerType !== "mouse" || e.button !== 0 || !(e.target instanceof Node) || !el.contains(e.target)) return false;
+  const style = typeof getComputedStyle === "function" ? getComputedStyle(el) : null;
+  const vScroll = el.scrollHeight > el.clientHeight && canScrollAxis(style?.overflowY ?? "");
+  const hScroll = el.scrollWidth > el.clientWidth && canScrollAxis(style?.overflowX ?? "");
+  if (!vScroll && !hScroll) return false;
+  const bounds = el.getBoundingClientRect();
+  if (e.clientX < bounds.left || e.clientX > bounds.right || e.clientY < bounds.top || e.clientY > bounds.bottom) return false;
+  const px = (v: string | undefined) => parseFloat(v ?? "") || 0;
+  if (vScroll) {
+    const borderX = px(style?.borderLeftWidth) + px(style?.borderRightWidth);
+    const gutter = Math.max(CHAT_SCROLLBAR.edgeWidth, el.offsetWidth - el.clientWidth - borderX);
+    const rtl = style?.direction === "rtl";
+    if (rtl ? e.clientX <= bounds.left + gutter : e.clientX >= bounds.right - gutter) return true;
+  }
+  if (hScroll) {
+    const borderY = px(style?.borderTopWidth) + px(style?.borderBottomWidth);
+    const gutter = Math.max(CHAT_SCROLLBAR.edgeWidth, el.offsetHeight - el.clientHeight - borderY);
+    if (e.clientY >= bounds.bottom - gutter) return true;
+  }
+  return false;
+}
+
+function resolveDraftRange(el: HTMLElement, cur: SelectionDraft, useSelection: boolean): Range | null {
+  if (useSelection) {
+    const sel = document.getSelection();
+    if (sel && !sel.isCollapsed && sel.rangeCount > 0) {
+      const range = sel.getRangeAt(0);
+      if (el.contains(range.commonAncestorContainer)) return range;
+    }
+  }
+  const byAnchor = cur.anchor ? rangeFor(el, cur.anchor) : null;
+  if (byAnchor) return byAnchor;
+  if (!cur.range.collapsed && cur.range.startContainer.isConnected && cur.range.endContainer.isConnected && el.contains(cur.range.commonAncestorContainer)) {
+    return cur.range;
+  }
+  return null;
+}
+
 /** `jump`: brings words into view `topOffset` px from the top and keeps them there while the exchanges around them are
  *  drawn (ChatView landRow); without it, the scroller's own smooth scroll. */
-export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
+export function CommentMarks({ scroller, scrollEl, jump, visitMessage, onAddImages }: {
   scroller: RefObject<HTMLDivElement | null>;
+  scrollEl?: HTMLDivElement | null;
   jump?: (words: HTMLElement | Range, topOffset: number) => void;
   visitMessage?: (anchor: TextAnchor | undefined, flash: (range?: Range) => void, active: () => boolean, quote: string) => void;
   onAddImages?: CommentImagePicker;
@@ -186,9 +232,15 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
   // ── live scroller pane bounds (only observed while a bar is open) ──
   const [scrollerBounds, setScrollerBounds] = useState<CommentBarBounds | null>(null);
   const syncBounds = useCallback(() => {
-    const next = readElementBounds(scroller.current);
+    const next = readElementBounds(scrollEl ?? scroller.current);
     setScrollerBounds((prev) => (sameBounds(prev, next) ? prev : next));
-  }, [scroller]);
+  }, [scroller, scrollEl]);
+
+  const ignoreOutside = useCallback(
+    (target: Element, event?: PointerEvent) =>
+      isCommentPin(target) || Boolean(event && onScrollerScrollbar(event, scrollEl ?? scroller.current)),
+    [scroller, scrollEl],
+  );
 
   const closeDraft = useCallback(() => {
     setMenuAt(null);
@@ -217,11 +269,11 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
   const shareDraftSelection = useCallback(() => {
     const cur = draftRef.current;
     const shareSelection = chat?.shareSelection;
-    const el = scroller.current;
+    const el = scrollEl ?? scroller.current;
     if (!cur || !shareSelection) return;
     // Clone the live DOM range synchronously before clearing selection or awaiting lazy imports.
     const liveRange =
-      (cur.range.startContainer.isConnected && cur.range.endContainer.isConnected ? cur.range.cloneRange() : null) ??
+      (!cur.range.collapsed && cur.range.startContainer.isConnected && cur.range.endContainer.isConnected ? cur.range.cloneRange() : null) ??
       (el && cur.anchor ? rangeFor(el, cur.anchor) : null);
     if (!liveRange) return;
     const startEl = liveRange.startContainer instanceof Element ? liveRange.startContainer : liveRange.startContainer.parentElement;
@@ -238,14 +290,15 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
       if (!snapshot) return;
       shareSelection({ role: isUser ? "user" : "assistant", itemId, speaker, snapshot });
     });
-  }, [chat, scroller, closeDraft]);
+  }, [chat, scroller, scrollEl, closeDraft]);
 
   useEffect(() => {
     if (!draft) return;
     const press = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat || composing(event) || event.altKey || event.shiftKey || focusKind(event.target) !== "page") return;
       const selection = document.getSelection();
-      if (!selection || selection.isCollapsed || !selection.rangeCount || !scroller.current?.contains(selection.getRangeAt(0).commonAncestorContainer)) return;
+      const host = scrollEl ?? scroller.current;
+      if (!selection || selection.isCollapsed || !selection.rangeCount || !host?.contains(selection.getRangeAt(0).commonAncestorContainer)) return;
       const modifier = navigator.platform.includes("Mac") ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
       if (!modifier || !["l", "e"].includes(event.key.toLowerCase())) return;
       if (!window.personaDesktop) {
@@ -260,24 +313,21 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
     // Selection commands take precedence over the app's Ctrl+E sidebar grouping command.
     window.addEventListener("keydown", press, true);
     return () => window.removeEventListener("keydown", press, true);
-  }, [draft, chat?.sideQuestion, applySelection, scroller]);
+  }, [draft, chat?.sideQuestion, applySelection, scroller, scrollEl]);
 
   const reposition = useCallback(() => {
-    const el = scroller.current;
+    const el = scrollEl ?? scroller.current;
     if (!el) return;
     const bounds = el.getBoundingClientRect();
-    const nextBounds = bounds.width > 0 && bounds.height > 0 ? { left: bounds.left, top: bounds.top, right: bounds.right, bottom: bounds.bottom } : null;
+    if (bounds.width <= 0 || bounds.height <= 0) return;
+    const nextBounds = { left: bounds.left, top: bounds.top, right: bounds.right, bottom: bounds.bottom };
     setScrollerBounds((prev) => (sameBounds(prev, nextBounds) ? prev : nextBounds));
     const curDraft = draftRef.current;
     if (curDraft) {
       const active = curDraft.focused || draftNoteRef.current !== "" || Boolean(curDraft.quote.id);
-      const r = curDraft.anchor ? rangeFor(el, curDraft.anchor) : curDraft.range;
+      const r = resolveDraftRange(el, curDraft, !active);
       const nextRect = r ? rectInBounds(r, bounds) : null;
-      if (!nextRect && !active) {
-        closeDraft();
-      } else {
-        setDraft((prev) => (prev && !sameAnchor(prev.rect, nextRect) ? { ...prev, rect: nextRect } : prev));
-      }
+      setDraft((prev) => (prev && !sameAnchor(prev.rect, nextRect) ? { ...prev, rect: nextRect } : prev));
     }
     const curPin = editingPinRef.current;
     if (curPin) {
@@ -289,10 +339,10 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
       }
       setEditingPin((prev) => (prev && prev.id === curPin.id && !sameAnchor(prev.rect, nextRect) ? { ...prev, rect: nextRect } : prev));
     }
-  }, [scroller, closeDraft]);
+  }, [scroller, scrollEl]);
 
   const read = useCallback((focused = false) => {
-    const el = scroller.current;
+    const el = scrollEl ?? scroller.current;
     const sel = document.getSelection();
     // Keep the bar open while the user is typing in it, has an unsaved note/image, or is editing an existing pin; only re-measure on scroll/resize.
     if (draftRef.current?.focused || (draftRef.current && (draftNoteRef.current !== "" || Boolean(draftRef.current.quote.id))) || editingPinRef.current || menuOpen.current) {
@@ -300,15 +350,26 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
       return;
     }
     const hide = () => setDraft((d) => (d ? null : d));
-    if (!can || !el || !sel || sel.isCollapsed || sel.rangeCount === 0 || dragging.current) return hide();
+    if (!can || !el || dragging.current) return hide();
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+      // Virtualization detaching an off-screen message removes the anchored node and collapses the browser selection;
+      // keep the docked draft alive when its anchor is no longer in the DOM, rather than dismissing it.
+      const cur = draftRef.current;
+      if (cur && cur.anchor && !rangeFor(el, cur.anchor)) {
+        reposition();
+        return;
+      }
+      return hide();
+    }
     const range = sel.getRangeAt(0);
     const text = sel.toString();
     if (!text.trim() || !el.contains(range.commonAncestorContainer)) return hide();
     const bounds = el.getBoundingClientRect();
+    if (bounds.width <= 0 || bounds.height <= 0) return hide();
     const rect = rectInBounds(range, bounds);
-    // the end of the words is out of sight: dismiss dormant selection cleanly rather than docking an empty bar
-    if (!rect) return hide();
-    const nextBounds = bounds.width > 0 && bounds.height > 0 ? { left: bounds.left, top: bounds.top, right: bounds.right, bottom: bounds.bottom } : null;
+    // Never open a brand-new bar from a stale off-screen selection (e.g. after dismissing a docked bar and clicking a transcript button).
+    if (!rect && !draftRef.current) return hide();
+    const nextBounds = { left: bounds.left, top: bounds.top, right: bounds.right, bottom: bounds.bottom };
     setScrollerBounds((prev) => (sameBounds(prev, nextBounds) ? prev : nextBounds));
     void preloadCommentBar().catch(() => {});
     const next: SelectionDraft = {
@@ -322,51 +383,49 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
     setDraft((prev) =>
       !focused && prev && prev.text === next.text && sameAnchor(prev.rect, next.rect) && sameRange(prev.range, next.range) ? prev : next,
     );
-  }, [can, scroller, reposition]);
+  }, [can, scroller, scrollEl, reposition]);
 
-  const barOpen = Boolean(draft || editingPin);
   useEffect(() => {
-    if (!barOpen) return;
-    syncBounds();
-    const el = scroller.current;
     let frame = 0;
+    let readPending = false;
+    let repositionFrame = 0;
+    let mouseDrag: number | undefined;
     const soon = () => {
+      cancelAnimationFrame(repositionFrame);
+      repositionFrame = 0;
       cancelAnimationFrame(frame);
+      readPending = true;
       frame = requestAnimationFrame(() => {
-        syncBounds();
+        frame = 0;
+        readPending = false;
+        read();
+      });
+    };
+    const soonReposition = () => {
+      if (readPending) return;
+      cancelAnimationFrame(repositionFrame);
+      repositionFrame = requestAnimationFrame(() => {
+        repositionFrame = 0;
         reposition();
       });
     };
-    const ro = el && typeof ResizeObserver !== "undefined" ? new ResizeObserver(soon) : null;
-    if (ro && el) ro.observe(el);
-    window.addEventListener("resize", soon);
-    return () => {
-      cancelAnimationFrame(frame);
-      ro?.disconnect();
-      window.removeEventListener("resize", soon);
-    };
-  }, [barOpen, scroller, syncBounds, reposition]);
-
-  useEffect(() => {
-    let frame = 0;
-    let mouseDrag: number | undefined;
-    const soon = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => read());
-    };
+    const el = scrollEl ?? scroller.current;
     const down = (e: PointerEvent) => {
-      if (e.target instanceof Node && scroller.current?.contains(e.target) && contextPress(e)) {
+      const host = scrollEl ?? scroller.current;
+      if (e.target instanceof Node && host?.contains(e.target) && contextPress(e)) {
         // not the start of a drag, and not a click away from the bar: it may ask for the menu over these words
         const selection = document.getSelection();
         const live = selection && !selection.isCollapsed && selection.rangeCount ? selection.getRangeAt(0) : null;
-        pressed.current = { words: live && scroller.current.contains(live.commonAncestorContainer) ? live.cloneRange() : null, at: Date.now() };
+        pressed.current = { words: live && host.contains(live.commonAncestorContainer) ? live.cloneRange() : null, at: Date.now() };
         return;
       }
-      if (e.target instanceof Node && scroller.current?.contains(e.target)) {
+      if (e.target instanceof Node && host?.contains(e.target) && !onScrollerScrollbar(e, host)) {
         dragging.current = true;
         mouseDrag = e.button === 0 && e.pointerType === "mouse" ? e.pointerId : undefined;
         if (can && e.button === 0 && !dataSaverEnabled()) void preloadCommentBar().catch(() => {});
-        if (!draftRef.current?.focused && draftNoteRef.current === "") setDraft(null);
+        if (draftRef.current && !draftRef.current.focused && draftNoteRef.current === "" && !draftRef.current.quote.id) {
+          closeDraft();
+        }
       }
     };
     const up = (e: PointerEvent) => {
@@ -377,15 +436,18 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
       if (released && hasFinePointer() && selectionAutofocusLab()) {
         // Capture these words now. A later selectionchange may already be a keyboard adjustment.
         cancelAnimationFrame(frame);
+        frame = 0;
+        readPending = false;
+        cancelAnimationFrame(repositionFrame);
+        repositionFrame = 0;
         read(true);
       } else soon();
     };
     // A scroll or a resize makes no selection: with no bar, pin or menu open it has nothing to move, and reading the
     // selection lays the page out (Selection.isCollapsed), once more after every switch of chat scrolled to its end (#37406).
     const soonIfOpen = () => {
-      if (draftRef.current || editingPinRef.current || menuOpen.current) soon();
+      if (draftRef.current || editingPinRef.current || menuOpen.current) soonReposition();
     };
-    const el = scroller.current;
     document.addEventListener("selectionchange", soon);
     document.addEventListener("pointerdown", down, true);
     document.addEventListener("pointerup", up, true);
@@ -394,6 +456,7 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
     window.addEventListener("resize", soonIfOpen);
     return () => {
       cancelAnimationFrame(frame);
+      cancelAnimationFrame(repositionFrame);
       document.removeEventListener("selectionchange", soon);
       document.removeEventListener("pointerdown", down, true);
       document.removeEventListener("pointerup", up, true);
@@ -401,7 +464,7 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
       el?.removeEventListener("scroll", soonIfOpen);
       window.removeEventListener("resize", soonIfOpen);
     };
-  }, [can, read, scroller]);
+  }, [can, closeDraft, read, reposition, scroller, scrollEl]);
 
   // C, with words picked and the keyboard not in a field: focus (or refocus after blur) the floating bar at the selection
   useEffect(() => {
@@ -422,7 +485,7 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
   // (the desktop app has none). Only where the bar is: a selection it does not stand on keeps the browser's menu. Caught
   // on the way down to the message, so the whole-message menu (MessageActions) never opens over the bar.
   useEffect(() => {
-    const el = scroller.current;
+    const el = scrollEl ?? scroller.current;
     if (!el) return;
     // the words the bar is open for when they are no longer the selection: a note is being written for them
     const draftWords = () => {
@@ -481,7 +544,7 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
       el.removeEventListener("contextmenu", onContextMenu, true);
       window.removeEventListener("keydown", onKey);
     };
-  }, [scroller]);
+  }, [scroller, scrollEl]);
 
   const selectionQuoteId = useCallback(
     (cur: SelectionDraft, note: string) => {
@@ -615,7 +678,7 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
   }, [editingPin, editingQuote]);
 
   const measure = useCallback(() => {
-    const el = scroller.current;
+    const el = scrollEl ?? scroller.current;
     if (!el) return;
     const base = el.getBoundingClientRect();
     const out: Box[] = [];
@@ -634,7 +697,7 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
     rangesNow.current = nextRanges;
     syncCustomHighlights(flashNow.current);
     setBoxes((prev) => (JSON.stringify(prev) === JSON.stringify(out) ? prev : out));
-  }, [marks, nativeHighlight, scroller, syncCustomHighlights]);
+  }, [marks, nativeHighlight, scroller, scrollEl, syncCustomHighlights]);
 
   useEffect(() => {
     syncCustomHighlights(flash);
@@ -649,6 +712,30 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
     };
   }, [highlightOwner, nativeHighlight]);
 
+  const barOpen = Boolean(draft || editingPin);
+  const hasMarks = marks.length > 0;
+  useEffect(() => {
+    if (!barOpen) return;
+    syncBounds();
+    const el = scrollEl ?? scroller.current;
+    const content = el?.firstElementChild;
+    // When marks are active and content exists, the marks effect below already observes `el` and `content`
+    // and runs `reposition()` alongside `measure()` in a single frame.
+    if (!el || (hasMarks && content) || typeof ResizeObserver === "undefined") return;
+    let frame = 0;
+    const soon = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(reposition);
+    };
+    const ro = new ResizeObserver(soon);
+    ro.observe(el);
+    if (content) ro.observe(content);
+    return () => {
+      cancelAnimationFrame(frame);
+      ro.disconnect();
+    };
+  }, [barOpen, hasMarks, scroller, scrollEl, syncBounds, reposition]);
+
   // Passive effect so ancestor refs (ChatView's ref={scrollRef} wrapping CommentMarks) are attached before measuring.
   useEffect(() => {
     if (!marks.length) {
@@ -661,13 +748,16 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
       return;
     }
     measure();
-    const el = scroller.current;
+    const el = scrollEl ?? scroller.current;
     const content = el?.firstElementChild;
     if (!el || !content) return;
     let frame = 0;
     const soon = () => {
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(measure);
+      frame = requestAnimationFrame(() => {
+        measure();
+        if (draftRef.current || editingPinRef.current) reposition();
+      });
     };
     const mutations = new MutationObserver(soon);
     mutations.observe(content, { childList: true, subtree: true, characterData: true });
@@ -679,7 +769,7 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
       mutations.disconnect();
       sizes?.disconnect();
     };
-  }, [marks, measure, scroller, syncCustomHighlights]);
+  }, [marks, measure, reposition, scroller, scrollEl, syncCustomHighlights]);
 
   // Find the message even if the transcript has only mounted its placeholder. Then resolve against the current text.
   const navigationNow = useRef({ measure, jump });
@@ -724,12 +814,12 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
   };
 
   const jumpToDraft = useCallback(() => {
-    const el = scroller.current;
+    const el = scrollEl ?? scroller.current;
     const cur = draftRef.current;
     if (!el || !cur) return;
     const liveRange =
       (cur.anchor ? rangeFor(el, cur.anchor) : null) ??
-      (cur.range.startContainer.isConnected && cur.range.endContainer.isConnected ? cur.range : null);
+      (!cur.range.collapsed && cur.range.startContainer.isConnected && cur.range.endContainer.isConnected ? cur.range : null);
     if (liveRange) {
       if (navigationNow.current.jump) {
         navigationNow.current.jump(tableOfHead(liveRange) ?? liveRange, -el.clientHeight / 3);
@@ -740,14 +830,16 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
             : liveRange.startContainer.parentElement;
         target?.scrollIntoView?.({ block: "center", behavior: scrollBehavior() });
       }
+    } else if (cur.anchor && visitMessage) {
+      visitMessage(cur.anchor, () => requestAnimationFrame(reposition), () => draftRef.current?.quote === cur.quote, cur.text);
     }
     requestAnimationFrame(reposition);
-  }, [scroller, reposition]);
+  }, [scroller, scrollEl, reposition, visitMessage]);
 
   const jumpToPin = useCallback(
     (id: string) => {
       if (!visitMessage || !jumpToComment(id)) {
-        const el = scroller.current;
+        const el = scrollEl ?? scroller.current;
         const btn = el
           ? [...el.querySelectorAll<HTMLElement>("[data-comment-pin-id]")].find((node) => node.dataset.commentPinId === id)
           : null;
@@ -755,7 +847,7 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
       }
       requestAnimationFrame(reposition);
     },
-    [scroller, reposition, visitMessage],
+    [scroller, scrollEl, reposition, visitMessage],
   );
 
   return (
@@ -815,7 +907,7 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
           inputRef={barInputRef}
           autoFocus={draft.focused}
           shortcutHint="C"
-          ignoreOutside={isCommentPin}
+          ignoreOutside={ignoreOutside}
           onInputFocus={() => setDraft((d) => (d && !d.focused ? { ...d, focused: true } : d))}
           onInputBlur={() => setDraft((d) => (d && d.focused ? { ...d, focused: false } : d))}
           onJumpToSource={draft.rect ? undefined : jumpToDraft}
@@ -859,7 +951,7 @@ export function CommentMarks({ scroller, jump, visitMessage, onAddImages }: {
           onRemoveImage={(id) => setCommentImages(key, editingPin.id, (images) => images.filter((image) => image.id !== id))}
           autoFocus
           captureEscape
-          ignoreOutside={isCommentPin}
+          ignoreOutside={ignoreOutside}
           onJumpToSource={editingPin.rect ? undefined : () => jumpToPin(editingPin.id)}
           onDraftChange={(next) => {
             if (key) setNote(key, editingPin.id, next, true);
