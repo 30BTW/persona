@@ -670,3 +670,143 @@ func TestRapidCardburstClockStepInvariants(t *testing.T) {
 		}
 	})
 }
+
+func TestTrackerShouldSuppressNonOwnerRelay(t *testing.T) {
+	now := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	tr := NewWith(5*time.Minute, 3*time.Minute, 3, 6, func() time.Time { return now })
+	const scope = "session:host-a\x00inbox-twin-1"
+
+	var nilTracker *Tracker
+	if _, sup := nilTracker.ShouldSuppressNonOwnerRelay("x", true); sup {
+		t.Fatal("nil tracker must not suppress")
+	}
+	if _, sup := tr.ShouldSuppressNonOwnerRelay("", true); sup {
+		t.Fatal("empty interaction ID must not suppress")
+	}
+
+	makeReadCard := func(i int) proto.Interaction {
+		return proto.Interaction{
+			ID:        fmt.Sprintf("read-%d", i),
+			SessionID: "inbox-twin-1",
+			Kind:      proto.IxPermission,
+			ToolName:  "read_file",
+			ToolInput: []byte(fmt.Sprintf(`{"path":"/workspace/other/file-%d.go"}`, i)),
+		}
+	}
+
+	// Hits 1..2: normal -> never suppressed regardless of heldThroughExpiry.
+	for i := 1; i <= 2; i++ {
+		ix := makeReadCard(i)
+		v := tr.Observe(scope, ix)
+		if !v.AllowNormal() {
+			t.Fatalf("card %d: expected normal verdict", i)
+		}
+		if _, sup := tr.ShouldSuppressNonOwnerRelay(ix.ID, false); sup {
+			t.Fatalf("card %d: normal card must not suppress when heldThroughExpiry=false", i)
+		}
+		if _, sup := tr.ShouldSuppressNonOwnerRelay(ix.ID, true); sup {
+			t.Fatalf("card %d: normal card must not suppress when heldThroughExpiry=true", i)
+		}
+	}
+
+	// Hits 3..5: coalesced -> suppress only when the route can fall back before expiry;
+	// routes held through expiry (e.g. unattended Inbox permissions) must NOT skip relay dispatch.
+	for i := 3; i <= 5; i++ {
+		ix := makeReadCard(i)
+		v := tr.Observe(scope, ix)
+		if !v.Coalesced() {
+			t.Fatalf("card %d: expected coalesced verdict, got coalesced=%v tripped=%v", i, v.Coalesced(), v.Tripped())
+		}
+		if sv, sup := tr.ShouldSuppressNonOwnerRelay(ix.ID, false); !sup || !sv.Coalesced() || sv.Count() != i {
+			t.Fatalf("card %d: expected suppression for auto-releasing route, got sup=%v count=%d", i, sup, sv.Count())
+		}
+		if _, sup := tr.ShouldSuppressNonOwnerRelay(ix.ID, true); sup {
+			t.Fatalf("card %d: coalesced route held through expiry must NOT suppress non-owner relay (would deadlock)", i)
+		}
+	}
+
+	// Hits 6..7: tripped -> ALWAYS suppress non-owner relay (both heldThroughExpiry=false and true)
+	// so announce-only or non-fail-closed cards cannot storm the reviewer once the breaker opens.
+	for i := 6; i <= 7; i++ {
+		ix := makeReadCard(i)
+		v := tr.Observe(scope, ix)
+		if !v.Tripped() {
+			t.Fatalf("card %d: expected tripped verdict", i)
+		}
+		if sv, sup := tr.ShouldSuppressNonOwnerRelay(ix.ID, false); !sup || !sv.Tripped() {
+			t.Fatalf("card %d: tripped card must suppress when heldThroughExpiry=false", i)
+		}
+		if sv, sup := tr.ShouldSuppressNonOwnerRelay(ix.ID, true); !sup || !sv.Tripped() {
+			t.Fatalf("card %d: tripped card must suppress even when heldThroughExpiry=true", i)
+		}
+	}
+
+	// Positive resolution resets the bucket and clears tracked suppression state cleanly.
+	allow := true
+	if !tr.OnResolved(scope, makeReadCard(1), proto.Resolution{Allow: &allow}, "resolved") {
+		t.Fatal("expected positive resolution to reset burst bucket")
+	}
+	if _, sup := tr.ShouldSuppressNonOwnerRelay("read-3", false); sup {
+		t.Fatal("expected cleared suppression state after positive resolution")
+	}
+}
+
+func TestRapidShouldSuppressNonOwnerRelayInvariants(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		coalesceAt := rapid.IntRange(2, 4).Draw(rt, "coalesce_at")
+		breakerAt := rapid.IntRange(coalesceAt+1, coalesceAt+4).Draw(rt, "breaker_at")
+		now := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+		tr := NewWith(5*time.Minute, 3*time.Minute, coalesceAt, breakerAt, func() time.Time { return now })
+
+		kinds := []string{proto.IxPermission, proto.IxPlan, proto.IxQuestion, proto.IxScreen}
+		steps := rapid.IntRange(10, 35).Draw(rt, "steps")
+		for i := range steps {
+			now = now.Add(time.Duration(rapid.IntRange(1, 20).Draw(rt, "step_sec")) * time.Second)
+			kind := kinds[rapid.IntRange(0, len(kinds)-1).Draw(rt, "kind")]
+			heldThroughExpiry := rapid.Bool().Draw(rt, "held_through_expiry")
+			ix := proto.Interaction{
+				ID:        fmt.Sprintf("ix-%d", i),
+				SessionID: "sess-1",
+				Kind:      kind,
+				ToolName:  "read_file",
+				ToolInput: []byte(fmt.Sprintf(`{"path":"/tmp/f-%d.txt"}`, i)),
+				Plan:      fmt.Sprintf("Plan %d", i),
+				Screen:    fmt.Sprintf("Prompt %d?", i),
+				Questions: []proto.Question{{Question: fmt.Sprintf("Question %d?", i)}},
+			}
+			v := tr.Observe("session:host-a\x00sess-1", ix)
+			if res, ok := v.FailClosedResolution(ix); ok {
+				if (res.Allow != nil && *res.Allow) || (res.Approve != nil && *res.Approve) {
+					rt.Fatalf("step %d: FailClosedResolution must never auto-allow", i)
+				}
+			}
+
+			_, baseSup := tr.ShouldSuppressNotification(ix.ID)
+			_, nonOwnerSup := tr.ShouldSuppressNonOwnerRelay(ix.ID, heldThroughExpiry)
+
+			if !heldThroughExpiry && nonOwnerSup != baseSup {
+				rt.Fatalf("step %d: heldThroughExpiry=false must match ShouldSuppressNotification (%v vs %v)", i, nonOwnerSup, baseSup)
+			}
+			if heldThroughExpiry && v.Coalesced() && nonOwnerSup {
+				rt.Fatalf("step %d: heldThroughExpiry=true coalesced card must never suppress relay (deadlock invariant)", i)
+			}
+			if v.Tripped() && !nonOwnerSup {
+				rt.Fatalf("step %d: tripped breaker must always suppress non-owner relay (storm invariant)", i)
+			}
+			if v.AllowNormal() && nonOwnerSup {
+				rt.Fatalf("step %d: normal card must never suppress non-owner relay", i)
+			}
+
+			switch rapid.IntRange(0, 3).Draw(rt, "outcome") {
+			case 0: // approve / positive answer
+				allow := true
+				tr.OnResolved("session:host-a\x00sess-1", ix, proto.Resolution{Allow: &allow, Approve: &allow, Answers: map[string]string{"q": "ok"}, Option: "yes"}, "resolved")
+			case 1: // deny / dismiss
+				deny := false
+				tr.OnResolved("session:host-a\x00sess-1", ix, proto.Resolution{Allow: &deny, Approve: &deny, Dismiss: true}, "denied")
+			case 2: // finish without resolution
+				tr.OnFinished(ix.ID)
+			}
+		}
+	})
+}

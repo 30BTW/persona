@@ -466,6 +466,7 @@ func (s *Service) handNonOwnerCard(ix proto.Interaction) bool {
 	var to, home string
 	var now time.Time
 	var shown proto.Interaction
+	var bounded bool
 	for attempt := 0; attempt < handDispatchGenAttempts; attempt++ {
 		gen := s.fleet.cards.Ownership()
 		route := s.cardRouteDecisionFor(ctx, ix)
@@ -476,7 +477,6 @@ func (s *Service) handNonOwnerCard(ix proto.Interaction) bool {
 			}
 			return s.closeUnavailableInternalReviewer(ix, src, resolvedTo, resolvedHome)
 		}
-		standalone := route.standalone
 		todo := ""
 		if !s.supervisorConversation(ctx, ix.SessionID) {
 			todo = openReviewID(route.todo, route.found)
@@ -485,7 +485,7 @@ func (s *Service) handNonOwnerCard(ix proto.Interaction) bool {
 		review := cardbook.NewReview(todo, resolvedHome, resolvedTo).ResolvedAt(gen)
 		// A question takes the hold too: a review that ends with the card is never let go before it.
 		ownPermission := s.supervisorConversation(ctx, ix.SessionID) && src == cardAgentPermission && ix.Kind == proto.IxPermission
-		if ownPermission || ix.Kind == proto.IxQuestion || src == cardConfirmOutbound || standalone && src == cardAgentPermission && !s.supervisorConversation(ctx, ix.SessionID) && !unattended {
+		if bounded = ownPermission || ix.Kind == proto.IxQuestion || src == cardConfirmOutbound || route.standalone && src == cardAgentPermission && !s.supervisorConversation(ctx, ix.SessionID) && !unattended; bounded {
 			review = review.For(askHoldFor, 2*superviseTick)
 		}
 		if unattended {
@@ -509,7 +509,7 @@ func (s *Service) handNonOwnerCard(ix proto.Interaction) bool {
 		return true
 	}
 	s.show(shown)
-	if v, suppressed := s.cardBurstTracker().ShouldSuppressNotification(ix.ID); suppressed {
+	if v, suppressed := s.cardBurstTracker().ShouldSuppressNonOwnerRelay(ix.ID, unattended || (!bounded && !ix.ExpiresAt.IsZero())); suppressed {
 		s.noteCardBurstCoalesced(ix, v, "nonowner_route")
 		return true
 	}

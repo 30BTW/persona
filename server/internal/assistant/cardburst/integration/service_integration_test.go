@@ -20,18 +20,22 @@ import (
 )
 
 type spyHub struct {
-	mu     sync.Mutex
-	cards  map[string]proto.Interaction
-	cardCh chan proto.Interaction
-	pushes []assistant.Notification
-	pushCh chan assistant.Notification
+	mu           sync.Mutex
+	cards        map[string]proto.Interaction
+	cardCh       chan proto.Interaction
+	pushes       []assistant.Notification
+	pushCh       chan assistant.Notification
+	sessionItems map[string][]proto.Item
+	sentTexts    map[string][]string
 }
 
 func newSpyHub() *spyHub {
 	return &spyHub{
-		cards:  map[string]proto.Interaction{},
-		cardCh: make(chan proto.Interaction, 64),
-		pushCh: make(chan assistant.Notification, 64),
+		cards:        map[string]proto.Interaction{},
+		cardCh:       make(chan proto.Interaction, 64),
+		pushCh:       make(chan assistant.Notification, 64),
+		sessionItems: map[string][]proto.Item{},
+		sentTexts:    map[string][]string{},
 	}
 }
 
@@ -69,9 +73,34 @@ func (h *spyHub) DeviceCall(_ context.Context, p assistant.DeviceCall) (json.Raw
 				{MachineID: "host-a", SessionID: "sess-storm", Title: "Storm Session"},
 				{MachineID: "host-a", SessionID: "sess-other", Title: "Other Session"},
 				{MachineID: "host-a", SessionID: "sess-deny", Title: "Deny Session"},
+				{MachineID: "host-a", SessionID: "conv-bg", Title: "Background Supervisor", Assistant: true},
+				{MachineID: "host-a", SessionID: "sess-inbox-twin", Title: "Inbox Twin", Assistant: true},
+				{MachineID: "host-a", SessionID: "sess-inbox-deny", Title: "Inbox Twin Deny", Assistant: true},
 			},
 		})
 		return raw, nil
+	case assistantwire.DeviceSessionItems:
+		var req struct {
+			SessionID string `json:"session_id"`
+		}
+		_ = json.Unmarshal(p.Params, &req)
+		h.mu.Lock()
+		items := slices.Clone(h.sessionItems[req.SessionID])
+		h.mu.Unlock()
+		raw, _ := json.Marshal(map[string]any{"items": items})
+		return raw, nil
+	case assistant.DeviceAssistantSend, assistant.DeviceSessionSend:
+		var req struct {
+			SessionID string `json:"session_id"`
+			Text      string `json:"text"`
+		}
+		_ = json.Unmarshal(p.Params, &req)
+		if req.SessionID != "" && req.Text != "" {
+			h.mu.Lock()
+			h.sentTexts[req.SessionID] = append(h.sentTexts[req.SessionID], req.Text)
+			h.mu.Unlock()
+		}
+		return json.RawMessage(`{}`), nil
 	}
 	return json.RawMessage(`{}`), nil
 }
@@ -581,6 +610,259 @@ func TestServiceCodexAnnounceOnlyPermissionStormStaysSuppressedWhenTripped(t *te
 					}
 				}
 			}
+		}
+	})
+}
+
+func TestServiceUnattendedInboxBurstDoesNotDeadlockOnCoalesce(t *testing.T) {
+	setupUnattended := func(t *testing.T, sid string) (*spyHub, *platformtest.MemStore, *assistant.Service) {
+		t.Helper()
+		hub := newSpyHub()
+		hub.sessionItems[sid] = []proto.Item{{
+			Kind:   proto.KindText,
+			Role:   "user",
+			Text:   "Process incoming inbox message",
+			Source: &proto.MessageSource{Kind: proto.SourceNotice, Title: "Inbox"},
+		}}
+		store := &platformtest.MemStore{}
+		if err := store.PutSetting(context.Background(), "assistant", map[string]any{
+			"main":                             "conv-main",
+			"machine_id":                       "host-a",
+			"main_machine_id":                  "host-a",
+			"background_supervisor":            "conv-bg",
+			"background_supervisor_machine_id": "host-a",
+			"background_supervisor_at":         time.Now().UTC(),
+			"agent_card_supervision":           "all",
+		}); err != nil {
+			t.Fatalf("seed assistant settings: %v", err)
+		}
+		if err := store.PutSetting(context.Background(), "assistant.origins", map[string]any{
+			sid: map[string]any{
+				"machine_id": "host-a",
+				"origin":     assistant.OriginInbox,
+				"ref":        "inbox-item-1",
+				"by":         "start",
+				"at":         time.Now().UTC(),
+			},
+		}); err != nil {
+			t.Fatalf("seed assistant.origins: %v", err)
+		}
+		svc := assistant.New(assistant.Options{
+			Hub:   hub,
+			Store: func() assistant.Store { return store },
+			Logf:  func(string, ...any) {},
+		})
+		return hub, store, svc
+	}
+
+	makeReadCard := func(id, sid, path string) proto.Interaction {
+		raw, _ := json.Marshal(map[string]string{"path": path})
+		return proto.Interaction{
+			ID:        id,
+			MachineID: "host-a",
+			SessionID: sid,
+			Cwd:       "/workspace/assistant",
+			Kind:      proto.IxPermission,
+			ToolName:  "read_file",
+			ToolInput: raw,
+			CreatedAt: time.Now().UTC(),
+			ExpiresAt: time.Now().Add(5 * time.Minute).UTC(),
+		}
+	}
+
+	// hasCardDispatched reports whether cardID was durably queued to or already drained to target.
+	hasCardDispatched := func(t *testing.T, hub *spyHub, store *platformtest.MemStore, target, cardID string) bool {
+		t.Helper()
+		var relayState struct {
+			Queue map[string][]struct {
+				Card string `json:"card"`
+			} `json:"queue"`
+		}
+		ok, err := store.Setting(context.Background(), "assistant.relay", &relayState)
+		if err != nil {
+			t.Fatalf("read assistant.relay: %v", err)
+		}
+		if ok {
+			for _, item := range relayState.Queue[target] {
+				if item.Card == cardID {
+					return true
+				}
+			}
+		}
+		hub.mu.Lock()
+		defer hub.mu.Unlock()
+		for _, text := range hub.sentTexts[target] {
+			if strings.Contains(text, cardID) {
+				return true
+			}
+		}
+		return false
+	}
+
+	dispatchedDebug := func(hub *spyHub, store *platformtest.MemStore) string {
+		var relayState struct {
+			Queue map[string][]struct {
+				Card string `json:"card"`
+			} `json:"queue"`
+		}
+		_, _ = store.Setting(context.Background(), "assistant.relay", &relayState)
+		hub.mu.Lock()
+		defer hub.mu.Unlock()
+		return fmt.Sprintf("queue=%+v sentTargets=%v", relayState.Queue, hub.sentTexts)
+	}
+
+	t.Run("concurrent_read_file_burst_dispatches_coalesced_cards_and_trips_at_breaker", func(t *testing.T) {
+		hub, store, svc := setupUnattended(t, "sess-inbox-twin")
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		var appliedCount atomic.Int32
+		newOp := func() approvalops.Operation {
+			return approvalops.Operation{
+				Apply: func(context.Context, proto.Resolution) (string, error) {
+					appliedCount.Add(1)
+					return "applied", nil
+				},
+				Denied: "denied",
+			}
+		}
+
+		type cardOutcome struct {
+			out approvalops.Outcome
+			err error
+		}
+		doneChs := make(map[string]chan cardOutcome, 5)
+		// Cards 1..5 arrive concurrently (3..5 hit DefaultCoalesceAt=3). Because an unattended Inbox
+		// permission holds standaloneUntil == ExpiresAt, skipping supervisor relay for cards 3..5
+		// would permanently deadlock the Inbox twin.
+		for i := 1; i <= 5; i++ {
+			id := fmt.Sprintf("inbox-read-%d", i)
+			ch := make(chan cardOutcome, 1)
+			doneChs[id] = ch
+			go func() {
+				out, err := svc.AskPreparedCard(ctx, makeReadCard(id, "sess-inbox-twin", fmt.Sprintf("/workspace/other/doc-%d.md", i)), newOp())
+				ch <- cardOutcome{out: out, err: err}
+			}()
+			shown := hub.waitCard(t, id)
+			if !shown.Delegating {
+				t.Fatalf("card %s expected Delegating=true on internal route", id)
+			}
+			if i >= 3 && !strings.Contains(shown.Reason, fmt.Sprintf("repeated %dx", i)) {
+				t.Fatalf("coalesced card %s expected repeat note, got reason %q", id, shown.Reason)
+			}
+		}
+
+		// Wait until all 5 cards (including coalesced cards 3..5) are queued or delivered to the background reviewer.
+		deadline := time.NewTimer(3 * time.Second)
+		defer deadline.Stop()
+		tick := time.NewTicker(10 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			allPresent := true
+			for i := 1; i <= 5; i++ {
+				if !hasCardDispatched(t, hub, store, "conv-bg", fmt.Sprintf("inbox-read-%d", i)) {
+					allPresent = false
+					break
+				}
+			}
+			if allPresent {
+				break
+			}
+			select {
+			case <-tick.C:
+			case <-deadline.C:
+				t.Fatalf("unattended coalesced cards missing from background reviewer (deadlock regression): %s", dispatchedDebug(hub, store))
+			}
+		}
+
+		// Card 6 must still trip the fail-closed circuit breaker immediately without queuing a relay or calling Apply.
+		out6, err := svc.AskPreparedCard(ctx, makeReadCard("inbox-read-6", "sess-inbox-twin", "/workspace/other/doc-6.md"), newOp())
+		if err != nil {
+			t.Fatalf("card inbox-read-6 unexpected error: %v", err)
+		}
+		if !strings.Contains(out6.Text, "Burst circuit breaker active") {
+			t.Fatalf("card inbox-read-6 expected breaker denial, got %q", out6.Text)
+		}
+		if hasCardDispatched(t, hub, store, "conv-bg", "inbox-read-6") {
+			t.Fatal("tripped card inbox-read-6 must not dispatch a supervisor relay")
+		}
+		if appliedCount.Load() != 0 {
+			t.Fatalf("SECURITY VIOLATION: breaker-denied card must not run Apply, got %d", appliedCount.Load())
+		}
+
+		// Approving all 5 cards completes cleanly with zero deadlock.
+		for i := 1; i <= 5; i++ {
+			id := fmt.Sprintf("inbox-read-%d", i)
+			answerCard(t, svc, id, true)
+			res := <-doneChs[id]
+			if res.err != nil || res.out.Text != "applied" {
+				t.Fatalf("card %s expected applied outcome, got out=%+v err=%v", id, res.out, res.err)
+			}
+		}
+		if appliedCount.Load() != 5 {
+			t.Fatalf("expected 5 applied cards, got %d", appliedCount.Load())
+		}
+	})
+
+	t.Run("sequential_denied_unattended_retries_do_not_deadlock_on_third_card", func(t *testing.T) {
+		hub, store, svc := setupUnattended(t, "sess-inbox-deny")
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		var appliedCount atomic.Int32
+		newOp := func() approvalops.Operation {
+			return approvalops.Operation{
+				Apply: func(context.Context, proto.Resolution) (string, error) {
+					appliedCount.Add(1)
+					return "applied", nil
+				},
+				Denied: "denied",
+			}
+		}
+
+		type denyOutcome struct {
+			out approvalops.Outcome
+			err error
+		}
+		for i := 1; i <= 5; i++ {
+			id := fmt.Sprintf("inbox-seq-deny-%d", i)
+			done := make(chan denyOutcome, 1)
+			go func() {
+				out, err := svc.AskPreparedCard(ctx, makeReadCard(id, "sess-inbox-deny", fmt.Sprintf("/workspace/other/secret-%d.md", i)), newOp())
+				done <- denyOutcome{out: out, err: err}
+			}()
+			hub.waitCard(t, id)
+			// Verify each card (including 3..5) reaches the background reviewer instead of deadlocking.
+			waitDeadline := time.NewTimer(3 * time.Second)
+			waitTick := time.NewTicker(10 * time.Millisecond)
+			for !hasCardDispatched(t, hub, store, "conv-bg", id) {
+				select {
+				case <-waitTick.C:
+				case <-waitDeadline.C:
+					waitTick.Stop()
+					waitDeadline.Stop()
+					t.Fatalf("sequential denied unattended card %s never reached background reviewer (%s)", id, dispatchedDebug(hub, store))
+				}
+			}
+			waitTick.Stop()
+			waitDeadline.Stop()
+			answerCard(t, svc, id, false)
+			res := <-done
+			if res.err != nil || res.out.Text != "denied" {
+				t.Fatalf("card %s expected denied outcome, got out=%+v err=%v", id, res.out, res.err)
+			}
+		}
+
+		// Card 6 still trips fail-closed immediately.
+		out6, err := svc.AskPreparedCard(ctx, makeReadCard("inbox-seq-deny-6", "sess-inbox-deny", "/workspace/other/secret-6.md"), newOp())
+		if err != nil {
+			t.Fatalf("card 6 unexpected error: %v", err)
+		}
+		if !strings.Contains(out6.Text, "Burst circuit breaker active") {
+			t.Fatalf("card 6 expected breaker denial, got %q", out6.Text)
+		}
+		if appliedCount.Load() != 0 {
+			t.Fatalf("SECURITY VIOLATION: denied/breaker cards must never run Apply, got %d", appliedCount.Load())
 		}
 	})
 }

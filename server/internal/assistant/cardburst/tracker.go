@@ -371,6 +371,20 @@ func (t *Tracker) ShouldSuppressNotification(ixID string) (Verdict, bool) {
 	return rec.verdict, true
 }
 
+// ShouldSuppressNonOwnerRelay reports whether a non-owner internal reviewer relay should be
+// suppressed for ixID. A tripped circuit breaker always suppresses duplicate wakes. A coalesced
+// verdict suppresses wakes only when the internal route can still fall back before expiry; routes
+// held through expiry (such as unattended Inbox or scheduled permissions with standaloneUntil ==
+// ExpiresAt) have no owner-fallback release path, so skipping their reviewer relay would deadlock
+// the caller until expiry or timeout.
+func (t *Tracker) ShouldSuppressNonOwnerRelay(ixID string, heldThroughExpiry bool) (Verdict, bool) {
+	v, suppressed := t.ShouldSuppressNotification(ixID)
+	if !suppressed || (heldThroughExpiry && !v.Tripped()) {
+		return Verdict{}, false
+	}
+	return v, true
+}
+
 // OnResolved updates burst state when ix resolves with resolution r and status.
 // Positive resolutions (approved/answered) cleanly reset the pattern's burst window and breaker.
 // Denials, dismissals, cancellations, and expirations clear only the interaction-ID mapping while
