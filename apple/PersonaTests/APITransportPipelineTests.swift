@@ -231,4 +231,97 @@ struct APITransportPipelineTests {
             #expect(PipelineCaptureProtocol.last(path)?.method == verb)
         }
     }
+
+    @Test func genericVerbHelpersForwardQueryOpIDTimeoutAndOmitEmptyBody() async throws {
+        struct Echo: Decodable, Equatable, Sendable { var ok: Bool }
+        final class RecordedBox: @unchecked Sendable {
+            let lock = NSLock()
+            var requests: [LocalRequest] = []
+            func append(_ r: LocalRequest) { lock.withLock { requests.append(r) } }
+            var snapshot: [LocalRequest] { lock.withLock { requests } }
+        }
+        let box = RecordedBox()
+        let client = APIClient(config: ServerConfig(url: hubURL, token: "fixture-token"), transport: { req in
+            box.append(req)
+            return Data(#"{"ok":true}"#.utf8)
+        })
+        let opID = UUID()
+
+        let g: Echo = try await client.get(
+            "/api/v1/g",
+            query: ["a": "1"],
+            repeated: [URLQueryItem(name: "tag", value: "x")],
+            timeout: 45,
+            extraHeaders: ["X-Test": "yes"]
+        )
+        #expect(g == Echo(ok: true))
+
+        let pNoBody: Echo = try await client.post("/api/v1/p-empty", query: ["k": "v"], timeout: 50, opID: opID, omitEmptyBody: true)
+        #expect(pNoBody == Echo(ok: true))
+
+        let u: Echo = try await client.put("/api/v1/u", query: ["q": "2"], body: ["x": 1], timeout: 55, opID: opID)
+        #expect(u == Echo(ok: true))
+
+        let pa: Echo = try await client.patch("/api/v1/pa", query: ["q": "3"], body: ["y": 2], timeout: 60, opID: opID)
+        #expect(pa == Echo(ok: true))
+
+        let d: Echo = try await client.delete(
+            "/api/v1/d",
+            query: ["q": "4"],
+            repeated: [URLQueryItem(name: "site", value: "a")],
+            timeout: 65,
+            opID: opID
+        )
+        #expect(d == Echo(ok: true))
+
+        let off: Echo = try await client.getDecodedOffMain("/api/v1/off", query: ["q": "5"], timeout: 70, extraHeaders: ["X-Off": "1"])
+        #expect(off == Echo(ok: true))
+
+        let reqs = box.snapshot
+        #expect(reqs.count == 6)
+        #expect(reqs[0].method == "GET" && reqs[0].query == ["a": "1"] && reqs[0].repeated == [URLQueryItem(name: "tag", value: "x")] && reqs[0].timeout == 45 && reqs[0].headers["X-Test"] == "yes")
+        #expect(reqs[1].method == "POST" && reqs[1].query == ["k": "v"] && reqs[1].body == nil && reqs[1].timeout == 50 && reqs[1].headers[OpRetry.header] == opID.uuidString.lowercased())
+        #expect(reqs[2].method == "PUT" && reqs[2].query == ["q": "2"] && reqs[2].timeout == 55 && reqs[2].headers[OpRetry.header] == opID.uuidString.lowercased())
+        #expect(reqs[3].method == "PATCH" && reqs[3].query == ["q": "3"] && reqs[3].timeout == 60 && reqs[3].headers[OpRetry.header] == opID.uuidString.lowercased())
+        #expect(reqs[4].method == "DELETE" && reqs[4].query == ["q": "4"] && reqs[4].repeated == [URLQueryItem(name: "site", value: "a")] && reqs[4].timeout == 65 && reqs[4].headers[OpRetry.header] == opID.uuidString.lowercased())
+        #expect(reqs[5].method == "GET" && reqs[5].query == ["q": "5"] && reqs[5].timeout == 70 && reqs[5].headers["X-Off"] == "1")
+    }
+
+    private nonisolated static func currentThreadIsMain() -> Bool { Thread.isMainThread }
+
+    @Test func uploadBytesAndUploadReadAndSendOffMainThread() async throws {
+        let tempFile = FileManager.default.temporaryDirectory.appending(path: "upload-offmain-\(UUID().uuidString).bin")
+        let payload = Data("off-main-upload-bytes".utf8)
+        try payload.write(to: tempFile)
+        defer { try? FileManager.default.removeItem(at: tempFile) }
+
+        final class ThreadFlag: @unchecked Sendable {
+            let lock = NSLock()
+            var wasMain: [Bool] = []
+            var bodies: [Data?] = []
+            func record(isMain: Bool, body: Data?) {
+                lock.withLock {
+                    wasMain.append(isMain)
+                    bodies.append(body)
+                }
+            }
+        }
+        let flag = ThreadFlag()
+        let client = APIClient(config: ServerConfig(url: hubURL, token: "fixture-token"), transport: { req in
+            flag.record(isMain: Self.currentThreadIsMain(), body: req.body)
+            if req.path.hasSuffix("/files") {
+                return Data(#"{"path":"/tmp/x.bin","name":"x.bin","size":21}"#.utf8)
+            }
+            return Data(#"{"ok":true}"#.utf8)
+        })
+
+        // Called from @MainActor test suite; @concurrent hops off the main thread before reading disk.
+        #expect(Self.currentThreadIsMain())
+        _ = try await client.uploadBytes(file: tempFile, path: "/api/v1/attachments", query: [:])
+        let uploaded = try await client.upload(file: tempFile, name: "x.bin", machine: "m-1", progress: { _ in })
+        #expect(uploaded.path == "/tmp/x.bin")
+        #expect(uploaded.size == 21)
+        #expect(flag.wasMain == [false, false])
+        #expect(flag.bodies == [payload, payload])
+    }
 }

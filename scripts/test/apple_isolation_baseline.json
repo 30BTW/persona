@@ -115,11 +115,6 @@
       "main": 1
     }
   },
-  "apple/Shared/APIClient.swift": {
-    "file-read": {
-      "main": 2
-    }
-  },
   "apple/Shared/ExtensionSurfaceStore.swift": {
     "file-read": {
       "main": 1
