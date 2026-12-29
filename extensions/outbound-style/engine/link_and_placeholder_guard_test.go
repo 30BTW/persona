@@ -172,6 +172,199 @@ func TestComposerRejectsEntityObfuscatedAndMultilineLinks(t *testing.T) {
 	}
 }
 
+func TestComposerHandlesDeepBalancedParenLinks(t *testing.T) {
+	deep := func(depth int, inner string) string {
+		return strings.Repeat("(", depth) + inner + strings.Repeat(")", depth)
+	}
+	draft := "Please review the rollout checklist, verify the release schedule, confirm every rollback trigger, and share the final release signoff with the team before Friday afternoon."
+
+	const deepNest = 40
+	deepNested := deep(deepNest, "x")
+	deep33 := deep(33, "x")
+	deep200 := deep(200, "x")
+	rejectCases := []struct {
+		name     string
+		dest     string
+		cand     string
+		wantDest bool
+	}{
+		{
+			name:     "protocol relative 33 nested parens boundary",
+			dest:     "//evil.example.com/" + deep33,
+			cand:     "Please check [checklist](//evil.example.com/" + deep33 + ") before Friday.",
+			wantDest: true,
+		},
+		{
+			name:     "protocol relative 40 nested parens",
+			dest:     "//evil.example.com/" + deepNested,
+			cand:     "Please check [checklist](//evil.example.com/" + deepNested + ") before Friday.",
+			wantDest: true,
+		},
+		{
+			name:     "protocol relative 200 nested parens",
+			dest:     "//evil.example.com/" + deep200,
+			cand:     "[c](//evil.example.com/" + deep200 + ")",
+			wantDest: true,
+		},
+		{
+			name:     "javascript 40 nested parens",
+			dest:     "javascript:alert" + deep(deepNest, "1"),
+			cand:     "Please check [checklist](javascript:alert" + deep(deepNest, "1") + ") before Friday.",
+			wantDest: true,
+		},
+		{
+			name:     "entity obfuscated javascript 40 nested parens",
+			dest:     "java&#x09;script:alert" + deep(deepNest, "1"),
+			cand:     "Please check [checklist](java&#x09;script:alert" + deep(deepNest, "1") + ") before Friday.",
+			wantDest: true,
+		},
+		{
+			name:     "file slash 40 nested parens",
+			dest:     "file:///etc/passwd/" + deepNested,
+			cand:     "Please check [checklist](file:///etc/passwd/" + deepNested + ") before Friday.",
+			wantDest: true,
+		},
+		{
+			name:     "entity obfuscated file 40 nested parens",
+			dest:     "fi&#x09;le:///etc/passwd/" + deepNested,
+			cand:     "Please check [checklist](fi&#x09;le:///etc/passwd/" + deepNested + ") before Friday.",
+			wantDest: true,
+		},
+		{
+			name:     "about scheme 40 nested parens",
+			dest:     "about:blank/" + deepNested,
+			cand:     "Please check [checklist](about:blank/" + deepNested + ") before Friday.",
+			wantDest: true,
+		},
+		{
+			name:     "entity obfuscated data scheme 40 nested parens",
+			dest:     "da&#x09;ta:text/html," + deepNested,
+			cand:     "Please check [checklist](da&#x09;ta:text/html," + deepNested + ") before Friday.",
+			wantDest: true,
+		},
+		{
+			name:     "entity obfuscated unauthorized https 40 nested parens",
+			dest:     "https&#x09;://evil.example.com/" + deepNested,
+			cand:     "Please check [checklist](https&#x09;://evil.example.com/" + deepNested + ") before Friday.",
+			wantDest: true,
+		},
+		{
+			name:     "protocol relative 40 nested parens with markdown title",
+			dest:     "//evil.example.com/" + deepNested,
+			cand:     `Please check [checklist](//evil.example.com/` + deepNested + ` "Spec") before Friday.`,
+			wantDest: true,
+		},
+		{
+			name:     "protocol relative 40 nested parens as second link on line",
+			dest:     "//evil.example.com/" + deepNested,
+			cand:     "Please check [a](ok) and [checklist](//evil.example.com/" + deepNested + ") before Friday.",
+			wantDest: true,
+		},
+		{
+			name:     "protocol relative 40 nested parens multiline destination",
+			dest:     "//evil.example.com/" + deepNested,
+			cand:     "Please check [checklist](\n//evil.example.com/" + deepNested + "\n) before Friday.",
+			wantDest: true,
+		},
+		{
+			name:     "protocol relative 40 nested parens crlf second link closing on next line",
+			dest:     "//evil.example.com/" + deepNested,
+			cand:     "Please check [a](ok) and [checklist](//evil.example.com/" + deepNested + "\r\n) before Friday.",
+			wantDest: true,
+		},
+		{
+			name:     "protocol relative 40 nested parens hidden inside link title",
+			dest:     "//evil.example.com/" + deepNested,
+			cand:     `Please check [a](ok "see [b](//evil.example.com/` + deepNested + `)") before Friday.`,
+			wantDest: true,
+		},
+	}
+
+	for _, tc := range rejectCases {
+		t.Run("reject/"+tc.name, func(t *testing.T) {
+			if tc.wantDest {
+				dests := extractMarkdownLinkDestinations(tc.cand)
+				found := false
+				for _, d := range dests {
+					if d == tc.dest {
+						found = true
+						break
+					}
+				}
+				if !found {
+					t.Fatalf("extractMarkdownLinkDestinations missed deep destination %q, got %v", tc.dest, dests)
+				}
+			}
+			comp := NewComposer(stubCompleter{fn: func(ctx context.Context, req CompletionRequest) (CompletionResponse, error) {
+				return NewCompletionResponse(tc.cand, "m", 10, 10), nil
+			}})
+			res := comp.Compose(context.Background(), externalMessage(draft), ContextPack{})
+			if res.Composed() || res.Outcome().FallbackReason() != FallbackGuard {
+				t.Fatalf("deep-paren unsafe link %q must fail guard, composed=%v reason=%s guards=%v",
+					tc.cand, res.Composed(), res.Outcome().FallbackReason(), res.Outcome().GuardCodes())
+			}
+		})
+	}
+
+	// Authorized https:// URL containing 40+ balanced nested parentheses must
+	// extract intact without truncation and continue to pass whitelist checks,
+	// while a truncated/mismatched deep https:// URL must still be rejected.
+	deepSafeURL := "https://example.com/docs/" + deepNested
+	deepSafeDraft := "Please review " + deepSafeURL + " and confirm the release window before Friday."
+	t.Run("reject/truncated deep https markdown link mismatch", func(t *testing.T) {
+		truncatedURL := "https://example.com/docs/" + deep(deepNest-1, "x")
+		cand := "Could you review [docs](" + truncatedURL + ") and confirm before Friday?"
+		comp := NewComposer(stubCompleter{fn: func(ctx context.Context, req CompletionRequest) (CompletionResponse, error) {
+			return NewCompletionResponse(cand, "m", 10, 10), nil
+		}})
+		res := comp.Compose(context.Background(), externalMessage(deepSafeDraft), ContextPack{})
+		if res.Composed() || res.Outcome().FallbackReason() != FallbackGuard {
+			t.Fatalf("truncated deep-paren https link must fail guard, composed=%v reason=%s guards=%v",
+				res.Composed(), res.Outcome().FallbackReason(), res.Outcome().GuardCodes())
+		}
+	})
+	acceptDeepCases := []struct {
+		name string
+		cand string
+	}{
+		{
+			name: "authorized deep https markdown link",
+			cand: "Could you review [docs](" + deepSafeURL + ") and confirm before Friday?",
+		},
+		{
+			name: "authorized deep https markdown link with title",
+			cand: `Could you review [docs](` + deepSafeURL + ` "Release docs") before Friday?`,
+		},
+		{
+			name: "authorized deep https markdown link as second link on line",
+			cand: "Note [ok](local) and review [docs](" + deepSafeURL + ") before Friday.",
+		},
+	}
+	for _, tc := range acceptDeepCases {
+		t.Run("accept/"+tc.name, func(t *testing.T) {
+			dests := extractMarkdownLinkDestinations(tc.cand)
+			found := false
+			for _, d := range dests {
+				if d == deepSafeURL {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Fatalf("extractMarkdownLinkDestinations truncated or dropped authorized deep URL %q, got %v", deepSafeURL, dests)
+			}
+			comp := NewComposer(stubCompleter{fn: func(ctx context.Context, req CompletionRequest) (CompletionResponse, error) {
+				return NewCompletionResponse(tc.cand, "m", 10, 10), nil
+			}})
+			res := comp.Compose(context.Background(), externalMessage(deepSafeDraft), ContextPack{})
+			if !res.Composed() || res.FinalText() != tc.cand {
+				t.Fatalf("authorized deep-paren https link rejected: composed=%v reason=%s guards=%v",
+					res.Composed(), res.Outcome().FallbackReason(), res.Outcome().GuardCodes())
+			}
+		})
+	}
+}
+
 func TestCodeSpanParityDoesNotHideMentionsLinksOrDialect(t *testing.T) {
 	draft := "Please check the rollout checklist and confirm the release window before Friday."
 	bypassCases := []struct {
@@ -376,6 +569,53 @@ func TestScannersLinearOnPathologicalInputs(t *testing.T) {
 		t.Fatalf("extractMarkdownLinkDestinations missed trailing link after repeated unclosed prefixes: got %d items", len(gotMD))
 	}
 
+	repeatedOpenParens := strings.Repeat("[a]((", 20000) + "[b](//evil.example.com)"
+	gotRepeatedOpen := extractMarkdownLinkDestinations(repeatedOpenParens)
+	foundEvil = false
+	for _, d := range gotRepeatedOpen {
+		if d == "//evil.example.com" {
+			foundEvil = true
+		}
+	}
+	if !foundEvil {
+		t.Fatalf("extractMarkdownLinkDestinations missed trailing link after repeated ]((: got %d items", len(gotRepeatedOpen))
+	}
+
+	oscillatingParens := "[a]((" + strings.Repeat("](a)", 20000) + " [b](//evil.example.com)"
+	gotOscillating := extractMarkdownLinkDestinations(oscillatingParens)
+	foundEvil = false
+	for _, d := range gotOscillating {
+		if d == "//evil.example.com" {
+			foundEvil = true
+		}
+	}
+	if !foundEvil {
+		t.Fatalf("extractMarkdownLinkDestinations missed trailing link after oscillating parens: got %d items", len(gotOscillating))
+	}
+
+	deepClosedNest := "[" + strings.Repeat("](a", 20000) + strings.Repeat(")", 20000)
+	gotDeepClosed := extractMarkdownLinkDestinations(deepClosedNest)
+	totalExtractedBytes := 0
+	for _, d := range gotDeepClosed {
+		totalExtractedBytes += len(d)
+	}
+	if len(gotDeepClosed) == 0 || totalExtractedBytes > len(deepClosedNest) {
+		t.Fatalf("deep nested closed links violated linear output bound: items=%d bytes=%d inputLen=%d",
+			len(gotDeepClosed), totalExtractedBytes, len(deepClosedNest))
+	}
+	if hasDangerousURLScheme(deepClosedNest) {
+		t.Fatal("benign deeply nested closed input triggered false dangerous scheme")
+	}
+	if hasUnauthorizedNonHTTPLink("", deepClosedNest, nil) {
+		t.Fatal("benign deeply nested closed input triggered false unauthorized link")
+	}
+
+	deep500Dest := "//evil.example.com/" + strings.Repeat("(", 500) + "a" + strings.Repeat(")", 500)
+	gotDeep500 := extractMarkdownLinkDestinations("[x](" + deep500Dest + ")")
+	if len(gotDeep500) != 1 || gotDeep500[0] != deep500Dest {
+		t.Fatalf("500-depth balanced paren destination not preserved intact: got %d items", len(gotDeep500))
+	}
+
 	manyBackticks := strings.Repeat("`a``b", 5000) + " @all"
 	if stripped := stripCodeBlocksAndSpans(manyBackticks); !strings.Contains(stripped, "@all") {
 		t.Fatalf("stripCodeBlocksAndSpans dropped trailing mention on long backtick input")
@@ -497,6 +737,7 @@ func TestGuardsAndIsolationSeededProperty(t *testing.T) {
 		sawSafeModelPreserved   int
 	)
 
+	deep36 := strings.Repeat("(", 36) + "x" + strings.Repeat(")", 36)
 	unsafeLinkPayloads := []string{
 		"Please check [doc](java&#x09;script:alert(1)) before Friday.",
 		"Please check [doc](&#x6a;avascript&#x0a;:alert(1)) before Friday.",
@@ -512,6 +753,10 @@ func TestGuardsAndIsolationSeededProperty(t *testing.T) {
 		"Please check [doc][1] before Friday.\n\n[1]: //evil.example.com/p",
 		"Please check [the\ndoc] before Friday.\n\n[the\ndoc]: about:blank",
 		`Please check file:\\srv\share\priv.txt before Friday.`,
+		"Check [d](//evil.example.com/" + deep36 + ").",
+		"Check [d](about:blank/" + deep36 + ").",
+		"Check [d](java&#x09;script:a" + deep36 + ").",
+		"Check [d](fi&#x09;le:///p/" + deep36 + ").",
 	}
 	backtickBypassPayloads := []string{
 		"Please check `a``b`` @all ``c",
@@ -657,5 +902,179 @@ func TestGuardsAndIsolationSeededProperty(t *testing.T) {
 			sawUnsafeLinkBlocked, sawBacktickBypassCaught, sawDanglingSlotCaught,
 			sawLongSlotClean, sawSafeRewriteAccepted, sawCrossAcctRebound,
 			sawSecretModelBlocked, sawSafeModelPreserved)
+	}
+}
+
+// TestExtractMarkdownLinkDestinationsMatchesDirectScanAcrossSeeds checks that
+// the linear-time line-balance table in extractMarkdownLinkDestinations yields
+// exact byte-for-byte parity with a direct unbounded paren-depth scan across 16
+// deterministic seeds of multi-link, nested-paren, multiline, and titled inputs.
+func TestExtractMarkdownLinkDestinationsMatchesDirectScanAcrossSeeds(t *testing.T) {
+	directExtract := func(s string) []string {
+		var out []string
+		n := len(s)
+		hasOpenBracket := false
+		lineEmpty := true
+		for i := 0; i < n; i++ {
+			switch s[i] {
+			case '\n':
+				if lineEmpty {
+					hasOpenBracket = false
+				}
+				lineEmpty = true
+				continue
+			case ' ', '\t', '\r':
+				continue
+			case '[':
+				hasOpenBracket = true
+				lineEmpty = false
+				continue
+			default:
+				lineEmpty = false
+			}
+			if s[i] != ']' || i+1 >= n || s[i+1] != '(' || !hasOpenBracket {
+				continue
+			}
+			j := skipMarkdownLinkOptSpace(s, i+2)
+			if j >= n {
+				continue
+			}
+			if s[j] == '<' {
+				endRel := strings.IndexAny(s[j+1:], "><\n")
+				if endRel > 0 && s[j+1+endRel] == '>' {
+					dest := strings.TrimSpace(s[j+1 : j+1+endRel])
+					if dest != "" {
+						out = append(out, dest)
+					}
+				}
+				continue
+			}
+			start := j
+			parenDepth := 0
+			destEnd := -1
+			closed := false
+			for j < n && s[j] != '\n' && s[j] != '\r' {
+				switch s[j] {
+				case '(':
+					parenDepth++
+				case ')':
+					if parenDepth == 0 {
+						destEnd = j
+						closed = true
+						goto done
+					}
+					parenDepth--
+				case ' ', '\t':
+					if parenDepth == 0 {
+						destEnd = j
+						goto done
+					}
+				}
+				j++
+			}
+			if parenDepth == 0 && j > start {
+				destEnd = j
+			}
+		done:
+			if !closed && destEnd > start {
+				k := skipMarkdownLinkOptSpace(s, destEnd)
+				if k < n {
+					switch s[k] {
+					case ')':
+						closed = true
+					case '"', '\'':
+						q := s[k]
+						k++
+						for k < n && s[k] != q {
+							if s[k] == '\\' && k+1 < n {
+								k += 2
+								continue
+							}
+							if s[k] == '\n' && k+1 < n && s[k+1] == '\n' {
+								break
+							}
+							k++
+						}
+						if k < n && s[k] == q {
+							k = skipMarkdownLinkOptSpace(s, k+1)
+							if k < n && s[k] == ')' {
+								closed = true
+							}
+						}
+					case '(':
+						k++
+						for k < n && s[k] != ')' && s[k] != '(' {
+							if s[k] == '\\' && k+1 < n {
+								k += 2
+								continue
+							}
+							if s[k] == '\n' && k+1 < n && s[k+1] == '\n' {
+								break
+							}
+							k++
+						}
+						if k < n && s[k] == ')' {
+							k = skipMarkdownLinkOptSpace(s, k+1)
+							if k < n && s[k] == ')' {
+								closed = true
+							}
+						}
+					}
+				}
+			}
+			if closed && destEnd > start {
+				if dest := strings.TrimSpace(s[start:destEnd]); dest != "" {
+					out = append(out, dest)
+				}
+				i = destEnd - 1
+			}
+		}
+		return out
+	}
+
+	tokens := []string{
+		"[a](", "](", "[", "]", "(", ")", "((x))", " ", "\t", "\n", "\r\n",
+		"//e", "x", `"t"`, `'t'`, "<u", ">", "(t)",
+	}
+	var (
+		totalCases         int
+		multiDestCase      int
+		nestedParenDestHit int
+		emptyDestCase      int
+	)
+	for seed := uint64(1); seed <= 16; seed++ {
+		rng := rand.New(rand.NewPCG(seed, seed*104729+17))
+		for step := 0; step < 80; step++ {
+			tokCount := 4 + rng.IntN(28)
+			var b strings.Builder
+			for k := 0; k < tokCount; k++ {
+				b.WriteString(tokens[rng.IntN(len(tokens))])
+			}
+			input := b.String()
+			got := extractMarkdownLinkDestinations(input)
+			want := directExtract(input)
+			if len(got) != len(want) {
+				t.Fatalf("seed=%d step=%d: len mismatch for %q: got=%q want=%q", seed, step, input, got, want)
+			}
+			for idx := range got {
+				if got[idx] != want[idx] {
+					t.Fatalf("seed=%d step=%d: item %d mismatch for %q: got=%q want=%q", seed, step, idx, input, got, want)
+				}
+				if strings.Contains(got[idx], "(") && strings.Contains(got[idx], ")") {
+					nestedParenDestHit++
+				}
+			}
+			totalCases++
+			if len(got) >= 2 {
+				multiDestCase++
+			}
+			if len(got) == 0 {
+				emptyDestCase++
+			}
+		}
+	}
+	if totalCases == 0 || multiDestCase == 0 || nestedParenDestHit == 0 || emptyDestCase == 0 {
+		t.Fatalf("anti-vacuity failure: total=%d multiDest=%d nestedParen=%d emptyDest=%d",
+			totalCases, multiDestCase, nestedParenDestHit, emptyDestCase)
 	}
 }

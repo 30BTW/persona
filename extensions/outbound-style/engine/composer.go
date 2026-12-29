@@ -1209,13 +1209,13 @@ func leadingURIScheme(s string) (string, bool) {
 	return "", false
 }
 
-const maxMarkdownDestParenDepth = 32
-
 func extractMarkdownLinkDestinations(s string) []string {
 	var out []string
 	n := len(s)
 	hasOpenBracket := false
 	lineEmpty := true
+	lastLineEnd := -1
+	var lineTable markdownLineStopTable
 	for i := 0; i < n; i++ {
 		switch s[i] {
 		case '\n':
@@ -1251,37 +1251,51 @@ func extractMarkdownLinkDestinations(s string) []string {
 			continue
 		}
 		start := j
-		parenDepth := 0
 		destEnd := -1
 		closed := false
-		for j < n && s[j] != '\n' && s[j] != '\r' {
-			switch s[j] {
-			case '(':
-				parenDepth++
-				if parenDepth > maxMarkdownDestParenDepth {
-					destEnd = -1
-					goto doneUnbracketed
-				}
-			case ')':
-				if parenDepth == 0 {
-					destEnd = j
+		if start < lastLineEnd {
+			if lineTable.stopAt == nil || start < lineTable.segStart || start >= lineTable.segEnd {
+				lineTable = buildMarkdownLineStopTable(s, start, lastLineEnd)
+			}
+			if stopRel := lineTable.stopAt[start-lineTable.segStart]; stopRel >= 0 {
+				destEnd = lineTable.segStart + stopRel
+				if destEnd < lineTable.segEnd && s[destEnd] == ')' {
 					closed = true
-					goto doneUnbracketed
-				}
-				parenDepth--
-			case ' ', '\t':
-				if parenDepth == 0 {
-					destEnd = j
-					goto afterDest
 				}
 			}
-			j++
+		} else {
+			parenDepth := 0
+			for j < n && s[j] != '\n' && s[j] != '\r' {
+				switch s[j] {
+				case '(':
+					parenDepth++
+				case ')':
+					if parenDepth == 0 {
+						destEnd = j
+						closed = true
+						goto foundFirstLineStop
+					}
+					parenDepth--
+				case ' ', '\t':
+					if parenDepth == 0 {
+						destEnd = j
+						goto foundFirstLineStop
+					}
+				}
+				j++
+			}
+			if parenDepth == 0 && j > start {
+				destEnd = j
+			}
+		foundFirstLineStop:
+			if rel := strings.IndexAny(s[j:], "\n\r"); rel >= 0 {
+				lastLineEnd = j + rel
+			} else {
+				lastLineEnd = n
+			}
+			lineTable = markdownLineStopTable{}
 		}
-		if parenDepth == 0 && j > start {
-			destEnd = j
-		}
-	afterDest:
-		if destEnd > start {
+		if !closed && destEnd > start {
 			k := skipMarkdownLinkOptSpace(s, destEnd)
 			if k < n {
 				switch s[k] {
@@ -1327,14 +1341,70 @@ func extractMarkdownLinkDestinations(s string) []string {
 				}
 			}
 		}
-	doneUnbracketed:
 		if closed && destEnd > start {
 			if dest := strings.TrimSpace(s[start:destEnd]); dest != "" {
 				out = append(out, dest)
 			}
+			i = destEnd - 1
 		}
 	}
 	return out
+}
+
+type markdownLineStopTable struct {
+	segStart int
+	segEnd   int
+	stopAt   []int
+}
+
+// buildMarkdownLineStopTable precomputes, in O(L) time for s[segStart:segEnd]
+// (which contains no '\n' or '\r'), the relative offset within the segment
+// where an unbracketed Markdown link destination scan starting at each offset u
+// stops: the first v >= u at paren depth 0 with s[segStart+v] in {')', ' ', '\t'},
+// L if the scan reaches segEnd at paren depth 0, or -1 if parens remain open.
+func buildMarkdownLineStopTable(s string, segStart, segEnd int) markdownLineStopTable {
+	seg := s[segStart:segEnd]
+	L := len(seg)
+	stopAt := make([]int, L+1)
+	bal := 0
+	minBal, maxBal := 0, 0
+	for k := 0; k < L; k++ {
+		stopAt[k] = bal
+		switch seg[k] {
+		case '(':
+			bal++
+			if bal > maxBal {
+				maxBal = bal
+			}
+		case ')':
+			bal--
+			if bal < minBal {
+				minBal = bal
+			}
+		}
+	}
+	stopAt[L] = bal
+
+	nextAtBal := make([]int, maxBal-minBal+1)
+	for k := range nextAtBal {
+		nextAtBal[k] = -1
+	}
+	nextAtBal[stopAt[L]-minBal] = L
+
+	for v := L - 1; v >= 0; v-- {
+		b := stopAt[v]
+		idx := b - minBal
+		switch seg[v] {
+		case ')', ' ', '\t':
+			nextAtBal[idx] = v
+		}
+		stopAt[v] = nextAtBal[idx]
+	}
+	return markdownLineStopTable{
+		segStart: segStart,
+		segEnd:   segEnd,
+		stopAt:   stopAt[:L],
+	}
 }
 
 // skipMarkdownLinkOptSpace skips horizontal spaces/tabs and at most one line
