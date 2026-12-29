@@ -244,6 +244,111 @@ class MeetingHandoffTest {
         )
     }
 
+    @Test fun rosterFallbackKeepsUnlistedRemovedAndInstallingSessionsOnDefaultOwnerOnly() {
+        val roster = ManagerRoster(
+            managers = listOf(
+                HubManager("assistant", "Assistant", online = true, isDefault = true, builtin = true),
+                HubManager("work", "Work", online = true),
+                HubManager("installing-helper", "Installing", installing = "2026-11-19T12:10:00Z"),
+            ),
+            defaultId = "assistant",
+        )
+        val sessions = listOf(
+            agent("removed", "2026-11-19T11:55:00Z").copy(manager = "removed"),
+            agent("installing", "2026-11-19T11:50:00Z").copy(manager = "installing-helper"),
+            agent("unknown", "2026-11-19T11:45:00Z").copy(manager = "unknown"),
+            agent("unstamped", "2026-11-19T11:40:00Z").copy(manager = null),
+            agent("blank", "2026-11-19T11:35:00Z").copy(manager = ""),
+            agent("whitespace", "2026-11-19T11:30:00Z").copy(manager = "   "),
+            agent("default-explicit", "2026-11-19T11:25:00Z").copy(manager = ManagerRoster.ASSISTANT_MANAGER),
+            agent("work-agent", "2026-11-19T11:20:00Z").copy(manager = "work"),
+        )
+        val machines = listOf(Machine("mac", online = true))
+
+        val expectedDefault = listOf("removed", "installing", "unknown", "unstamped", "blank", "whitespace", "default-explicit")
+        assertEquals(expectedDefault, meetingHandoffTargets(sessions, machines, owner = null, roster = roster).map { it.sessionId })
+        assertEquals(expectedDefault, meetingHandoffTargets(sessions, machines, owner = "", roster = roster).map { it.sessionId })
+        assertEquals(expectedDefault, meetingHandoffTargets(sessions, machines, owner = "   ", roster = roster).map { it.sessionId })
+        assertEquals(expectedDefault, meetingHandoffTargets(sessions, machines, owner = ManagerRoster.ASSISTANT_MANAGER, roster = roster).map { it.sessionId })
+
+        // Non-default listed assistant stays strictly isolated from fallback and default sessions.
+        assertEquals(
+            listOf("work-agent"),
+            meetingHandoffTargets(sessions, machines, owner = "work", roster = roster).map { it.sessionId },
+        )
+        assertTrue(
+            meetingHandoffTargets(
+                sessions.filter { it.sessionId != "work-agent" },
+                machines,
+                owner = "work",
+                roster = roster,
+            ).isEmpty(),
+        )
+    }
+
+    @Test fun rosterFallbackRespectsCustomDefaultAndHiddenInstalledManagers() {
+        val customRoster = ManagerRoster(
+            managers = listOf(
+                HubManager("assistant", "Assistant", online = true, builtin = true, hide = true, hidden = true),
+                HubManager("primary", "Primary", online = true, isDefault = true),
+                HubManager("work", "Work", online = true),
+                HubManager("installing-helper", "Installing", installing = "2026-11-19T12:10:00Z"),
+            ),
+            defaultId = "primary",
+        )
+        val sessions = listOf(
+            agent("removed", "2026-11-19T11:55:00Z").copy(manager = "removed"),
+            agent("installing", "2026-11-19T11:50:00Z").copy(manager = "installing-helper"),
+            agent("unknown", "2026-11-19T11:45:00Z").copy(manager = "unknown"),
+            agent("unstamped", "2026-11-19T11:40:00Z").copy(manager = null),
+            agent("blank", "2026-11-19T11:35:00Z").copy(manager = ""),
+            agent("primary-agent", "2026-11-19T11:30:00Z").copy(manager = "primary"),
+            agent("builtin-agent", "2026-11-19T11:25:00Z").copy(manager = ManagerRoster.ASSISTANT_MANAGER),
+            agent("work-agent", "2026-11-19T11:20:00Z").copy(manager = "work"),
+        )
+        val machines = listOf(Machine("mac", online = true))
+
+        val expectedPrimary = listOf("removed", "installing", "unknown", "unstamped", "blank", "primary-agent")
+        assertEquals(expectedPrimary, meetingHandoffTargets(sessions, machines, owner = "primary", roster = customRoster).map { it.sessionId })
+        assertEquals(expectedPrimary, meetingHandoffTargets(sessions, machines, owner = null, roster = customRoster).map { it.sessionId })
+        // Installed non-default managers (including a hidden built-in) keep only their own sessions.
+        assertEquals(listOf("builtin-agent"), meetingHandoffTargets(sessions, machines, owner = ManagerRoster.ASSISTANT_MANAGER, roster = customRoster).map { it.sessionId })
+        assertEquals(listOf("work-agent"), meetingHandoffTargets(sessions, machines, owner = "work", roster = customRoster).map { it.sessionId })
+    }
+
+    @Test fun emptyRosterAndUnlistedPageOwnerStaySafelyIsolated() {
+        val sessions = listOf(
+            agent("unstamped", "2026-11-19T11:50:00Z").copy(manager = null),
+            agent("default-explicit", "2026-11-19T11:40:00Z").copy(manager = ManagerRoster.ASSISTANT_MANAGER),
+            agent("work-agent", "2026-11-19T11:30:00Z").copy(manager = "work"),
+            agent("removed-agent", "2026-11-19T11:20:00Z").copy(manager = "removed"),
+        )
+        val machines = listOf(Machine("mac", online = true))
+
+        // An empty roster has no installed entries to remap against; preserve exact owner scoping without leaking.
+        val emptyRoster = ManagerRoster()
+        assertEquals(
+            listOf("unstamped", "default-explicit"),
+            meetingHandoffTargets(sessions, machines, owner = null, roster = emptyRoster).map { it.sessionId },
+        )
+        assertEquals(
+            listOf("work-agent"),
+            meetingHandoffTargets(sessions, machines, owner = "work", roster = emptyRoster).map { it.sessionId },
+        )
+
+        // When a non-empty roster no longer lists the page's fixed owner, do not leak default or other assistants' sessions.
+        val loadedRoster = ManagerRoster(
+            managers = listOf(
+                HubManager("assistant", "Assistant", online = true, isDefault = true, builtin = true),
+                HubManager("work", "Work", online = true),
+                HubManager("installing-helper", "Installing", installing = "2026-11-19T12:10:00Z"),
+            ),
+            defaultId = "assistant",
+        )
+        assertTrue(meetingHandoffTargets(sessions, machines, owner = "removed", roster = loadedRoster).isEmpty())
+        assertTrue(meetingHandoffTargets(sessions, machines, owner = "installing-helper", roster = loadedRoster).isEmpty())
+    }
+
     private fun recording(
         minutes: RecordingMinutes? = RecordingMinutes(points = listOf(MinutesItem("Ship it"))),
         segments: List<KnowledgeSegment> = emptyList(),
@@ -350,7 +455,77 @@ class MeetingHandoffOwnerScopeScreenTest {
         rule.onAllNodes(hasText("Work Agent")).assertCountEquals(0)
     }
 
-    private fun mount(owner: String?, sessions: OwnerScopeSessions, roster: ManagerRoster?) {
+    @Test fun defaultOwnerIncludesUnlistedRemovedAndInstallingAgentsFromRosterFallback() {
+        val rosterWithInstalling = ManagerRoster(
+            managers = listOf(
+                HubManager("assistant", "Assistant", online = true, isDefault = true, builtin = true),
+                HubManager("work", "Work", online = true),
+                HubManager("installing-helper", "Installing Helper", installing = "2026-11-19T12:10:00Z"),
+            ),
+            defaultId = "assistant",
+        )
+        AssistantManagerChoice.choose("hub", null, "assistant")
+        val sessions = OwnerScopeSessions(
+            agents = listOf(
+                Session(machineId = "mac", sessionId = "removed-agent", title = "Removed Manager Agent", status = "idle", updatedAt = "2026-11-19T11:50:00Z", manager = "removed"),
+                Session(machineId = "mac", sessionId = "installing-agent", title = "Installing Manager Agent", status = "idle", updatedAt = "2026-11-19T11:40:00Z", manager = "installing-helper"),
+                Session(machineId = "mac", sessionId = "unknown-agent", title = "Unknown Manager Agent", status = "idle", updatedAt = "2026-11-19T11:30:00Z", manager = "unknown"),
+                Session(machineId = "mac", sessionId = "work-agent", title = "Work Agent", status = "idle", updatedAt = "2026-11-19T11:20:00Z", manager = "work"),
+            ),
+        )
+        mount(owner = "assistant", sessions = sessions, roster = rosterWithInstalling)
+
+        rule.waitUntilExactlyOneExists(entry, 10_000)
+        rule.onNode(entry).performClick()
+        rule.waitUntilExactlyOneExists(hasText("Pick an Agent"), 10_000)
+        rule.onNodeWithText("Removed Manager Agent").assertExists()
+        rule.onNodeWithText("Installing Manager Agent").assertExists()
+        rule.onNodeWithText("Unknown Manager Agent").assertExists()
+        rule.onAllNodes(hasText("Work Agent")).assertCountEquals(0)
+    }
+
+    @Test fun nonDefaultOwnerStillExcludesUnlistedRemovedAndInstallingAgents() {
+        val rosterWithInstalling = ManagerRoster(
+            managers = listOf(
+                HubManager("assistant", "Assistant", online = true, isDefault = true, builtin = true),
+                HubManager("work", "Work", online = true),
+                HubManager("installing-helper", "Installing Helper", installing = "2026-11-19T12:10:00Z"),
+            ),
+            defaultId = "assistant",
+        )
+        AssistantManagerChoice.choose("hub", "work", "assistant")
+        val sessions = OwnerScopeSessions(
+            agents = listOf(
+                Session(machineId = "mac", sessionId = "removed-agent", title = "Removed Manager Agent", status = "idle", updatedAt = "2026-11-19T11:50:00Z", manager = "removed"),
+                Session(machineId = "mac", sessionId = "installing-agent", title = "Installing Manager Agent", status = "idle", updatedAt = "2026-11-19T11:40:00Z", manager = "installing-helper"),
+                Session(machineId = "mac", sessionId = "unknown-agent", title = "Unknown Manager Agent", status = "idle", updatedAt = "2026-11-19T11:30:00Z", manager = "unknown"),
+            ),
+        )
+        mount(owner = "work", sessions = sessions, roster = rosterWithInstalling)
+        rule.waitUntilExactlyOneExists(hasText("Ask Persona"), 10_000)
+        rule.onAllNodes(entry).assertCountEquals(0)
+    }
+
+    @Test fun differentHubGroupDoesNotApplyPrimaryRosterFallback() {
+        AssistantManagerChoice.choose("hub", null, "assistant")
+        val sessions = OwnerScopeSessions(
+            agents = listOf(
+                Session(machineId = "mac~g1234abcd", sessionId = "group-work", title = "Group Work Agent", status = "idle", updatedAt = "2026-11-19T11:50:00Z", manager = "remote-work"),
+                Session(machineId = "mac~g1234abcd", sessionId = "group-default", title = "Group Default Agent", status = "idle", updatedAt = "2026-11-19T11:40:00Z", manager = null),
+            ),
+            machineList = listOf(Machine("mac~g1234abcd", name = "Group Mac", online = true)),
+        )
+        // Primary roster does not list "remote-work", but this page belongs to namespace "g1234abcd" != LocalManagerGroup (null).
+        mount(owner = "assistant", sessions = sessions, roster = roster, namespace = "g1234abcd")
+
+        rule.waitUntilExactlyOneExists(entry, 10_000)
+        rule.onNode(entry).performClick()
+        rule.waitUntilExactlyOneExists(hasText("Pick an Agent"), 10_000)
+        rule.onNodeWithText("Group Default Agent").assertExists()
+        rule.onAllNodes(hasText("Group Work Agent")).assertCountEquals(0)
+    }
+
+    private fun mount(owner: String?, sessions: OwnerScopeSessions, roster: ManagerRoster?, namespace: String? = null) {
         val repository = OwnerScopeKnowledge()
         val connection = object : KnowledgeConnection { override val current = MutableStateFlow<KnowledgeRepository?>(repository) }
         val model = KnowledgeDetailViewModel(
@@ -360,6 +535,7 @@ class MeetingHandoffOwnerScopeScreenTest {
             OwnerScopeNoSender,
             owner = owner,
             sessions = sessions,
+            namespace = namespace,
         )
         val navigator = OwnerScopeNavigator()
         rule.setContent {

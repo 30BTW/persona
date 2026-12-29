@@ -63,12 +63,18 @@ internal fun meetingHandoffTargets(
     namespace: String? = null,
     owner: String? = null,
     defaultManagerId: String = ManagerRoster.ASSISTANT_MANAGER,
+    roster: ManagerRoster? = null,
 ): List<Session> {
-    val defaultOwner = defaultManagerId.ifBlank { ManagerRoster.ASSISTANT_MANAGER }
+    val activeRoster = roster?.takeIf { it.managers.isNotEmpty() }
+    val defaultOwner = activeRoster?.defaultManagerId
+        ?: roster?.defaultId?.takeIf { it.isNotBlank() }
+        ?: defaultManagerId.ifBlank { ManagerRoster.ASSISTANT_MANAGER }
     val targetOwner = owner?.takeIf { it.isNotBlank() } ?: defaultOwner
     val online = machines.filter { it.online && GroupKeys.namespaceOf(it.id) == namespace }.associate { it.id to it.displayName }
     val eligible = sessions.filter {
-        val sessionOwner = it.manager?.takeIf { manager -> manager.isNotBlank() } ?: defaultOwner
+        val sessionOwner = activeRoster?.shownUnder(it.manager)
+            ?: it.manager?.takeIf { manager -> manager.isNotBlank() }
+            ?: defaultOwner
         GroupKeys.namespaceOf(it.machineId) == namespace && online.containsKey(it.machineId) &&
             sessionOwner == targetOwner &&
             !it.isSubagent && it.status != "interrupted" && it.permissionMode != "bypassPermissions"
