@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -70,10 +71,8 @@ func TestLarkSupervisedTerminalDialog(t *testing.T) {
 	first := e.lastShown(id).CreatedAt
 	e.s.NodeDetached("mac")
 	waitFor(t, "terminal route restored", func() bool {
-		e.s.fleet.mu.Lock()
-		defer e.s.fleet.mu.Unlock()
-		p := e.s.fleet.interactions[id]
-		return p != nil && p.ix.CreatedAt.After(first) && p.route.IsRung("lead1")
+		v, ok := e.s.fleet.cards.View(id)
+		return ok && v.Ix().CreatedAt.After(first) && cardbooktest.RungOf(&e.s.fleet.cards, id) == "lead1"
 	})
 	e.f.withQueue(e.lastShown(id))
 	// The supervisor could pick Pocket itself (ask_route_screen_test.go); here it hands the choice to the owner.

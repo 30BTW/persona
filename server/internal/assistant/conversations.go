@@ -898,7 +898,7 @@ func (s *Service) sendRelay(ctx context.Context, machine, to string, msg relayMs
 	}
 	if msg.standalonePermission() {
 		cfg := s.settings(ctx)
-		ix, pending := s.pendingStandalonePermission(to, msg, time.Now())
+		ix, pending := s.fleet.cards.Woken(msg.wake(to), time.Now())
 		if !pending || s.canonical(s.directionMachine(ctx, cfg, to)) != s.canonical(machine) || s.directoryHiddenSession(ix.MachineID, ix.SessionID) {
 			return superviseRoundReply{}, false, errStandalonePermissionStale
 		}
@@ -992,15 +992,7 @@ func (s *Service) relayDeliveredWithLater(ctx context.Context, to string, msg re
 		return
 	}
 	if msg.standalonePermission() {
-		if ix, ok := s.pendingStandalonePermission(to, msg, time.Now()); ok {
-			if msg.CardRouted {
-				s.chainCardDelivered(to, ix.ID, msg.At) // a chain card's rung holds it from now
-			}
-			s.fleet.mu.Lock()
-			if p := s.fleet.interactions[ix.ID]; p != nil && p.route != nil {
-				p.route.MarkDeliveredAt(msg.At, msg.CardRouted)
-			}
-			s.fleet.mu.Unlock()
+		if ix, ok := s.fleet.cards.NoteDelivered(msg.wake(to), time.Now()); ok { // a chain card's rung holds it from now
 			s.workEvent(ix.MachineID, ix.SessionID, "ask_internal_delivered", map[string]any{"id": ix.ID, "to": to})
 		}
 		return

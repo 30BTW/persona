@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/agentpick"
 	"github.com/nwverse/persona/server/internal/assistant/askround"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
+	"github.com/nwverse/persona/server/internal/assistant/cardanswer"
 	"github.com/nwverse/persona/server/internal/assistant/cardreport"
 	"github.com/nwverse/persona/server/internal/assistant/codereview"
 	"github.com/nwverse/persona/server/internal/assistant/decisionbrief"
@@ -176,7 +177,7 @@ type taskReviewCall struct {
 // checkTaskReviewParkAdmission: the stricter supervisor-park gates on read evidence (never nil); a linked card the owner
 // has (verifyParkInteraction) is the wait itself. Agent wait_until and old evidence skip it; running turns are refused.
 func (s *Service) checkTaskReviewParkAdmission(ctx context.Context, t Todo, p Parked, connections taskapp.ParkConnections) error {
-	c, held := s.fleet.cardView(p.Evidence.InteractionID)
+	c, held := s.fleet.cards.View(p.Evidence.InteractionID)
 	ownerHasCard := p.Evidence.NextActor == "owner" && held && c.Told() && !c.Claimed()
 	if err := parkwatch.Admission(p.Evidence.NextActor, p.ownerDate || parkEvidenceHasExternalObject(p.Evidence), ownerHasCard); err != nil {
 		return err
@@ -2286,7 +2287,7 @@ func settleCancelledTask(ctx context.Context, s *Service, t Todo, self, note str
 	}
 	s.todos.mu.RUnlock()
 	var pending []supervisepure.PendingCardView
-	for _, v := range s.fleet.activeCardViews() {
+	for _, v := range s.fleet.cards.Views() {
 		ix := v.Ix()
 		pending = append(pending, supervisepure.NewPendingCardView(ix.ID, s.canonical(ix.MachineID), ix.SessionID, ix.Kind, v.RouteTodo(), v.RouteWork(), v.Claimed(), ix.Private, v.Routed(), v.Told()))
 	}
@@ -2296,7 +2297,7 @@ func settleCancelledTask(ctx context.Context, s *Service, t Todo, self, note str
 		func(id string, res proto.Resolution) bool {
 			err := s.resolveRemembered(id, res, false)
 			var answered *answeredJustNow
-			if err != nil && !errors.Is(err, errNotPending) && !errors.As(err, &answered) {
+			if err != nil && !errors.Is(err, cardanswer.ErrNotPending) && !errors.As(err, &answered) {
 				s.logf("task %s: settle pending card %s on cancel: %v", t.ID, id, err)
 			}
 			return err == nil

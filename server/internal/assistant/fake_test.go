@@ -1547,11 +1547,7 @@ func endLoops(s *Service) {
 		s.dtree.wakeTimer.Stop()
 	}
 	s.dtree.mu.Unlock()
-	s.fleet.mu.Lock()
-	for _, p := range s.fleet.interactions {
-		p.stopReminderLocked()
-	}
-	s.fleet.mu.Unlock()
+	s.fleet.cards.StopReminders()
 	s.agentNaming().StopPassTimer()
 }
 

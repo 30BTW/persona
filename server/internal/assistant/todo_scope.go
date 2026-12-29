@@ -335,7 +335,11 @@ func (h toldHost) ShownSpaces(ctx context.Context) (map[string]bool, bool) {
 }
 
 func (h toldHost) Cards(machine string) []string {
-	return fleetinventory.CardTodos(h.s.fleet.cardsOn(machine), h.s.sessionRuns)
+	var cards []proto.Interaction
+	for _, v := range h.s.fleet.cards.ViewsOn(machine) {
+		cards = append(cards, v.Ix())
+	}
+	return fleetinventory.CardTodos(cards, h.s.sessionRuns)
 }
 
 func (h toldHost) Retell(machine string) {

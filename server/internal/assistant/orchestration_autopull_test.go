@@ -18,6 +18,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/autopull"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/archive"
+	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
@@ -539,9 +540,7 @@ func TestAutopullDirectionCapAndLeaderBusyOrPendingCard(t *testing.T) {
 				s.questions.mu.Unlock()
 			}},
 			{"fleet_interaction_card", func(s *Service, _ *autopullTestStore) {
-				s.fleet.mu.Lock()
-				s.fleet.interactions = map[string]*pending{"ix1": {ix: proto.Interaction{ID: "ix1", SessionID: "lead1", MachineID: "server", Kind: proto.IxPermission}}}
-				s.fleet.mu.Unlock()
+				pendCard(s, cardbooktest.Card{Ix: proto.Interaction{ID: "ix1", SessionID: "lead1", MachineID: "server", Kind: proto.IxPermission}})
 			}},
 			{"open_unapproved_plan", func(_ *Service, st *autopullTestStore) {
 				st.plans = append(st.plans, db.TaskPlanRow{ID: "plan1", Conversation: "lead1", State: planOpen, CreatedAt: base, UpdatedAt: base})
@@ -2008,9 +2007,7 @@ func TestRecoveryOwnerCardWait(t *testing.T) {
 	if !s.autopullPendingCards().HasTodo("task") || s.autopullPendingCards(recovery).HasTodo("task") {
 		t.Fatal("only recovery may ignore the matching expiration")
 	}
-	s.fleet.mu.Lock()
-	s.fleet.interactions = map[string]*pending{"other": {ix: proto.Interaction{ID: "other", TodoID: ix.TodoID}}}
-	s.fleet.mu.Unlock()
+	pendCard(s, cardbooktest.Card{Ix: proto.Interaction{ID: "other", TodoID: ix.TodoID}})
 	if !s.autopullPendingCards(recovery).HasTodo("task") {
 		t.Fatal("unrelated live card ignored")
 	}

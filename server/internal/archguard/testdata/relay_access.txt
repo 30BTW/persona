@@ -7,7 +7,7 @@
 # record in the save that takes a sent message out of its queue (relay.Leaving).
 #
 # cardWakeOutbox and superviseOutbox lend their feature's record field (CardWakes, SupervisePending) to relay.Outbox; the
-# card route commits keep fleet.mu under the relay lock, and a failed save puts back only the card it looked at.
+# card route commits take the cards' lock under the relay lock, and a failed save puts back only the card it looked at.
 
 (*Service).RunConversationPatrol: patrol
 (*Service).admitDeploymentWake: DeploymentFailures mu st
@@ -95,7 +95,6 @@
 (*Service).resumeSetupRelays: Queue loaded mu sending setup st
 (*Service).resumeUpdates: refusals
 (*Service).retireInlineApprovalResult: mu
-(*Service).rollbackQueuedRelay: Queue mu st
 (*Service).saveRelayLaterSendLocked: LaterSends loaded st
 (*Service).scheduleQueuedRetry: mu tries
 (*Service).scheduleRelayRetryLocked: loaded mu retry

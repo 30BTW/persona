@@ -1,6 +1,4 @@
-// Persona: layer application
-
-package approvaldurable
+package cardbook
 
 import (
 	"github.com/nwverse/persona/server/internal/assistant/cardanswer"

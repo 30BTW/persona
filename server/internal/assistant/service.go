@@ -592,7 +592,6 @@ type Service struct {
 	fleet              fleetBook                               // what comes from the nodes (fleet.go)
 	convAttention      atomic.Pointer[convattention.Component] // the main conversation's silent-round unread cache
 	nextSug            atomic.Pointer[suggestnext.Component]   // the hub-made next-message suggestions
-	askUp              escalationBook                          // cards that reached the user through an escalation (ask_route.go), under fleet.mu
 	qTimeout           cardpolicy.Book                         // due questions left waiting for the owner (ask_timeout.go)
 	// convswitchComponent is the conversation switch book's component; convswitch() makes it on first use, including
 	// for a Service built as a literal.
@@ -795,7 +794,7 @@ func New(o Options) *Service {
 	}
 	s.ownerQuestions = cardburst.NewOwnerQuestionGate(time.Now, func(ix proto.Interaction) bool {
 		return s.inputCardSource(ix, false) == cardOwnerTurnQuestion
-	}, s.fleet.hasCard)
+	}, s.fleet.cards.Has)
 	s.knowledge = newKnowledge(s, o.KB) // the knowledge base (knowledge_wire.go); it opens when first needed
 	s.relays.now = o.RelayNow
 	if o.SpeakerTurnsImport {
@@ -1968,7 +1967,7 @@ func (s *Service) TurnStarted(ctx context.Context, r SessionRef) {
 	if s.meetingHooks().TurnStarted(r.MachineID, r.SessionID, true) {
 		return // a meeting's batch started it: a side exchange (meeting_turns.go)
 	}
-	clarifyFlow.TurnStarted(clarifyPortFor(s), r.MachineID, r.SessionID)
+	s.fleet.cards.TurnStarted(r.MachineID, r.SessionID)
 	s.turnStartedObserved(ctx, r, true, startRow{})
 }
 
@@ -1989,7 +1988,7 @@ func (s *Service) TurnEnded(ctx context.Context, r SessionRef) {
 	s.clearDeliveryFollowupTurn(r.SessionID)
 	s.a2aRecipientIdle(ctx, a2aRef{r.MachineID, r.SessionID})
 	if ctx.Value(approvalEndHandledKey{}) == nil { // turnEndSeen did both already (fleet_sessions.go)
-		clarifyFlow.TurnEnded(clarifyPortFor(s), r.MachineID, r.SessionID)
+		clarifyFlow.TurnEnded(resolvePortFor(s), r.MachineID, r.SessionID)
 		s.autonomyEngine().ClearExternalDataTurnOnTurnEnded(s.canonical(r.MachineID), r.SessionID)
 	}
 	meeting := s.meetingHooks().TurnEnded(r.MachineID, r.SessionID)

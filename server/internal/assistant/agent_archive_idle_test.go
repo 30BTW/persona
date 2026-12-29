@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/archiveread"
+	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
 	"github.com/nwverse/persona/server/internal/assistant/idleclose"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -318,12 +319,7 @@ func TestIdleArchiveHardRefusesProtectedAndBusySessions(t *testing.T) {
 
 	t.Run("live pending interaction even when row count stale", func(t *testing.T) {
 		ft, _, row := idleArchiveTestSetup(t, now, nil)
-		ft.s.fleet.mu.Lock()
-		if ft.s.fleet.interactions == nil {
-			ft.s.fleet.interactions = map[string]*pending{}
-		}
-		ft.s.fleet.interactions["ix_open"] = &pending{ix: proto.Interaction{ID: "ix_open", MachineID: "mac", SessionID: row.SessionID, Kind: proto.IxPermission}}
-		ft.s.fleet.mu.Unlock()
+		pendCard(ft.s, cardbooktest.Card{Ix: proto.Interaction{ID: "ix_open", MachineID: "mac", SessionID: row.SessionID, Kind: proto.IxPermission}})
 		expectIdleCode(t, postIdleArchive(ft.s, "mac", row.SessionID, roleExtension, "guardrail-ext", `{"idle_minutes":10}`), http.StatusConflict, idleArchiveCodeUnresolvedInteraction)
 	})
 

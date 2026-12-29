@@ -209,6 +209,8 @@ go server/internal/assistant/cardburst core
 go server/internal/assistant/cardburst/integration core
 go server/internal/assistant/cardpolicy core
 go server/internal/assistant/cardpolicy/cardledger core
+go server/internal/assistant/conversation/cardbook core
+go server/internal/assistant/conversation/cardbook/cardbooktest core
 go server/internal/assistant/conversation/cardroute core
 go server/internal/assistant/cardreceipt core
 go server/internal/assistant/cardreport core

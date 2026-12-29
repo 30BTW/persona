@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/briefingadapt"
+	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
@@ -63,11 +64,8 @@ func TestBriefDirectionsListStoppedWork(t *testing.T) {
 	card := func(id, sid, kind, title, question string, private bool, age time.Duration) {
 		t.Helper()
 		e.s.fleet.mu.Lock()
-		if e.s.fleet.interactions == nil {
-			e.s.fleet.interactions = map[string]*pending{}
-		}
-		e.s.fleet.interactions[id] = &pending{ix: proto.Interaction{ID: id, MachineID: "server", SessionID: sid, Kind: kind,
-			TaskTitle: title, Questions: []proto.Question{{Question: question}}, CreatedAt: now.Add(-age), Private: private}}
+		pendCard(e.s, cardbooktest.Card{Ix: proto.Interaction{ID: id, MachineID: "server", SessionID: sid, Kind: kind,
+			TaskTitle: title, Questions: []proto.Question{{Question: question}}, CreatedAt: now.Add(-age), Private: private}})
 		e.s.fleet.mu.Unlock()
 	}
 
