@@ -13,6 +13,8 @@ struct ChatViewModularizationTests {
 
     private static let splitFiles = [
         "ChatView.swift",
+        "ChatHeaderBar.swift",
+        "ChatNavigationLinks.swift",
         "ChatModalPresenter.swift",
         "ChatLifecycleDriver.swift",
         "ChatChromeModifiers.swift",
@@ -110,6 +112,21 @@ struct ChatViewModularizationTests {
                 "ChatView.swift must use indexed TasksStore openPlanIDs/plansRevision instead of scanning plans.values")
         #expect(!chat.contains("ChatLines.lastOfChat(currentLines())"),
                 "lineView/turnErrorCard must receive lastLineID from parent list instead of re-calling currentLines()")
+    }
+
+    @Test func chatViewDelegatesHeaderAndNavigationHelpers() throws {
+        let header = try Self.read("ChatHeaderBar.swift")
+        let navigation = try Self.read("ChatNavigationLinks.swift")
+        #expect(!header.contains("AnyView(") && !header.contains("-> AnyView"))
+        #expect(!navigation.contains("AnyView(") && !navigation.contains("-> AnyView"))
+        #expect(header.contains("struct ChatDevCapsuleSubtitle: View"))
+        #expect(header.contains("struct ChatAgentCapsuleTitleLabel"))
+        #expect(header.contains("struct ChatTurnSourcesStrip: View"))
+        #expect(header.contains("struct ChatSideSessionsHost"))
+        #expect(navigation.contains("func openHubPage("))
+        #expect(navigation.contains("func jumpToInput("))
+        #expect(navigation.contains("func jumpToCall("))
+        #expect(navigation.contains("var agentMenuHandlers:"))
     }
 
     @Test func chatComposerHostDelegatesToExtractedModulesWithoutAnyView() throws {

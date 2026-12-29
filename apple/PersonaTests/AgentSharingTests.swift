@@ -1769,15 +1769,19 @@ struct AgentSharingTests {
             contentsOf: Self.repoRoot.appending(path: "apple/Persona/Views/Chat/ChatView.swift"),
             encoding: .utf8
         )
+        let chatNavSource = try String(
+            contentsOf: Self.repoRoot.appending(path: "apple/Persona/Views/Chat/ChatNavigationLinks.swift"),
+            encoding: .utf8
+        )
         let chatModalSource = try String(
             contentsOf: Self.repoRoot.appending(path: "apple/Persona/Views/Chat/ChatModalPresenter.swift"),
             encoding: .utf8
         )
-        let combinedChatSource = chatViewSource + "\n" + chatModalSource
+        let combinedChatSource = chatViewSource + "\n" + chatNavSource + "\n" + chatModalSource
         #expect(!combinedChatSource.contains("chat.share"))
         #expect(!combinedChatSource.contains("chat.compactShare"))
         #expect(chatViewSource.contains("agent-share"))
-        #expect(chatViewSource.contains("case .share:"))
+        #expect(combinedChatSource.contains("case .share:"))
         #expect(chatModalSource.contains("if let s = session, !s.assistant"))
         #expect(chatModalSource.contains("AgentSharingSheet(session: s)"))
 

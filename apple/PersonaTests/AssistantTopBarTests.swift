@@ -863,6 +863,8 @@ struct AssistantTopBarTests {
 
         let chatSource = try String(contentsOf: appleRoot.appending(path: "Persona/Views/Chat/ChatView.swift"), encoding: .utf8)
             + "\n"
+            + (try String(contentsOf: appleRoot.appending(path: "Persona/Views/Chat/ChatHeaderBar.swift"), encoding: .utf8))
+            + "\n"
             + (try String(contentsOf: appleRoot.appending(path: "Persona/Views/Chat/ChatChromeModifiers.swift"), encoding: .utf8))
         #expect(chatSource.contains("ConversationCapsuleTopBar("))
         #expect(chatSource.contains("sideHeaderCapsule()"))
