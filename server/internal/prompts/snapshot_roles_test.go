@@ -8,6 +8,28 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
+func TestQuestionChecksRouteUnknownEvidenceAfterLookup(t *testing.T) {
+	for _, mine := range []bool{true, false} {
+		s := Snapshot{Asked: []SnapshotAsked{{TodoID: "todo_ask_due", Mine: mine, NeedsRecheck: true, Question: "private question"}}}
+		s.Omit.Asked = true
+		scheduled := s.RenderQuestionChecks("Check")
+		if strings.Contains(scheduled, "private question") {
+			t.Fatal("the task input should request a lookup, not embed the question")
+		}
+		for _, text := range []string{RenderSnapshot(s), RenderSnapshotDirect(s, "English"), scheduled} {
+			_, check, ok := strings.Cut(text, "todo_ask_due")
+			if !ok {
+				t.Fatalf("missing lookup ID: %s", text)
+			}
+			// The freshness reason and the reporter-only label both come from todo_get.
+			_, gap, found := strings.Cut(check, "source_unknown")
+			if !found || !strings.Contains(gap, "latest evidence gap") || !strings.Contains(gap, "ask_unknown") {
+				t.Fatalf("missing evidence follow-up on the check: %s", check)
+			}
+		}
+	}
+}
+
 func TestSnapshotCollaborationRoleContract(t *testing.T) {
 	for _, lang := range []struct {
 		language           string

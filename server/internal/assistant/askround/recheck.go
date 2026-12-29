@@ -71,7 +71,13 @@ func (a AskTodo) CheckNote(machine, self string, outward bool) string {
 	if c == nil {
 		return ""
 	}
-	return fmt.Sprintf("asker source check (%s): %s, %q\n", c.At.UTC().Format(time.RFC3339), c.Outcome, c.Basis)
+	// The caller may still see its own history after another reporter
+	// supplied a newer check. Only label the gap on the latest report.
+	label := "asker source check"
+	if c == a.latestCheck() && c.Outcome == askroundwire.RecheckUnknown {
+		label = "latest evidence gap"
+	}
+	return fmt.Sprintf("%s (%s): %s, %q\n", label, c.At.UTC().Format(time.RFC3339), c.Outcome, c.Basis)
 }
 
 func parseCheck(raw json.RawMessage, now time.Time) (*askroundwire.AskRecheck, error) {

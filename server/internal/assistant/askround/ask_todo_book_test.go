@@ -9,6 +9,7 @@ import (
 
 	"pgregory.net/rapid"
 
+	"github.com/nwverse/persona/server/internal/assistant/askround/askroundwire"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
@@ -178,6 +179,18 @@ func TestRoutineReportBoundToOriginalAsk(t *testing.T) {
 	if !strings.Contains(old, "first report") || strings.Contains(old, "source unavailable") ||
 		!strings.Contains(next, "source unavailable") || strings.Contains(next, "first report") {
 		t.Fatal("private notes crossed reporter boundaries")
+	}
+	// The next reporter can use its own gap, but not after the original
+	// asker found newer evidence, even when both checks say "unknown".
+	if !strings.Contains(next, "evidence gap") || strings.Contains(old, "evidence gap") {
+		t.Fatal("the current gap must be visible only to its reporter")
+	}
+	after.Recheck = &askroundwire.AskRecheck{At: now.Add(time.Second), Outcome: askroundwire.RecheckUnknown, Basis: "approval record missing"}
+	if got := after.CheckNote("m", "next", false); strings.Contains(got, "evidence gap") || strings.Contains(got, "approval record missing") {
+		t.Fatalf("outdated or private gap offered to the successor: %s", got)
+	}
+	if got := after.CheckNote("m", "old", false); !strings.Contains(got, "evidence gap") || !strings.Contains(got, "approval record missing") {
+		t.Fatalf("missing current gap: %s", got)
 	}
 }
 

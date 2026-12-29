@@ -416,8 +416,13 @@ func TestAskTodoSourceCheckIsPrivateAndLeavesOwnerControl(t *testing.T) {
 		call("c1x1x1", "todo_update", bad, true)
 	}
 	call("c1x1x1", "todo_update", `,"ask_unknown":"source unavailable"`, false)
-	if got := call("c1x1x1", "todo_get", "", false); !strings.Contains(got, `unknown, "source unavailable"`) {
+	if got := call("c1x1x1", "todo_get", "", false); !strings.Contains(got, `unknown, "source unavailable"`) ||
+		!strings.Contains(got, "source_unknown") || !strings.Contains(got, "latest evidence gap") {
 		t.Fatalf("missing unknown outcome: %s", got)
+	}
+	if got := call("m1", "todo_get", "", false); !strings.Contains(got, "source_unknown") ||
+		strings.Contains(got, "latest evidence gap") || strings.Contains(got, "source unavailable") {
+		t.Fatal("another conversation must see only the shared outcome")
 	}
 	call("c1x1x1", "todo_update", `,"ask_valid":"review remains open"`, false)
 	if got := call("c1x1x1", "todo_get", "", false); !strings.Contains(got, `valid, "review remains open"`) || !strings.Contains(got, "owner confirmation required") {
