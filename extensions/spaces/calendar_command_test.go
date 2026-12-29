@@ -176,3 +176,57 @@ func TestCalendarCLIRefusesRepeatedFlags(t *testing.T) {
 		t.Fatalf("valid flags refused: %+v %v", c, err)
 	}
 }
+
+func TestCalendarCLIRefusesEmptyDataAndDuplicateOrEmptySelections(t *testing.T) {
+	dir, id := setupCalendarCLI(t)
+	t.Setenv("PERSONA_SPACES_DATA", dir)
+	file := filepath.Join(dir, "spaces.json")
+	before, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var preview travel.Preview
+	invokeCalendar(t, dir, id, "preview", fileText, &preview, "--calendar", "Tickets")
+
+	// Explicit empty/whitespace --data must never silently fall back to PERSONA_SPACES_DATA.
+	for _, args := range [][]string{
+		{"preview", "--data", "", "--trip", id, "--calendar", "Tickets"},
+		{"preview", "--data=", "--trip", id, "--calendar", "Tickets"},
+		{"preview", "--data", "   ", "--trip", id, "--calendar", "Tickets"},
+		{"apply", "--data", "", "--trip", id, "--calendar", "Tickets", "--preview", preview.Token, "--select", "1"},
+		{"canceled", "--data", " ", "--trip", id},
+		{"restore", "--data", "", "--trip", id, "--plan", "p1", "--preview", "tok"},
+	} {
+		var out bytes.Buffer
+		if err := runCalendar(args, strings.NewReader(fileText), &out); err == nil || out.Len() != 0 {
+			t.Errorf("runCalendar(%v) unexpectedly succeeded: err=%v out=%q", args, err, out.String())
+		}
+	}
+	after, err := os.ReadFile(file)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatal("empty --data fallback modified the store")
+	}
+
+	// Explicit empty selection flags and duplicate/conflicting rows are refused at parse/selection time.
+	for _, args := range [][]string{
+		{"apply", "--trip", id, "--calendar", "Tickets", "--preview", preview.Token, "--select", "", "--calendar-wins", "1"},
+		{"apply", "--trip", id, "--calendar", "Tickets", "--preview", preview.Token, "--select", "1", "--calendar-wins", "   "},
+		{"apply", "--trip", id, "--calendar", "Tickets", "--preview", preview.Token, "--select", "1", "--local-wins", ""},
+		{"apply", "--trip", id, "--calendar", "Tickets", "--preview", "   ", "--select", "1"},
+		{"restore", "--trip", id, "--plan", "   ", "--preview", "tok"},
+	} {
+		if _, err := parseCalendarCommand(args); err == nil {
+			t.Errorf("parseCalendarCommand(%v) unexpectedly succeeded", args)
+		}
+	}
+	for _, cmd := range []calendarCommand{
+		{accept: "1,1"},
+		{accept: "1", remote: "1"},
+		{remote: "2", local: "2"},
+		{accept: "1,2", local: "2"},
+	} {
+		if _, err := cmd.selected(); !errors.Is(err, travel.ErrSelection) {
+			t.Errorf("selected(%+v) = %v, want ErrSelection", cmd, err)
+		}
+	}
+}

@@ -133,6 +133,9 @@ const maxLineBytes = 8 << 20
 // ctx is done. A message without an id is a notification and is never answered. Each tool call runs on st: a read
 // through View, a write through Update, so a failed write saves nothing. now gives the time of a read.
 func Serve(ctx context.Context, in io.Reader, out io.Writer, st kernel.Storage, now func() time.Time) error {
+	if now == nil {
+		now = time.Now
+	}
 	r := bufio.NewReaderSize(in, 64<<10)
 	s := &server{st: st, now: now}
 	for {
@@ -140,6 +143,9 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, st kernel.Storage, 
 			return err
 		}
 		line, err := readBoundedLine(r, maxLineBytes)
+		if cerr := ctx.Err(); cerr != nil {
+			return cerr
+		}
 		if len(bytes.TrimSpace(line)) > 0 {
 			if reply := s.handle(line); reply != nil {
 				if _, werr := out.Write(append(reply, '\n')); werr != nil {
@@ -779,6 +785,9 @@ func entityOf(sp *kernel.Space, w *kernel.World, e *kernel.Entity) entityOut {
 	}
 	for _, l := range w.In(e) {
 		src := w.Entity(l.From)
+		if src == nil {
+			continue
+		}
 		out.In = append(out.In, backOut{Type: src.Type, Prop: l.Prop, ID: l.From, Title: src.Title})
 	}
 	return out
@@ -972,7 +981,12 @@ func runEntityWrite(b *kernel.Base, now time.Time, raw json.RawMessage) (any, er
 		if err != nil {
 			return nil, err
 		}
-		return entityOf(sp, kernel.Open(sp), e), nil
+		pub := travel.PublicSpace(sp)
+		w := kernel.Open(pub)
+		if pe := w.Entity(e.ID); pe != nil {
+			e = pe
+		}
+		return entityOf(sp, w, e), nil
 	}
 	if slices.ContainsFunc(singleFields, func(k string) bool { return has[k] }) {
 		return nil, errors.New("entities 不能和顶层的 id、type、title、status、values 一起用；每条记录的字段写在 entities 的各项里")
@@ -1000,7 +1014,10 @@ func runEntityWrite(b *kernel.Base, now time.Time, raw json.RawMessage) (any, er
 			return nil, err // cannot happen: the record was written just now
 		}
 		if worlds[sp] == nil {
-			worlds[sp] = kernel.Open(sp)
+			worlds[sp] = kernel.Open(travel.PublicSpace(sp))
+		}
+		if pe := worlds[sp].Entity(e.ID); pe != nil {
+			e = pe
 		}
 		out.Entities = append(out.Entities, briefOf(entityOf(sp, worlds[sp], e)))
 	}
@@ -1164,7 +1181,12 @@ func runDerive(b *kernel.Base, now time.Time, raw json.RawMessage) (any, error) 
 		inherited = append(inherited, k)
 	}
 	slices.Sort(inherited)
-	return deriveOut{Entity: entityOf(sp, kernel.Open(sp), e), Inherited: inherited}, nil
+	pub := travel.PublicSpace(sp)
+	w := kernel.Open(pub)
+	if pe := w.Entity(e.ID); pe != nil {
+		e = pe
+	}
+	return deriveOut{Entity: entityOf(sp, w, e), Inherited: inherited}, nil
 }
 
 // ---- delete ----

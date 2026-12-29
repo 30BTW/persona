@@ -80,20 +80,27 @@ func parseCalendarCommand(args []string) (calendarCommand, error) {
 	if err := fs.Parse(args[1:]); err != nil {
 		return calendarCommand{}, err
 	}
-	if fs.NArg() != 0 || strings.TrimSpace(c.trip) == "" {
+	if fs.NArg() != 0 || strings.TrimSpace(c.trip) == "" || seen["data"] && strings.TrimSpace(c.data) == "" {
 		return calendarCommand{}, errors.New(calendarHelp)
 	}
-	if (c.action == "apply" || c.action == "restore") && c.token == "" {
+	if (c.action == "apply" || c.action == "restore") && strings.TrimSpace(c.token) == "" {
 		return calendarCommand{}, travel.ErrPreviewRequired
 	}
-	if c.action == "restore" && c.plan == "" {
+	if c.action == "restore" && strings.TrimSpace(c.plan) == "" {
 		return calendarCommand{}, travel.ErrRestore
+	}
+	if c.action == "apply" &&
+		(seen["select"] && strings.TrimSpace(c.accept) == "" ||
+			seen["calendar-wins"] && strings.TrimSpace(c.remote) == "" ||
+			seen["local-wins"] && strings.TrimSpace(c.local) == "") {
+		return calendarCommand{}, travel.ErrSelection
 	}
 	return c, nil
 }
 
 func (c calendarCommand) selected() ([]travel.Selection, error) {
 	var rows []travel.Selection
+	picked := map[int]bool{}
 	for _, list := range []struct {
 		raw      string
 		decision travel.Decision
@@ -105,9 +112,10 @@ func (c calendarCommand) selected() ([]travel.Selection, error) {
 		}
 		for _, item := range strings.Split(list.raw, ",") {
 			n, err := strconv.Atoi(strings.TrimSpace(item))
-			if err != nil || n < 1 || n > ical.MaxEvents || len(rows) >= ical.MaxEvents {
+			if err != nil || n < 1 || n > ical.MaxEvents || len(rows) >= ical.MaxEvents || picked[n] {
 				return nil, travel.ErrSelection
 			}
+			picked[n] = true
 			rows = append(rows, travel.Selection{Row: n, Decision: list.decision})
 		}
 	}

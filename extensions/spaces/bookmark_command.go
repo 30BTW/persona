@@ -62,16 +62,18 @@ func parseBookmarkCommand(args []string) (bookmarkCommand, error) {
 			i++
 		}
 	}
-	if fs.Parse(args[1:]) != nil || fs.NArg() != 0 || c.space == "" || c.offset < 0 || seen["data"] && strings.TrimSpace(c.dir) == "" ||
-		(c.action == "apply" || c.offset > 0 || seen["revision"]) && c.revision == "" {
+	if fs.Parse(args[1:]) != nil || fs.NArg() != 0 || strings.TrimSpace(c.space) == "" || c.offset < 0 || seen["data"] && strings.TrimSpace(c.dir) == "" ||
+		(c.action == "apply" || c.offset > 0 || seen["revision"]) && strings.TrimSpace(c.revision) == "" {
 		return bookmarkCommand{}, invalid
 	}
 	if c.action == "apply" {
+		picked := map[int]bool{}
 		for s := range strings.SplitSeq(selection, ",") {
 			n, err := strconv.ParseUint(s, 10, 32)
-			if err != nil || n == 0 || n > bookmarks.MaxRows || len(c.rows) >= bookmarks.MaxSelected {
+			if err != nil || n == 0 || n > bookmarks.MaxRows || len(c.rows) >= bookmarks.MaxSelected || picked[int(n)] {
 				return bookmarkCommand{}, bookmarks.ErrSelection
 			}
+			picked[int(n)] = true
 			c.rows = append(c.rows, int(n))
 		}
 	}

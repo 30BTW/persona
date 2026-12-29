@@ -98,6 +98,10 @@ func TestBookmarksLocalArgumentsAndSizeLimit(t *testing.T) {
 	for _, args := range [][]string{
 		{"send"}, {"apply", "--space", "s1"}, {"apply", "--revision", "r", "--space", "s1", "--select", "one"},
 		{"apply", "--revision", "r", "--space", "s1", "--select", "1,0"},
+		{"apply", "--revision", "r", "--space", "s1", "--select", "1,1"},
+		{"preview", "--space", "   "},
+		{"preview", "--space", "s1", "--revision", "   "},
+		{"preview", "--space", "s1", "--data", "   "},
 		{"preview", "--space", "s1", "--select", "1"}, {"preview", "--space", "s1", "--space", "s2"},
 		{"preview", "--space", "s1", "--offset", "12"}, {"preview", "--space", "s1", "extra"},
 	} {

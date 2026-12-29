@@ -12,6 +12,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -86,12 +87,33 @@ func dispatch(args []string, in io.Reader, out io.Writer) (bool, error) {
 // the usual place, and it never writes anything but the answers.
 func runMCP(args []string, in io.Reader, out io.Writer) error {
 	fs := flag.NewFlagSet("spaces mcp", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
 	data := fs.String("data", "", "the data directory (default: the hub's directory, see spaces help)")
+	// Refuse repeated flags and explicit empty --data so callers cannot
+	// silently redirect or fall back to another data directory.
+	seen := map[string]bool{}
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" || !strings.HasPrefix(arg, "-") || arg == "-" {
+			break
+		}
+		name, _, hasValue := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+		if name == "" || seen[name] {
+			return fmt.Errorf("spaces mcp: repeated or invalid flag %q", arg)
+		}
+		seen[name] = true
+		if !hasValue {
+			i++
+		}
+	}
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() > 0 {
 		return fmt.Errorf("spaces mcp: unexpected argument %q", fs.Arg(0))
+	}
+	if seen["data"] && strings.TrimSpace(*data) == "" {
+		return errors.New("spaces mcp: --data must not be empty")
 	}
 	dir, err := store.DataDir(*data)
 	if err != nil {
@@ -104,7 +126,25 @@ func runMCP(args []string, in io.Reader, out io.Writer) error {
 type extension struct {
 	app       atomic.Pointer[ui.App]
 	watchMu   sync.Mutex
+	watchGen  atomic.Uint64
 	stopWatch context.CancelFunc
+}
+
+// sessionNotifier gates hub invalidations by the active Init generation and
+// context so retired watchers or in-flight actions from a replaced store cannot
+// invalidate the replacement UI.
+type sessionNotifier struct {
+	hub     ui.Notifier
+	ctx     context.Context
+	gen     uint64
+	current *atomic.Uint64
+}
+
+func (n sessionNotifier) Invalidate(contribution string) error {
+	if n.hub == nil || n.ctx.Err() != nil || n.current.Load() != n.gen {
+		return nil
+	}
+	return n.hub.Invalidate(contribution)
 }
 
 // current returns the app, or an error when Init has not run.
@@ -113,6 +153,43 @@ func (x *extension) current() (*ui.App, error) {
 		return a, nil
 	}
 	return nil, errNotInitialized
+}
+
+func (x *extension) initSession(ctx context.Context, in *ext.Init, hub ui.Notifier, every time.Duration) (ui.Notifier, error) {
+	if in == nil {
+		return nil, errors.New("spaces init: missing initialization parameters")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	dir := in.Info().DataDir
+	st := store.Open(dir)
+	a := ui.New(st)
+	x.watchMu.Lock()
+	defer x.watchMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	gen := x.watchGen.Add(1)
+	if x.stopWatch != nil {
+		x.stopWatch()
+		x.stopWatch = nil
+	}
+	var wctx context.Context
+	var notifier ui.Notifier
+	if hub != nil {
+		var cancel context.CancelFunc
+		wctx, cancel = context.WithCancel(ctx)
+		notifier = sessionNotifier{hub: hub, ctx: wctx, gen: gen, current: &x.watchGen}
+		a.SetHub(notifier)
+		x.stopWatch = cancel
+	}
+	store.Remember(dir)
+	x.app.Store(a)
+	if notifier != nil {
+		go watch(wctx, st, notifier, every)
+	}
+	return notifier, nil
 }
 
 // program is the extension for ext.Main. Init opens the store in the data directory the hub gives, records that
@@ -124,26 +201,12 @@ func program() ext.Program {
 	return ext.Program{
 		ID: m.ID, Version: m.Version, Manifest: manifest,
 		Init: func(ctx context.Context, in *ext.Init, hub *ext.Hub) (map[string]any, error) {
-			dir := in.Info().DataDir
-			st := store.Open(dir)
-			a := ui.New(st)
+			var notifier ui.Notifier
 			if hub != nil {
-				a.SetHub(hub)
+				notifier = hub
 			}
-			x.watchMu.Lock()
-			if x.stopWatch != nil {
-				x.stopWatch()
-				x.stopWatch = nil
-			}
-			store.Remember(dir)
-			x.app.Store(a)
-			if hub != nil {
-				wctx, cancel := context.WithCancel(ctx)
-				x.stopWatch = cancel
-				go watch(wctx, st, hub, watchEvery)
-			}
-			x.watchMu.Unlock()
-			return nil, nil
+			_, err := x.initSession(ctx, in, notifier, watchEvery)
+			return nil, err
 		},
 		UI: map[string]ext.Page{
 			ui.PageUI: {
@@ -178,6 +241,9 @@ func program() ext.Program {
 // watch asks st every interval whether another process changed the stored data and, when it did, asks the hub to
 // draw the contributions again. It returns when ctx ends, so the program exits as soon as the hub ends it.
 func watch(ctx context.Context, st kernel.Storage, hub ui.Notifier, every time.Duration) {
+	if every <= 0 || ctx.Err() != nil {
+		return
+	}
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
@@ -186,7 +252,7 @@ func watch(ctx context.Context, st kernel.Storage, hub ui.Notifier, every time.D
 			return
 		case <-t.C:
 			// A reconnect may have retired this watcher during the store read.
-			if st.Changed() && ctx.Err() == nil && hub != nil {
+			if ctx.Err() == nil && st.Changed() && ctx.Err() == nil && hub != nil {
 				_ = hub.Invalidate("")
 			}
 		}

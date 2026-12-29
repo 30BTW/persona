@@ -1118,7 +1118,12 @@ func actViewSave(c *ctx, arg string) (*wire.ActionResult, error) {
 	if travel.HiddenField(c.sp, t, sortBy) {
 		sortBy = ""
 	}
-	nv.Sort = sortWith(old.Sort, sortBy, desc)
+	nv.Sort = slices.DeleteFunc(sortWith(old.Sort, sortBy, desc), func(o kernel.Order) bool {
+		return travel.HiddenField(c.sp, t, o.By)
+	})
+	if len(nv.Sort) == 0 {
+		nv.Sort = nil
+	}
 	nt := cloneType(t)
 	if i < 0 {
 		nt.Views = append(nt.Views, nv)

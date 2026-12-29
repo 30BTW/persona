@@ -3,11 +3,13 @@ package mcp
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona-extensions/pluginkit/spaces/kernel"
 	"github.com/nwverse/persona-extensions/pluginkit/spaces/store"
 )
 
@@ -248,4 +250,95 @@ func TestHardeningQueryFailClosedAfterSchemaEdits(t *testing.T) {
 	if get(t, gotPlan, "total") != 1.0 {
 		t.Fatalf("expected ordinary custom booking_link to stay queryable, got %v", gotPlan)
 	}
+}
+
+type cancelOnRead struct {
+	data   []byte
+	cancel context.CancelFunc
+	done   bool
+}
+
+func (r *cancelOnRead) Read(p []byte) (int, error) {
+	if r.done {
+		return 0, io.EOF
+	}
+	r.done = true
+	r.cancel()
+	n := copy(p, r.data)
+	return n, io.EOF
+}
+
+func TestHardeningServeStopsOnCanceledContextBeforeMutation(t *testing.T) {
+	st := store.Open("")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"space_write","arguments":{"name":"ShouldNotExist"}}}` + "\n"
+	var out bytes.Buffer
+	err := Serve(ctx, &cancelOnRead{data: []byte(req), cancel: cancel}, &out, st, time.Now)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Serve err = %v, want context.Canceled", err)
+	}
+	if out.Len() != 0 {
+		t.Fatalf("canceled Serve wrote unexpected response: %q", out.String())
+	}
+	if err := st.View(func(b *kernel.Base) error {
+		if len(b.Spaces) != 0 {
+			t.Fatalf("canceled Serve mutated store: %d spaces", len(b.Spaces))
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHardeningServeNilClockDefaultsCleanly(t *testing.T) {
+	st := store.Open("")
+	req := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"schema","arguments":{}}}` + "\n"
+	var out bytes.Buffer
+	if err := Serve(context.Background(), strings.NewReader(req), &out, st, nil); err != nil {
+		t.Fatalf("Serve with nil clock failed: %v", err)
+	}
+	if !strings.Contains(out.String(), `"spaces":[]`) {
+		t.Fatalf("unexpected response with nil clock: %q", out.String())
+	}
+}
+
+func TestHardeningEntityWriteAndDeriveNeverLeakHiddenTravelFields(t *testing.T) {
+	s, tripID := travelSession(t, t.TempDir())
+	imp := map[string]any{"trip_id": tripID, "calendar": "OwnerCal", "icalendar": icsBookings(1)}
+	prev := s.done("trip_import_preview", rawArgs(t, imp))
+	imp["preview"] = get(t, prev, "preview")
+	imp["selections"] = []any{map[string]any{"row": 1, "decision": "accept"}}
+	applied := s.done("trip_import_apply", rawArgs(t, imp))
+	planID := asStr(t, get(t, applied, "changed", 0, "plan_id"))
+	s.done("entity_write", rawArgs(t, map[string]any{"id": planID, "values": map[string]any{"cost": 40}}))
+	setup := previewSplit(t, s, tripID, map[string]any{
+		"setup": map[string]any{"names": []string{"Secret Alice", "Secret Bob"}, "places": 2},
+	})
+	s.done("trip_split_apply", rawArgs(t, setup))
+	assign := previewSplit(t, s, tripID, map[string]any{
+		"assignments": []map[string]any{{"plan_id": planID, "payer": 1, "method": "equal"}},
+	})
+	s.done("trip_split_apply", rawArgs(t, assign))
+
+	secrets := []string{"spaces-cost-v1/", "spaces-booking-v1/", "Secret Alice", "Secret Bob"}
+	checkNoSecret := func(label string, v any) {
+		t.Helper()
+		raw := rawArgs(t, map[string]any{"res": v})
+		for _, secret := range secrets {
+			if strings.Contains(raw, secret) {
+				t.Fatalf("%s leaked %q: %s", label, secret, raw)
+			}
+		}
+	}
+
+	checkNoSecret("single entity_write", s.done("entity_write", rawArgs(t, map[string]any{
+		"id": planID, "values": map[string]any{"place": "Station"},
+	})))
+	checkNoSecret("batch entity_write", s.done("entity_write", rawArgs(t, map[string]any{
+		"entities": []any{map[string]any{"id": planID, "values": map[string]any{"place": "Terminal"}}},
+	})))
+	checkNoSecret("entity_derive", s.done("entity_derive", rawArgs(t, map[string]any{
+		"id": planID, "type": "plan", "title": "Copy",
+	})))
 }
