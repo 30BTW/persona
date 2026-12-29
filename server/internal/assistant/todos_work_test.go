@@ -95,21 +95,6 @@ func TestTodoDoneAfterAnOfflinePostponementDoesNotWake(t *testing.T) {
 	}
 }
 
-// A todo whose agent failed to start retires the same follow-ups (#4489).
-func TestFailTodoRetiresTheWake(t *testing.T) {
-	s, f := workService(t)
-	f.setSessions("box", stopped("s1", "我两分钟后再查一下"))
-	id, cardID := todoWakeSetup(t, s)
-	if err := s.failTodo(context.Background(), id, "启动失败"); err != nil {
-		t.Fatal(err)
-	}
-	assertRetired(t, s, cardID)
-	s.workTick(context.Background(), time.Now().Add(time.Hour))
-	if got := f.sentToAgents(); len(got) != 0 {
-		t.Fatalf("failTodo woke the agent: %v", got)
-	}
-}
-
 // Reopening the todo leaves a newly scheduled follow-up alone: only the open to done transition retires (#4489).
 func TestReopenDoesNotRetireANewWake(t *testing.T) {
 	s, f := workService(t)

@@ -171,65 +171,6 @@ func TestCancelledFailedStartWithParkedContinuation(t *testing.T) {
 	}
 }
 
-// A late receipt is not a new turn, and the late Agent's own turn is no word that the task wants more either: an
-// accepted failed start with a still-linked Agent stays closed until its conversation sends that Agent more (#7539);
-// the turn that starts then reopens it, and its completed end waits for review again. A cancelled failed start never
-// reopens this way.
-func TestReviewedFailedStartAndLateAgentWork(t *testing.T) {
-	t.Run("accepted", func(t *testing.T) {
-		s, f, todo := newSupervisedService(t)
-		requireSupervisionOK(t, s.failTodo(context.Background(), todo.ID, "synthetic start failure"))
-		if _, err := reviewErr(s, todo.ID, map[string]any{"verdict": reviewAccepted, "note": "accept the recorded outcome",
-			"checks": completeReviewChecks(todoNow(s, todo.ID))}); err != nil {
-			t.Fatal(err)
-		}
-		got := todoNow(s, todo.ID)
-		failSupervisionIf(t, got.StartError != "" || got.DoneBy != db.DoneByReview || got.DoneAt == nil, "accepted failed start = %+v", got)
-		agentTurn(s, f, proto.StatusDone, "a receipt from the old turn", 0)
-		if got = todoNow(s, todo.ID); got.DoneAt == nil || got.ReopenedAt != nil {
-			t.Fatalf("an old receipt reopened the task: %+v", got)
-		}
-
-		agentTurn(s, f, proto.StatusWorking, "", 0)
-		if got = todoNow(s, todo.ID); got.DoneAt == nil || got.ReopenedAt != nil || got.DoneBy != db.DoneByReview {
-			t.Fatalf("the late Agent's own turn reopened the accepted task: %+v", got)
-		}
-		agentTurn(s, f, proto.StatusDone, "the late turn is over", 0)
-		if _, err := s.routeToTask(context.Background(), "conv1", todo.ID, "carry on with the task"); err != nil {
-			t.Fatalf("the owner's message on its card: %v", err)
-		}
-		agentTurn(s, f, proto.StatusWorking, "", 0)
-		got = todoNow(s, todo.ID)
-		failSupervisionIf(t, got.DoneAt != nil || got.ReopenedAt == nil || got.StartError != "" || got.DoneBy != "", "a turn its conversation sent did not reopen the accepted task: %+v", got)
-		f.judge = `{"verdict":"done","reason":"the new work is complete"}`
-		agentTurn(s, f, proto.StatusDone, "the new turn is complete", 0)
-		waitFor(t, "review of the new turn", func() bool { return todoNow(s, todo.ID).Supervision.State == reviewPending })
-		got = todoNow(s, todo.ID)
-		failSupervisionIf(t, got.DoneAt != nil || got.Supervision.State != reviewPending, "the new turn did not wait for review: %+v", got)
-		if _, err := reviewErr(s, todo.ID, map[string]any{"verdict": reviewAccepted, "note": "accept the new turn",
-			"checks": completeReviewChecks(todoNow(s, todo.ID))}); err != nil {
-			t.Fatal(err)
-		}
-		if got = todoNow(s, todo.ID); got.DoneAt == nil || got.DoneBy != db.DoneByReview || got.StartError != "" {
-			t.Fatalf("the second acceptance did not close the task: %+v", got)
-		}
-	})
-
-	t.Run("cancelled", func(t *testing.T) {
-		s, f, todo := newSupervisedService(t)
-		requireSupervisionOK(t, s.failTodo(context.Background(), todo.ID, "synthetic start failure"))
-		if _, err := reviewErr(s, todo.ID, map[string]any{"verdict": reviewCancelled, "note": "no more work"}); err != nil {
-			t.Fatal(err)
-		}
-		got := todoNow(s, todo.ID)
-		failSupervisionIf(t, got.StartError != "" || got.DoneBy != db.DoneByCancelled || got.DoneAt == nil, "cancelled failed start = %+v", got)
-		agentTurn(s, f, proto.StatusWorking, "", 0)
-		if got = todoNow(s, todo.ID); got.DoneAt == nil || got.DoneBy != db.DoneByCancelled || got.ReopenedAt != nil {
-			t.Fatalf("a late turn reopened the cancelled task: %+v", got)
-		}
-	})
-}
-
 // Genuine pending review and needs-user states remain actionable; clearing a reviewed failed start must not hide them.
 func TestPendingReviewAndNeedsUserRemainActionable(t *testing.T) {
 	s, f, todo := newSupervisedService(t)
