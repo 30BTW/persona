@@ -220,14 +220,14 @@ func TestHeldDecisionIsPushedWhenNoBriefingListsIt(t *testing.T) {
 	if a := askOf(s, todo.ID); !a.ForBriefing || deadlinePushes(f, todo.ID) != 0 {
 		t.Fatalf("a push the hub did not take ended the wait: %+v", a)
 	}
-	at, listed := at.Add(time.Minute), s.trevision.listRevision()
+	at, listed := at.Add(time.Minute), s.revision.ListRevision()
 	s.sweepWaitingDecisions(at)
 	s.sweepWaitingDecisions(at.Add(time.Hour))
 	if n := deadlinePushes(f, todo.ID); n != 1 {
 		t.Errorf("%d pushes, want 1", n)
 	}
 	// Its card is due from the push, as a raised decision's is from its ask: the next tick posts it, once.
-	if a, told := askOf(s, todo.ID), s.trevision.listRevision() != listed; a.ForBriefing || a.NoCard || !a.PushedAt.Equal(at) || !told {
+	if a, told := askOf(s, todo.ID), s.revision.ListRevision() != listed; a.ForBriefing || a.NoCard || !a.PushedAt.Equal(at) || !told {
 		t.Fatalf("ask %+v, the lists were told to read it again: %v", a, told)
 	}
 	s.retryAcceptance(at.Add(10 * time.Minute))

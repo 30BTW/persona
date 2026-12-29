@@ -778,7 +778,7 @@ func (s *Service) BriefStore() records.BriefStore {
 
 func (s *Service) BriefLogf(format string, args ...any) { s.logf(format, args...) }
 
-func (s *Service) BriefChanged() { s.trevision.changed() }
+func (s *Service) BriefChanged() { s.revision.Changed() }
 
 // ---- reading ----
 

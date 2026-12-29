@@ -41,7 +41,7 @@ func (s *Service) listDecisionReviews(ctx context.Context, list []listedTodo) er
 		}
 		rows[i] = acceptance.NewWaiting(t.ID, currentDecisionReview(t.Todo), asked)
 	}
-	return s.dismissals.Show(ctx, rows, s.todoViewNow(), func(i int, review *projection.DecisionReview, later *assistantwire.TodoDecisionLater) {
+	return s.dismissals.Show(ctx, rows, s.viewBook.Now(), func(i int, review *projection.DecisionReview, later *assistantwire.TodoDecisionLater) {
 		if review != nil {
 			list[i].DecisionReview = review
 		}

@@ -1141,7 +1141,7 @@ func TestDirectionTreeSupervisorHeldDirectAndFoldedSubagentCards(t *testing.T) {
 func TestCardStateChangedRefreshesTodoViewsAndDirectionTree(t *testing.T) {
 	e := treeEnv(t)
 	e.s.dtree.after = e.clock.After
-	e.s.tview.after = e.clock.After
+	e.s.viewBook.SetClockForTest(nil, e.clock.After)
 	e.clock.advance(time.Minute)
 	ctx := context.Background()
 
@@ -1165,22 +1165,18 @@ func TestCardStateChangedRefreshesTodoViewsAndDirectionTree(t *testing.T) {
 	e.f.setSessions("mac", proto.Session{MachineID: "mac", SessionID: "s-parent", State: proto.StateNeedsYou, PendingInteractions: 1})
 	e.s.directionTreeSync(ctx)
 
+	var moves uint64
 	resetFlags := func() {
 		e.s.dtree.mu.Lock()
 		e.s.dtree.armed = false
 		e.s.dtree.mu.Unlock()
-		e.s.tview.mu.Lock()
-		e.s.tview.armed = false
-		e.s.tview.machines = nil
-		e.s.tview.mu.Unlock()
+		moves = e.s.viewBook.Moves()
 	}
 	checkArmed := func(label string, want bool) {
 		e.s.dtree.mu.Lock()
 		treeArmed := e.s.dtree.armed
 		e.s.dtree.mu.Unlock()
-		e.s.tview.mu.Lock()
-		runQueued := e.s.tview.machines["mac"]
-		e.s.tview.mu.Unlock()
+		runQueued := e.s.viewBook.Moves() != moves // only mac has a run
 		if treeArmed != want || runQueued != want {
 			t.Fatalf("%s: treeArmed=%v runQueued=%v, want %v", label, treeArmed, runQueued, want)
 		}

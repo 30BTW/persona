@@ -516,8 +516,8 @@ func TestU8DirectionTreeGenerationFencing(t *testing.T) {
 func TestU8ServiceCountsWriteFence(t *testing.T) {
 	s := newFleetTestNoStore(t).s
 	now := time.Now().UTC().Truncate(time.Second)
-	gen := s.todoViewGen()
-	writes := s.trevision.writes.Load()
+	gen := s.viewBook.Gen()
+	writes := s.revision.Writes()
 	s.todosCountedWith(gen, writes, assistantwire.TodoCounts{NeedsYou: 2}, todoProjection{}, nil, now)
 	kept, ok := u8Kept(s.fleet.live.counts.todos.kept())
 	if !ok || kept.NeedsYou != 2 {
@@ -525,8 +525,8 @@ func TestU8ServiceCountsWriteFence(t *testing.T) {
 	}
 	// A newer to-do write advances the revision; a snapshot read at the old revision must not overwrite the kept
 	// counts even though its generation is higher.
-	s.trevision.writes.Up()
-	newerWrites := s.trevision.writes.Load()
+	s.revision.Changed()
+	newerWrites := s.revision.Writes()
 	s.todosCountedWith(gen+1, writes, assistantwire.TodoCounts{NeedsYou: 9}, todoProjection{}, nil, now)
 	kept, ok = u8Kept(s.fleet.live.counts.todos.kept())
 	if !ok || kept.NeedsYou != 2 {

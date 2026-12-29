@@ -287,7 +287,7 @@ func TestCountsViewCountsTheToDosAsTheListDoes(t *testing.T) {
 				t.Fatalf("the list's counts say needs_you %d, the case %d", listed.NeedsYou, want)
 			}
 			s := newFleetTestNoStore(t).s
-			s.todosCounted(s.todoViewGen(), s.trevision.writes.Load(), p, nil)
+			s.todosCounted(s.viewBook.Gen(), s.revision.Writes(), p, nil)
 			var r fleetlive.FleetRound
 			_, v := r.LinkAndCounts("en", nil, nil, nil, nil, s.fleet.live.counts.todos.kept())
 			got := v.Counts.TodosNeedsYou
@@ -347,7 +347,8 @@ func TestCountsViewFollowsTheToDoList(t *testing.T) {
 	ft := &fleetTest{t: t, s: s, d: d, f: f}
 	clock := &todosClock{until: map[string][]func(){}}
 	s.tpush.SetAfter(clock.on("push"))
-	s.fleet.live.counts.todos.after, s.tview.after = clock.on("recount"), clock.on("view")
+	s.fleet.live.counts.todos.after = clock.on("recount")
+	s.viewBook.SetClockForTest(nil, clock.on("view"))
 	ctx := context.Background()
 	listed := func() int {
 		var list struct{ Counts assistantwire.TodoCounts }
@@ -454,7 +455,8 @@ func TestCountsViewRecountsOneReadAtATime(t *testing.T) {
 	s.setStore(func() Store { return slow })
 	clock := &todosClock{until: map[string][]func(){}}
 	s.tpush.SetAfter(clock.on("push"))
-	s.fleet.live.counts.todos.after, s.tview.after = clock.on("recount"), clock.on("view")
+	s.fleet.live.counts.todos.after = clock.on("recount")
+	s.viewBook.SetClockForTest(nil, clock.on("view"))
 	var r fleetlive.FleetRound
 	countsRound(s, &r) // nothing counted yet: the round asks for a count
 	if n := clock.waiting("recount"); n != 1 {

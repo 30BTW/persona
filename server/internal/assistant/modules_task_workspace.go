@@ -34,7 +34,7 @@ func (port briefTodoPort) readWorkspaceRows(ctx context.Context) (workspaceRead,
 	if err != nil {
 		return workspaceRead{}, err
 	}
-	now := s.todoViewNow()
+	now := s.viewBook.Now()
 	p := s.viewedWithSettings(ctx, rows, now, cfg)
 	if p.err != nil {
 		return workspaceRead{}, p.err

@@ -2,160 +2,76 @@ package assistant
 
 import (
 	"context"
-	"maps"
 	"slices"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
+	"github.com/nwverse/persona/server/internal/assistant/task/revision"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
-// The To-dos view stays fresh (#10226; docs/assistant/todos.md "Live WebSocket pushes"). A client files each row by
-// its view, and what files a row can change with no write to its to-do: one of its runs starts asking, stops or
-// finishes, a turn is seen, or a window of the view ends (Just finished's 24 hours, the 48 hours to the Inactive
-// mark). The manager then sends the settled {"type":"todos"} a write sends (todosPushSoon), so every client reads the
-// list again; an old client, which works the rows out itself, just reads more often when it matters. The manager
-// names todo_view in every hello (bus.go), so this always runs.
-//
-// What is compared is a row's classification (projection.Class), never its line's arguments, since, next_change_at or rank:
-// a working run's latest line and activity change on every step, and every client reading the whole list on each was
-// the storm #5995 ended. The list's bytes still follow them whenever a client reads. seen is compared, so the first
-// step after the owner looked at a working row, which clears its seen mark, pushes once.
-//
-// told is each to-do's classification as first worked out after the last {"type":"todos"} went out: what every client
-// reads from then on until it changes. Three things work views out and hold them against it: every list read (the
-// whole list), a change of the runs on a computer (todoRunsRecheck: the to-dos with a run there) and the clock
-// (todoViewWake: the to-dos whose next_change_at passed). The last two read only the rows they are about and what
-// those rows' views read (todosAroundLocked, todoSuperseded), never a copy of every to-do. A view that reads
-// differently sends the push: at once from the recheck and the clock, which waited already; from a list read after
-// todoViewSettle, as the client that read has the row and changes coming one after another then go out as one. The
-// push clears told, and the first views worked out after it fill it again; views from to-dos read before it (an older
-// gen) change nothing. What the apps were told is kept in memory only, so the first views worked out after Run starts
-// are a change too: a run may have come to ask while the manager was away.
+// The To-dos view stays fresh (#10226; docs/assistant/todos.md "Live WebSocket pushes"). The view book in
+// task/revision owns what the apps were told and the settle and clock timers; this file keeps the read-side
+// orchestration: classifying a projection, reading the to-do store and its run sessions, and pushing. A client files
+// each row by its view, and what files a row can change with no write to its to-do: one of its runs starts asking,
+// stops or finishes, a turn is seen, or a window of the view ends (Just finished's 24 hours, the 48 hours to the
+// Inactive mark). The manager then sends the settled {"type":"todos"} a write sends (todosPushSoon), so every client
+// reads the list again. The manager names todo_view in every hello (bus.go), so this always runs.
 
-// todoViewSettle is how long a change of the runs, or a difference a list read found, waits for the rest before the
-// views it touches are worked out or the apps told: the lists of several computers, and the card that comes with a
-// run's question, land within it, and one push goes out.
-const todoViewSettle = time.Second
+// ViewActive reports whether Run's context is alive for the view timers.
+func (s *Service) ViewActive() bool { return s.runCtx().Err() == nil }
 
-// The clock's check of the views never runs more often than todoViewWakeEvery, nor sleeps longer than todoViewWakeCap:
-// a far next_change_at (a Someday a year ahead) or a computer that slept never leaves it behind.
-const (
-	todoViewWakeEvery = time.Minute
-	todoViewWakeCap   = time.Hour
-)
+// ViewRunning reports whether Run stored its context.
+func (s *Service) ViewRunning() bool { return s.running.Load() != nil }
 
-// todoViewBook is what the apps were told of the views and when the views are looked at next.
-type todoViewBook struct {
-	mu     sync.Mutex
-	gen    uint64                      // the {"type":"todos"} gone out so far
-	told   map[string]projection.Class // by to-do id, since the last of them
-	listed map[string]todoListedClass  // the latest stable views, kept across pushes for revision reads
-	next   map[string]time.Time        // each to-do's next_change_at, as last worked out
+// ViewLoaded reports whether the to-do book has finished its first load.
+func (s *Service) ViewLoaded() bool { return s.todosLoaded() }
 
-	machines   map[string]bool // the computers whose runs changed, waiting for todoViewSettle
-	differs    bool            // a list read found a row that reads differently, waiting for todoViewSettle
-	armed      bool            // todoViewSettled waits for either
-	settle     *time.Timer     // its real-clock timer
-	rechecking bool            // a todoRunsRecheck runs: one at a time
-	again      bool            // todoViewSettle passed while it ran: it checks the machines once more
-	moves      atomic.Uint64   // the changes of the runs so far: a task list built since the last one shows them all
-
-	wakeAt  time.Time   // when the clock's check is due; zero: none waits
-	wakeSeq uint64      // the waiting check's: one replaced does nothing
-	wake    *time.Timer // its real-clock timer
-	woke    time.Time   // when the clock's check last worked the views out
-
-	runs  sync.WaitGroup                  // real-clock callbacks scheduled or running: fixtures wait before closing
-	now   func() time.Time                // tests: a fake clock
-	after func(d time.Duration, f func()) // tests: a fake clock's timers
-}
-
-type todoListedClass struct {
-	view             projection.Class
-	task             [32]byte // zero when the row has no Core list fingerprint
-	taskNextChangeAt time.Time
-}
-
-// clock is the views' now.
-func (b *todoViewBook) clock() time.Time {
-	if b.now != nil {
-		return b.now()
+// ViewSettle is the settle timer callback: a difference a list read found is told, and the to-dos with a run on the
+// computers that changed are worked out again.
+func (s *Service) ViewSettle() {
+	differs := s.viewBook.SettleFired()
+	if s.runCtx().Err() != nil {
+		return
 	}
-	return time.Now()
-}
-
-// scheduleLocked runs f after d: on the tests' clock, else on a real timer, which it answers (b.mu held).
-func (b *todoViewBook) scheduleLocked(d time.Duration, f func()) *time.Timer {
-	if b.after != nil {
-		b.after(d, f)
-		return nil
+	if differs {
+		s.todosPushSoon()
 	}
-	b.runs.Add(1)
-	return time.AfterFunc(d, func() {
-		defer b.runs.Done()
-		f()
-	})
+	s.viewBook.RunRecheck(s, &s.revision)
 }
 
-// stopLocked stops both real-clock timers; a callback already running finishes (b.mu held).
-func (b *todoViewBook) stopLocked() {
-	if b.settle != nil && b.settle.Stop() {
-		b.runs.Done()
-		b.armed = false
+// ViewWake is the clock's check seq: the due to-dos are read with what they read and committed through the view
+// operation; a failed read arms the next check.
+func (s *Service) ViewWake(seq uint64) {
+	if s.runCtx().Err() != nil {
+		return
 	}
-	b.settle = nil
-	b.stopWakeLocked()
-}
-
-// stopWakeLocked drops the clock's waiting check (b.mu held).
-func (b *todoViewBook) stopWakeLocked() {
-	if b.wake != nil && b.wake.Stop() {
-		b.runs.Done()
+	loaded := s.todosLoaded() // before the view lock: the to-dos' lock is never taken under it
+	due, gen, writes, now, ok := s.viewBook.WakeDue(s, &s.revision, seq, loaded)
+	if !ok {
+		return
 	}
-	b.wake, b.wakeAt = nil, time.Time{}
-	b.wakeSeq++
+	s.todos.mu.RLock()
+	ids := s.todosAroundLocked(due) // the due ones too, so one that is gone is dropped
+	s.todos.mu.RUnlock()
+	if s.todoViewsCheck(gen, writes, ids, now) != nil {
+		s.viewBook.Arm(s)
+	}
 }
 
-// todoViewsStop stops the views' timers once Run's context ended (and in the tests' drain); a callback already running
-// finishes, and one that fires later finds the context ended.
-func (s *Service) todoViewsStop() {
-	b := &s.tview
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.stopLocked()
-}
-
-// todoViewNow is the views' now: the list reads and the checks below work them out at it.
-func (s *Service) todoViewNow() time.Time { return s.tview.clock() }
-
-// todoViewGen is the number of {"type":"todos"} gone out so far: taken before the to-dos are read, it says whether
-// views worked out from them are still held against what the apps were told.
-func (s *Service) todoViewGen() uint64 {
-	b := &s.tview
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.gen
-}
-
-// todoViewPushed: a {"type":"todos"} goes out, so every app reads the list again; what each row is filed under is
-// told again by the first views worked out from here, and a difference a list read found is told by this push.
-func (s *Service) todoViewPushed() {
-	b := &s.tview
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.gen++
-	b.told, b.differs = nil, false
-	s.todoViewArmLocked()
+// ViewRecheckBatch reads the to-dos for one detached batch of changed machines and works their views out.
+func (s *Service) ViewRecheckBatch(machines map[string]bool, gen, writes uint64) {
+	if ids := s.todosOnRuns(machines); len(ids) > 0 {
+		_ = s.todoViewsCheck(gen, writes, ids, s.viewBook.Now())
+	}
 }
 
 // todoViewsSeen holds the views of p, worked out from to-dos read while gen pushes had gone out, against what the
-// apps were told, and says whether one reads differently: the caller tells them again. ids are the to-dos p was worked
-// out for, whose next_change_at replace those kept (one p no longer has is dropped); nil: p is every to-do, and its
-// replace them all. A write can precede its settled push, so check both versions before publishing.
+// apps were told, and says whether one reads differently: the caller tells them again. ids are the to-dos p was
+// worked out for, whose next_change_at replace those kept (one p no longer has is dropped); nil: p is every to-do, and
+// its replace them all. A write can precede its settled push, so the commit checks both versions under the owner's
+// view and publication locks.
 func (s *Service) todoViewsSeen(gen, writes uint64, p todoProjection, ids map[string]bool) bool {
 	// Compute expensive task fingerprints before taking the publication locks.
 	listed, next := taskview.ClassifyViews(p.facts, p.views, ids == nil, func(i int) (assistantwire.TaskSummary, bool, time.Time, *[32]byte) {
@@ -165,100 +81,22 @@ func (s *Service) todoViewsSeen(gen, writes uint64, p todoProjection, ids map[st
 		t := &p.tasks[i]
 		// A source check can lapse without changing the to-do's phase or section.
 		return t.summary, t.listed || t.own, t.nextChangeAt, &t.fingerprint
-	}, p.historical, func(c projection.Class, fp [32]byte, at time.Time) todoListedClass {
-		return todoListedClass{view: c, task: fp, taskNextChangeAt: at}
+	}, p.historical, func(c projection.Class, fp [32]byte, at time.Time) revision.ListedClass {
+		return revision.NewListedClass(c, fp, at)
 	})
 
-	b := &s.tview
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	defer s.todoViewArmLocked()
-	s.trevision.publish.Lock()
-	defer s.trevision.publish.Unlock()
-	if gen != b.gen || writes != s.trevision.writes.Load() || p.err != nil || p.taskListErr != nil {
-		return false
-	}
-
-	changed := gen == 0 && b.told == nil && s.running.Load() != nil
-	if b.told == nil {
-		b.told = make(map[string]projection.Class, len(listed))
-	}
-	for id, row := range listed {
-		if was, ok := b.told[id]; ok && was != row.view {
-			changed = true
-		}
-		b.told[id] = row.view
-	}
-	if ids == nil || b.listed == nil {
-		if ids == nil && s.todos.window.Enabled() {
-			maps.DeleteFunc(b.told, func(id string, _ projection.Class) bool { _, ok := listed[id]; return !ok })
-		}
-		b.listed, b.next = listed, next
-	} else {
-		for id := range ids {
-			delete(b.listed, id)
-			delete(b.next, id)
-		}
-		maps.Copy(b.listed, listed)
-		maps.Copy(b.next, next)
-	}
-	return changed
-}
-
-// todoViewDiffers: a list read found a row that reads differently. The apps are told once todoViewSettle passed
-// (todoViewSettled), with whatever else changed by then; a push before that tells them, and this one is dropped.
-func (s *Service) todoViewDiffers() {
-	b := &s.tview
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.differs = true
-	s.todoViewSettleLocked()
-}
-
-// todoViewSettleLocked has todoViewSettled run once todoViewSettle passed, unless it waits already or the service
-// stopped (b.mu held).
-func (s *Service) todoViewSettleLocked() {
-	b := &s.tview
-	if b.armed || s.runCtx().Err() != nil {
-		return
-	}
-	b.armed = true
-	b.settle = b.scheduleLocked(todoViewSettle, s.todoViewSettled)
-}
-
-// todoViewSettled: todoViewSettle passed. A difference a list read found is told, and the views of the to-dos with a
-// run on the computers that changed are worked out again (todoRunsRecheck).
-func (s *Service) todoViewSettled() {
-	b := &s.tview
-	b.mu.Lock()
-	differs := b.differs
-	b.armed, b.settle, b.differs = false, nil, false
-	b.mu.Unlock()
-	if s.runCtx().Err() != nil {
-		return
-	}
-	if differs {
-		s.todosPushSoon()
-	}
-	s.todoRunsRecheck()
+	return s.viewBook.CommitSeen(s, &s.revision, gen, writes, listed, next, ids,
+		p.err != nil, p.taskListErr != nil, s.todos.window.Enabled())
 }
 
 // ---- the runs ----
 
 // todoRunsChanged schedules a recheck for open to-dos with runs on machine after its list, cards, or seen turns change.
 func (s *Service) todoRunsChanged(machine string, refreshTree bool) {
-	if s.runCtx().Err() != nil || !s.todoRunsOn(machine) { // before b.mu: the to-dos' lock is never taken under it
+	if s.runCtx().Err() != nil || !s.todoRunsOn(machine) { // before the view lock: the to-dos' lock is never taken under it
 		return
 	}
-	b := &s.tview
-	b.mu.Lock()
-	if b.machines == nil {
-		b.machines = map[string]bool{}
-	}
-	b.machines[machine] = true
-	b.moves.Add(1)
-	s.todoViewSettleLocked()
-	b.mu.Unlock()
+	s.viewBook.MarkMachine(s, machine)
 	if refreshTree {
 		s.refreshDirectionTree(false)
 	}
@@ -274,37 +112,6 @@ func (s *Service) todoRunsOn(machine string) bool {
 		}
 	}
 	return false
-}
-
-// todoRunsRecheck works out again the views of the to-dos with a run on the computers that changed (todosOnRuns),
-// each run's session read as the list reads it, and tells the apps when one reads differently. One runs at a time: a
-// settle that passes meanwhile has it check the computers that changed since once more when it is done, so an older
-// check never lands after a newer one.
-func (s *Service) todoRunsRecheck() {
-	b := &s.tview
-	b.mu.Lock()
-	if b.rechecking {
-		b.again = true
-		b.mu.Unlock()
-		return
-	}
-	b.rechecking = true
-	for {
-		machines, gen, writes := b.machines, b.gen, s.trevision.writes.Load()
-		b.machines, b.again = nil, false
-		b.mu.Unlock()
-		if len(machines) > 0 && s.runCtx().Err() == nil && s.todosLoaded() {
-			if ids := s.todosOnRuns(machines); len(ids) > 0 {
-				_ = s.todoViewsCheck(gen, writes, ids, b.clock()) // unread, they wait for the next change or list read
-			}
-		}
-		b.mu.Lock()
-		if !b.again {
-			break
-		}
-	}
-	b.rechecking = false
-	b.mu.Unlock()
 }
 
 // todosOnRuns are the to-dos whose views a change of the runs on machines can change: the open ones with an active
@@ -364,98 +171,4 @@ func (s *Service) todoViewsOf(ctx context.Context, ids map[string]bool, now time
 	s.populateTodoEffectiveDirections(list, s.todoDirectionLabels(ctx, cfg)) // keep the shared task fingerprint equal to the Core list
 	p := s.projectTodoRows(ctx, list, now, superseded, cfg, true)
 	return p, p.err
-}
-
-// ---- the clock ----
-
-// todoViewArmLocked sets the clock's check at the earliest next_change_at kept, no sooner than todoViewWakeEvery
-// after it last worked the views out and no later than todoViewWakeCap from now; a check already due sooner stays
-// (it finds nothing due and sets the next). Called after every push, list read and check (b.mu held). Like Run's
-// loops it runs only while the service does: before Run (a test that never starts it, on the real clock) nothing
-// would ever stop the checks, each setting the next.
-func (s *Service) todoViewArmLocked() {
-	b := &s.tview
-	due := b.earliestLocked()
-	if due.IsZero() || s.runCtx().Err() != nil || s.running.Load() == nil && b.after == nil {
-		b.stopWakeLocked()
-		return
-	}
-	now := b.clock()
-	at := due
-	if !b.woke.IsZero() && at.Before(b.woke.Add(todoViewWakeEvery)) {
-		at = b.woke.Add(todoViewWakeEvery)
-	}
-	if limit := now.Add(todoViewWakeCap); at.After(limit) {
-		at = limit
-	}
-	if !b.wakeAt.IsZero() && !at.Before(b.wakeAt) {
-		return
-	}
-	b.stopWakeLocked()
-	seq := b.wakeSeq
-	b.wakeAt = at
-	b.wake = b.scheduleLocked(max(at.Sub(now), 0), func() { s.todoViewWake(seq) })
-}
-
-// earliestLocked is the earliest next_change_at kept; zero when none is (b.mu held).
-func (b *todoViewBook) earliestLocked() time.Time {
-	var due time.Time
-	for _, at := range b.next {
-		if due.IsZero() || at.Before(due) {
-			due = at
-		}
-	}
-	return due
-}
-
-// dueLocked are the to-dos whose next_change_at kept is not after now (b.mu held).
-func (b *todoViewBook) dueLocked(now time.Time) map[string]bool {
-	var due map[string]bool
-	for id, at := range b.next {
-		if !now.Before(at) {
-			if due == nil {
-				due = map[string]bool{}
-			}
-			due[id] = true
-		}
-	}
-	return due
-}
-
-// todoViewWake is the clock's check seq: the views of the to-dos whose next_change_at passed are worked out again with
-// what they read (todosAroundLocked) and held against what the apps were told; with none due it only sets the next
-// check. A check that cannot read the to-dos tries again a minute later (todoViewWakeEvery).
-func (s *Service) todoViewWake(seq uint64) {
-	if s.runCtx().Err() != nil {
-		return
-	}
-	loaded := s.todosLoaded() // before b.mu: the to-dos' lock is never taken under it
-	b := &s.tview
-	b.mu.Lock()
-	if seq != b.wakeSeq {
-		b.mu.Unlock()
-		return
-	}
-	b.wake, b.wakeAt = nil, time.Time{}
-	now := b.clock()
-	due := b.dueLocked(now)
-	if len(due) == 0 || !loaded {
-		if len(due) > 0 {
-			b.woke = now
-		}
-		s.todoViewArmLocked()
-		b.mu.Unlock()
-		return
-	}
-	b.woke = now
-	gen, writes := b.gen, s.trevision.writes.Load()
-	b.mu.Unlock()
-	s.todos.mu.RLock()
-	ids := s.todosAroundLocked(due) // the due ones too, so one that is gone is dropped
-	s.todos.mu.RUnlock()
-	if s.todoViewsCheck(gen, writes, ids, now) != nil {
-		b.mu.Lock()
-		s.todoViewArmLocked()
-		b.mu.Unlock()
-	}
 }

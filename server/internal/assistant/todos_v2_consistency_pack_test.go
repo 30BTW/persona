@@ -291,7 +291,7 @@ func TestTodosV2ConsistencyPackPersonaSettings(t *testing.T) {
 		t.Fatalf("unchanged set %s: ch=%+v err=%v", todosV2AutoSeenSettingKey, ch, err)
 	}
 
-	// 5. Valid sets persist through apply, update get, and trigger todosChanged (advancing s.trevision.writes).
+	// 5. Valid sets persist through apply, update get, and trigger todosChanged (advancing s.revision.Writes).
 	validSets := []struct {
 		key     string
 		raw     string
@@ -303,7 +303,7 @@ func TestTodosV2ConsistencyPackPersonaSettings(t *testing.T) {
 		{todosV2FoldChildrenSettingKey, `false`, "false"},
 	}
 	for _, tc := range validSets {
-		beforeWrites := s.trevision.writes.Load()
+		beforeWrites := s.revision.Writes()
 		ch, err := byKey[tc.key].set(ctx, json.RawMessage(tc.raw))
 		if err != nil || ch == nil || ch.apply == nil {
 			t.Fatalf("prepare set %s=%s: ch=%+v err=%v", tc.key, tc.raw, ch, err)
@@ -318,7 +318,7 @@ func TestTodosV2ConsistencyPackPersonaSettings(t *testing.T) {
 		if err != nil || got != tc.wantGet {
 			t.Fatalf("after set %s=%s: get=(%q, %v), want %q", tc.key, tc.raw, got, err, tc.wantGet)
 		}
-		if afterWrites := s.trevision.writes.Load(); afterWrites <= beforeWrites {
+		if afterWrites := s.revision.Writes(); afterWrites <= beforeWrites {
 			t.Fatalf("apply %s=%s did not trigger todosChanged (writes before=%d after=%d)", tc.key, tc.raw, beforeWrites, afterWrites)
 		}
 	}

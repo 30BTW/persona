@@ -130,7 +130,7 @@ func stopTasks(s *Service) {
 // shutdown is the end of Run and of Close alike: the To-dos view's timers (todo_view_push.go), the idle archive
 // audit's retry, and the drain of the work under way.
 func shutdown(s *Service, budget time.Duration) {
-	s.todoViewsStop()
+	s.viewBook.Stop()
 	s.directionsStop()
 	s.directionTreeStop()
 	s.stopIdleArchiveAuditRetry()

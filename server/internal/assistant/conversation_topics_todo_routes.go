@@ -55,7 +55,7 @@ func (s *Service) conversationTopicTodoViews(ctx context.Context, topics []db.As
 		return out
 	}
 	cfg, _ := s.settingsLastGood(ctx)
-	projection := s.projectTodoRows(ctx, rows, s.todoViewNow(), s.todoSupersededFor(rows, s.todoViewNow()), cfg, true)
+	projection := s.projectTodoRows(ctx, rows, s.viewBook.Now(), s.todoSupersededFor(rows, s.viewBook.Now()), cfg, true)
 	applyTodoProjection(rows, projection)
 	if projection.err != nil {
 		for id := range ids {

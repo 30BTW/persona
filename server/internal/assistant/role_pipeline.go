@@ -73,7 +73,7 @@ func (s *Service) hydrateTodoRolePipelines(ctx context.Context, list []listedTod
 	if !s.rolePipelineOn(ctx) {
 		return nil
 	}
-	_, err := s.todoFactsOf(ctx, list, s.location(ctx), s.todoViewNow())
+	_, err := s.todoFactsOf(ctx, list, s.location(ctx), s.viewBook.Now())
 	return err
 }
 

@@ -38,7 +38,7 @@ func drainFleetBackground(t *testing.T, s *Service, cancel context.CancelFunc) {
 	}
 	tree.mu.Unlock()
 
-	s.todoViewsStop()
+	s.viewBook.Stop()
 	s.todosCountStop()
 
 	// A screen-upgrade start checks runCtx under fleet.mu; taking it here closes that Add/Wait teardown window.
@@ -60,7 +60,7 @@ func drainFleetBackground(t *testing.T, s *Service, cancel context.CancelFunc) {
 	waitFleetBackground(t, "turn completions", &s.fleet.delayer.runs)
 	waitFleetBackground(t, "agent naming", names.NamingPasses())
 	waitFleetBackground(t, "direction tree", &tree.runs)
-	waitFleetBackground(t, "to-do views", &s.tview.runs)
+	waitTodoViewTimers(t, s)
 	waitFleetBackground(t, "to-do counts", &s.fleet.live.counts.todos.runs)
 	waitFleetBackground(t, "screen upgrades", &s.fleet.upgrades)
 	recWait(t, s) // the recording module's (hub transcription, questions)
@@ -120,6 +120,23 @@ func (d *turnDelayer) pendingForTest() int {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return len(d.timers)
+}
+
+// waitTodoViewTimers waits for the view book's real-clock callbacks to finish before the database fixture closes.
+func waitTodoViewTimers(t *testing.T, s *Service) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		s.viewBook.WaitForTimersForTest()
+		close(done)
+	}()
+	timer := time.NewTimer(10 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+		t.Fatalf("to-do views did not finish before the database fixture closed")
+	}
 }
 
 // orphanTimerFixture's channel observes the real grace callback's outcome write without closing a database under a

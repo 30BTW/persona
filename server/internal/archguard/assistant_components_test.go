@@ -122,6 +122,9 @@ var componentHooks = []struct {
 	{"internal/assistant/entrysources/hooks.go", 2},
 	// the root's finished-push tests: a followed turn's generation and start (#33595)
 	{"internal/assistant/donealert/hooks.go", 2},
+	// the root's list, count, board, later and direction tree tests: the views' clock; the database fixtures' cleanup:
+	// the wait for its timers (#43445)
+	{"internal/assistant/task/revision/hooks.go", 2},
 }
 
 const componentHooksHint = "move the test that needs it into the component's own package and delete the hook " +

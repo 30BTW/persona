@@ -85,7 +85,7 @@ func TestTodoBoardProjectGroupsAndExactPRWaitPostgres(t *testing.T) {
 func TestTodoBoardPendingDecisionsFencePersistedRoundPostgres(t *testing.T) {
 	e, st := topologyPostgres(t)
 	id := e.create("Choose a release date").ID
-	at := e.s.todoViewNow().UTC().Add(-time.Minute)
+	at := e.s.viewBook.Now().UTC().Add(-time.Minute)
 	ask := &acceptance.Ask{Conclusion: true, Outcome: acceptance.OutcomeDecide, AskedAt: at, Reason: "When should we ship?",
 		Options: []DecisionOption{{Label: "Friday"}, {Label: "Monday"}}}
 	e.s.todos.mu.Lock()

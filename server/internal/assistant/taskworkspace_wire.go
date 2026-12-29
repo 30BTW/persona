@@ -48,7 +48,7 @@ func (h taskWorkspaceHost) TodosUnavailable() error { return errTodosUnavailable
 func (h taskWorkspaceHost) TodosHidden(ctx context.Context, ids []string, read map[[2]string]proto.Session) map[string]bool {
 	return h.s.todosHidden(ctx, ids, read)
 }
-func (h taskWorkspaceHost) TodoViewNow() time.Time { return h.s.todoViewNow() }
+func (h taskWorkspaceHost) TodoViewNow() time.Time { return h.s.viewBook.Now() }
 func (h taskWorkspaceHost) ListTodoBlockers(ctx context.Context, id string) ([]db.TodoBlockerRow, error) {
 	return h.s.listTodoBlockers(ctx, id)
 }

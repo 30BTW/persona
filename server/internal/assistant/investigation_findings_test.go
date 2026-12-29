@@ -1426,7 +1426,7 @@ func TestInvestigationConfirmedStaleDeadWorkerUnblocksPassCloseDeleteAndFailsClo
 			var writingHeld, writeMuHeld atomic.Bool
 			fx.f.mu.Lock()
 			fx.f.onList = func(_ *fakeHub, _ string) {
-				var buf [4096]byte
+				var buf [1 << 16]byte
 				if !strings.Contains(string(buf[:runtime.Stack(buf[:], false)]), "investigationWorkerGone") {
 					return
 				}
@@ -1475,7 +1475,7 @@ func TestInvestigationConfirmedStaleDeadWorkerUnblocksPassCloseDeleteAndFailsClo
 		var linked atomic.Bool
 		fx.f.mu.Lock()
 		fx.f.onList = func(_ *fakeHub, _ string) {
-			var buf [4096]byte
+			var buf [1 << 16]byte
 			if !strings.Contains(string(buf[:runtime.Stack(buf[:], false)]), "investigationWorkerGone") {
 				return
 			}

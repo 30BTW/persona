@@ -134,7 +134,7 @@ func TestTaskWorkspaceBoardPostgres(t *testing.T) {
 	e.f.setSessions("server", proto.Session{
 		MachineID: "server", SessionID: "agent-1", Status: proto.StatusWorking, Activity: "Running tests", ActivityAt: &activity, UpdatedAt: now,
 	})
-	e.s.tview.now = func() time.Time { return now }
+	e.s.viewBook.SetClockForTest(func() time.Time { return now }, nil)
 	read := func(t *testing.T, params string) assistantwire.TodoBoardProjection {
 		t.Helper()
 		response := e.must(http.MethodGet, taskWorkspacePrefix+"/board"+params, "")
@@ -265,7 +265,7 @@ func TestTaskWorkspaceBoardRepositoryUnionPostgres(t *testing.T) {
 	}
 	mustDo(t, st.PutSetting(ctx, acceptancetest.Key, asks))
 	e := taskWorkspaceEnv(t, st)
-	e.s.tview.now = func() time.Time { return now }
+	e.s.viewBook.SetClockForTest(func() time.Time { return now }, nil)
 
 	for _, tc := range []struct {
 		name, params string
@@ -420,7 +420,7 @@ func TestTaskWorkspaceBoardKeepsOpenChildrenPostgres(t *testing.T) {
 		storeTodoViewState(t, st.DB, id, state)
 	}
 	setSettings(t, e.s, func(v *Settings) { v.TodosV2FoldChildren = new(true) })
-	e.s.tview.now = func() time.Time { return now }
+	e.s.viewBook.SetClockForTest(func() time.Time { return now }, nil)
 	const legacyPath = "/api/v1/todos"
 	legacy := e.must(http.MethodGet, legacyPath, "")
 	before := pureCoreJSON[todosList](t, legacy.Body.Bytes())

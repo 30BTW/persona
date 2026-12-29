@@ -488,9 +488,9 @@ func TestExpiredQuestionAskCarriesItsDeadline(t *testing.T) {
 					}
 				}
 				e.s.askTodos.Unlock()
-				before := e.s.trevision.writes.Load()
+				before := e.s.revision.Writes()
 				e.s.askDefaultFailed(context.Background(), todo.ID)
-				if e.s.trevision.writes.Load() == before {
+				if e.s.revision.Writes() == before {
 					t.Fatal("a failed default left an open list's revision as it was")
 				}
 			}

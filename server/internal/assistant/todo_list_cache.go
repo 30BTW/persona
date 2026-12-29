@@ -66,9 +66,9 @@ type todoListResponseCache struct {
 func (s *Service) todoListSource(ctx context.Context) todolist.Source {
 	store, _ := s.store().(todolist.SourceStore)
 	_, scoped := ctx.Value(extensionReaderKey{}).(extensionGrant)
-	return todolist.NewSource(store, scoped, s.todoViewNow, func() todolist.Version {
-		revision := s.trevision.listRevision()
-		return todolist.NewVersion(revision.rows, revision.categories, s.todoViewGen(), "")
+	return todolist.NewSource(store, scoped, s.viewBook.Now, func() todolist.Version {
+		revision := s.revision.ListRevision()
+		return todolist.NewVersion(revision.Rows(), revision.Categories(), s.viewBook.Gen(), "")
 	})
 }
 

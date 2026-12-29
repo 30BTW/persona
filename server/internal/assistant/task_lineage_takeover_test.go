@@ -743,10 +743,10 @@ func TestBriefWritesAreLoggedForTheirCaller(t *testing.T) {
 	s, _, old := newSupervisedServiceOn(t, todoTestDB(t))
 	brief, now, line := mustBriefOfTodo(t, s, old.ID), time.Now(), ""
 	logf := func(format string, args ...any) { line = fmt.Sprintf(format, args...) }
-	s.trevision.writes.LogWriters(now.Add(time.Hour), logf)
+	s.revision.LogWriters(now.Add(time.Hour), logf)
 	_, err := s.tbriefs.MarkOverdue(context.Background(), s, brief.ID, briefs.BriefEvent{At: now, Kind: briefs.EventOverdue, Todo: old.ID})
 	mustDo(t, err)
-	s.trevision.writes.LogWriters(now.Add(2*time.Hour), logf)
+	s.revision.LogWriters(now.Add(2*time.Hour), logf)
 	if !strings.Contains(line, " 1 in 1h0m0s task_lineage_takeover_test.go:") {
 		t.Fatalf("the write is not credited to its caller: %q", line)
 	}

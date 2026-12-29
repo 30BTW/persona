@@ -176,7 +176,7 @@ func (p personalTodoPort) addLinkedTasks(ctx context.Context, items []modapi.Per
 	if err != nil {
 		return err
 	}
-	tasks := p.s.projectTodoReads(ctx, rows, p.s.todoViewNow(), nil, cfg, false, false)
+	tasks := p.s.projectTodoReads(ctx, rows, p.s.viewBook.Now(), nil, cfg, false, false)
 	if tasks.err != nil {
 		return tasks.err
 	}

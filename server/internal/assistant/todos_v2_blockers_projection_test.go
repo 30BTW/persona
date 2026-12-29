@@ -263,9 +263,9 @@ func TestTodosV2BlockersProjectionRanksAndRechecks(t *testing.T) {
 		}
 	}
 
-	gen, writes, ids := s.todoViewGen(), s.trevision.writes.Load(), map[string]bool{first: true}
+	gen, writes, ids := s.viewBook.Gen(), s.revision.Writes(), map[string]bool{first: true}
 	hosted, _, hostErr := ownerWordsHost{s, s}.TaskViews(t.Context(), ids) // the progress card's read (#23246, #23240)
-	recheck, err := s.todoViewsOf(t.Context(), ids, s.todoViewNow())
+	recheck, err := s.todoViewsOf(t.Context(), ids, s.viewBook.Now())
 	if err != nil || hostErr != nil || hosted[first].Section != byID[first].Section || hosted[first].Reason != byID[first].Reason {
 		t.Fatal(err, hostErr, hosted)
 	}

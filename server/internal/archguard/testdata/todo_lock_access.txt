@@ -249,7 +249,7 @@
 (*Service).todoSupersededFor: mu
 (*Service).todoTakeRefused: mu
 (*Service).todoViewRoutes: mu
-(*Service).todoViewWake: mu
+(*Service).ViewWake: mu
 (*Service).todosLoaded: mu
 (*Service).todosOnRuns: mu
 (*Service).todosSaid: mu

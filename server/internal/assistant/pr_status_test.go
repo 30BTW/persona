@@ -50,9 +50,9 @@ func TestPRStatusPollsNodeAdapterDelivery(t *testing.T) {
 	node.online = true
 	node.connected = node.connected.Add(time.Second)
 	d.set("computer-a", node)
-	next, revision := now.Add(2*deployRecheck), s.trevision.listRevision()
+	next, revision := now.Add(2*deployRecheck), s.revision.ListRevision()
 	s.sweepPRStatuses(ctx, next)
-	if got := prFacts(todoNow(s, task.ID), adapterTaskLink); got == nil || !got.CheckedAt.Equal(next) || s.trevision.listRevision() != revision {
+	if got := prFacts(todoNow(s, task.ID), adapterTaskLink); got == nil || !got.CheckedAt.Equal(next) || s.revision.ListRevision() != revision {
 		t.Fatalf("poll did not resume after reconnect, or finding the same facts changed the to-do list (#36284): %+v", got)
 	}
 }

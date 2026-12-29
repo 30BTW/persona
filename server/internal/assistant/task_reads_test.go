@@ -41,9 +41,7 @@ func TestCoreTaskReadsShareTheTodoLedger(t *testing.T) {
 		setSettings(t, e.s, func(v *Settings) { v.TasksKernel.state = labsOff })
 		clock := newFakeClock()
 		e.s.tpush.SetAfter(clock.After)
-		e.s.tview.mu.Lock()
-		e.s.tview.after = clock.After
-		e.s.tview.mu.Unlock()
+		e.s.viewBook.SetClockForTest(nil, clock.After)
 		old := createLegacyTask(t, e, "Old finished task")
 		oldPath := "/api/v1/todos/" + old.ID
 		e.must(http.MethodPatch, oldPath, `{"done":true}`)
@@ -138,7 +136,7 @@ func TestCoreTaskReadsFilterBeforePagination(t *testing.T) {
 		recent := createLegacyTask(t, e, "Recently finished task")
 		e.must(http.MethodPatch, "/api/v1/todos/"+recent.ID, `{"done":true}`)
 
-		now := e.s.todoViewNow()
+		now := e.s.viewBook.Now()
 		asks := map[string]*acceptance.Ask{
 			deferred.ID: {Conclusion: true, Outcome: acceptance.OutcomeDecide, AskedAt: now, Reason: "Choose a color", ForBriefing: true},
 			quiet.ID:    {Conclusion: true, Outcome: acceptance.OutcomeDecide, AskedAt: now, Reason: "Review the draft"},
@@ -257,7 +255,7 @@ func TestCoreTaskReadPhasesAndLegacyRollups(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	now := e.s.todoViewNow()
+	now := e.s.viewBook.Now()
 	canWait := false
 	storeTodoViewState(t, st, decision.ID, db.TodoStateRecord{
 		Lifecycle: "open", ExecutionState: "waiting_owner", AskID: projection.DecisionAskID(now), CanWait: &canWait,
@@ -528,7 +526,7 @@ func TestCoreTaskReadsTimelineKeepsEventsWithoutUsableCauses(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := manyTodos(1)
-			t.Cleanup(s.todoViewsStop)
+			t.Cleanup(s.viewBook.Stop)
 			enableCoreTaskReads(t, s)
 			const id = "todo_bench000000"
 			briefstest.SetContinues(t, &s.tbriefs, s, id, " \t ")
@@ -561,7 +559,7 @@ func TestCoreTaskReadsTimelineKeepsEventsWithoutUsableCauses(t *testing.T) {
 
 func TestCoreTaskReadsOpenOlderClosedTasksWithoutAListRead(t *testing.T) {
 	s := manyTodos(60)
-	t.Cleanup(s.todoViewsStop)
+	t.Cleanup(s.viewBook.Stop)
 	enableCoreTaskReads(t, s)
 	const id = "todo_bench000000"
 	resp := serve(s, http.MethodGet, "/api/v1/tasks/"+id, "")

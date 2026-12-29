@@ -721,8 +721,8 @@ func (s *Service) todosPushSoon() { s.tpush.Schedule(todosSettle, false, s.sendT
 func (s *Service) todosPushNow() { s.tpush.Schedule(0, true, s.sendTodos) }
 
 func (s *Service) sendTodos() {
-	s.todoViewPushed() // every app reads the list again from here (todo_view_push.go)
-	s.todosCountSoon() // and the counts view's to-dos follow, read by the manager if no app does (counts_view.go)
+	s.viewBook.Pushed(s) // every app reads the list again from here (todo_view_push.go)
+	s.todosCountSoon()   // and the counts view's to-dos follow, read by the manager if no app does (counts_view.go)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	s.broadcastEvent(ctx, assistantwire.ChangedEvent{Type: assistantwire.TodosChanged})
@@ -1561,11 +1561,11 @@ func (s *Service) todoRoutes() {
 			key.after = *after
 		}
 		if hot {
-			key.closedWindow = todolist.Cutoff(s.todoViewNow()).Unix()
+			key.closedWindow = todolist.Cutoff(s.viewBook.Now()).Unix()
 		}
 		s.serveCachedTodoList(w, r, key, func(w http.ResponseWriter, ctx context.Context) {
-			revision := s.trevision.listRevision()
-			w.Header().Set(assistantwire.TodoWriteSeqHeader, strconv.FormatUint(revision.rows, 10))
+			revision := s.revision.ListRevision()
+			w.Header().Set(assistantwire.TodoWriteSeqHeader, strconv.FormatUint(revision.Rows(), 10))
 			isExtension := r.Header.Get(RoleHeader) == roleExtension
 			readCtx := ownerReadCloseCtx(ctx, r)
 			_, window := s.todoDB().(records.WindowStore)
@@ -1612,9 +1612,9 @@ func (s *Service) todoRoutes() {
 						// The board is the same complete projection as Counts. The closed_limit option bounds the rows a list
 						// client has to parse; it does not silently create a second, smaller set of board totals.
 						board = s.todoBoardOf(ctx, list, p, directions, todoBoardOptions{foldChildren: prefs.FoldChildren, listCounts: &counts})
-						board.Due = duegroups.Board(p.facts, func(i int) bool { section, _ := classifyBoardSection(list[i]); return isBoardOpenSection(section) }, s.todoViewNow(), zoneOf(cfg.Timezone))
-						if p.taskListErr == nil && revision.rows == s.trevision.writes.Load() {
-							countRevision = s.todoCountRevision(revision.rows, cfg, board.Counts)
+						board.Due = duegroups.Board(p.facts, func(i int) bool { section, _ := classifyBoardSection(list[i]); return isBoardOpenSection(section) }, s.viewBook.Now(), zoneOf(cfg.Timezone))
+						if p.taskListErr == nil && revision.Rows() == s.revision.Writes() {
+							countRevision = s.todoCountRevision(revision.Rows(), cfg, board.Counts)
 						}
 					}
 				}
@@ -1666,7 +1666,7 @@ func (s *Service) todoRoutes() {
 				TodoClosedWindow: assistantwire.TodoClosedWindow{ClosedNextCursor: closedNext, ClosedHasMore: closedHasMore},
 				Todos:            list,
 				Counts:           counts,
-				TodoWriteSeq:     revision.rows,
+				TodoWriteSeq:     revision.Rows(),
 				Partial:          partial,
 			}
 			switch fields {

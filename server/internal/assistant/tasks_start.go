@@ -536,7 +536,7 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 			}
 		}
 		t.TodoID = todo.ID
-		t.TodoWriteSeq = s.trevision.writes.Load()
+		t.TodoWriteSeq = s.revision.Writes()
 		s.setTodoDispatchIsolation(todo.ID, t.PlacementConstraints, t.ToolEnv)
 		// A plan that asked for a collaboration-role pipeline creates its durable document as part of the same start.
 		// A newly launched Stage 0 uses that stage's prompt, runtime and model as the Agent's first message; a reused,

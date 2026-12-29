@@ -19,13 +19,13 @@ func TestTaskDecisionLaterPostgresRoundTrip(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	round := now.Add(-time.Hour)
 	env := dismissalEnv(t, store, round, false)
-	env.s.tview.now = func() time.Time { return now }
+	env.s.viewBook.SetClockForTest(func() time.Time { return now }, nil)
 	body, _ := json.Marshal(assistantwire.TodoDecisionLaterRequest{RoundAt: round})
 	w := env.must(http.MethodPut, "/api/v1/tasks/task/decision-later", string(body))
 	var state assistantwire.TodoDecisionLater
 	stateErr := json.Unmarshal(w.Body.Bytes(), &state)
 	restarted := dismissalEnv(t, store, round, false)
-	restarted.s.tview.now = func() time.Time { return now }
+	restarted.s.viewBook.SetClockForTest(func() time.Time { return now }, nil)
 	w = restarted.must(http.MethodGet, "/api/v1/todos/task", "")
 	var response struct{ Todo listedTodo }
 	if err := json.Unmarshal(w.Body.Bytes(), &response); stateErr != nil || err != nil || response.Todo.DecisionLater == nil || *response.Todo.DecisionLater != state {
@@ -38,7 +38,7 @@ func TestTaskDecisionLaterSurvivesRestartAndExpires(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	round := now.Add(-time.Hour)
 	env := dismissalEnv(t, store, round, true)
-	env.s.tview.now = func() time.Time { return now }
+	env.s.viewBook.SetClockForTest(func() time.Time { return now }, nil)
 	path := "/api/v1/todos/task/decision-later"
 	read := func() listedTodo {
 		t.Helper()
@@ -73,7 +73,7 @@ func TestTaskDecisionLaterSurvivesRestartAndExpires(t *testing.T) {
 		t.Fatal("Later should use the hub's clock and return the same receipt on retry")
 	}
 	env = dismissalEnv(t, store, round, true)
-	env.s.tview.now = func() time.Time { return now }
+	env.s.viewBook.SetClockForTest(func() time.Time { return now }, nil)
 	if got := read(); got.DecisionLater == nil || *got.DecisionLater != first ||
 		got.View.Section == assistantwire.TodoListSectionNeedsYou || got.Ask == nil {
 		t.Fatalf("restart: Later=%+v view=%+v ask=%+v", got.DecisionLater, got.View, got.Ask)

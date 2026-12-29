@@ -27,7 +27,7 @@ func TestTodosListKeepsItsSettingsSnapshotDuringSLAChange(t *testing.T) {
 			now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
 			clock := &fakeClock{now: now}
 			s.tpush.SetAfter(clock.After)
-			s.tview.after = clock.After
+			s.viewBook.SetClockForTest(nil, clock.After)
 			pendingAt := now.Add(-15 * time.Hour)
 			s.todos.mu.Lock()
 			s.todos.todos["todo_pending"] = &Todo{ID: "todo_pending", Title: "Ready for review",
@@ -35,14 +35,14 @@ func TestTodosListKeepsItsSettingsSnapshotDuringSLAChange(t *testing.T) {
 				Supervision: &Supervision{State: reviewPending, PendingSince: &pendingAt, UpdatedAt: pendingAt}}
 			s.todos.mu.Unlock()
 			setSettings(t, s, func(v *Settings) { v.TodosV2PendingReviewSLAHours = new(hours) })
-			s.tview.now = func() time.Time { return now }
+			s.viewBook.SetClockForTest(func() time.Time { return now }, clock.After)
 			before := serve(s, "GET", "/api/v1/todos", "")
 			tag := before.Header().Get(assistantwire.TodoRevisionHeader)
 			if before.Code != http.StatusOK || tag == "" {
 				t.Fatalf("initial list: %d %s, revision %q", before.Code, before.Body, tag)
 			}
 			var changed bool
-			s.tview.now = func() time.Time {
+			s.viewBook.SetClockForTest(func() time.Time {
 				if !changed {
 					changed = true
 					// The PUT has committed while the list has collected its rows, before it projects
@@ -56,7 +56,7 @@ func TestTodosListKeepsItsSettingsSnapshotDuringSLAChange(t *testing.T) {
 					}
 				}
 				return now
-			}
+			}, clock.After)
 			during := serve(s, "GET", "/api/v1/todos", "")
 			if during.Code != http.StatusOK || !bytes.Equal(during.Body.Bytes(), before.Body.Bytes()) ||
 				during.Header().Get(assistantwire.TodoRevisionHeader) != tag {
@@ -106,7 +106,7 @@ func TestTodosRevisionCoversFullRowsAndStableViews(t *testing.T) {
 	}
 	// A push clears the per-push told book, not the stable classes the revision uses. Repeating that notification alone
 	// must not manufacture a full-list change.
-	s.todoViewPushed()
+	s.viewBook.Pushed(s)
 	if got := readTodosRevision(s, tag); got.Code != http.StatusNotModified {
 		t.Fatalf("the push alone changed the revision: %d %s", got.Code, got.Body.String())
 	}
@@ -163,7 +163,7 @@ func TestTodosRevisionChangesWithV2SettingsWithoutRows(t *testing.T) {
 		{"can wait SLA", `{"todos_v2_can_wait_sla_hours":72}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			writes := s.trevision.writes.Load()
+			writes := s.revision.Writes()
 			pushes := todosSent(e.todoEnv)
 			w, _ := permissionSettingsRequest(t, s, http.MethodPut, "/api/v1/assistant", s.managerIdentity(), "full", tc.body)
 			if w.Code != http.StatusOK {
@@ -174,7 +174,7 @@ func TestTodosRevisionChangesWithV2SettingsWithoutRows(t *testing.T) {
 			if got.Code != http.StatusOK || next == "" || next == tag {
 				t.Fatalf("saved setting left revision %q: %d %s", tag, got.Code, got.Body.String())
 			}
-			if s.trevision.writes.Load() <= writes {
+			if s.revision.Writes() <= writes {
 				t.Fatal("saved setting did not bump the write revision")
 			}
 			if fullTag := full(t); fullTag != next {
@@ -206,7 +206,7 @@ func TestTodosRevisionChangesWithDirectionNamesWithoutRows(t *testing.T) {
 	for _, v2 := range []bool{false, true} {
 		setSettings(t, s, func(v *Settings) { v.TodosV2 = &v2 })
 		tag := e.must(http.MethodGet, "/api/v1/todos", "").Header().Get(assistantwire.TodoRevisionHeader)
-		writes := s.trevision.writes.Load()
+		writes := s.revision.Writes()
 		pushes := todosSent(e.todoEnv)
 		if v2 {
 			if _, err := runJSON(t, s, "conv_main", "direction_name", map[string]any{"id": lead, "name": "Named by the secretary"}); err != nil {
@@ -220,7 +220,7 @@ func TestTodosRevisionChangesWithDirectionNamesWithoutRows(t *testing.T) {
 		if tag == "" || got.Code != http.StatusOK || next == "" || tag == next {
 			t.Fatalf("rename (v2 = %v) left revision %q: %d %s", v2, tag, got.Code, got.Body.String())
 		}
-		if s.trevision.writes.Load() <= writes {
+		if s.revision.Writes() <= writes {
 			t.Fatal("direction rename did not bump the write revision")
 		}
 		e.clock.advance(todosSettle)
@@ -229,13 +229,13 @@ func TestTodosRevisionChangesWithDirectionNamesWithoutRows(t *testing.T) {
 		}
 	}
 	tag := readTodosRevision(s, "").Header().Get("ETag")
-	writes := s.trevision.writes.Load()
+	writes := s.revision.Writes()
 	st.FailPuts(errors.New("test write failure"))
 	put := doTodoHTTP(s, http.MethodPut, "/api/v1/assistant/directions/"+lead+"/name", `{"name":"Unsaved name"}`)
 	if put.Code != http.StatusServiceUnavailable {
 		t.Fatalf("failed rename: %d %s", put.Code, put.Body.String())
 	}
-	if got := readTodosRevision(s, tag); got.Code != http.StatusNotModified || s.trevision.writes.Load() != writes {
+	if got := readTodosRevision(s, tag); got.Code != http.StatusNotModified || s.revision.Writes() != writes {
 		t.Fatalf("failed rename invalidated the list: %d %s", got.Code, got.Body.String())
 	}
 }
@@ -254,7 +254,7 @@ func TestTodosRevisionFingerprintsProjectionInputs(t *testing.T) {
 	if tag == "" {
 		t.Fatal("full list has no revision")
 	}
-	writes := s.trevision.writes.Load()
+	writes := s.revision.Writes()
 	changed := func(input string) {
 		t.Helper()
 		got := readTodosRevision(s, tag)
@@ -285,7 +285,7 @@ func TestTodosRevisionFingerprintsProjectionInputs(t *testing.T) {
 	coreBefore := e.must(http.MethodGet, "/api/v1/tasks/revision", "").Header().Get("ETag")
 	e.title(lead, "Renamed fallback title")
 	changed("direction fallback label")
-	if s.trevision.writes.Load() != writes {
+	if s.revision.Writes() != writes {
 		t.Fatal("a write notification masked the fingerprint check")
 	}
 	if got := e.must(http.MethodGet, "/api/v1/tasks/revision", "").Header().Get("ETag"); got == "" || got == coreBefore {
@@ -294,7 +294,7 @@ func TestTodosRevisionFingerprintsProjectionInputs(t *testing.T) {
 	pushes := todosSent(e.todoEnv)
 	e.syncLeaders()
 	e.clock.advance(todosSettle)
-	if s.trevision.writes.Load() <= writes || todosSent(e.todoEnv) != pushes+1 {
+	if s.revision.Writes() <= writes || todosSent(e.todoEnv) != pushes+1 {
 		t.Fatal("direction sync did not invalidate and push the changed fallback label")
 	}
 }
@@ -361,7 +361,7 @@ func TestTodoCreatePushPrecedesFeedAndExposesWriteSeq(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seq := s.trevision.writes.Load()
+	seq := s.revision.Writes()
 	if seq == 0 {
 		t.Fatal("creation did not advance the write sequence")
 	}
@@ -374,8 +374,8 @@ func TestTodoCreatePushPrecedesFeedAndExposesWriteSeq(t *testing.T) {
 	if strings.Index(events, "todos") < 0 || strings.Index(events, "todos") > strings.Index(events, "assistant_feed") {
 		t.Fatalf("todos did not precede assistant_feed: %s", events)
 	}
-	s.trevision.changed()
-	if s.trevision.writes.Load() <= seq {
+	s.revision.Changed()
+	if s.revision.Writes() <= seq {
 		t.Fatal("write sequence is not monotonic")
 	}
 	w := httptest.NewRecorder()

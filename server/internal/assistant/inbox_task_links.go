@@ -56,7 +56,7 @@ func (s *Service) inboxTodoSummaries(ctx context.Context, ids, backlinks map[str
 	if err != nil {
 		return inboxview.TaskBatch{}, err
 	}
-	views := s.projectTodoReads(ctx, rows, s.todoViewNow(), nil, cfg, false, false)
+	views := s.projectTodoReads(ctx, rows, s.viewBook.Now(), nil, cfg, false, false)
 	if views.err != nil || views.taskListErr != nil {
 		return inboxview.TaskBatch{}, errors.Join(views.err, views.taskListErr)
 	}

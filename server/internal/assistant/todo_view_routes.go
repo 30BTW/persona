@@ -127,7 +127,7 @@ func (s *Service) hydrateTodoReadRows(ctx context.Context, list []listedTodo, br
 	if err := s.listDecisionReviews(ctx, list); err != nil {
 		return nil, err
 	}
-	hydrateTodoFreshness(ctx, cond(lifecycle, s.store(), nil), list, ids, s.todoViewNow())
+	hydrateTodoFreshness(ctx, cond(lifecycle, s.store(), nil), list, ids, s.viewBook.Now())
 	var links briefLinks
 	if briefs {
 		links = s.briefLinksWith(historicalRows(list)) // every lineage below is read from these, not from all the links each time
@@ -286,7 +286,7 @@ func (s *Service) todoListSettings(ctx context.Context) Settings {
 // readTodoList collects and projects every to-do with one settings snapshot. Keep those settings with the rows for
 // the board and revision. What each row is filed under is held against what the apps were told (todoViewsSeen).
 func (s *Service) readTodoList(ctx context.Context, briefs bool) (todoListSnapshot, error) {
-	gen, writes := s.todoViewGen(), s.trevision.writes.Load()
+	gen, writes := s.viewBook.Gen(), s.revision.Writes()
 	sctx, read := telemetry.ListPhase(ctx, telemetry.ListTodos, telemetry.PhaseSettings)
 	cfg := s.todoListSettings(sctx)
 	read(-1)
@@ -298,15 +298,15 @@ func (s *Service) readTodoList(ctx context.Context, briefs bool) (todoListSnapsh
 	}
 	pctx, projected := telemetry.ListPhase(ctx, telemetry.ListTodos, telemetry.PhaseProject)
 	s.populateTodoEffectiveDirections(list, s.todoDirectionLabels(pctx, cfg)) // keep todoViewsSeen fingerprints equal to the Core list
-	p := s.viewedWithSettings(pctx, list, s.todoViewNow(), cfg)
+	p := s.viewedWithSettings(pctx, list, s.viewBook.Now(), cfg)
 	projected(len(list))
 	if p.err != nil {
 		return todoListSnapshot{}, p.err
 	}
 	if s.todoViewsSeen(gen, writes, p, nil) {
-		s.todoViewDiffers()
+		s.viewBook.Differ(s)
 	}
-	if p.taskListErr == nil && writes == s.trevision.writes.Load() && gen == s.todoViewGen() {
+	if p.taskListErr == nil && writes == s.revision.Writes() && gen == s.viewBook.Gen() {
 		s.todosCounted(gen, writes, p, list)
 	}
 	return todoListSnapshot{rows: list, projection: p, settings: cfg}, nil
@@ -350,7 +350,7 @@ func (s *Service) viewedTodoRuns(ctx context.Context, id string, extension, lega
 	if i == -1 {
 		return listedTodo{}, nil, false, nil
 	}
-	now := s.todoViewNow()
+	now := s.viewBook.Now()
 	p := s.projectTodoReads(ctx, list, now, s.todoSupersededFor(list, now), cfg, true, legacy)
 	if p.err != nil {
 		return listedTodo{}, nil, false, p.err
@@ -504,8 +504,8 @@ func (s *Service) todoReconcileRoutes() {
 // extraction's state stay in their application packages; this root seam supplies the digest's hydrated input and the
 // shared accessors. The packages own their wire-route registrations, so the hub standard-relays them.
 func (s *Service) overviewDigestRoutes() *overviewoutline.Trigger {
-	overviewdigest.Register(s, s.handle, func() any { return s.store() }, s.todoViewNow)
-	return overviewoutline.Register(s.handle, s, s.todoViewNow, func(ctx context.Context) string { return answerLanguage(string(s.botLang(ctx))) },
+	overviewdigest.Register(s, s.handle, func() any { return s.store() }, s.viewBook.Now)
+	return overviewoutline.Register(s.handle, s, s.viewBook.Now, func(ctx context.Context) string { return answerLanguage(string(s.botLang(ctx))) },
 		func(ctx context.Context) map[string]string { return s.todoDirectionLabels(ctx, s.settings(ctx)) }, s.isMain, s.isLeader, s.models().PurposeModel)
 }
 
@@ -524,7 +524,7 @@ func (s *Service) OverviewDigestInput(ctx context.Context) (assistantwire.Overvi
 		}
 	}
 	in := assistantwire.OverviewDigestInput{
-		Now:            s.todoViewNow().UTC(),
+		Now:            s.viewBook.Now().UTC(),
 		CategoryNames:  categoryNames,
 		DirectionNames: s.todoDirectionLabels(ctx, snap.settings),
 		Items:          make([]assistantwire.OverviewDigestItem, 0, len(rows)),

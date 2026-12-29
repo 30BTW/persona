@@ -48,7 +48,7 @@ func (s *Service) readTaskListProjection(ctx context.Context, cfg Settings) ([]l
 	observeTodoListInput(ctx, directions, func(ctx context.Context) map[string]string { return s.todoDirectionLabels(ctx, cfg) })
 	s.observeTodoDirectionAliases(ctx, rows)
 	s.populateTodoEffectiveDirections(rows, directions)
-	now := s.todoViewNow()
+	now := s.viewBook.Now()
 	p := s.projectTodoReads(ctx, rows, now, s.todoSupersededFor(rows, now), cfg, false, false)
 	if p.err != nil {
 		return nil, todoProjection{}, p.err
@@ -82,10 +82,10 @@ func (s *Service) readTaskList(w http.ResponseWriter, r *http.Request) {
 	ctx = todolist.WithTaskListDigest(ctx)
 	ext, wantCards := role == roleExtension, fullRole(r) && page.Cards()
 	var partial bool
-	moves := s.tview.moves.Load() // before the kept list is checked: a build is given the runs that the check has read
+	moves := s.viewBook.Moves() // before the kept list is checked: a build is given the runs that the check has read
 	build := func(ctx context.Context) (routes.ListSnapshot, error) {
 		cfg := s.todoListSettings(ctx)
-		gen, writes := s.todoViewGen(), s.trevision.writes.Load()
+		gen, writes := s.viewBook.Gen(), s.revision.Writes()
 		if !page.NeedsColdDetails() {
 			ctx = records.WithHeaderOnly(ctx)
 		}
@@ -100,7 +100,7 @@ func (s *Service) readTaskList(w http.ResponseWriter, r *http.Request) {
 			}
 		} else {
 			if s.todoViewsSeen(gen, writes, p, nil) {
-				s.todoViewDiffers()
+				s.viewBook.Differ(s)
 			}
 			var cacheable bool
 			if revision, cacheable = s.taskListRevision(ctx, cfg, p, writes, moves); !cacheable {
@@ -131,7 +131,7 @@ func (s *Service) readTaskList(w http.ResponseWriter, r *http.Request) {
 	if role != "" && role != roleFull {
 		snapshot, err = build(ctx)
 	} else {
-		snapshot, pinnedToken, pin, err = s.todoListResponses.tasks.ReadOrCursor(ctx, s.todoListSource(ctx).WithTaskChanges(s.trevision.writes.Load(), moves), page.CursorSnapshot(), page.BaseCacheKey(),
+		snapshot, pinnedToken, pin, err = s.todoListResponses.tasks.ReadOrCursor(ctx, s.todoListSource(ctx).WithTaskChanges(s.revision.Writes(), moves), page.CursorSnapshot(), page.BaseCacheKey(),
 			func(snap routes.ListSnapshot) bool { return !page.NeedsColdDetails() || snap.HasFullNotes() },
 			routes.ListSnapshot.DedupKey, routes.ListSnapshot.SizeBytes, build)
 	}
@@ -147,26 +147,11 @@ func (s *Service) readTaskList(w http.ResponseWriter, r *http.Request) {
 }
 
 // currentTaskRevision is the revision of the task list as last worked out. A change of the runs that waits to be looked at
-// (todoViewSettle) leaves it unknown, but not for a list built after that change: moves is tview's count of them before
+// (revision.Settle) leaves it unknown, but not for a list built after that change: moves is the view book's count of them before
 // anything was read for that list.
 func (s *Service) currentTaskRevision(ctx context.Context, cfg Settings, moves uint64) string {
-	b := &s.tview
-	b.mu.Lock()
-	writes := s.trevision.writes.Load()
-	views := make([][32]byte, 0, len(b.listed))
-	stale := b.listed == nil || (len(b.machines) != 0 || b.rechecking) && moves != b.moves.Load()
-	now := b.clock()
-	for _, row := range b.listed {
-		if row.task == ([32]byte{}) {
-			continue
-		}
-		views = append(views, row.task)
-		if !row.taskNextChangeAt.IsZero() && !now.Before(row.taskNextChangeAt) {
-			stale = true
-		}
-	}
-	b.mu.Unlock()
-	return taskview.Revision(s.trevision.id(), writes, todoRevisionPrefsOf(cfg), stale, s.todoDirectionLabels(ctx, cfg), views)
+	views, writes, stale := s.viewBook.TaskFingerprints(&s.revision, moves)
+	return taskview.Revision(s.revision.Instance(), writes, todoRevisionPrefsOf(cfg), stale, s.todoDirectionLabels(ctx, cfg), views)
 }
 
 func (s *Service) taskListRevision(ctx context.Context, cfg Settings, p todoProjection, writes, moves uint64) (string, bool) {
@@ -176,8 +161,8 @@ func (s *Service) taskListRevision(ctx context.Context, cfg Settings, p todoProj
 	views := taskview.CollectFingerprints(len(p.tasks), func(i int) (bool, [32]byte, assistantwire.TaskSummary) {
 		return p.tasks[i].listed || p.tasks[i].own, p.tasks[i].fingerprint, p.tasks[i].summary // as todoViewsSeen: the lists with and without owner rows have one revision
 	}, p.historical)
-	tag := taskview.Revision(s.trevision.id(), writes, todoRevisionPrefsOf(cfg), false, s.todoDirectionLabels(ctx, cfg), views)
-	return tag, writes == s.trevision.writes.Load() && tag == s.currentTaskRevision(ctx, cfg, moves) && writes == s.trevision.writes.Load()
+	tag := taskview.Revision(s.revision.Instance(), writes, todoRevisionPrefsOf(cfg), false, s.todoDirectionLabels(ctx, cfg), views)
+	return tag, writes == s.revision.Writes() && tag == s.currentTaskRevision(ctx, cfg, moves) && writes == s.revision.Writes()
 }
 
 func (s *Service) readTaskRevision(w http.ResponseWriter, r *http.Request) {

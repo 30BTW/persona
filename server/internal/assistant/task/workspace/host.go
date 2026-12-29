@@ -29,7 +29,7 @@ type Host interface {
 	TodosUnavailable() error
 	// TodosHidden are the to-dos among ids an extension may not see, by id (Service.todosHidden).
 	TodosHidden(ctx context.Context, ids []string, read map[[2]string]proto.Session) map[string]bool
-	// TodoViewNow is the to-do views' clock (Service.todoViewNow).
+	// TodoViewNow is the to-do views' clock (revision.View.Now).
 	TodoViewNow() time.Time
 	// TaskNow is to-do id as the to-do book has it now. Full reads hydrate its complete history and owner-only Story metadata.
 	TaskNow(ctx context.Context, id string, full bool) (TraceTask, bool, error)

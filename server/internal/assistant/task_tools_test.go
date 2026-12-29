@@ -80,7 +80,7 @@ func TestCoreTaskMCPListMatchesTaskPages(t *testing.T) {
 		e.must(http.MethodPatch, "/api/v1/todos/"+closed.String(), `{"done":true}`)
 
 		id := notesMatch.String()
-		now := e.s.todoViewNow()
+		now := e.s.viewBook.Now()
 		ask := &acceptance.Ask{Conclusion: true, Outcome: acceptance.OutcomeDecide, AskedAt: now, Reason: "Choose a layout"}
 		if _, _, err := e.s.updateSupervision(ctx, id, func(v *Supervision) bool {
 			v.State = reviewNeedsUser

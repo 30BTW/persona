@@ -238,7 +238,7 @@ func (s *Service) briefingHolds() func(string) (bool, time.Time) {
 // follows.
 func (s *Service) askChanged(ctx context.Context) {
 	s.todos.workCache.Invalidate()
-	s.trevision.changed()
+	s.revision.Changed()
 	s.todosPushSoon() // with the rest of the write that changed it
 	s.boardChanged()
 	s.directionTreeSoon()

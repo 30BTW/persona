@@ -171,6 +171,7 @@ func TestCoreTaskListKeepsSharedLedgerHistoryPostgres(t *testing.T) {
 			const listPath, revisionPath, legacyPath = "/api/v1/tasks", "/api/v1/tasks/revision", "/api/v1/todos"
 			before := e.must(http.MethodGet, listPath, "")
 			oldBefore := decodeTaskReply[todosList](t, e.must(http.MethodGet, legacyPath, ""))
+			coreRows, _, _ := e.s.viewBook.TaskFingerprints(&e.s.revision, e.s.viewBook.Moves())
 			personal := personalRequest[personalItemResponse](t, e, http.MethodPost, personalItems, `{"title":"Buy milk"}`, http.StatusCreated).Item
 			personalPath := personalItems + "/" + string(personal.ID)
 			personalRequest[personalItemResponse](t, e, http.MethodPatch, personalPath, `{"title":"Buy oat milk"}`, http.StatusOK)
@@ -188,10 +189,8 @@ func TestCoreTaskListKeepsSharedLedgerHistoryPostgres(t *testing.T) {
 			current := e.must(http.MethodGet, listPath, "")
 			revision := current.Header().Get(assistantwire.TaskRevisionHeader)
 			if revision == "" {
-				b := &e.s.tview
-				b.mu.Lock()
-				defer b.mu.Unlock()
-				t.Fatalf("Core list had no revision with %d machines pending, rechecking %t, %d views listed", len(b.machines), b.rechecking, len(b.listed))
+				rows, _, stale := e.s.viewBook.TaskFingerprints(&e.s.revision, e.s.viewBook.Moves())
+				t.Fatalf("Core list had no revision with %d rows kept, stale %t", len(rows), stale)
 			}
 			checkTaskList(decodeTaskReply[assistantwire.TaskList](t, current))
 			checkTaskList(taskMCPReply[assistantwire.TaskList](t, call("task_list", `{"filter":"all"}`)))
@@ -202,7 +201,7 @@ func TestCoreTaskListKeepsSharedLedgerHistoryPostgres(t *testing.T) {
 				legacy.Header().Get(assistantwire.TodoRevisionHeader) != after.Header().Get(assistantwire.TodoRevisionHeader) {
 				t.Fatal("Core reads changed the legacy list or its revision")
 			}
-			mustDo(t, e.s.todoViewsCheck(e.s.todoViewGen(), e.s.trevision.writes.Load(), map[string]bool{string(personal.ID): true, repoOnlyID: true}, clock.Now()))
+			mustDo(t, e.s.todoViewsCheck(e.s.viewBook.Gen(), e.s.revision.Writes(), map[string]bool{string(personal.ID): true, repoOnlyID: true}, clock.Now()))
 			validator := e.must(http.MethodGet, revisionPath, "")
 			if got := decodeTaskReply[assistantwire.TaskRevision](t, validator).Revision; got != revision || validator.Header().Get("ETag") != revision {
 				t.Fatalf("Core revision after legacy list and recheck = %q, want %q", got, revision)
@@ -216,11 +215,13 @@ func TestCoreTaskListKeepsSharedLedgerHistoryPostgres(t *testing.T) {
 					t.Fatalf("conditional %s returned %d with headers %v", read.path, w.Code, w.Header())
 				}
 			}
-			e.s.tview.mu.Lock()
-			cached, ok := e.s.tview.listed[string(personal.ID)]
-			e.s.tview.mu.Unlock()
-			if !ok || cached.task != ([32]byte{}) || !cached.taskNextChangeAt.IsZero() {
-				t.Fatalf("expected a legacy cache entry with no task fingerprint or task deadline, got %+v", cached)
+			kept, _ := e.s.viewBook.Views()
+			listed := false
+			for _, v := range kept {
+				listed = listed || v.ID == string(personal.ID)
+			}
+			if rows, _, _ := e.s.viewBook.TaskFingerprints(&e.s.revision, e.s.viewBook.Moves()); !listed || len(rows) != len(coreRows) {
+				t.Fatalf("expected the personal item listed (%t) with no task fingerprint: %d of them, %d before it", listed, len(rows), len(coreRows))
 			}
 		})
 	}

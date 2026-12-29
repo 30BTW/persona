@@ -9,15 +9,13 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
+	"github.com/nwverse/persona/server/internal/assistant/task/revision"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistant/todolist"
-	"github.com/nwverse/persona/server/internal/assistant/todopush"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -27,44 +25,19 @@ import (
 //
 // A full read emits a token for its projection inputs when its write revision and stable classes still agree.
 // A concurrent change can cost a later full read. The per-process instance prevents a restarted manager from
-// reusing a token.
-type todoRevisionBook struct {
-	publish    sync.Mutex // Serialize a write revision change with committing the views it invalidates.
-	writes     todopush.Writes
-	categories atomic.Uint64
-	once       sync.Once
-	instance   string
-}
-
-func (b *todoRevisionBook) changed() {
-	b.publish.Lock()
-	defer b.publish.Unlock()
-	b.writes.Up("changed", "todoRevisionChanged", "todosChanged", "todosChangedImmediate", "BriefChanged", "briefs")
-}
-
-type todoListRevision struct {
-	rows, categories uint64
-}
-
-func (b *todoRevisionBook) listRevision() todoListRevision {
-	return todoListRevision{rows: b.writes.Load(), categories: b.categories.Load()}
-}
-
-func (b *todoRevisionBook) id() string {
-	b.once.Do(func() { b.instance = randomHex(16) })
-	return b.instance
-}
+// reusing a token. The state and its publication lock live in task/revision; this file reads settings and hashes the
+// root projection.
 
 // todoRevisionChanged invalidates a list and schedules its refresh, including changes outside the to-do rows.
 func (s *Service) todoRevisionChanged() {
-	s.trevision.changed()
-	s.trevision.writes.LogWriters(time.Now(), s.logf)
+	s.revision.Changed()
+	s.revision.LogWriters(time.Now(), s.logf)
 	s.todoListResponses.sessions.Invalidate("")
 	s.todosPushSoon()
 }
 
 func (s *Service) todoCategoriesChanged() {
-	s.trevision.categories.Add(1)
+	s.revision.CategoriesChanged()
 	s.todosPushSoon()
 }
 
@@ -105,7 +78,7 @@ func todoReadMetadataOf(v Settings) assistantwire.TodoReadMetadata {
 }
 
 func (s *Service) todoCountRevision(writes uint64, cfg Settings, counts assistantwire.TodoBoardCounts) string {
-	return todolist.CountRevision(s.trevision.id(), writes, todoReadMetadataOf(cfg).SettingsRevision, counts)
+	return todolist.CountRevision(s.revision.Instance(), writes, todoReadMetadataOf(cfg).SettingsRevision, counts)
 }
 
 // todoBoardCountsAt projects the complete board at now and returns its canonical totals, the same counts the
@@ -128,7 +101,7 @@ func (s *Service) todoBoardCountsAt(ctx context.Context, now time.Time, cfg Sett
 	return board.Counts, nil
 }
 
-func (s *Service) todoRevisionFor(revision todoListRevision, views projection.RevisionViews, known bool, prefs todoRevisionPrefs, labels map[string]string) string {
+func (s *Service) todoRevisionFor(rev revision.Revision, views projection.RevisionViews, known bool, prefs todoRevisionPrefs, labels map[string]string) string {
 	views.Sort()
 	// JSON sorts map keys, so the fingerprint is stable across reads of the same direction labels.
 	raw, _ := json.Marshal(struct {
@@ -139,41 +112,30 @@ func (s *Service) todoRevisionFor(revision todoListRevision, views projection.Re
 		Views      projection.RevisionViews `json:"views"`
 		Prefs      todoRevisionPrefs        `json:"prefs"`
 		Labels     map[string]string        `json:"labels"`
-	}{Instance: s.trevision.id(), Writes: revision.rows, Categories: revision.categories, Known: known, Views: views, Prefs: prefs, Labels: labels})
+	}{Instance: s.revision.Instance(), Writes: rev.Rows(), Categories: rev.Categories(), Known: known, Views: views, Prefs: prefs, Labels: labels})
 	sum := sha256.Sum256(raw)
 	return `W/"tr1-` + hex.EncodeToString(sum[:16]) + `"`
-}
-
-func (s *Service) todoRevisionViews() (projection.RevisionViews, bool) {
-	b := &s.tview
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	views := make(projection.RevisionViews, 0, len(b.listed))
-	for id, class := range b.listed {
-		views.Add(id, class.view)
-	}
-	return views, b.listed != nil
 }
 
 // todoRevisionCurrent reads stable classes and the small set of settings and labels that can change a list
 // independently of its rows. It never loads, formats or projects the to-do list.
 func (s *Service) todoRevisionCurrent(ctx context.Context) string {
-	views, known := s.todoRevisionViews()
+	views, known := s.viewBook.Views()
 	cfg, _ := s.settingsLastGood(ctx)
 	labels := s.todoDirectionLabels(ctx, cfg)
-	return s.todoRevisionFor(s.trevision.listRevision(), views, known, todoRevisionPrefsOf(cfg), labels)
+	return s.todoRevisionFor(s.revision.ListRevision(), views, known, todoRevisionPrefsOf(cfg), labels)
 }
 
 // tagTodoRevision attaches a token only when the writes and stable view classes agree with the full answer.
 // Both hashes use the settings and labels that produced the answer.
-func (s *Service) tagTodoRevision(w http.ResponseWriter, revision todoListRevision, p todoProjection, prefs todoRevisionPrefs, labels map[string]string) {
-	if revision != s.trevision.listRevision() {
+func (s *Service) tagTodoRevision(w http.ResponseWriter, rev revision.Revision, p todoProjection, prefs todoRevisionPrefs, labels map[string]string) {
+	if rev != s.revision.ListRevision() {
 		return
 	}
 	views := taskview.SnapshotClasses(p.facts, p.views, p.historical)
-	tag := s.todoRevisionFor(revision, views, true, prefs, labels)
-	current, known := s.todoRevisionViews()
-	if tag == s.todoRevisionFor(revision, current, known, prefs, labels) && revision == s.trevision.listRevision() {
+	tag := s.todoRevisionFor(rev, views, true, prefs, labels)
+	current, known := s.viewBook.Views()
+	if tag == s.todoRevisionFor(rev, current, known, prefs, labels) && rev == s.revision.ListRevision() {
 		w.Header().Set(assistantwire.TodoRevisionHeader, tag)
 	}
 }
@@ -197,7 +159,7 @@ func (s *Service) todoRevisionRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tag := s.todoRevisionCurrent(r.Context())
-	writes := s.trevision.writes.Load()
+	writes := s.revision.Writes()
 	w.Header().Set("ETag", tag)
 	w.Header().Set(assistantwire.TodoRevisionHeader, tag)
 	w.Header().Set(assistantwire.TodoWriteSeqHeader, strconv.FormatUint(writes, 10))

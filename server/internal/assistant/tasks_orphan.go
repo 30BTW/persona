@@ -332,7 +332,7 @@ func (s *Service) orphanWatch(ctx context.Context, now time.Time) {
 	}
 	b.now, b.seen, b.progress = next, seen, progress
 	if changed {
-		s.trevision.changed()
+		s.revision.Changed()
 	}
 	b.mu.Unlock()
 	if changed {

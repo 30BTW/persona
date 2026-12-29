@@ -2804,7 +2804,7 @@ func lookupOf(list []proto.Session) triageLookup {
 // todoViewClock puts the views' clock, the pushes' settle and the direction tree on one fake clock, now.
 func todoViewClock(e *todoEnv) *fakeClock {
 	c := &fakeClock{now: time.Now()}
-	e.s.tview.now, e.s.tview.after = c.Now, c.After
+	e.s.viewBook.SetClockForTest(c.Now, c.After)
 	e.s.tpush.SetAfter(c.After)
 	e.s.dtree.after = c.After
 	return c

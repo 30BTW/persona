@@ -53,7 +53,7 @@ func TestTodoReadinessPostgresProtectsApprovedPRWaitWithSavedOptOut(t *testing.T
 	if err != nil || !ok || row.Wait == nil || row.Wait.URL != prURL || len(row.ActiveBlockers) != 1 {
 		t.Fatalf("expected the durable PR wait and its blocker: wait=%+v blockers=%+v, %v", row.Wait, row.ActiveBlockers, err)
 	}
-	if err := s.applyPRStatus(ctx, Todo{}, TodoPRStatus{URL: prURL, State: "merged", CheckedAt: s.todoViewNow()}); err != nil {
+	if err := s.applyPRStatus(ctx, Todo{}, TodoPRStatus{URL: prURL, State: "merged", CheckedAt: s.viewBook.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	waitWorkspaceStarts(t, s, f, 1)

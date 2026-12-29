@@ -34,7 +34,7 @@ type todoWriteObservation struct {
 // parents. Closing a prerequisite includes its direct dependents and their parents. Nothing reads the full board.
 func (s *Service) observeTodoWrite(ctx context.Context, id, newParent string, completion bool) *todoWriteObservation {
 	cfg, _ := s.settingsLastGood(ctx)
-	obs := &todoWriteObservation{cfg: cfg, now: s.todoViewNow(), writes: s.trevision.writes.Load()}
+	obs := &todoWriteObservation{cfg: cfg, now: s.viewBook.Now(), writes: s.revision.Writes()}
 	heads := map[string]bool{id: true}
 	if newParent != "" {
 		heads[newParent] = true
@@ -56,7 +56,7 @@ func (s *Service) observeTodoWrite(ctx context.Context, id, newParent string, co
 	obs.ids = s.todosAroundLocked(heads)
 	s.todos.mu.RUnlock()
 	rows, p, err := s.projectTodoWriteWindow(ctx, obs)
-	if err == nil && obs.writes == s.trevision.writes.Load() {
+	if err == nil && obs.writes == s.revision.Writes() {
 		obs.counts = todoWriteCounts(rows, p)
 		obs.valid = true
 	}
@@ -94,7 +94,7 @@ func (s *Service) todoWriteReply(ctx context.Context, id string, obs *todoWriteO
 	if obs.ids == nil {
 		return out
 	}
-	writes := s.trevision.writes.Load()
+	writes := s.revision.Writes()
 	rows, p, err := s.projectTodoWriteWindow(ctx, obs)
 	if err != nil {
 		return out
@@ -109,7 +109,7 @@ func (s *Service) todoWriteReply(ctx context.Context, id string, obs *todoWriteO
 	}
 	// A raced snapshot still returns the successful write. Clients apply a count delta only to its named base.
 	cfg, _ := s.settingsLastGood(ctx)
-	if obs.valid && obs.boardOK && writes == obs.writes+1 && writes == s.trevision.writes.Load() &&
+	if obs.valid && obs.boardOK && writes == obs.writes+1 && writes == s.revision.Writes() &&
 		todoRevisionPrefsOf(cfg) == todoRevisionPrefsOf(obs.cfg) {
 		delta := lifecycleapi.SubtractBoardCounts(todoWriteCounts(rows, p), obs.counts)
 		out.Counts = &delta

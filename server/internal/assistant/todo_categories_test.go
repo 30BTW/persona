@@ -177,13 +177,13 @@ func TestTodoCategoryManualCorrectionLearnsAndLocks(t *testing.T) {
 		}})
 		item := e.create("Release checklist")
 		base := "/api/v1/todos/" + item.ID
-		before := e.s.trevision.listRevision()
+		before := e.s.revision.ListRevision()
 		body := `{"category_id":"` + string(cfg.Categories[1].ID) + `"}`
 		corrected := decodeTaskReply[assistantwire.TodoCategoryCorrection](t, e.must(http.MethodPut, base+"/category", body))
 		if corrected.CategoryID != cfg.Categories[1].ID || corrected.CategorySource != assistantwire.TodoCategoryManual || corrected.Rule == nil {
 			t.Fatalf("correction = %+v", corrected)
 		}
-		if after := e.s.trevision.listRevision(); before.categories == after.categories || before.rows != after.rows {
+		if after := e.s.revision.ListRevision(); before.Categories() == after.Categories() || before.Rows() != after.Rows() {
 			t.Fatalf("manual write changed wrong revision: before=%+v after=%+v", before, after)
 		}
 		raw, _ := json.Marshal(corrected)

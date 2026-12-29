@@ -194,7 +194,7 @@ func (h ownerWordsHost) TaskViews(ctx context.Context, ids map[string]bool) (map
 	h.s.todos.mu.RLock()
 	around := h.s.todosAroundLocked(ids)
 	h.s.todos.mu.RUnlock()
-	p, err := h.s.todoViewsOf(ctx, around, h.s.todoViewNow())
+	p, err := h.s.todoViewsOf(ctx, around, h.s.viewBook.Now())
 	return p.byID(), h.s.fleet.live.trays.RunningOf(h.s.settings(ctx).Main), err
 }
 

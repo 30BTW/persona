@@ -40,7 +40,7 @@ func TestProjectionLateReadCannotRestoreUnlinkedRun(t *testing.T) {
 	if v := todoViewsNow(e)[id]; v.Section != assistantwire.TodoListSectionWorking {
 		t.Fatalf("linked run: %+v", v)
 	}
-	gen := e.s.todoViewGen()
+	gen := e.s.viewBook.Gen()
 	var unlinked projection.Class
 	e.f.mu.Lock()
 	e.f.afterList = map[string]func(){"box": func() {
@@ -55,8 +55,10 @@ func TestProjectionLateReadCannotRestoreUnlinkedRun(t *testing.T) {
 	if _, err := e.s.readTodoList(listHooked(t.Context()), false); err != nil {
 		t.Fatal(err)
 	}
-	if v := e.s.tview.listed[id].view; gen != e.s.todoViewGen() || v != unlinked {
-		t.Fatalf("an older projection restored the unlinked run: %+v", v)
+	var want projection.RevisionViews
+	want.Add(id, unlinked)
+	if got, _ := e.s.viewBook.Views(); gen != e.s.viewBook.Gen() || !reflect.DeepEqual(got, want) {
+		t.Fatalf("an older projection restored the unlinked run: %+v, want %+v", got, want)
 	}
 }
 

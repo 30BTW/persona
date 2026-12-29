@@ -35,7 +35,7 @@ func (s *Service) changeDecisionLater(ctx context.Context, id string, in assista
 	if a, exists := s.todoAsksInZone(ctx, s.location(ctx), map[string]bool{id: true})[id]; exists {
 		asked = a.AskedAt
 	}
-	waiting, now := acceptance.NewWaiting(id, currentDecisionReview(todo), asked), s.todoViewNow().UTC()
+	waiting, now := acceptance.NewWaiting(id, currentDecisionReview(todo), asked), s.viewBook.Now().UTC()
 	if undo {
 		changed, err = s.dismissals.BringBack(ctx, turn, waiting, in.RoundAt, in.Receipt, now)
 		return state, changed, err

@@ -34,7 +34,7 @@ func TestTodoCountRevisionFencesClockExpiredBoardPostgres(t *testing.T) {
 		t.Fatalf("fixture did not produce the T0 pending-review board: counts=%+v rev=%q", before.Board.Counts, before.CountRevision)
 	}
 	r0 := before.CountRevision
-	writes := e.s.trevision.writes.Load()
+	writes := e.s.revision.Writes()
 	// Advance the view clock past the 24h just-finished window. The row reclassifies to Todo using the clock alone.
 	clock.advance(25 * time.Hour)
 	afterClock := readTodoBoardForTest(t, e)
@@ -44,8 +44,8 @@ func TestTodoCountRevisionFencesClockExpiredBoardPostgres(t *testing.T) {
 	if afterClock.Board.Counts.PendingReview != 0 || afterClock.Board.Counts.Todo != 2 {
 		t.Fatalf("clock boundary did not move the external row: %+v", afterClock.Board.Counts)
 	}
-	if e.s.trevision.writes.Load() != writes {
-		t.Fatalf("clock advance must not bump the write counter: before=%d after=%d", writes, e.s.trevision.writes.Load())
+	if e.s.revision.Writes() != writes {
+		t.Fatalf("clock advance must not bump the write counter: before=%d after=%d", writes, e.s.revision.Writes())
 	}
 	r1 := afterClock.CountRevision
 	if r1 == "" || r1 == r0 {
