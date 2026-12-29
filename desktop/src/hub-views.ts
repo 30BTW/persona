@@ -226,6 +226,10 @@ export interface HubSessionHandlers {
 export class SessionHandlerOwners<S extends HubSessionHandlers = HubSessionHandlers> {
   private readonly owners = new WeakMap<S, Set<object>>();
 
+  has(session: S): boolean {
+    return (this.owners.get(session)?.size ?? 0) > 0;
+  }
+
   claim(session: S): object {
     const token = {};
     let active = this.owners.get(session);

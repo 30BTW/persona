@@ -535,7 +535,13 @@ async function rerouteTo(target: HubAddress, signal: AbortSignal, reason: "laten
     if (reason === "latency") {
       const owner = mainWindow;
       if (owner !== hubViews.active?.window) return false;
-      if (!await confirmRouteSession(target, signal, applySessionPin).catch(() => false)) return false;
+      if (!await confirmRouteSession(target, signal, applySessionPin, {
+        hasLiveSession: session => sessionOwners.has(session),
+        trackProbe: contents => {
+          probeContents.add(contents);
+          return () => { probeContents.delete(contents); };
+        },
+      }).catch(() => false)) return false;
       if (signal.aborted || quitting || hubRoute !== route || mainWindow !== owner || hubViews.active?.window !== owner || owner.isDestroyed() ||
           !owner.isVisible() || screenLocked || Boolean(hubViews.active && multiHub.hubBusy(hubViews.active.key)) || (setupWindow && !setupWindow.isDestroyed()) ||
           routeNetwork() !== network) return false;
@@ -634,6 +640,7 @@ function navigateFromDeepLink(raw: string): void {
 }
 
 const previewContents = new WeakSet<WebContents>();
+const probeContents = new WeakSet<WebContents>();
 
 /** The Assistant view can delegate new-window links to its two auxiliary windows. */
 function secureHubWindow(window: BrowserWindow, openAdmin?: (url: string) => void, owner: HubAddress | undefined = hub, openPreview?: (url: string) => void): void {
@@ -647,10 +654,13 @@ function secureHubWindow(window: BrowserWindow, openAdmin?: (url: string) => voi
   });
   secureHubNavigation(contents, owner, targets);
   contents.session.setPermissionRequestHandler((sender, permission, callback, details) => {
+    if (probeContents.has(sender)) { callback(false); return; }
     callback(!previewContents.has(sender) && allowHubPermission(owner, permission, details.isMainFrame, details.requestingUrl));
   });
-  contents.session.setPermissionCheckHandler((sender, permission, _origin, details) =>
-    !(sender && previewContents.has(sender)) && allowHubPermission(owner, permission, details.isMainFrame, details.requestingUrl));
+  contents.session.setPermissionCheckHandler((sender, permission, _origin, details) => {
+    if (sender && probeContents.has(sender)) return false;
+    return !(sender && previewContents.has(sender)) && allowHubPermission(owner, permission, details.isMainFrame, details.requestingUrl);
+  });
   // Sharing the screen (display-capture.ts, #21411): the hub's own top document, inside a click, gets the primary
   // screen (with the system's sound on Windows); macOS 15+ asks with the system's picker instead.
   contents.session.setDisplayMediaRequestHandler((request, callback) => {
