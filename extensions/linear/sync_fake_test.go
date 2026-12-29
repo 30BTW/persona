@@ -55,6 +55,9 @@ type syncWorld struct {
 	noLedger     bool // the retired /api/v1/todos ledger is absent pre-handler
 	personalFail int  // non-zero: the personal collection answers this status
 	tasksFail    int  // non-zero: the task list answers this status
+	// detailPersonal404 mimics an older hub whose task detail route refuses checklist rows;
+	// the current server answers them 200, which is the default.
+	detailPersonal404 bool
 
 	projects   map[string]*syncProject
 	directions map[string]*fakeDirection
@@ -647,7 +650,9 @@ func (w *syncWorld) serveHub(rw http.ResponseWriter, r *http.Request) {
 		row := w.todos[id]
 		if w.untold[id] {
 			fail(http.StatusServiceUnavailable, "todo_not_told_yet")
-		} else if row != nil && (w.noModule || w.isTaskRow(row)) {
+		} else if row != nil && (!w.detailPersonal404 || w.isTaskRow(row)) {
+			// The detail route has no task-collection membership check: a pure checklist row
+			// reads as a task detail with 200. Attribution must come from the merged list.
 			answer(map[string]any{"task": taskView(id)})
 		} else {
 			fail(http.StatusNotFound, "task_not_found")

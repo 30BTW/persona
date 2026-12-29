@@ -870,7 +870,7 @@ func TestSyncWaitsWhenTheModuleOnlyFails(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := hub.OpenWork(t.Context(), "todo_1"); !errors.Is(err, errTodoLater) {
+		if _, _, _, err := hub.OpenWork(t.Context(), "todo_1"); !errors.Is(err, errTodoLater) {
 			t.Errorf("HTTP %d: %v", status, err)
 		}
 		srv.Close()

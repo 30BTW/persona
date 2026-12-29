@@ -67,7 +67,10 @@ type todoHub interface {
 	CreateFromIssue(ctx context.Context, issueID, title, notes string) (string, error)
 	UpdatePersonal(ctx context.Context, row todoRow, title *string, done *bool) error
 	// OpenWork reports whether a personal to-do has work handed to an Agent that is not over.
-	OpenWork(ctx context.Context, id string) (bool, error)
+	// When the id is on the checklist, found is true and row is the fresh collection entry the
+	// caller can write back to; the row is absent when the module route is off or the id is not
+	// a checklist item.
+	OpenWork(ctx context.Context, id string) (open bool, row todoRow, found bool, err error)
 	NoteLink(ctx context.Context, todoID, issueID, text string) error
 	Directions(ctx context.Context) (map[string]syncDirection, error)
 	CreateDirection(ctx context.Context, name, project string) (syncDirection, error)
@@ -655,38 +658,63 @@ func (h *hubTodos) UpdatePersonal(ctx context.Context, row todoRow, title *strin
 	return h.edit(ctx, row, change)
 }
 
-func (h *hubTodos) OpenWork(ctx context.Context, id string) (bool, error) {
+func (h *hubTodos) OpenWork(ctx context.Context, id string) (bool, todoRow, bool, error) {
 	list, err := h.sdk.ListPersonalTodoItems(ctx)
 	if ext.IsExtensionRouteAbsent(err) {
-		return false, nil // the module that hands over from the checklist is off
+		return false, todoRow{}, false, nil // the module that hands over from the checklist is off
 	}
 	if err != nil {
-		return false, hubLater(ctx)
+		return false, todoRow{}, false, hubLater(ctx)
 	}
 	for _, item := range list.Items {
 		if item.ID != id {
 			continue
 		}
+		row := personalTodoRow(item)
 		// What was handed to a conversation or an Agent has no end on record.
 		var handed []json.RawMessage
 		if len(item.Handoffs) > 0 && json.Unmarshal(item.Handoffs, &handed) != nil {
-			return false, errTodoLater
+			return false, row, true, errTodoLater
 		}
 		if len(handed) > 0 {
-			return true, nil
+			return true, row, true, nil
 		}
 		var linked []struct{ Phase string }
 		if len(item.LinkedTasks) > 0 && json.Unmarshal(item.LinkedTasks, &linked) != nil {
-			return false, errTodoLater
+			return false, row, true, errTodoLater
 		}
 		for _, task := range linked {
 			if task.Phase != "done" && task.Phase != "cancelled" {
-				return true, nil
+				return true, row, true, nil
 			}
 		}
-		return false, nil
+		return false, row, true, nil
 	}
-	return true, nil // not on the checklist: leave it to Persona
+	return true, todoRow{}, false, nil // not on the checklist: leave it to Persona
+}
+
+// personalTodoRow decodes the collection entry into the row shape the write-back uses. Its
+// source is the personal domain; a schedule-only entry is represented by its Core task.
+func personalTodoRow(item ext.PersonalTodo) todoRow {
+	return todoRow{
+		Todo: ext.Todo{
+			ID:              item.ID,
+			Title:           item.Title,
+			Notes:           item.Notes,
+			CreatedAt:       item.CreatedAt,
+			UpdatedAt:       item.UpdatedAt,
+			DoneAt:          item.DoneAt,
+			DoneBy:          item.DoneBy,
+			DoneReason:      item.DoneReason,
+			CancelledAt:     item.CancelledAt,
+			CancelledReason: item.CancelledReason,
+			ReopenedAt:      item.ReopenedAt,
+			DirectionID:     item.DirectionID,
+		},
+		StateRevision: item.StateRevision,
+		ScheduleOnly:  item.ScheduleOnly,
+		source:        sourcePersonal,
+	}
 }
 
 // NoteLink records the issue on the to-do as an outcome, once per ref however often it runs.

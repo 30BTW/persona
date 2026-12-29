@@ -380,3 +380,60 @@ func TestLegacyTodosScansPastOldRows(t *testing.T) {
 		t.Fatal(rows, err)
 	}
 }
+
+// TestPersonalTodosProjectAndOutcomeFields verifies the personal collection maps the
+// lifecycle fields the legacy /todos row carried. A canceled item must not be reported as done,
+// and an older hub that omits the new fields keeps the previous done_at-only behavior.
+func TestPersonalTodosProjectAndOutcomeFields(t *testing.T) {
+	h := newDomainTestHTTP(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case tasksPath:
+			w.Header().Set(ext.TaskOwnerRowsHeader, "1")
+			writeDomainJSON(t, w, `{"tasks":[]}`)
+		case personalItemsPath:
+			writeDomainJSON(t, w, `{"items":[
+				{"id":"p-cancel","title":"Canceled","project":"weather",
+				 "created_at":"2026-12-22T09:00:00Z","updated_at":"2026-12-22T11:00:00Z",
+				 "done_at":"2026-12-22T11:00:00Z","cancelled_at":"2026-12-22T11:00:00Z",
+				 "cancelled_reason":"no longer needed","done_by":"review","done_reason":"no longer needed"},
+				{"id":"p-done","title":"Done","project":"weather",
+				 "created_at":"2026-12-22T09:00:00Z","updated_at":"2026-12-22T10:30:00Z",
+				 "done_at":"2026-12-22T10:30:00Z","done_by":"auto","done_reason":"review accepted"},
+				{"id":"p-reopen","title":"Reopened",
+				 "created_at":"2026-12-22T09:00:00Z","updated_at":"2026-12-22T12:00:00Z",
+				 "reopened_at":"2026-12-22T12:00:00Z"},
+				{"id":"p-old","title":"Old hub shape",
+				 "created_at":"2026-12-22T09:00:00Z","updated_at":"2026-12-22T10:00:00Z",
+				 "done_at":"2026-12-22T10:00:00Z"}
+			]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	got, err := h.Todos(context.Background(), time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]Todo{}
+	for _, item := range got {
+		byID[item.ID] = item
+	}
+	canceled := byID["p-cancel"]
+	if canceled.Done || canceled.Outcome != "cancelled" || canceled.Reason != "no longer needed" ||
+		canceled.Project != "weather" || !canceled.Closed.Equal(time.Date(2026, 12, 22, 11, 0, 0, 0, time.UTC)) {
+		t.Errorf("canceled personal item mapped wrong: %+v", canceled)
+	}
+	done := byID["p-done"]
+	if !done.Done || done.Outcome != "done" || done.By != "auto" || done.Reason != "review accepted" || done.Project != "weather" {
+		t.Errorf("done personal item mapped wrong: %+v", done)
+	}
+	reopened := byID["p-reopen"]
+	if reopened.Reopened != 1 || reopened.Outcome != "" {
+		t.Errorf("reopened personal item mapped wrong: %+v", reopened)
+	}
+	// Old server: no cancelled_at, so done_at keeps the old done interpretation.
+	old := byID["p-old"]
+	if !old.Done || old.Outcome != "done" {
+		t.Errorf("old-server personal item must keep done_at behavior: %+v", old)
+	}
+}

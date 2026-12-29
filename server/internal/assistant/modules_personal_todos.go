@@ -218,8 +218,11 @@ func (p personalTodoPort) projectOne(ctx context.Context, t Todo, snapshot map[s
 }
 
 func personalTodoItem(t Todo) modapi.PersonalTodo {
-	return modapi.PersonalTodo{ID: modapi.PersonalTodoID(t.ID), StateRevision: t.StateRevision, Title: t.Title, Notes: t.Notes, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, DoneAt: modapi.PersonalTodoTimeOf(t.DoneAt), DueAt: modapi.PersonalTodoTimeOf(t.DueAt), DueDate: t.DueDate, RemindAt: modapi.PersonalTodoTimeOf(t.RemindAt),
-		RemindedAt: modapi.PersonalTodoTimeOf(t.RemindedAt), Priority: t.Priority, SomedayUntil: modapi.PersonalTodoTimeOf(t.SomedayUntil), RestoredAt: modapi.PersonalTodoTimeOf(t.RestoredAt)}
+	// Formatting derives cancelled_at/reason and keeps the legacy wire's done_by value for a
+	// cancelled row, exactly as GET /api/v1/todos did for the same ledger row.
+	view := formatOwnedTodo(t)
+	return modapi.PersonalTodo{ID: modapi.PersonalTodoID(view.ID), StateRevision: view.StateRevision, Title: view.Title, Notes: view.Notes, CreatedAt: view.CreatedAt, UpdatedAt: view.UpdatedAt, DoneAt: modapi.PersonalTodoTimeOf(view.DoneAt), DoneBy: view.DoneBy, DoneReason: view.DoneReason, CancelledAt: modapi.PersonalTodoTimeOf(view.CancelledAt), CancelledReason: view.CancelledReason, ReopenedAt: modapi.PersonalTodoTimeOf(view.ReopenedAt), Project: view.Project, DueAt: modapi.PersonalTodoTimeOf(view.DueAt), DueDate: view.DueDate, RemindAt: modapi.PersonalTodoTimeOf(view.RemindAt),
+		RemindedAt: modapi.PersonalTodoTimeOf(view.RemindedAt), Priority: view.Priority, SomedayUntil: modapi.PersonalTodoTimeOf(view.SomedayUntil), RestoredAt: modapi.PersonalTodoTimeOf(view.RestoredAt)}
 }
 
 func personalTodoPlan(plan modapi.PersonalTodoPlan, e *db.TodoEdit) error {

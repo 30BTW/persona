@@ -208,3 +208,77 @@ func TestWeeklyLegacyPages(t *testing.T) {
 		t.Fatal(rows, err)
 	}
 }
+
+// TestTodosPersonalCancellationAndProject verifies the personal collection maps
+// canceled items as canceled (never counted as completed) and keeps their project,
+// while an older hub without cancelled_at keeps the done_at-only behavior.
+func TestTodosPersonalCancellationAndProject(t *testing.T) {
+	loc := time.UTC
+	from := time.Date(2026, 12, 20, 0, 0, 0, 0, loc)
+	to := time.Date(2026, 12, 23, 0, 0, 0, 0, loc)
+	svc := dualTestService(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/tasks":
+			w.Header().Set(ext.TaskOwnerRowsHeader, "1")
+			writeDualJSON(t, w, map[string]any{"tasks": []map[string]any{}})
+		case "/api/v1/modules/personal-todos/items":
+			writeDualJSON(t, w, map[string]any{"items": []map[string]any{
+				{"id": "p-cancel", "title": "Canceled thing", "project": "weather",
+					"created_at": "2026-12-21T09:00:00Z", "updated_at": "2026-12-22T11:00:00Z",
+					"done_at": "2026-12-22T11:00:00Z", "cancelled_at": "2026-12-22T11:00:00Z",
+					"cancelled_reason": "no longer needed"},
+				{"id": "p-done", "title": "Finished thing", "project": "weather",
+					"created_at": "2026-12-21T09:00:00Z", "updated_at": "2026-12-22T10:30:00Z",
+					"done_at": "2026-12-22T10:30:00Z"},
+				{"id": "p-old", "title": "Old hub shape",
+					"created_at": "2026-12-21T09:00:00Z", "updated_at": "2026-12-22T10:00:00Z",
+					"done_at": "2026-12-22T10:00:00Z"},
+			}})
+		default:
+			http.NotFound(w, r)
+		}
+	})
+
+	rows, err := svc.todos(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]todo{}
+	for _, row := range rows {
+		byID[row.ID] = row
+	}
+	canceled := byID["p-cancel"]
+	if !canceled.Cancelled || canceled.Project != "weather" || canceled.Closed.IsZero() {
+		t.Fatalf("canceled personal row mapped wrong: %+v", canceled)
+	}
+	if byID["p-done"].Cancelled || byID["p-done"].Project != "weather" {
+		t.Fatalf("done personal row mapped wrong: %+v", byID["p-done"])
+	}
+	old := byID["p-old"]
+	if old.Cancelled {
+		t.Fatalf("old hub without cancelled_at must keep the prior behavior: %+v", old)
+	}
+
+	pages, _ := pagesOf("en", loc, from, to, facts{todosOn: true, todos: rows})
+	var donePage reviewPage
+	for _, page := range pages {
+		if page.Kind == reviewPageKindDone {
+			donePage = page
+		}
+	}
+	if len(donePage.Items) != 2 {
+		t.Fatalf("done page = %+v, want the completed and old-shape items only", donePage.Items)
+	}
+	projects := map[string]string{}
+	for _, item := range donePage.Items {
+		projects[item.Text] = item.Project
+	}
+	if projects["Finished thing"] != "weather" {
+		t.Fatalf("project lost from done item: %+v", donePage.Items)
+	}
+	for _, item := range donePage.Items {
+		if item.Text == "Canceled thing" {
+			t.Fatalf("canceled item counted as done: %+v", item)
+		}
+	}
+}

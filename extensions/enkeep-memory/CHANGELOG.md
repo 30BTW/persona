@@ -1,5 +1,9 @@
 # enkeep-memory changelog
 
+## 0.7.66 (2026-12-29)
+
+- **Read personal checklist outcome fields from the new module API.** Personal items now carry `project`, `cancelled_at`/`cancelled_reason`, `done_by`/`done_reason` and `reopened_at`; a canceled item is recorded as canceled instead of completed, and its project is kept. Hubs that omit the new fields keep the previous `done_at`-only behavior.
+
 ## 0.7.57 (2026-12-16)
 
 - **Decouple stance and history memory-yield thresholds and compute adaptive container-safe thresholds (`internal/memguard/yield.go`).**

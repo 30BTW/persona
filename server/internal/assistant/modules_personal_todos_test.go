@@ -448,3 +448,94 @@ func TestPersonalTodosReminderLoopAcrossLiveSwitches(t *testing.T) {
 		t.Fatalf("expected one push per reminder, got %+v", pushes)
 	}
 }
+
+// TestPersonalTodosProjectAndOutcomeFieldsOnLegacyRows reads rows the legacy ledger wrote before
+// the personal module existed: project, completion method/reason, cancellation and reopen times
+// must survive the checklist projection, with cancellation derived exactly as the old /todos row
+// derived it (stored done_by=cancelled, cancelled_at=done_at, done_by on the wire becomes review).
+func TestPersonalTodosProjectAndOutcomeFieldsOnLegacyRows(t *testing.T) {
+	skipPersonalModule(t)
+	d := todoTestDB(t)
+	st := repositorystore.New(d)
+	setPersonalModule(t, st, true, ModuleSwitch{Enabled: []string{personalModuleID}})
+	e := personalTodoEnv(t, st)
+
+	now := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	canceledAt := now.Add(2 * time.Hour)
+	reopenedAt := now.Add(3 * time.Hour)
+	rows := []db.TodoRow{
+		{ID: "legacy_project", Title: "Filed under a project", ItemType: db.ItemTypePersonal, Project: "weather", CreatedAt: now, UpdatedAt: now},
+		{ID: "legacy_canceled", Title: "Canceled by the owner", ItemType: db.ItemTypePersonal, Project: "weather", DoneAt: &canceledAt, DoneBy: db.DoneByCancelled, DoneReason: "changed plans", CreatedAt: now, UpdatedAt: now},
+		{ID: "legacy_done", Title: "Completed automatically", ItemType: db.ItemTypePersonal, DoneAt: &now, DoneBy: db.DoneByAuto, DoneReason: "review accepted", CreatedAt: now, UpdatedAt: now},
+		{ID: "legacy_reopened", Title: "Reopened after completion", ItemType: db.ItemTypePersonal, ReopenedAt: &reopenedAt, CreatedAt: now, UpdatedAt: now},
+		{ID: "legacy_open", Title: "Plain open item", ItemType: db.ItemTypePersonal, CreatedAt: now, UpdatedAt: now},
+	}
+	for _, row := range rows {
+		if err := st.CreateTodo(t.Context(), row); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	list := personalRequest[personalListResponse](t, e, "GET", personalItems, "", http.StatusOK).Items
+	byID := make(map[string]modapi.PersonalTodo, len(list))
+	for _, item := range list {
+		byID[string(item.ID)] = item
+	}
+
+	canceled, ok := byID["legacy_canceled"]
+	if !ok {
+		t.Fatalf("canceled row missing from list: %+v", list)
+	}
+	if canceled.Project != "weather" {
+		t.Errorf("canceled project = %q, want weather", canceled.Project)
+	}
+	if canceled.CancelledAt.IsZero() || !canceled.CancelledAt.Time().Equal(canceledAt) {
+		t.Errorf("cancelled_at = %v, want %v", canceled.CancelledAt, canceledAt)
+	}
+	if canceled.CancelledReason != "changed plans" {
+		t.Errorf("cancelled_reason = %q", canceled.CancelledReason)
+	}
+	if canceled.DoneBy != db.DoneByReview {
+		t.Errorf("wire done_by for a canceled row = %q, want %q (legacy parity)", canceled.DoneBy, db.DoneByReview)
+	}
+	if canceled.DoneReason != "changed plans" {
+		t.Errorf("done_reason = %q", canceled.DoneReason)
+	}
+	if canceled.DoneAt.IsZero() || !canceled.DoneAt.Time().Equal(canceledAt) {
+		t.Errorf("done_at = %v, want %v", canceled.DoneAt, canceledAt)
+	}
+
+	done := byID["legacy_done"]
+	if done.DoneBy != db.DoneByAuto || done.DoneReason != "review accepted" {
+		t.Errorf("completion method/reason lost: %+v", done)
+	}
+	if !done.CancelledAt.IsZero() {
+		t.Errorf("completed row must not carry cancelled_at: %+v", done)
+	}
+
+	reopened := byID["legacy_reopened"]
+	if reopened.ReopenedAt.IsZero() || !reopened.ReopenedAt.Time().Equal(reopenedAt) {
+		t.Errorf("reopened_at = %v, want %v", reopened.ReopenedAt, reopenedAt)
+	}
+
+	if open := byID["legacy_project"]; open.Project != "weather" {
+		t.Errorf("open project = %q, want weather", open.Project)
+	}
+	if plain := byID["legacy_open"]; plain.CancelledAt.IsZero() == false || !plain.ReopenedAt.IsZero() || plain.DoneAt.IsZero() == false || plain.Project != "" {
+		t.Errorf("plain row must omit lifecycle/project fields: %+v", plain)
+	}
+
+	// The single-item route projects the same fields, and absent fields stay absent on the wire.
+	detail := personalRequest[personalItemResponse](t, e, "GET", personalItems+"/legacy_canceled", "", http.StatusOK).Item
+	if detail.CancelledAt.IsZero() || detail.CancelledReason != "changed plans" || detail.Project != "weather" {
+		t.Errorf("detail lost outcome fields: %+v", detail)
+	}
+	body := e.do("GET", personalItems, "").Body.String()
+	if strings.Contains(body, "cancelled_at") == false {
+		t.Fatal("cancelled_at missing from list body")
+	}
+	openBody := e.do("GET", personalItems+"/legacy_open", "").Body.String()
+	if strings.Contains(openBody, "cancelled_at") || strings.Contains(openBody, "reopened_at") || strings.Contains(openBody, `"project"`) {
+		t.Fatalf("absent fields must be omitted, got: %s", openBody)
+	}
+}

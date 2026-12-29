@@ -64,15 +64,25 @@ type PersonalTodo struct {
 	CreatedAt     time.Time        `json:"created_at"`
 	UpdatedAt     time.Time        `json:"updated_at"`
 	DoneAt        PersonalTodoTime `json:"done_at,omitzero"`
-	DueAt         PersonalTodoTime `json:"due_at,omitzero"`
-	DueDate       string           `json:"due_date,omitempty"`
-	RemindAt      PersonalTodoTime `json:"remind_at,omitzero"`
-	RemindedAt    PersonalTodoTime `json:"reminded_at,omitzero"`
-	Priority      string           `json:"priority,omitempty"`
-	SomedayUntil  PersonalTodoTime `json:"someday_until,omitzero"`
-	RestoredAt    PersonalTodoTime `json:"restored_at,omitzero"`
-	ScheduleOnly  bool             `json:"schedule_only,omitempty"`
-	Section       string           `json:"section,omitempty"`
+	// DoneBy and DoneReason name the completion method and its reason, matching the legacy /todos row.
+	// CancelledAt/CancelledReason are derived at the read boundary for rows stored as cancelled.
+	DoneBy          string           `json:"done_by,omitempty"`
+	DoneReason      string           `json:"done_reason,omitempty"`
+	CancelledAt     PersonalTodoTime `json:"cancelled_at,omitzero"`
+	CancelledReason string           `json:"cancelled_reason,omitempty"`
+	// ReopenedAt is when the item was last reopened after completion.
+	ReopenedAt PersonalTodoTime `json:"reopened_at,omitzero"`
+	// Project is the knowledge-base project slug the item was filed under.
+	Project      string           `json:"project,omitempty"`
+	DueAt        PersonalTodoTime `json:"due_at,omitzero"`
+	DueDate      string           `json:"due_date,omitempty"`
+	RemindAt     PersonalTodoTime `json:"remind_at,omitzero"`
+	RemindedAt   PersonalTodoTime `json:"reminded_at,omitzero"`
+	Priority     string           `json:"priority,omitempty"`
+	SomedayUntil PersonalTodoTime `json:"someday_until,omitzero"`
+	RestoredAt   PersonalTodoTime `json:"restored_at,omitzero"`
+	ScheduleOnly bool             `json:"schedule_only,omitempty"`
+	Section      string           `json:"section,omitempty"`
 	// DirectionID is the item's explicit direction membership; empty when ungrouped.
 	DirectionID wireids.ConversationID `json:"direction_id,omitempty"`
 	// OwnerRequested marks an item the owner asked for in an app or a message.

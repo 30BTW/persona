@@ -69,12 +69,41 @@ func TestHubGetAcrossTheTwoDomains(t *testing.T) {
 	if err != nil || task.source != sourceTask {
 		t.Fatalf("task detail: %+v %v", task, err)
 	}
-	personal, err := w.a.sync.hub.Get(ctx, "todo_personal")
-	if err != nil || personal.source != sourcePersonal {
-		t.Fatalf("personal item from collection: %+v %v", personal, err)
+	// The current detail route answers 200 for a pure checklist row too, so Get reports the
+	// detail domain; the merged list keeps the personal source the write-back relies on.
+	personalDetail, err := w.a.sync.hub.Get(ctx, "todo_personal")
+	if err != nil || personalDetail.source != sourceTask {
+		t.Fatalf("personal detail 200: %+v %v", personalDetail, err)
+	}
+	listed, _, err := w.a.sync.hub.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listedPersonal *todoRow
+	for i := range listed {
+		if listed[i].ID == "todo_personal" {
+			listedPersonal = &listed[i]
+		}
+	}
+	if listedPersonal == nil || listedPersonal.source != sourcePersonal {
+		t.Fatalf("merged list must keep the personal source: %+v", listed)
 	}
 	if _, err := w.a.sync.hub.Get(ctx, "todo_missing"); !errors.Is(err, errTodoGone) {
 		t.Fatalf("missing on both sides: %v", err)
+	}
+}
+
+// On an older hub the task detail route 404s a checklist row; Get then confirms it through
+// the personal collection.
+func TestHubGetPersonalWhenTaskDetail404(t *testing.T) {
+	w := newSyncWorld(t)
+	w.detailPersonal404 = true
+	w.todo("todo_personal", "Milk", nil)
+	w.mustRun()
+
+	personal, err := w.a.sync.hub.Get(t.Context(), "todo_personal")
+	if err != nil || personal.source != sourcePersonal {
+		t.Fatalf("personal item from collection: %+v %v", personal, err)
 	}
 }
 
@@ -283,8 +312,85 @@ func TestHubPersonalFailureIsPartialAndNotGone(t *testing.T) {
 	if len(rows) != 1 || rows[0].ID != "todo_task" {
 		t.Fatalf("task rows = %+v", rows)
 	}
+	// The current detail route answers the checklist row 200, so Get can read it without the
+	// personal side; the list failure above still marks the run incomplete.
+	row, err := w.a.sync.hub.Get(t.Context(), "todo_p")
+	if err != nil || row.ID != "todo_p" {
+		t.Fatalf("detail 200 must keep the row readable: %+v %v", row, err)
+	}
+	// On an older hub whose detail route 404s, the unreadable personal side must not be gone.
+	w.detailPersonal404 = true
 	if _, err := w.a.sync.hub.Get(t.Context(), "todo_p"); !errors.Is(err, errTodoLater) {
 		t.Fatalf("an unreadable personal side must not be gone: %v", err)
+	}
+}
+
+// A list-confirmed checklist item is written through the personal collection even when the
+// task detail route answers 200 for its id (current server) or 404s it (older server). The
+// detail answer must not reclassify it as a task.
+func TestSyncWritesConfirmedPersonalItemDespiteTaskDetailAnswer(t *testing.T) {
+	for _, detail404 := range []bool{false, true} {
+		t.Run(map[bool]string{false: "detail_200", true: "detail_404"}[detail404], func(t *testing.T) {
+			w := newSyncWorld(t)
+			w.detailPersonal404 = detail404
+			w.on(syncAuto, false, false)
+			w.todo("todo_1", "Milk", nil)
+			w.mustRun()
+
+			w.each(func(it *syncIssue) { it.State = syncStates["st-done"] })
+			w.mustRun()
+
+			if w.get("todo_1", "done_at") == nil {
+				t.Fatalf("the personal item was not completed: %+v", w.todos["todo_1"])
+			}
+			var personalWrite bool
+			w.edit(func() {
+				for _, write := range w.hubWrites {
+					if strings.HasPrefix(write, "PATCH /api/v1/modules/personal-todos/items/todo_1") {
+						personalWrite = true
+					}
+				}
+			})
+			if !personalWrite {
+				t.Fatalf("write went to the personal route: %v", w.hubWrites)
+			}
+			for _, read := range w.readsContaining("/api/v1/tasks/todo_1") {
+				t.Fatalf("write-back must re-read the personal collection, not task detail: %s", read)
+			}
+		})
+	}
+}
+
+// When the same id is also in the task collection, the task source wins and the personal
+// write-back path is not used.
+func TestSyncTaskSourceWinsForSharedID(t *testing.T) {
+	w := newSyncWorld(t)
+	w.on(syncAuto, false, false)
+	// The row is listed by the task collection because it carries task provenance; the
+	// personal collection still contains it in the fixture.
+	w.todo("todo_1", "Milk", map[string]any{"origin": "conv"})
+	w.mustRun()
+
+	listed, _, err := w.a.sync.hub.List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var source todoSource
+	for _, row := range listed {
+		if row.ID == "todo_1" {
+			source = row.source
+		}
+	}
+	if source != sourceTask {
+		t.Fatalf("merged source = %q, want task", source)
+	}
+
+	w.each(func(it *syncIssue) { it.Title = "Linear title" })
+	w.mustRun()
+	for _, write := range w.hubWrites {
+		if strings.Contains(write, "/personal-todos/items/") {
+			t.Fatalf("task-owned id must not be written through the personal route: %v", w.hubWrites)
+		}
 	}
 }
 

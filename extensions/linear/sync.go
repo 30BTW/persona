@@ -841,17 +841,31 @@ func (c *syncRun) toPersona(ctx context.Context, l *syncLink, field, value, pers
 			value = statusDone
 		}
 	}
-	open, err := c.s.hub.OpenWork(ctx, l.TodoID)
+	listed, listedOK := c.rows[l.TodoID]
+	personalKnown := listedOK && listed.source == sourcePersonal
+	open, fresh, found, err := c.s.hub.OpenWork(ctx, l.TodoID)
 	if err != nil || open {
 		l.Working = open
 		return false, err
 	}
-	// As in toLinear: what changed since the run began is looked at in the next one.
-	row, err := c.s.hub.Get(ctx, l.TodoID)
-	if errors.Is(err, errTodoGone) || err == nil && (c.personaSide(row).get(field) != persona || !row.personal()) {
+	// The task detail route can answer 200 for a pure checklist row, so the merged list's
+	// source stays authoritative: a list-confirmed personal item is re-read from the personal
+	// collection OpenWork just fetched. An id also present in the task collection keeps the task
+	// source and is read through the task detail instead.
+	var row todoRow
+	if personalKnown && found {
+		row = fresh
+	} else {
+		// As in toLinear: what changed since the run began is looked at in the next one.
+		row, err = c.s.hub.Get(ctx, l.TodoID)
+		if errors.Is(err, errTodoGone) {
+			return true, nil
+		} else if err != nil {
+			return false, err
+		}
+	}
+	if !row.personal() || c.personaSide(row).get(field) != persona {
 		return true, nil
-	} else if err != nil {
-		return false, err
 	}
 	done, err := c.send(ctx, l, syncPending{Side: fromPersona, Field: field, Value: value, Source: source}, func() error {
 		if field == fieldPlace {
