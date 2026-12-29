@@ -155,7 +155,7 @@ struct AgentsListMenu: View {
     @ViewBuilder private var promotedControls: some View {
         if layout.choice(.grouping) == .pinned || layout.choice(.sort) == .pinned
             || layout.choice(.style) == .pinned || (layout.choice(.shell) == .pinned && model.supportsHomeTerminal) {
-            LarkFlowLayout(spacing: Theme.Space.s, lineSpacing: Theme.Space.xs) {
+            FlowLayoutRow(spacing: Theme.Space.s, lineSpacing: Theme.Space.xs) {
                 if layout.choice(.grouping) == .pinned { groupingPicker.pickerStyle(.menu) }
                 if layout.choice(.sort) == .pinned, canSort { sortPicker.pickerStyle(.menu) }
                 if layout.choice(.style) == .pinned { stylePicker.pickerStyle(.menu) }

@@ -528,11 +528,7 @@ struct AssistantTopBar: View {
 
     @ViewBuilder private var classicBar: some View {
         #if os(iOS)
-        if Self.usesMoshiBar(sidebarIsColumn: sidebarIsColumn) {
-            moshiBar(compact: !sidebarIsColumn, drawerEntry: false, shellScaled: false)
-        } else {
-            compactClassicBar
-        }
+        moshiBar(compact: !sidebarIsColumn, drawerEntry: false, shellScaled: false)
         #else
         compactClassicBar
         #endif
@@ -705,6 +701,7 @@ struct AssistantTopBar: View {
     }
     #endif
 
+    #if !os(iOS)
     private var compactClassicBar: some View {
         // Beside the one sidebar's column (#4206) the column's own button folds it, at its top: this one only brings it
         // back, and is not there while the column is out. Left out, not faded: a glass button made see-through (or slid
@@ -764,6 +761,7 @@ struct AssistantTopBar: View {
             BarFog(solid: Self.fogSolid, fade: Self.fade)
         }
     }
+    #endif
 
     /// The bar's round icon button; also the sidebar header's search button when the sidebar is the split's column.
     static func circle(_ symbol: String, label: String, id: String, action: @escaping () -> Void) -> some View {
@@ -786,6 +784,43 @@ struct AssistantTopBar: View {
         #endif
     }
 
+    /// A multi-line closure in the modifier chain slows the release build's type-check (docs/lessons/ios.md): a method instead.
+    private func clearHint() async {
+        guard hint != nil else { return }
+        try? await Task.sleep(for: .seconds(3))
+        hint = nil
+    }
+
+    /// The face owns the full menu in the classic layout; on iOS, provides the phone-chat "More" overflow submenu.
+    @ViewBuilder private var menu: some View {
+        let link = model.connection.shown
+        let options = Menu {
+            #if os(iOS)
+            AssistantTopBarMenuView(bar: self, link: link, presentation: .phoneExtras)
+            #else
+            AssistantTopBarMenuView(bar: self, link: link, presentation: .title)
+            #endif
+        } label: {
+            #if os(iOS)
+            Label("More", systemImage: Theme.Icon.more)
+            #else
+            faceLabel(link)
+            #endif
+        }
+        #if os(iOS)
+        options.accessibilityIdentifier("assistant-chat-extras")
+        #else
+        options
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .accessibilityLabel(link != .online ? String(localized: "\(name), \(ConnectionLabel.text(link, hubRestarting: model.hubUpdate?.restarting == true))") : name)
+            .accessibilityHint("Knowledge, details, copy directory and chat info")
+            .accessibilityIdentifier("persona-avatar")
+            .connectionDetails($showLink)
+        #endif
+    }
+
+    #if !os(iOS)
     /// The name pill without the face (`faceInColumn`), as the phone's Sidebar layout bar draws it, with
     /// the face's menu: the hub picker with several hubs, Knowledge, Details, the copies, the launcher, Interrupt. A
     /// copy's confirmation shows in it for a moment, as on the Mac's bar.
@@ -811,11 +846,6 @@ struct AssistantTopBar: View {
             .accessibilityHint("Knowledge, details, copy directory and chat info")
             .accessibilityIdentifier("persona-avatar")
             .connectionDetails($showLink)
-            #if os(iOS)
-            .overlay(alignment: .bottom) {
-                if hint == nil { AssistantWorkingSubtitle(key: key, connection: link) }
-            }
-            #endif
         }
         .animation(Theme.Motion.standard, value: hint)
         .task(id: hint) { await clearHint() }
@@ -841,11 +871,6 @@ struct AssistantTopBar: View {
             menu
             if let hint { hintPill(hint) }
         }
-        #if os(iOS)
-        .overlay(alignment: .bottom) {
-            if hint == nil { AssistantWorkingSubtitle(key: key, connection: model.connection.shown) }
-        }
-        #endif
         .animation(Theme.Motion.standard, value: hint)
         .task(id: hint) { await clearHint() }
     }
@@ -864,48 +889,6 @@ struct AssistantTopBar: View {
         .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
         .allowsHitTesting(false)
         .transition(.opacity)
-    }
-
-    /// A multi-line closure in the modifier chain slows the release build's type-check (docs/lessons/ios.md): a method instead.
-    private func clearHint() async {
-        guard hint != nil else { return }
-        try? await Task.sleep(for: .seconds(3))
-        hint = nil
-    }
-
-    /// The face owns the full menu in the classic layout. In the phone trial its secondary
-    /// sections move to More, while the face and title remain plain, non-interactive content.
-    @ViewBuilder private var menu: some View {
-        let link = model.connection.shown
-        #if os(iOS)
-        let extras = usesPhoneChatHeader
-        #else
-        let extras = false
-        #endif
-        let options = Menu {
-            AssistantTopBarMenuView(bar: self, link: link, presentation: extras ? .phoneExtras : .title)
-        } label: {
-            if extras { Label("More", systemImage: Theme.Icon.more) }
-            else { faceLabel(link) }
-        }
-        if extras {
-            options.accessibilityIdentifier("assistant-chat-extras")
-        } else {
-            Group {
-                #if os(iOS)
-                Button(action: openProfile) { faceLabel(link) }
-                    .contextMenu { AssistantTopBarMenuView(bar: self, link: link, presentation: .avatar) }
-                    .accessibilityHint("Opens the profile. Touch and hold for conversation actions.")
-                #else
-                options.menuStyle(.button)
-                    .accessibilityHint("Knowledge, details, copy directory and chat info")
-                #endif
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(link != .online ? String(localized: "\(name), \(ConnectionLabel.text(link, hubRestarting: model.hubUpdate?.restarting == true))") : name)
-            .accessibilityIdentifier("persona-avatar")
-            .connectionDetails($showLink)
-        }
     }
 
     private func faceLabel(_ link: ConnectionStatus.Phase) -> some View {
@@ -931,6 +914,7 @@ struct AssistantTopBar: View {
         }
         .contentShape(.rect)
     }
+    #endif
 
     /// The pill's name: the assistant's on the main conversation and the new-conversation page, a side conversation's
     /// title.
@@ -1566,10 +1550,8 @@ private struct MoshiTopBarLeadingMark: View {
     }
 }
 
-/// Compact persona face drawer trigger inside the compact capsule top bar (scoped observation, P5).
+/// Compact persona face drawer trigger inside the compact capsule top bar; delegates to `ShellPersonaButton`.
 private struct MoshiTopBarDrawerFace<MenuContent: View>: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.tabIsActive) private var inFront
     let key: SessionKey?
     let machineID: String
     let openSidebar: () -> Void
@@ -1577,37 +1559,20 @@ private struct MoshiTopBarDrawerFace<MenuContent: View>: View {
     @ViewBuilder let menuContent: () -> MenuContent
 
     var body: some View {
-        let trigger = Button {
-            Haptics.tap()
-            openSidebar()
-        } label: {
-            if history {
-                HistoryMark(roomy: true)
-                    .frame(width: Theme.PhoneChats.doneHeight, height: Theme.PhoneChats.doneHeight)
-                    .contentShape(.circle)
-            } else {
-                PersonaDot(size: Theme.Size.wellL, state: model.personaState(key, machineID: machineID, inFront: inFront))
-                    .contentShape(.circle)
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(String(localized: "Chat History [Shell Components 60636b]"))
-        .accessibilityIdentifier("assistant-sidebar-button")
+        let button = ShellPersonaButton.capsule(
+            id: "assistant-sidebar-button",
+            key: key,
+            machineID: machineID,
+            history: history,
+            hint: history ? nil : (key == nil ? "" : String(localized: "Touch and hold for conversation actions.")),
+            action: openSidebar
+        )
         if history {
-            let current = model.assistantCurrent
-            let state = model.personaState(current, machineID: model.assistantMachineID(current))
-            let inbox = ShellPersonaButton.showsInboxDot(InboxStore.shared)
-            trigger
-                .chromeSurface(in: Circle())
-                .accessibilityValue([String(localized: "\(model.assistantShownName), \(state.title)"),
-                                     inbox ? String(localized: "Something in the Inbox needs you") : nil]
-                    .compactMap { $0 }.joined(separator: String(localized: ", ", comment: "List separator")))
-                .accessibilityHint("Opens the sidebar")
+            button
         } else {
-            trigger
+            button
                 .contextMenu { menuContent() }
                 .overlay(alignment: .topTrailing) { SidebarWaitingBadge() }
-                .accessibilityHint(key == nil ? "" : String(localized: "Touch and hold for conversation actions."))
         }
     }
 }
@@ -1680,6 +1645,7 @@ private struct AssistantWorkingSubtitle: View {
 }
 #endif
 
+#if !os(iOS)
 /// The face in the bar, in its own view: what it shows reads the machines, the session and its last item, all of which
 /// every hub push replaces; read in the bar itself, each push rebuilt the bar and its menu (an open menu with it).
 private struct TopBarDot: View {
@@ -1692,6 +1658,7 @@ private struct TopBarDot: View {
         PersonaDot(size: Theme.Size.avatarL, state: model.personaState(key, machineID: machineID, inFront: inFront))
     }
 }
+#endif
 
 extension AppModel {
     /// The machine Persona's conversation `key` runs on; on the new-conversation page (nil) the assistant's.
@@ -1767,53 +1734,4 @@ private extension View {
     }
 }
 
-struct BarFog: View {
-    /// Solid height below the top safe area; `nil` covers the full height of the header it backs.
-    var solid: CGFloat?
-    var fade: CGFloat
-    var opaqueSolid: Bool = false
 
-    var body: some View {
-        GeometryReader { g in
-            let inset = g.safeAreaInsets
-            let solidHeight = inset.top + max(solid ?? g.size.height, 0)
-            TopFog(solidHeight: solidHeight, fadeHeight: fade, opaqueSolid: opaqueSolid)
-                .frame(width: g.size.width + inset.leading + inset.trailing, height: solidHeight + fade)
-                .offset(x: -inset.leading, y: -inset.top)
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-}
-
-/// The fog under a floating bar: the page's own color, blurred, solid for `solidHeight` and then fading out over
-/// `fadeHeight` (the content scrolls under it and shows through only below the bar). Both layers fade along an eased
-/// curve, so the end of the solid part leaves no line across the text; the blur fades out over the first half only, so
-/// a line half under the fog dims rather than shows a smeared copy of itself (#2909).
-struct TopFog: View {
-    var solidHeight: CGFloat
-    var fadeHeight: CGFloat
-    var opaqueSolid: Bool = false
-
-    var body: some View {
-        let total = max(solidHeight + fadeHeight, 1)
-        let solid = solidHeight / total
-        let fade = fadeHeight / total
-        ZStack {
-            if !opaqueSolid {
-                Rectangle().fill(.regularMaterial)
-                    .mask(Self.easedMask(from: solid, over: fade / 2))
-            }
-            Theme.pageBackground.opacity(opaqueSolid ? 1 : 0.82)
-                .mask(Self.easedMask(from: solid, over: fade))
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-
-    /// Opaque down to `start`, then out to clear over `length` (unit points) along the eased curve the chat's footer fog
-    /// shares (`EasedFade`).
-    private static func easedMask(from start: CGFloat, over length: CGFloat) -> LinearGradient {
-        LinearGradient(stops: EasedFade.stops(.black, from: start, over: length), startPoint: .top, endPoint: .bottom)
-    }
-}

@@ -261,7 +261,7 @@ struct KnowledgeMapView: View {
             let kinds = Dictionary(grouping: points, by: { $0.point?.kind ?? "" })
             if !kinds.isEmpty {
                 Section(String(localized: "\(points.count) knowledge points")) {
-                    LarkFlowLayout(spacing: Theme.Space.sm, lineSpacing: Theme.Space.sm) {
+                    FlowLayoutRow(spacing: Theme.Space.sm, lineSpacing: Theme.Space.sm) {
                         ForEach((KBPointKind.known + [""]).filter { kinds[$0] != nil }, id: \.self) { k in
                             KBPill(text: "\(KBPointKind.label(k)) \(kinds[k]?.count ?? 0)", tint: KBPointKind.warns(k) ? Theme.caution : nil)
                         }

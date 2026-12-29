@@ -1920,7 +1920,7 @@ struct LarkMessageRow: View {
         }
         let reactions = m.reactions ?? []
         if !reactions.isEmpty && !m.recalled {
-            LarkFlowLayout(spacing: 6, lineSpacing: 6, trailing: LarkChatLayout.side(of: m) == .right) {
+            FlowLayoutRow(spacing: 6, lineSpacing: 6, trailing: LarkChatLayout.side(of: m) == .right) {
                 ForEach(reactions, id: \.key) { r in
                     Button { react?(m, r.key) } label: { LarkReactionChip(reaction: r) }
                         .buttonStyle(.plain)

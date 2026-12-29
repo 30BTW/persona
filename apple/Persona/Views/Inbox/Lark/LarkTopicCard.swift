@@ -97,7 +97,7 @@ struct LarkTopicCard: View {
         let m = topic
         let reactions = m.reactions ?? []
         if !reactions.isEmpty && !m.recalled {
-            LarkFlowLayout(spacing: Theme.Space.sm, lineSpacing: Theme.Space.sm) {
+            FlowLayoutRow(spacing: Theme.Space.sm, lineSpacing: Theme.Space.sm) {
                 ForEach(reactions, id: \.key) { r in
                     Button { react?(m, r.key) } label: { LarkReactionChip(reaction: r) }
                         .buttonStyle(.plain)

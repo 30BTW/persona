@@ -245,7 +245,7 @@ struct MeetingArtifactRow: View {
     }
 
     private var metaRow: some View {
-        LarkFlowLayout(spacing: Theme.Space.s, lineSpacing: Theme.Space.xs) {
+        FlowLayoutRow(spacing: Theme.Space.s, lineSpacing: Theme.Space.xs) {
             Text(RecordingFormat.clock(artifact.at))
                 .font(Theme.Font.caption.monospacedDigit())
                 .foregroundStyle(.secondary)

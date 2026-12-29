@@ -136,16 +136,17 @@ struct SpaceHomeView: View {
         VStack(alignment: .leading, spacing: Theme.Space.xs) {
             // The space's own first message that did not start a conversation (#19500), over the composer it holds.
             if let failed { FailedFirstMessage(message: failed, resend: resend, delete: delete) }
-            if ChatComposerKind.padCard {
-                // The default manager's launcher, as Health's new conversation (`ShellModes.health`).
-                StarterComposer(disabled: disabled,
-                                shell: StarterComposer.ShellModes(launcher: $launcher, launcherModel: $launcherModel, mode: $mode, effort: $effort, health: true),
-                                placeholder: placeholder, space: slug, send: send)
-            } else if AppStyle.current.usesBeautifulUI {
-                BeautifulStarterComposer(disabled: disabled, launcher: $launcher, placeholder: placeholder, space: slug, send: send)
-            } else {
-                StarterComposer(disabled: disabled, placeholder: placeholder, space: slug, send: send)
-            }
+            StarterComposerDeck(
+                disabled: disabled,
+                launcher: $launcher,
+                launcherModel: $launcherModel,
+                mode: $mode,
+                effort: $effort,
+                health: true,
+                placeholder: placeholder,
+                space: slug,
+                send: send
+            )
             // What stays private, in plain words, under the field (the web's privacy line).
             Label {
                 Text("Everything here can be used inside this space. Anything about health, money and other personal matters stays out of lock-screen notifications, and Persona asks before sending it to anyone.")

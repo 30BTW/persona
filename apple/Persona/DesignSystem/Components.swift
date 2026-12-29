@@ -979,41 +979,6 @@ struct LoadableContent<Value, Content: View>: View {
     }
 }
 
-/// Chips in a row that wrap when they do not fit (a row can have several status columns).
-struct FlowLayoutRow: Layout {
-    var spacing: CGFloat = Theme.Space.sm
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? .greatestFiniteMagnitude
-        var x: CGFloat = 0, y: CGFloat = 0, line: CGFloat = 0, widest: CGFloat = 0
-        for s in subviews {
-            let size = Self.size(s, within: width)
-            if x > 0 && x + size.width > width { y += line + spacing; x = 0; line = 0 }
-            x += size.width + spacing
-            line = max(line, size.height)
-            widest = max(widest, x - spacing)
-        }
-        return CGSize(width: min(widest, width), height: y + line)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX, y = bounds.minY, line: CGFloat = 0
-        for s in subviews {
-            let size = Self.size(s, within: bounds.width)
-            if x > bounds.minX && x + size.width > bounds.maxX { y += line + spacing; x = bounds.minX; line = 0 }
-            s.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
-            x += size.width + spacing
-            line = max(line, size.height)
-        }
-    }
-
-    /// Its ideal size, or the line's width if that is narrower (a subview that can shrink, like `Chip(shrinks:)`).
-    private static func size(_ s: LayoutSubview, within width: CGFloat) -> CGSize {
-        let ideal = s.sizeThatFits(.unspecified)
-        return ideal.width <= width ? ideal : s.sizeThatFits(ProposedViewSize(width: width, height: nil))
-    }
-}
-
 /// `ViewThatFits(in: .horizontal)` for candidates of one line, measured once: their ideal sizes are kept in the layout's
 /// cache (made again when a candidate changes), and a new width only picks among them. On the Mac every frame of a
 /// window resize offered the chat's header and work lines a new width, and `ViewThatFits` measured all its candidates

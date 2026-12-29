@@ -199,7 +199,7 @@ struct LarkMomentsPostView: View {
                         LarkInlineText(runs: Self.runs(p.content), base: LarkTextBase(size: Theme.Level.body.size)).textSelection(.enabled)
                         images(p.images ?? [])
                         if let groups = p.reactionGroups, !groups.isEmpty {
-                            LarkFlowLayout(spacing: 6, lineSpacing: 6) {
+                            FlowLayoutRow(spacing: 6, lineSpacing: 6) {
                                 ForEach(groups, id: \.type) { g in
                                     HStack(spacing: Theme.Space.xs) {
                                         LarkEmojiImage(key: g.type, size: 17)

@@ -294,22 +294,11 @@ struct CompactFloatingTopIconLabel: View {
     }
 }
 
-/// Compact red attention dot tucked neatly inside the top-left sidebar button when Agents or Inbox need the user (P5).
+/// Compact red attention dot tucked neatly inside the top-left sidebar button when Agents or Inbox need the user;
+/// delegates to `SidebarWaitingBadge(style: .dot)`.
 struct CompactFloatingWaitingDot: View {
-    @Environment(AppModel.self) private var model
-
     var body: some View {
-        if let waiting = model.agentsWaiting, waiting > 0 {
-            Circle()
-                .fill(Theme.tabBarBadge)
-                .scaledFrame(width: Theme.Size.dot, height: Theme.Size.dot)
-                .overlay(Circle().strokeBorder(Theme.pageBackground, lineWidth: Theme.Size.line))
-                .padding(.top, Theme.Space.xs)
-                .padding(.trailing, Theme.Space.xs)
-                .allowsHitTesting(false)
-                .accessibilityLabel(StateName.count(.needsYou, waiting))
-                .accessibilityIdentifier("sidebar-button-needs")
-        }
+        SidebarWaitingBadge.dot()
     }
 }
 

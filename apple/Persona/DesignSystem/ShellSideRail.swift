@@ -7,40 +7,6 @@ extension EnvironmentValues {
     @Entry var shellRailEdge: HorizontalEdge?
 }
 
-extension View {
-    /// Where the system presents bars vertically (`toolbarVerticalEdge`, iOS 27.1), nil when it does not: always nil
-    /// before iOS 27.1 and when built with Xcode 26 (Swift ≤ 6.3 has no such key path).
-    func readsVerticalBarEdge(_ edge: Binding<HorizontalEdge?>) -> some View { modifier(VerticalBarEdgeReader(edge: edge)) }
-}
-
-private struct VerticalBarEdgeReader: ViewModifier {
-    @Binding var edge: HorizontalEdge?
-
-    func body(content: Content) -> some View {
-        #if compiler(>=6.4) && os(iOS)
-        if #available(iOS 27.1, *) {
-            content.modifier(SystemVerticalBarEdge(edge: $edge))
-        } else {
-            content
-        }
-        #else
-        content
-        #endif
-    }
-}
-
-#if compiler(>=6.4) && os(iOS)
-@available(iOS 27.1, *)
-private struct SystemVerticalBarEdge: ViewModifier {
-    @Environment(\.toolbarVerticalEdge) private var system
-    @Binding var edge: HorizontalEdge?
-
-    func body(content: Content) -> some View {
-        content.onChange(of: system, initial: true) { _, e in edge = e }
-    }
-}
-#endif
-
 /// The shell's top bar where the system puts its bars down the side (iPhone Duo, `shellRailEdge`): the column beside the
 /// status bar, with the switch as the Duo's tab bar (#4231) in the column's lower middle, as a tab bar down the side of the
 /// outer display stands, not a small block at the foot (the owner's reference), and the page's buttons (the face, the

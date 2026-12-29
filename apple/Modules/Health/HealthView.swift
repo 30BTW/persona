@@ -320,16 +320,17 @@ struct HealthView: View {
             VStack(spacing: Theme.Space.s) {
                 // Health's own first message that did not start a conversation (#19500), over the composer it holds.
                 if let failed { FailedFirstMessage(message: failed, resend: resend, delete: delete) }
-                if ChatComposerKind.padCard {
-                    // iPhone and iPad, every style: Persona's new conversation's composer (#3825), with the attach panel and
-                    // + menu (#3225, #3805) and the launcher, effort and permission mode in its model button.
-                    StarterComposer(disabled: disabled, shell: StarterComposer.ShellModes(launcher: $launcher, launcherModel: $launcherModel, mode: $mode, effort: $effort, health: true),
-                                    placeholder: String(localized: "Ask about your health…"), uploadDest: Session.healthSpace, send: send)
-                } else if AppStyle.current.usesBeautifulUI {
-                    BeautifulStarterComposer(disabled: disabled, launcher: $launcher, placeholder: String(localized: "Ask about your health…"), uploadDest: Session.healthSpace, send: send)
-                } else {
-                    StarterComposer(disabled: disabled, placeholder: String(localized: "Ask about your health…"), uploadDest: Session.healthSpace, send: send)
-                }
+                StarterComposerDeck(
+                    disabled: disabled,
+                    launcher: $launcher,
+                    launcherModel: $launcherModel,
+                    mode: $mode,
+                    effort: $effort,
+                    health: true,
+                    placeholder: String(localized: "Ask about your health…"),
+                    uploadDest: Session.healthSpace,
+                    send: send
+                )
             }
             .padding(.horizontal, Theme.Space.m)
             .padding(.top, Theme.Space.s)

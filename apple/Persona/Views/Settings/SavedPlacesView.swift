@@ -289,19 +289,14 @@ struct SavedPlaceEditor: View {
 
     /// A search field like the sidebar's: suggestions follow what is typed, the Search key looks further.
     private var searchField: some View {
-        HStack(spacing: Theme.Space.s) {
-            ThemedIcon(Theme.Icon.search).foregroundStyle(.secondary).accessibilityHidden(true)
-            TextField("Search for an Address or Place", text: $query)
-                .submitLabel(.search)
-                .autocorrectionDisabled()
-                .onSubmit { Task { await search() } }
-                .accessibilityIdentifier("saved-place-search")
-            if !query.isEmpty {
-                Button { query = "" } label: { ThemedIcon(Theme.Icon.clear).foregroundStyle(.tertiary) }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Clear Search")
-            }
-        }
+        SearchCapsuleField(
+            prompt: String(localized: "Search for an Address or Place"),
+            text: $query,
+            surface: .plain(adaptBeautifulUI: true),
+            iconHiddenFromAccessibility: true,
+            fieldID: "saved-place-search",
+            onSubmit: { Task { await search() } }
+        )
     }
 
     private func candidate(_ title: String, detail: String?) -> some View {

@@ -217,31 +217,23 @@ struct AssistantFullSearch: View {
     }
 
     private var bar: some View {
-        HStack(spacing: Theme.Space.m) {
-            HStack(spacing: Theme.Space.s) {
-                ThemedIcon(Theme.Icon.search).foregroundStyle(.secondary)
-                let placeholder = switch scope {
-                case .chats: String(localized: "Search Chats [Assistant Sidebar 55c9e4]")
-                case .agents: String(localized: "Search Agents [Full Search]")
-                case .places: String(localized: "Jump to Page or Space…")
-                }
-                TextField(placeholder, text: $query)
-                    .font(Theme.Font.body)
-                    .focused($focused)
-                    .submitLabel(.search)
-                    .autocorrectionDisabled()
-                    .accessibilityIdentifier("full-search-field")
-                if !query.isEmpty {
-                    // Hit as a finger-sized square over the field's end, the glyph where it was (#6577).
-                    Button { query = "" } label: { ThemedIcon(Theme.Icon.clear).foregroundStyle(.tertiary).tapTargetOutset(.all) }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Clear Search")
-                        .accessibilityIdentifier("full-search-clear")
-                }
-            }
-            .padding(.horizontal, Theme.Space.l)
-            .scaledFrame(minHeight: Theme.Size.tapTarget)
-            .modifier(ComposerSurface())
+        let placeholder = switch scope {
+        case .chats: String(localized: "Search Chats [Assistant Sidebar 55c9e4]")
+        case .agents: String(localized: "Search Agents [Full Search]")
+        case .places: String(localized: "Jump to Page or Space…")
+        }
+        return HStack(spacing: Theme.Space.m) {
+            SearchCapsuleField(
+                prompt: placeholder,
+                text: $query,
+                focused: $focused,
+                surface: .composer(minHeight: Theme.Size.tapTarget),
+                horizontalPadding: Theme.Space.l,
+                font: Theme.Font.body,
+                clearTarget: .outset,
+                fieldID: "full-search-field",
+                clearID: "full-search-clear"
+            )
             Button { dismiss() } label: {
                 ChromeCircleLabel(symbol: Theme.Icon.close, style: .composer, metrics: .topBar)
             }

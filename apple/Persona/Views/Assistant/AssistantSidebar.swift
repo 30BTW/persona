@@ -2116,32 +2116,15 @@ extension AssistantSidebar {
         drawer == nil
     }
 
-    /// The open search field; in the BeautifulUI style SidebarNav's.
-    @ViewBuilder private var searchField: some View {
-        if AppStyle.current.usesBeautifulUI {
-            BUISearchField(String(localized: "Search Chats [Assistant Sidebar 55c9e4]"), text: Bindable(ui).query, focused: $searching, clearLabel: String(localized: "Clear Search"))
-                .autocorrectionDisabled()
-        } else {
-            HStack(spacing: Theme.Space.s) {
-                ThemedIcon(Theme.Icon.search).font(Theme.Font.secondaryMedium).foregroundStyle(.secondary)
-                searchInput
-                if !ui.query.isEmpty {
-                    Button { ui.query = "" } label: { ThemedIcon(Theme.Icon.clear).foregroundStyle(.tertiary) }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Clear Search")
-                }
-            }
-            .padding(.horizontal, Theme.Space.m)
-            .scaledFrame(height: Theme.Size.avatar)
-            .background(Theme.Fill.chip, in: .capsule)
-        }
-    }
-
-    private var searchInput: some View {
-        TextField(String(localized: "Search Chats [Assistant Sidebar 55c9e4]"), text: Bindable(ui).query)
-            .focused($searching)
-            .submitLabel(.search)
-            .autocorrectionDisabled()
+    /// The open search field; delegates to `SearchCapsuleField` (which adapts to `BUISearchField` under BeautifulUI).
+    private var searchField: some View {
+        SearchCapsuleField(
+            prompt: String(localized: "Search Chats [Assistant Sidebar 55c9e4]"),
+            text: Bindable(ui).query,
+            focused: $searching,
+            surface: .chip(height: Theme.Size.avatar),
+            iconFont: Theme.Font.secondaryMedium
+        )
     }
 
     // MARK: Spaces (#13500)
@@ -3583,25 +3566,19 @@ extension AssistantSidebar {
                 .foregroundStyle(.secondary)
                 .accessibilityIdentifier("sidebar-search")
             } else {
-                HStack(spacing: Theme.Space.xs) {
-                    ThemedIcon(Theme.Icon.search)
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
-                    searchInput
-                        .tapTargetHeight()
-                        .onSubmit { searching = false }
-                        .accessibilityIdentifier("assistant-sidebar-search")
-                    if !ui.query.isEmpty {
-                        Button { ui.query = "" } label: {
-                            ThemedIcon(Theme.Icon.clear)
-                                .foregroundStyle(.secondary)
-                                .tapTargetFrame()
-                                .contentShape(.rect)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Clear Search")
-                    }
-                }
+                SearchCapsuleField(
+                    prompt: String(localized: "Search Chats [Assistant Sidebar 55c9e4]"),
+                    text: Bindable(ui).query,
+                    focused: $searching,
+                    surface: .plain(adaptBeautifulUI: false),
+                    spacing: Theme.Space.xs,
+                    iconHiddenFromAccessibility: true,
+                    clearTint: .secondary,
+                    clearTarget: .tapTarget,
+                    fieldID: "assistant-sidebar-search",
+                    tapTargetInputHeight: true,
+                    onSubmit: { searching = false }
+                )
             }
         }
         .font(Theme.Font.secondary)

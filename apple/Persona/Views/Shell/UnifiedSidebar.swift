@@ -170,18 +170,43 @@ extension EnvironmentValues {
     @Entry var unifiedPath: Binding<NavigationPath>? = nil
 }
 
-/// How many Agents need the user, on the Sidebar layout's sidebar button while the column is folded away (#6332): the
-/// count the Separate layout's switch and tabs show (`agentsWaiting`), in the same badge. Its own view, so only it is
-/// drawn again as the count changes.
+/// Displays pending "Needs You" attention state on sidebar/drawer triggers in either numeric badge or compact dot form
+/// (scoped observation, P5).
 struct SidebarWaitingBadge: View {
+    enum Style: Equatable, Sendable {
+        /// Numeric `CountBadge` offset at the top-trailing corner of a standard sidebar or drawer trigger.
+        case count
+        /// Minimalist ringed dot tucked inside a compact floating glass capsule trigger.
+        case dot
+    }
+
     @Environment(AppModel.self) private var model
+    var style: Style = .count
+
+    /// Convenience factory for the compact floating attention dot variant.
+    static func dot() -> Self {
+        Self(style: .dot)
+    }
 
     var body: some View {
         if let waiting = model.agentsWaiting, waiting > 0 {
-            CountBadge(count: waiting, look: .needs, label: StateName.count(.needsYou, waiting))
-                .offset(x: Theme.Space.xs, y: -Theme.Space.xs)
-                .allowsHitTesting(false)
-                .accessibilityIdentifier("sidebar-button-needs")
+            Group {
+                switch style {
+                case .count:
+                    CountBadge(count: waiting, look: .needs, label: StateName.count(.needsYou, waiting))
+                        .offset(x: Theme.Space.xs, y: -Theme.Space.xs)
+                case .dot:
+                    Circle()
+                        .fill(Theme.tabBarBadge)
+                        .scaledFrame(width: Theme.Size.dot, height: Theme.Size.dot)
+                        .overlay(Circle().strokeBorder(Theme.pageBackground, lineWidth: Theme.Size.line))
+                        .padding(.top, Theme.Space.xs)
+                        .padding(.trailing, Theme.Space.xs)
+                        .accessibilityLabel(StateName.count(.needsYou, waiting))
+                }
+            }
+            .allowsHitTesting(false)
+            .accessibilityIdentifier("sidebar-button-needs")
         }
     }
 }

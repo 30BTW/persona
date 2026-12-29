@@ -680,7 +680,7 @@ struct KBKindBar: View {
     /// kind's count is known only once its list is read, when it is first picked, so its chip grew then and pushed the
     /// chips after it along or onto another row.
     private var filterChips: some View {
-        LarkFlowLayout(spacing: Theme.Space.xs, lineSpacing: Theme.Space.sm) {
+        FlowLayoutRow(spacing: Theme.Space.xs, lineSpacing: Theme.Space.sm) {
             ForEach(KBKind.listed) { k in
                 BUIFilterChip(k.title, isActive: k == kind) {
                     Haptics.tap()
@@ -697,7 +697,7 @@ struct KBKindBar: View {
             HStack(spacing: Theme.Space.s) { chips(icons: true, padding: Theme.Space.m) }
             HStack(spacing: Theme.Space.sm) { chips(icons: false, padding: Theme.Space.m) }
             HStack(spacing: Theme.Space.xs) { chips(icons: false, padding: Theme.Space.s) }
-            LarkFlowLayout(spacing: Theme.Space.sm, lineSpacing: Theme.Space.s) { chips(icons: true, padding: Theme.Space.m) }
+            FlowLayoutRow(spacing: Theme.Space.sm, lineSpacing: Theme.Space.s) { chips(icons: true, padding: Theme.Space.m) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -1304,7 +1304,7 @@ struct KnowledgeDetailView: View {
                 Text(line).font(Theme.Font.body).foregroundStyle(.primary.opacity(0.85)).fixedSize(horizontal: false, vertical: true)
             }
             if let tags = e.tags, !tags.isEmpty {
-                LarkFlowLayout(spacing: 6, lineSpacing: 6) {
+                FlowLayoutRow(spacing: 6, lineSpacing: 6) {
                     ForEach(tags, id: \.self) { t in KBPill(text: "#" + t) }
                 }
             }

@@ -780,48 +780,6 @@ struct RolePipelineTechnicalDetails: View {
     }
 }
 
-/// Wraps recovery and action buttons onto as many rows as the card needs, so no action is clipped off the card edge.
-struct RolePipelineFlowLayout: Layout {
-    var spacing: CGFloat = Theme.Space.xs
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let maxWidth = proposal.width ?? .infinity
-        var x: CGFloat = 0
-        var y: CGFloat = 0
-        var rowHeight: CGFloat = 0
-        var usedWidth: CGFloat = 0
-        for view in subviews {
-            let size = view.sizeThatFits(.unspecified)
-            if x > 0 && x + size.width > maxWidth {
-                x = 0
-                y += rowHeight + spacing
-                rowHeight = 0
-            }
-            x += size.width + spacing
-            usedWidth = max(usedWidth, x - spacing)
-            rowHeight = max(rowHeight, size.height)
-        }
-        return CGSize(width: min(usedWidth, maxWidth), height: y + rowHeight)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX
-        var y = bounds.minY
-        var rowHeight: CGFloat = 0
-        for view in subviews {
-            let size = view.sizeThatFits(.unspecified)
-            if x > bounds.minX && x + size.width > bounds.maxX {
-                x = bounds.minX
-                y += rowHeight + spacing
-                rowHeight = 0
-            }
-            view.place(at: CGPoint(x: x, y: y), anchor: .topLeading, proposal: ProposedViewSize(width: size.width, height: size.height))
-            x += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
-        }
-    }
-}
-
 /// Buttons for the server's suggested_actions only. `skip_review` asks for a second confirmation at the card level.
 struct RolePipelineRecoveryButtons: View {
     var summary: RolePipelineSummary
@@ -832,7 +790,7 @@ struct RolePipelineRecoveryButtons: View {
     var body: some View {
         let actions = RolePipelineDockLogic.suggestedActions(summary)
         if !actions.isEmpty {
-            RolePipelineFlowLayout(spacing: Theme.Space.xs) {
+            FlowLayoutRow(spacing: Theme.Space.xs) {
                 if !compact {
                     Text(String(localized: "Recovery actions"))
                         .font(Theme.Font.label)
@@ -1069,7 +1027,7 @@ struct MainPipelineDockCard: View {
                     requestRecover(item.todo, action)
                 }
             }
-            RolePipelineFlowLayout(spacing: Theme.Space.s) {
+            FlowLayoutRow(spacing: Theme.Space.s) {
                 Button {
                     Haptics.tap()
                     onOpenTask(item.id)

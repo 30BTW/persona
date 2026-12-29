@@ -208,55 +208,6 @@ struct LarkInlineText: View {
     }
 }
 
-// MARK: - Layout helpers
-
-/// Wraps children onto as many rows as needed (buttons in an action row, tags, chips).
-struct LarkFlowLayout: Layout {
-    var spacing: CGFloat = 8
-    var lineSpacing: CGFloat = 8
-    /// Lines end at the right edge (under my messages, which sit on the right).
-    var trailing = false
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? .infinity
-        var x: CGFloat = 0, y: CGFloat = 0, row: CGFloat = 0, widest: CGFloat = 0
-        for s in subviews {
-            let size = s.sizeThatFits(ProposedViewSize(width: width, height: nil))
-            if x > 0 && x + size.width > width { y += row + lineSpacing; x = 0; row = 0 }
-            x += size.width + spacing
-            row = max(row, size.height)
-            widest = max(widest, x - spacing)
-        }
-        return CGSize(width: proposal.width ?? widest, height: y + row)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        // Lines first (which subviews, how wide), then each line placed from the left or ending at the right.
-        var lines: [(items: [(LayoutSubview, CGSize)], width: CGFloat, height: CGFloat)] = []
-        var x: CGFloat = 0
-        for s in subviews {
-            let size = s.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
-            if lines.isEmpty || (x > 0 && x + size.width > bounds.width) {
-                lines.append(([], 0, 0))
-                x = 0
-            }
-            lines[lines.count - 1].items.append((s, size))
-            lines[lines.count - 1].width = x + size.width
-            lines[lines.count - 1].height = max(lines[lines.count - 1].height, size.height)
-            x += size.width + spacing
-        }
-        var y = bounds.minY
-        for line in lines {
-            var x = trailing ? bounds.maxX - min(line.width, bounds.width) : bounds.minX
-            for (s, size) in line.items {
-                s.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(width: min(size.width, bounds.width), height: size.height))
-                x += size.width + spacing
-            }
-            y += line.height + lineSpacing
-        }
-    }
-}
-
 nonisolated enum LarkFormat {
     // Card bodies call the parser for every node on every redraw; the fixed expressions are compiled once.
     private static let cardMarkup = try! NSRegularExpression(

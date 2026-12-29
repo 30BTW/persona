@@ -2068,7 +2068,7 @@ struct InboxPage: View {
     @ViewBuilder private var filters: some View {
         if AppStyle.current.usesBeautifulUI {
             InboxFiltersAdaptiveContainer {
-                LarkFlowLayout(spacing: Theme.Space.xs, lineSpacing: Theme.Space.sm) {
+                FlowLayoutRow(spacing: Theme.Space.xs, lineSpacing: Theme.Space.sm) {
                     beautifulFilterChips
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

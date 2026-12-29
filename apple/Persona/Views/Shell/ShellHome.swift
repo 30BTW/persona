@@ -735,7 +735,11 @@ struct ShellDestinations: ViewModifier {
                 }
                 .navigationDestination(for: AssistantProfileRoute.self) { routed($0.destination) }
                 .modifier(InboxDestinations(accounts: accounts.accounts, inboxChat: routeChat, openFeishu: { path.append($0) }))
-                .modifier(AgentRoutes(path: $path, on: agentRoutes, chat: routeChat, openFeishu: { path.append($0) }))
+                .modifier(AgentRouteDestinations(
+                    path: $path,
+                    enabled: agentRoutes,
+                    style: .shell(chat: routeChat, openFeishu: { path.append($0) })
+                ))
                 .navigationDestination(for: InboxChatRoute.self) { r in routed(ChatView(key: r.key, itemManager: r.manager).id(r.key)) }
                 .environment(\.feishuOpen) { path.append($0) }
                 .environment(\.pushInboxChat, routeChat)
@@ -754,49 +758,6 @@ struct ShellDestinations: ViewModifier {
         content
             .modifier(InboxDestinationEnvironment(chat: routeChat, openFeishu: { path.append($0) }))
             .environment(\.splitPush, splitPush)
-    }
-
-    /// What the Agents list registers as well: here only where it does not (the shell, the iPad's Persona tab).
-    private struct AgentRoutes: ViewModifier {
-        @Binding var path: NavigationPath
-        var on: Bool
-        var chat: ((InboxChatRoute) -> Void)?
-        var openFeishu: ((FeishuRoute) -> Void)?
-
-        func body(content: Content) -> some View {
-            if on {
-                content
-                    .navigationDestination(for: TodoDetailRoute.self) { r in
-                        TodoDetailView(todoID: r.id, openDetail: { (route: TodoDetailRoute) in path.append(route) })
-                            .modifier(InboxDestinationEnvironment(chat: chat, openFeishu: openFeishu))
-                    }
-                    .navigationDestination(for: MachineListRoute.self) { r in
-                        MachinesView(initialSection: r.section)
-                            .modifier(InboxDestinationEnvironment(chat: chat, openFeishu: openFeishu))
-                    }
-                    .navigationDestination(for: MachineDetailRoute.self) { r in
-                        MachineDetailView(ref: r.ref)
-                            .modifier(InboxDestinationEnvironment(chat: chat, openFeishu: openFeishu))
-                    }
-                    .navigationDestination(for: MachineUsageMapRoute.self) { r in
-                        UsageMapView(route: r)
-                            .modifier(InboxDestinationEnvironment(chat: chat, openFeishu: openFeishu))
-                    }
-                    .navigationDestination(for: TerminalsRoute.self) { r in
-                        TerminalsView(only: r.machine)
-                            .modifier(InboxDestinationEnvironment(chat: chat, openFeishu: openFeishu))
-                    }
-                    .navigationDestination(for: HomeTerminalRoute.self) { r in
-                        HomeTerminalView(initialMachine: r.machine, initialTerminal: r.terminal)
-                            .modifier(InboxDestinationEnvironment(chat: chat, openFeishu: openFeishu))
-                    }
-                    .navigationDestination(for: SessionKey.self) { key in
-                        ChatView(key: key).id(key).modifier(InboxDestinationEnvironment(chat: chat, openFeishu: openFeishu))
-                    }
-            } else {
-                content
-            }
-        }
     }
 
     /// The Sidebar layout's places are the split's first pages: no back to the conversation under them (#6332).

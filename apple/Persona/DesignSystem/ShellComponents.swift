@@ -788,11 +788,65 @@ struct ShellCircleButton: View {
 /// the z are top right). A ring in the page's color sets it apart from the face. The button reads all of it itself:
 /// the bars around it are not drawn again with each push (#178).
 struct ShellPersonaButton: View {
+    enum Presentation: Equatable, Sendable {
+        /// Standard shell top-bar / side-rail avatar (scales with Dynamic Type from `tapTarget`, shows `InboxDot`).
+        case shell
+        /// Compact capsule drawer trigger inside `ConversationCapsuleTopBar` (`wellL` face or roomy `HistoryMark`).
+        case capsule
+    }
+
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.tabIsActive) private var inFront
     var id: String
+    var key: SessionKey?
+    var machineID: String?
+    var presentation: Presentation
+    var history: Bool
+    var hint: String?
     var action: () -> Void
-    var history = false
+
+    init(
+        id: String,
+        key: SessionKey? = nil,
+        machineID: String? = nil,
+        presentation: Presentation = .shell,
+        history: Bool = false,
+        hint: String? = nil,
+        action: @escaping () -> Void
+    ) {
+        self.id = id
+        self.key = key
+        self.machineID = machineID
+        self.presentation = presentation
+        self.history = history
+        self.hint = hint
+        self.action = action
+    }
+
+    init(id: String, action: @escaping () -> Void, history: Bool) {
+        self.init(id: id, history: history, action: action)
+    }
+
+    /// Convenience builder for compact capsule drawer triggers inside `ConversationCapsuleTopBar`.
+    static func capsule(
+        id: String,
+        key: SessionKey?,
+        machineID: String? = nil,
+        history: Bool = false,
+        hint: String? = nil,
+        action: @escaping () -> Void
+    ) -> Self {
+        Self(
+            id: id,
+            key: key,
+            machineID: machineID,
+            presentation: .capsule,
+            history: history,
+            hint: hint,
+            action: action
+        )
+    }
 
     /// How far up and left of the face frame's lower right corner the dot goes so that it lies on the face's rim at
     /// 45°, just inside the round face: its center `face / 2 - dot / 2` from the face's, down and right.
@@ -807,38 +861,72 @@ struct ShellPersonaButton: View {
     }
 
     var body: some View {
-        let key = model.assistantCurrent
-        let state = model.personaState(key, machineID: model.assistantMachineID(key))
-        let inbox = Self.showsInboxDot(InboxStore.shared)
-        // As big as the bar's round buttons (ShellCircleButton's frame): the tap target, growing with the text size.
+        let isCapsule = presentation == .capsule
+        let activeKey = (isCapsule && !history) ? key : (key ?? model.assistantCurrent)
+        let activeMachine = (isCapsule && !history)
+            ? (machineID ?? activeKey?.machineID ?? model.assistantMachineID(activeKey))
+            : (machineID ?? activeKey?.machineID ?? model.assistantMachineID(activeKey))
+        let state = (isCapsule && !history)
+            ? model.personaState(activeKey, machineID: activeMachine, inFront: inFront)
+            : model.personaState(activeKey, machineID: activeMachine)
+        let inbox = (!isCapsule || history) ? Self.showsInboxDot(InboxStore.shared) : false
         let k = Theme.sizeScale(typeSize)
         let dot = Theme.Size.dotXL * k
+        let valueText: String = (!isCapsule || history)
+            ? [String(localized: "\(model.assistantShownName), \(state.title)"),
+               inbox ? String(localized: "Something in the Inbox needs you") : nil]
+                .compactMap { $0 }.joined(separator: String(localized: ", ", comment: "List separator"))
+            : ""
+        let hintText = hint ?? ((!isCapsule || history) ? String(localized: "Opens the sidebar") : "")
+
         Button {
             Haptics.tap()
             action()
         } label: {
             if history {
-                HistoryMark()
-                    .tapTargetFrame()
-                    .contentShape(.circle)
-                    .chromeSurface(in: Circle())
+                if isCapsule {
+                    HistoryMark(roomy: true)
+                        .frame(width: Theme.PhoneChats.doneHeight, height: Theme.PhoneChats.doneHeight)
+                        .contentShape(.circle)
+                } else {
+                    HistoryMark()
+                        .tapTargetFrame()
+                        .contentShape(.circle)
+                        .chromeSurface(in: Circle())
+                }
             } else {
-                PersonaDot(size: Theme.Size.tapTarget * k, state: state)
+                PersonaDot(size: isCapsule ? Theme.Size.wellL : Theme.Size.tapTarget * k, state: state)
                     .contentShape(.circle)
             }
         }
         .buttonStyle(.plain)
+        .modifier(CapsuleHistorySurfaceModifier(active: isCapsule && history))
         .overlay(alignment: .bottomTrailing) {
-            if inbox && !history {
+            if !isCapsule && inbox && !history {
                 let shift = Self.dotShift(face: Theme.Size.tapTarget * k, dot: dot)
                 InboxDot(size: dot).offset(x: shift, y: shift)
             }
         }
-        .accessibilityLabel("Chat History [Shell Components 60636b]")
-        .accessibilityValue([String(localized: "\(model.assistantShownName), \(state.title)"), inbox ? String(localized: "Something in the Inbox needs you") : nil]
-            .compactMap { $0 }.joined(separator: String(localized: ", ", comment: "List separator")))
-        .accessibilityHint("Opens the sidebar")
+        .accessibilityLabel(String(localized: "Chat History [Shell Components 60636b]"))
+        .modifier(OptionalAccessibilityValueModifier(value: valueText))
+        .accessibilityHint(hintText)
         .accessibilityIdentifier(id)
+    }
+
+    private struct CapsuleHistorySurfaceModifier: ViewModifier {
+        let active: Bool
+
+        @ViewBuilder func body(content: Content) -> some View {
+            if active { content.chromeSurface(in: Circle()) } else { content }
+        }
+    }
+
+    private struct OptionalAccessibilityValueModifier: ViewModifier {
+        let value: String
+
+        @ViewBuilder func body(content: Content) -> some View {
+            if value.isEmpty { content } else { content.accessibilityValue(value) }
+        }
     }
 }
 

@@ -2180,38 +2180,20 @@ extension EnvironmentValues {
     @Entry var phoneSettings = false
 }
 
-/// Applies Settings' `.pageSearchable` with `.automatic` placement under vertical side bars (iPhone Duo) to prevent
-/// UIKit's collapsible drawer search bar from entering a safe-area layout loop during interactive back-swipes (#12777).
+/// Applies Settings' `.pageSearchable` with `.automatic` placement under vertical side bars (iPhone Duo or DEBUG
+/// `-sideBars YES`) to prevent UIKit's collapsible drawer search bar from entering a safe-area layout loop during
+/// interactive back-swipes (#12777).
 struct SettingsSearchable: ViewModifier {
     @Binding var text: String
     let prompt: String
 
-    #if compiler(>=6.4) && os(iOS)
-    @available(iOS 27.1, *)
-    private struct VerticalEdgeAware: ViewModifier {
-        @Environment(\.toolbarVerticalEdge) private var edge
-        @Binding var text: String
-        let prompt: String
-
-        func body(content: Content) -> some View {
+    func body(content: Content) -> some View {
+        WithVerticalBars { sideBars in
             content.pageSearchable(
                 text: $text,
-                placement: SettingsView.searchPlacement(verticalBars: edge != nil),
+                placement: SettingsView.searchPlacement(verticalBars: sideBars),
                 prompt: prompt
             )
         }
-    }
-    #endif
-
-    func body(content: Content) -> some View {
-        #if compiler(>=6.4) && os(iOS)
-        if #available(iOS 27.1, *) {
-            content.modifier(VerticalEdgeAware(text: $text, prompt: prompt))
-        } else {
-            content.pageSearchable(text: $text, placement: SettingsView.searchPlacement(verticalBars: false), prompt: prompt)
-        }
-        #else
-        content.pageSearchable(text: $text, placement: SettingsView.searchPlacement(verticalBars: false), prompt: prompt)
-        #endif
     }
 }

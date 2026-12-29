@@ -757,22 +757,13 @@ struct TodosView: View {
     }
 
     private var searchRow: some View {
-        HStack(spacing: Theme.Space.s) {
-            ThemedIcon(Theme.Icon.search)
-                .font(Theme.Font.secondaryMedium)
-                .foregroundStyle(.secondary)
-            TextField(String(localized: "Search to-dos"), text: $query)
-                .textFieldStyle(.plain)
-            if !query.isEmpty {
-                Button { query = "" } label: {
-                    ThemedIcon(Theme.Icon.clear).foregroundStyle(.tertiary)
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(.horizontal, Theme.Space.m)
-        .scaledFrame(height: Theme.Size.avatar)
-        .background(Theme.Fill.chip, in: .capsule)
+        SearchCapsuleField(
+            prompt: String(localized: "Search to-dos"),
+            text: $query,
+            surface: .chip(height: Theme.Size.avatar),
+            iconFont: Theme.Font.secondaryMedium,
+            plainTextFieldStyle: true
+        )
         .padding(.horizontal, Theme.Space.page)
         .padding(.vertical, Theme.Space.xs)
     }

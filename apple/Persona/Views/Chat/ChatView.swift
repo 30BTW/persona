@@ -650,10 +650,13 @@ struct ChatView: View {
             #if os(iOS)
             // On unfolded Duo / iPad regular width (`columns == .detailOnly` portrait), replacing `conversationPage` with
             // an Agent `ChatView` root can leave UIKit's `UINavigationBar` frame uncollapsed (~106 pt ghost safe-area inset)
-            // despite `.toolbarVisibility(.hidden, for: .navigationBar)`. Mirror `RootBarHidden` to collapse it immediately.
+            // despite `.toolbarVisibility(.hidden, for: .navigationBar)`. Collapse it via `HiddenNavBarBridge`.
             .background {
                 if style == .dev, horizontalSizeClass == .regular, !backgroundActivity, !sideBars {
-                    ChatNavBarHidden()
+                    HiddenNavBarBridge(
+                        delays: HiddenNavBarBridge.chatDelays,
+                        requireSingleViewController: false
+                    )
                 }
             }
             #endif
@@ -7583,11 +7586,7 @@ struct ChatView: View {
             )
             #else
             // The page's fog from the very top, so messages scrolling up do not show through the title.
-            GeometryReader { g in
-                TopFog(solidHeight: g.safeAreaInsets.top + g.size.height, fadeHeight: 16, opaqueSolid: true)
-                    .frame(height: g.safeAreaInsets.top + g.size.height + 16)
-                    .offset(y: -g.safeAreaInsets.top)
-            }
+            DuoColumnTopFog(surfaceColor: Theme.pageBackground, solid: nil, fade: Theme.Space.l, opaqueSolid: true)
             #endif
         }
         .animation(Theme.Motion.layout, value: composerTyping)
@@ -10207,21 +10206,15 @@ struct Composer: View, Equatable {
             if let voice, inCall {
                 voice.bar(key: key, label: nil)
                     .transition(.opacity)
-            } else if usesShellComposer {
-                // The shell's composer (docs/apple/ios.md「New shell」), whatever the style: the assistant's and an agent's (#1091).
-                // `ComposerShellHost` constructs `Binding(get:set:)` in a child body so outer `Composer.body` never
-                // subscribes to `ComposerDraftState.text` or `ComposerSelectionBox.selection` on every keystroke (#32101).
+            } else {
+                #if os(iOS)
+                // On iOS `ChatComposerKind.card` is always `true`, so iOS compiles directly to `ComposerShellHost`
+                // without retaining unreachable `PromptComposer` / `ComposerRow` branches.
                 ComposerShellHost(draft: draftState, selectionBox: selectionBox, writeDraft: { applyTypedDraft($0) },
                                   placeholder: showQueueHint ? String(localized: "Add a note (queued)")
                                       : (suggestion ?? assistantPlaceholder),
                                   showsFieldHoldPrompt: !showQueueHint && suggestion == nil,
-                                  focused: {
-                                      #if os(iOS)
-                                      $shellFocused
-                                      #else
-                                      $fieldFocused
-                                      #endif
-                                  }(), canSend: canSend,
+                                  focused: $shellFocused, canSend: canSend,
                                   hasAttachments: hasAttachments,
                                   stop: status.isActive && session?.canInterrupt == true ? { Task { await model.interrupt(key) } } : nil,
                                   voice: voiceEntry,
@@ -10233,34 +10226,15 @@ struct Composer: View, Equatable {
                                   openAttach: attachOpener,
                                   glows: glowsWhileReplying,
                                   dictationHints: { [model, key] in DictationLanguage.ownerTexts(model.chat(key).items) },
-                                  dictationRequest: {
-                                      #if os(iOS)
-                                      floatingController?.pendingDictationRequest
-                                      #else
-                                      nil
-                                      #endif
-                                  }(),
-                                  takeDictation: {
-                                      #if os(iOS)
-                                      floatingController.map { controller in { controller.takeDictation($0) } }
-                                      #else
-                                      nil
-                                      #endif
-                                  }(),
-                                  onDictationActiveChange: {
-                                      #if os(iOS)
-                                      floatingController.map { controller in
-                                          { active in
-                                              controller.isDictating = active
-                                          }
+                                  dictationRequest: floatingController?.pendingDictationRequest,
+                                  takeDictation: floatingController.map { controller in { controller.takeDictation($0) } },
+                                  onDictationActiveChange: floatingController.map { controller in
+                                      { active in
+                                          controller.isDictating = active
                                       }
-                                      #else
-                                      nil
-                                      #endif
-                                  }(),
+                                  },
                                   pasteImage: { add($0) },
                                   send: { deliverOrGate() }) {
-                    #if os(iOS)
                     // The iPhone's tap opens the panel, its touch and hold this menu; the iPad's + is the menu, with
                     // Photos and Files first.
                     let filesPlacement = composerPlacement?.deviceVisibility(of: ComposerActionPlacement.attachLocal.id)
@@ -10276,18 +10250,6 @@ struct Composer: View, Equatable {
                         }
                     }
                     AttachMenuItems(sections: attachMenuSections)
-                    #else
-                    Button { showPhotos = true } label: { Label("Photos", systemImage: Theme.Icon.photos) }
-                    if CameraPicker.isAvailable {
-                        Button { showCamera = true } label: { Label("Take Photo [Chat View 6e3a10]", systemImage: Theme.Icon.camera) }
-                    }
-                    moduleMenuItems
-                    Button { showFiles = true } label: { Label("Files", systemImage: Theme.Icon.file) }
-                    mentionMenuItem
-                    voiceMenuItem
-                    extensionPrompts
-                    if !shellChat || offersMainClear { quickCommands } // an agent's, as its composer offered them before the shell's; the main chat adds /clear (#5100)
-                    #endif
                 } modes: {
                     SessionModesMenu(key: key, session: session, picksModel: canPickModel, setsModes: setsModes,
                                      setsEffortOnly: setsEffortOnly, mainConversation: isMainAssistantChat,
@@ -10303,137 +10265,179 @@ struct Composer: View, Equatable {
                                      shown: .read(model, key: key, session: session))
                 } top: {
                     if assistantChrome { ComposerTopSlot(key: key) }
-                    #if os(iOS)
                     if !covered, allowsSend {
                         PinnedSavedPromptRow(key: key) { id, epoch in fillSavedPrompt(id, epoch: epoch, pinned: true) }
                     }
                     ComposerAttachmentShortcuts(placement: composerPlacement, files: { showFiles = true }, mention: reference)
-                    #endif
                 }
-                #if os(iOS)
                 .modifier(PhoneEffortMenu(source: phoneEffortSource, apply: applyPhoneEffort))
                 .environment(\.composerPlacement, composerPlacement)
-                #endif
                 .environment(\.composerListKeys, activeListKeys)
-            } else if AppStyle.current.usesBeautifulUI {
-                // The BeautifulUI style's prompt bar; every other style keeps the original input line. Its direct
-                // model action opens the main chat's Change Model sheet, including on macOS (#6542).
-                PromptComposer(placeholder: showQueueHint ? String(localized: "Add a note (queued)") : (suggestion ?? placeholder ?? String(localized: "Message Claude")),
-                               text: textBinding, selection: selectionBinding, focused: $fieldFocused,
-                               hasAttachments: hasAttachments,
-                               disabled: isResumingStopped,
-                               stop: status.isActive && model.session(key)?.canInterrupt == true ? { Task { await model.interrupt(key) } } : nil,
-                               attach: PromptItems.attachments(camera: CameraPicker.isAvailable, modules: Modules.registry.composerActions)
-                                   + (model.voice?.listsVoiceChat == true ? [PromptItems.voice] : []),
-                               offersRoles: offersRoleMentions,
-                               mentions: mentions,
-                               commands: promptCommands,
-                               models: canPickModel ? PromptItems.composerModels(running: model.session(key)?.shownModel, list: runningModels) : [],
-                               modelID: PromptItems.runningModelID(model.session(key)?.shownModel, list: runningModels),
-                               assistantModelName: assistantModelPickAvailable ? (assistantEffectiveName ?? String(localized: "Change Model…")) : nil,
-                               assistantPick: openAssistantModel,
-                               pickModel: { id in
-                                   let currentSession = model.session(key)
-                                   let pick = PromptItems.modelPick(id, running: currentSession?.shownModel, list: runningModels)
-                                   // while it works, on a node that keeps the pick for after the turn (#38346)
-                                   if pick != .typeID, let queued = SessionModes.queuedPick(currentSession, model: id, effort: SessionModes.keptEffort(current: currentSession?.effort, targetID: id, list: runningModels), list: runningModels) {
-                                       Task { await model.applyQueuedPick(key, queued) }
-                                       return
-                                   }
-                                   switch pick {
-                                   case .typeID: typingModel = true // #1644: through …/modes
-                                   case .keep: break
-                                   // a session whose node takes the model (#6294) or a stopped Claude session (#28681): through …/modes, never as a message
-                                   case .send where currentSession?.sendsModelViaModes == true:
-                                       let keptEffort = SessionModes.keptEffort(current: currentSession?.effort, targetID: id, list: runningModels)
-                                       Task {
-                                           if currentSession?.canEditStoppedClaudeModel == true {
-                                               _ = await model.setModes(key, effort: keptEffort, model: id)
-                                           } else {
-                                               let applied = await model.setModes(key, model: id)
-                                               if applied, let keptEffort {
-                                                   await model.setModes(key, effort: keptEffort)
-                                               }
-                                           }
-                                       }
-                                   case .send(let text): model.sendNow(key, text: text, images: []) // photos and quotes stay for the message
-                                   }
-                               },
-                               onAttach: { source in
-                                   // A PhotosPicker cannot present from inside the menu: these sheets hang off the composer.
-                                   if let action = Modules.registry.composerAction(id: source.id) { moduleSheet = action; return }
-                                   switch source.id {
-                                   case "photo": showPhotos = true
-                                   case "camera": showCamera = true
-                                   case PromptItems.voice.id: startVoice()
-                                   default: showFiles = true
-                                   }
-                               },
-                               onMention: { source in
-                                   guard let ref = PromptItems.quote(source, in: model.sessionsNow) else { return false }
-                                   contexts.wrappedValue.append(ref)
-                                   return true
-                               },
-                               onCommand: { command in
-                                   // by id: a saved prompt of the same name types its text (#11410)
-                                   switch PromptItems.ownCommand(command, permissions: canPickPermissions) {
-                                   case .loop:
-                                       // The bar puts its text in without moving the caret off the "/": what is typed
-                                       // next went in the middle ("/10m check CIloop "). Ours, after the bar has
-                                       // cleared the "/" it took.
-                                       Task { @MainActor in startDraft(SlashCommand.loop.text) }
-                                   case .permissions: showPermissions = true
-                                   case .clear:
-                                       if let action = directionClear { action.start() }
-                                       else if offersMainClear { Task { await runMainClear() } }
-                                       else if canClear { confirmClear = true }
-                                   case nil: return false
-                                   }
-                                   return true
-                               },
-                               quotes: contexts,
-                               pasteImage: { add($0) },
-                               send: { // the bar clears the draft right after
-                                   let t = text
-                                   if startDirectionClear(t) { return }
-                                   if offersMainClear, MainClearCommand.isCommand(t, attachments: ridingAlong) {
-                                       if model.mainClearNeedsConfirmation() {
-                                           confirmMainClear = true
-                                           Task { @MainActor in text = t }
+                #else
+                if usesShellComposer {
+                    ComposerShellHost(draft: draftState, selectionBox: selectionBox, writeDraft: { applyTypedDraft($0) },
+                                      placeholder: showQueueHint ? String(localized: "Add a note (queued)")
+                                          : (suggestion ?? assistantPlaceholder),
+                                      showsFieldHoldPrompt: !showQueueHint && suggestion == nil,
+                                      focused: $fieldFocused, canSend: canSend,
+                                      hasAttachments: hasAttachments,
+                                      stop: status.isActive && session?.canInterrupt == true ? { Task { await model.interrupt(key) } } : nil,
+                                      voice: voiceEntry,
+                                      voiceLabel: model.voice?.iconLabel(key),
+                                      modesTitle: modesTitle,
+                                      modesDisclosure: assistantModelPickAvailable,
+                                      quotes: contexts,
+                                      gate: gate,
+                                      openAttach: attachOpener,
+                                      glows: glowsWhileReplying,
+                                      dictationHints: { [model, key] in DictationLanguage.ownerTexts(model.chat(key).items) },
+                                      dictationRequest: nil,
+                                      takeDictation: nil,
+                                      onDictationActiveChange: nil,
+                                      pasteImage: { add($0) },
+                                      send: { deliverOrGate() }) {
+                        Button { showPhotos = true } label: { Label("Photos", systemImage: Theme.Icon.photos) }
+                        if CameraPicker.isAvailable {
+                            Button { showCamera = true } label: { Label("Take Photo [Chat View 6e3a10]", systemImage: Theme.Icon.camera) }
+                        }
+                        moduleMenuItems
+                        Button { showFiles = true } label: { Label("Files", systemImage: Theme.Icon.file) }
+                        mentionMenuItem
+                        voiceMenuItem
+                        extensionPrompts
+                        if !shellChat || offersMainClear { quickCommands }
+                    } modes: {
+                        SessionModesMenu(key: key, session: session, picksModel: canPickModel, setsModes: setsModes,
+                                         setsEffortOnly: setsEffortOnly, mainConversation: isMainAssistantChat,
+                                         otherModel: canPickModel ? { typingModel = true } : nil,
+                                         assistantPick: openAssistantModel,
+                                         assistantModelName: assistantEffectiveName, pick: pickMode,
+                                         switchAgent: canSwitchEngine ? {
+                                             #if canImport(PersonaAgentSwitch)
+                                             showSwitchAgent = true
+                                             #endif
+                                         } : nil,
+                                         shown: .read(model, key: key, session: session))
+                    } top: {
+                        if assistantChrome { ComposerTopSlot(key: key) }
+                    }
+                    .environment(\.composerListKeys, activeListKeys)
+                } else if AppStyle.current.usesBeautifulUI {
+                    // The BeautifulUI style's prompt bar; every other style keeps the original input line. Its direct
+                    // model action opens the main chat's Change Model sheet, including on macOS (#6542).
+                    PromptComposer(placeholder: showQueueHint ? String(localized: "Add a note (queued)") : (suggestion ?? placeholder ?? String(localized: "Message Claude")),
+                                   text: textBinding, selection: selectionBinding, focused: $fieldFocused,
+                                   hasAttachments: hasAttachments,
+                                   disabled: isResumingStopped,
+                                   stop: status.isActive && model.session(key)?.canInterrupt == true ? { Task { await model.interrupt(key) } } : nil,
+                                   attach: PromptItems.attachments(camera: CameraPicker.isAvailable, modules: Modules.registry.composerActions)
+                                       + (model.voice?.listsVoiceChat == true ? [PromptItems.voice] : []),
+                                   offersRoles: offersRoleMentions,
+                                   mentions: mentions,
+                                   commands: promptCommands,
+                                   models: canPickModel ? PromptItems.composerModels(running: model.session(key)?.shownModel, list: runningModels) : [],
+                                   modelID: PromptItems.runningModelID(model.session(key)?.shownModel, list: runningModels),
+                                   assistantModelName: assistantModelPickAvailable ? (assistantEffectiveName ?? String(localized: "Change Model…")) : nil,
+                                   assistantPick: openAssistantModel,
+                                   pickModel: { id in
+                                       let currentSession = model.session(key)
+                                       let pick = PromptItems.modelPick(id, running: currentSession?.shownModel, list: runningModels)
+                                       // while it works, on a node that keeps the pick for after the turn (#38346)
+                                       if pick != .typeID, let queued = SessionModes.queuedPick(currentSession, model: id, effort: SessionModes.keptEffort(current: currentSession?.effort, targetID: id, list: runningModels), list: runningModels) {
+                                           Task { await model.applyQueuedPick(key, queued) }
                                            return
                                        }
-                                       Task {
-                                           let ok = await model.clearMainContext()
-                                           if !ok { text = t }
+                                       switch pick {
+                                       case .typeID: typingModel = true // #1644: through …/modes
+                                       case .keep: break
+                                       // a session whose node takes the model (#6294) or a stopped Claude session (#28681): through …/modes, never as a message
+                                       case .send where currentSession?.sendsModelViaModes == true:
+                                           let keptEffort = SessionModes.keptEffort(current: currentSession?.effort, targetID: id, list: runningModels)
+                                           Task {
+                                               if currentSession?.canEditStoppedClaudeModel == true {
+                                                   _ = await model.setModes(key, effort: keptEffort, model: id)
+                                               } else {
+                                                   let applied = await model.setModes(key, model: id)
+                                                   if applied, let keptEffort {
+                                                       await model.setModes(key, effort: keptEffort)
+                                                   }
+                                               }
+                                           }
+                                       case .send(let text): model.sendNow(key, text: text, images: []) // photos and quotes stay for the message
                                        }
-                                       return
-                                   }
-                                   if let gate { gate.action(); Task { @MainActor in text = t }; return } // the draft stays
-                                   if held.busy { return holdForUploads(restoring: t) }
-                                   Task {
-                                       let accepted = await sendText(t, draftClearedByBar: true)
-                                       if !accepted, model.restoreUnsentDraft(t, for: key) { selection = nil }
-                                   }
-                               })
-            } else {
-                ComposerRow(placeholder: showQueueHint ? String(localized: "Add a note (queued)") : (suggestion ?? placeholder ?? String(localized: "Message Claude")),
-                            text: textBinding, selection: selectionBinding, focused: $fieldFocused, canSend: canSend,
-                            stop: status.isActive && model.session(key)?.canInterrupt == true ? { Task { await model.interrupt(key) } } : nil,
-                            send: { deliverOrGate() }, quotes: contexts,
-                            gate: gate, pasteImage: { add($0) }) {
-                    // A PhotosPicker inside a Menu never presents (the menu dismisses first): present it from here.
-                    Button { showPhotos = true } label: { Label("Photos", systemImage: Theme.Icon.photos) }
-                    if CameraPicker.isAvailable {
-                        Button { showCamera = true } label: { Label("Take Photo [Chat View 6e3a10]", systemImage: Theme.Icon.camera) }
+                                   },
+                                   onAttach: { source in
+                                       // A PhotosPicker cannot present from inside the menu: these sheets hang off the composer.
+                                       if let action = Modules.registry.composerAction(id: source.id) { moduleSheet = action; return }
+                                       switch source.id {
+                                       case "photo": showPhotos = true
+                                       case "camera": showCamera = true
+                                       case PromptItems.voice.id: startVoice()
+                                       default: showFiles = true
+                                       }
+                                   },
+                                   onMention: { source in
+                                       guard let ref = PromptItems.quote(source, in: model.sessionsNow) else { return false }
+                                       contexts.wrappedValue.append(ref)
+                                       return true
+                                   },
+                                   onCommand: { command in
+                                       // by id: a saved prompt of the same name types its text (#11410)
+                                       switch PromptItems.ownCommand(command, permissions: canPickPermissions) {
+                                       case .loop:
+                                           Task { @MainActor in startDraft(SlashCommand.loop.text) }
+                                       case .permissions: showPermissions = true
+                                       case .clear:
+                                           if let action = directionClear { action.start() }
+                                           else if offersMainClear { Task { await runMainClear() } }
+                                           else if canClear { confirmClear = true }
+                                       case nil: return false
+                                       }
+                                       return true
+                                   },
+                                   quotes: contexts,
+                                   pasteImage: { add($0) },
+                                   send: { // the bar clears the draft right after
+                                       let t = text
+                                       if startDirectionClear(t) { return }
+                                       if offersMainClear, MainClearCommand.isCommand(t, attachments: ridingAlong) {
+                                           if model.mainClearNeedsConfirmation() {
+                                               confirmMainClear = true
+                                               Task { @MainActor in text = t }
+                                               return
+                                           }
+                                           Task {
+                                               let ok = await model.clearMainContext()
+                                               if !ok { text = t }
+                                           }
+                                           return
+                                       }
+                                       if let gate { gate.action(); Task { @MainActor in text = t }; return } // the draft stays
+                                       if held.busy { return holdForUploads(restoring: t) }
+                                       Task {
+                                           let accepted = await sendText(t, draftClearedByBar: true)
+                                           if !accepted, model.restoreUnsentDraft(t, for: key) { selection = nil }
+                                       }
+                                   })
+                } else {
+                    ComposerRow(placeholder: showQueueHint ? String(localized: "Add a note (queued)") : (suggestion ?? placeholder ?? String(localized: "Message Claude")),
+                                text: textBinding, selection: selectionBinding, focused: $fieldFocused, canSend: canSend,
+                                stop: status.isActive && model.session(key)?.canInterrupt == true ? { Task { await model.interrupt(key) } } : nil,
+                                send: { deliverOrGate() }, quotes: contexts,
+                                gate: gate, pasteImage: { add($0) }) {
+                        // A PhotosPicker inside a Menu never presents (the menu dismisses first): present it from here.
+                        Button { showPhotos = true } label: { Label("Photos", systemImage: Theme.Icon.photos) }
+                        if CameraPicker.isAvailable {
+                            Button { showCamera = true } label: { Label("Take Photo [Chat View 6e3a10]", systemImage: Theme.Icon.camera) }
+                        }
+                        moduleMenuItems
+                        Button { showFiles = true } label: { Label("Files", systemImage: Theme.Icon.file) }
+                        voiceMenuItem
+                        extensionPrompts
+                        quickCommands
                     }
-                    moduleMenuItems
-                    Button { showFiles = true } label: { Label("Files", systemImage: Theme.Icon.file) }
-                    voiceMenuItem
-                    extensionPrompts
-                    #if !os(iOS)
-                    quickCommands
-                    #endif
                 }
+                #endif
             }
         }
     }
@@ -13008,26 +13012,19 @@ private struct ChromeHeader<Full: View, Compact: View>: View {
 }
 
 #if os(iOS)
-/// Compact persona face drawer trigger inside an Agent chat's capsule top bar when opened as a drawer root (P5).
+/// Compact persona face drawer trigger inside an Agent chat's capsule top bar; delegates to `ShellPersonaButton`.
 private struct AgentCapsuleDrawerFace: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.tabIsActive) private var inFront
     let key: SessionKey
     let action: () -> Void
 
     var body: some View {
-        let state = model.personaState(key, machineID: key.machineID, inFront: inFront)
-        Button {
-            Haptics.tap()
-            action()
-        } label: {
-            PersonaDot(size: Theme.Size.wellL, state: state)
-                .contentShape(.circle)
-        }
-        .buttonStyle(.plain)
+        ShellPersonaButton.capsule(
+            id: "sidebar-drawer-button",
+            key: key,
+            machineID: key.machineID,
+            action: action
+        )
         .overlay(alignment: .topTrailing) { SidebarWaitingBadge() }
-        .accessibilityLabel(String(localized: "Chat History [Shell Components 60636b]"))
-        .accessibilityIdentifier("sidebar-drawer-button")
     }
 }
 #endif
@@ -13465,123 +13462,6 @@ private extension View {
         opacity(hidden ? 0 : 1).disabled(hidden).accessibilityHidden(hidden)
     }
 }
-
-extension View {
-    /// Whether the system presents this page's bars down the side of the screen (iPhone Duo); always false before iOS 27.1.
-    /// The Agents chat and the pages that host it before it is there (a task's page, a side session's) read the same, so
-    /// their Back is in the same place (#9971). DEBUG `-sideBars YES` says yes on any simulator (screenshots, tests).
-    func readsVerticalBars(_ vertical: Binding<Bool>) -> some View { modifier(VerticalBarsReader(vertical: vertical)) }
-}
-
-private struct VerticalBarsReader: ViewModifier {
-    @Binding var vertical: Bool
-
-    func body(content: Content) -> some View {
-        Group {
-            #if compiler(>=6.4) && os(iOS) // `toolbarVerticalEdge` is in the iOS 27.1 SDK; Xcode 26 (Swift ≤ 6.3) has no such key path
-            if #available(iOS 27.1, *) {
-                content.modifier(VerticalBarsEdgeReader(vertical: $vertical))
-            } else {
-                content
-            }
-            #else
-            content
-            #endif
-        }
-        #if DEBUG
-        .onAppear { if UserDefaults.standard.bool(forKey: "sideBars") { vertical = true } }
-        #endif
-    }
-}
-
-/// Mirrors `RootBarHidden` for regular-width Agent `ChatView` roots so UIKit's `UINavigationController` collapses
-/// its navigation bar immediately when replacing another root inside `NavigationSplitView` (`.detailOnly` portrait).
-#if os(iOS)
-private struct ChatNavBarHidden: UIViewRepresentable {
-    final class Coordinator { var live = true }
-    func makeCoordinator() -> Coordinator { Coordinator() }
-    func makeUIView(context: Context) -> UIView {
-        let v = UIView()
-        v.isUserInteractionEnabled = false
-        return v
-    }
-    static func dismantleUIView(_ v: UIView, coordinator: Coordinator) {
-        coordinator.live = false
-    }
-    func updateUIView(_ v: UIView, context: Context) {
-        let coordinator = context.coordinator
-        for delay in [0.0, 0.25, 0.6] {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak v] in
-                guard coordinator.live, v?.window != nil else { return }
-                var r: UIResponder? = v
-                while let next = r?.next, !(next is UIViewController) { r = next }
-                guard let nav = (r?.next as? UIViewController)?.navigationController,
-                      !nav.isNavigationBarHidden else { return }
-                nav.setNavigationBarHidden(true, animated: false)
-            }
-        }
-    }
-}
-#endif
-
-/// Whether bars are down the side, known on the page's first drawing (`readsVerticalBars` learns it a moment later): a
-/// page whose system Back depends on it has that Back from the start, which iOS's swipe back from anywhere needs (#9971).
-struct WithVerticalBars<Content: View>: View {
-    @ViewBuilder var content: (Bool) -> Content
-
-    #if DEBUG
-    /// `-sideBars YES` (screenshots, tests), read once.
-    static var forced: Bool { VerticalBarsForced.value }
-    #else
-    static var forced: Bool { false }
-    #endif
-
-    var body: some View {
-        #if compiler(>=6.4) && os(iOS) // `toolbarVerticalEdge` is in the iOS 27.1 SDK
-        if #available(iOS 27.1, *) {
-            VerticalBarsEnvironment(content: content)
-        } else {
-            content(Self.forced)
-        }
-        #else
-        content(Self.forced)
-        #endif
-    }
-}
-
-#if DEBUG
-private enum VerticalBarsForced {
-    static let value = UserDefaults.standard.bool(forKey: "sideBars")
-}
-#endif
-
-#if compiler(>=6.4) && os(iOS)
-@available(iOS 27.1, *)
-private struct VerticalBarsEnvironment<Content: View>: View {
-    @Environment(\.toolbarVerticalEdge) private var edge
-    var content: (Bool) -> Content
-
-    var body: some View {
-        #if DEBUG
-        content(edge != nil || VerticalBarsForced.value)
-        #else
-        content(edge != nil)
-        #endif
-    }
-}
-
-@available(iOS 27.1, *)
-private struct VerticalBarsEdgeReader: ViewModifier {
-    @Environment(\.toolbarVerticalEdge) private var edge
-    @Binding var vertical: Bool
-
-    func body(content: Content) -> some View {
-        content.onChange(of: edge != nil, initial: true) { _, v in
-            if vertical != v { vertical = v }
-        }
-    }
-}
-#endif
 
 #if DEBUG
 /// The open conversation (`probe.chat`, docs/apple/ios-state.md): which one, for the tests to check against what was tapped.

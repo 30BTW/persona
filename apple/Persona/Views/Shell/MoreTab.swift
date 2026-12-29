@@ -186,54 +186,70 @@ struct MorePage: View {
     }
 
     private var searchField: some View {
-        Self.searchInput(query: $query, focused: $searching)
-            .padding(.horizontal, Theme.Space.l)
-            .frame(minHeight: Theme.Size.tapTarget)
-            .chromeSurface(in: Capsule())
-            .padding(.horizontal, Theme.Space.l)
-            .padding(.bottom, Theme.Space.s)
+        SearchCapsuleField(
+            prompt: String(localized: "shell.more.search", defaultValue: "Search", comment: "The More tab's search field: narrows the pages by name"),
+            text: $query,
+            focused: $searching,
+            surface: .chrome(minHeight: Theme.Size.tapTarget),
+            horizontalPadding: Theme.Space.l,
+            font: Theme.Font.body,
+            iconHiddenFromAccessibility: true,
+            clearSymbol: Theme.Icon.close,
+            clearTint: .secondary,
+            clearLabel: String(localized: "Clear"),
+            fieldID: "more-search"
+        )
+        .padding(.horizontal, Theme.Space.l)
+        .padding(.bottom, Theme.Space.s)
     }
 
+    @ViewBuilder
     static func searchInput(query: Binding<String>, focused: FocusState<Bool>.Binding,
                             phoneHint: Color? = nil, height: CGFloat = Theme.Size.tapTarget) -> some View {
-        let phone = phoneHint != nil
-        let centered = phone && query.wrappedValue.isEmpty
-        let prompt = phoneHint.map { Text("shell.more.search").foregroundColor($0) }
-        let field = TextField(String(localized: "shell.more.search", defaultValue: "Search", comment: "The More tab's search field: narrows the pages by name"),
-                              text: query, prompt: prompt)
-            .focused(focused)
-            .multilineTextAlignment(centered ? .center : .leading)
-            .submitLabel(.search)
-            .accessibilityIdentifier("more-search")
-        return HStack(spacing: phone ? Theme.Space.flush : Theme.Space.s) {
-            if phone {
-                field.textInputAutocapitalization(.never).autocorrectionDisabled()
+        if let phoneHint {
+            let centered = query.wrappedValue.isEmpty
+            let prompt = Text("shell.more.search").foregroundColor(phoneHint)
+            HStack(spacing: Theme.Space.flush) {
+                TextField(String(localized: "shell.more.search", defaultValue: "Search", comment: "The More tab's search field: narrows the pages by name"),
+                          text: query, prompt: prompt)
+                    .focused(focused)
+                    .multilineTextAlignment(centered ? .center : .leading)
+                    .submitLabel(.search)
+                    .accessibilityIdentifier("more-search")
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
                     .padding(.leading, centered ? Theme.Space.flush : Theme.Space.xs + Theme.Size.tapTarget)
                     .frame(maxWidth: .infinity, minHeight: height)
                     .contentShape(.capsule)
-            } else {
-                ThemedIcon(Theme.Icon.search).foregroundStyle(.secondary).accessibilityHidden(true)
-                field
-            }
-            if !query.wrappedValue.isEmpty {
-                Button {
-                    query.wrappedValue = ""
-                    if phone { focused.wrappedValue = true }
-                } label: {
-                    if phone {
+                if !query.wrappedValue.isEmpty {
+                    Button {
+                        query.wrappedValue = ""
+                        focused.wrappedValue = true
+                    } label: {
                         ThemedIcon(Theme.Icon.clear).foregroundStyle(.secondary)
                             .frame(width: Theme.Size.tapTarget, height: Theme.Size.tapTarget).contentShape(.circle)
-                    } else {
-                        ThemedIcon(Theme.Icon.close).foregroundStyle(.secondary).contentShape(.rect)
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(String(localized: "Clear"))
+                    .accessibilityIdentifier("more-search-clear")
+                    .padding(.trailing, Theme.Space.xs)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(String(localized: "Clear"))
-                .accessibilityIdentifier("more-search-clear", isEnabled: phone)
-                .padding(.trailing, phone ? Theme.Space.xs : Theme.Space.flush)
             }
+            .font(Theme.Font.body)
+        } else {
+            SearchCapsuleField(
+                prompt: String(localized: "shell.more.search", defaultValue: "Search", comment: "The More tab's search field: narrows the pages by name"),
+                text: query,
+                focused: focused,
+                surface: .plain(adaptBeautifulUI: false),
+                font: Theme.Font.body,
+                iconHiddenFromAccessibility: true,
+                clearSymbol: Theme.Icon.close,
+                clearTint: .secondary,
+                clearLabel: String(localized: "Clear"),
+                fieldID: "more-search"
+            )
         }
-        .font(Theme.Font.body)
     }
 
     /// Two columns of cards in rows, each row as tall as its taller card and both cards offered that height, so the two

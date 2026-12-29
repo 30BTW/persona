@@ -108,7 +108,7 @@ struct LarkCardHeader: View {
                 Spacer(minLength: 0)
             }
             if !tags.isEmpty {
-                LarkFlowLayout(spacing: 6, lineSpacing: 6) { ForEach(Array(tags.enumerated()), id: \.offset) { _, t in LarkCardTag(node: t) } }
+                FlowLayoutRow(spacing: 6, lineSpacing: 6) { ForEach(Array(tags.enumerated()), id: \.offset) { _, t in LarkCardTag(node: t) } }
             }
             if texts.count > 1 {
                 LarkInlineText(runs: LarkCardRuns.runs(texts[1], inMarkdown: false), base: LarkTextBase(size: Theme.Level.caption.size, color: .secondary))
@@ -172,7 +172,7 @@ struct LarkCardInlineRun: View {
     var body: some View {
         let chipsOnly = nodes.allSatisfy { $0.tag == "text_tag" || $0.isIcon || ($0.tag == "plain_text" && ($0.text ?? "").trimmingCharacters(in: .whitespaces).isEmpty) }
         if chipsOnly && nodes.contains(where: { $0.tag == "text_tag" }) {
-            LarkFlowLayout(spacing: 6, lineSpacing: 6) {
+            FlowLayoutRow(spacing: 6, lineSpacing: 6) {
                 ForEach(Array(nodes.enumerated()), id: \.offset) { _, n in
                     if n.tag == "text_tag" { LarkCardTag(node: n) } else if n.isIcon { LarkCardIcon(node: n, size: base.size) }
                 }
@@ -346,7 +346,7 @@ struct LarkCardNodeView: View {
                 ForEach(Array(imgs.enumerated()), id: \.offset) { _, i in LarkCardImage(node: i, square: true) }
             })
         case "action":
-            return AnyView(LarkFlowLayout(spacing: 8, lineSpacing: 8) {
+            return AnyView(FlowLayoutRow(spacing: 8, lineSpacing: 8) {
                 ForEach(Array(n.children.enumerated()), id: \.offset) { _, c in LarkCardNodeView(node: c) }
             })
         case "button":
@@ -371,7 +371,7 @@ struct LarkCardNodeView: View {
         case "select_static", "multi_select_static", "select_person", "multi_select_person", "date_picker", "picker_datetime", "picker_time", "input":
             return AnyView(LarkCardField(node: n))
         case "select_img":
-            return AnyView(LarkFlowLayout(spacing: 6) {
+            return AnyView(FlowLayoutRow(spacing: 6, lineSpacing: 8) {
                 ForEach(Array((n.raw["options"]?.array ?? []).enumerated()), id: \.offset) { _, o in
                     if let u = o["image"]?["url"]?.string {
                         LarkRemoteImage(url: u, maxPixel: 300).scaledFrame(width: Theme.Size.box72, height: Theme.Size.box72).clipShape(.rect(cornerRadius: Theme.Radius.control))
@@ -492,7 +492,7 @@ struct LarkCardColumns: View {
                 ForEach(Array(cols.enumerated()), id: \.offset) { _, c in LarkCardNodeView(node: c) }
             }
         } else if mode == "flow" {
-            LarkFlowLayout(spacing: spacing, lineSpacing: spacing) {
+            FlowLayoutRow(spacing: spacing, lineSpacing: spacing) {
                 ForEach(Array(cols.enumerated()), id: \.offset) { _, c in LarkCardNodeView(node: c) }
             }
         } else {
@@ -621,7 +621,7 @@ struct LarkCardColumn: View {
         let spacing = LarkCardView.spacing(node) ?? 6
         Group {
             if node.styleString("direction") == "horizontal" {
-                LarkFlowLayout(spacing: spacing, lineSpacing: spacing) {
+                FlowLayoutRow(spacing: spacing, lineSpacing: spacing) {
                     ForEach(Array(node.children.enumerated()), id: \.offset) { _, c in LarkCardNodeView(node: c) }
                 }
             } else {
