@@ -296,8 +296,9 @@ const maxOwnerDays = 30
 // readChat walks one chat's days back from its last message to floor (exclusive when incremental), at most
 // maxChatDays days, and keeps the owner's own lines. ownerDays is how many days in the hub's owner-day window the
 // owner wrote there: today-30 through today+2, keeping at most the newest 30 distinct days. complete is true only
-// when the walk reached the floor or the archive end without any kb.day failure and without hitting maxChatDays
-// while another day still needed reading; callers must not advance the chat's watermark unless complete.
+// when the walk reached the floor or the archive end without any kb.day failure, cyclic or non-monotonic pagination,
+// or hitting maxChatDays while another day still needed reading; callers must not advance the chat's watermark unless
+// complete.
 func readChat(ctx context.Context, s state, c wire.KBEntry, kind, floor string, incremental bool, rep *scanReport) (lines []ownerLine, newest string, ownerDays int, complete bool) {
 	anchor := c.Updated
 	now := s.nowTime()
@@ -336,6 +337,7 @@ func readChat(ctx context.Context, s state, c wire.KBEntry, kind, floor string, 
 			day = res.Day
 		}
 		if seenDays[day] {
+			complete = false
 			break
 		}
 		seenDays[day] = true
@@ -367,7 +369,11 @@ func readChat(ctx context.Context, s state, c wire.KBEntry, kind, floor string, 
 				}
 			}
 		}
-		if res.Prev == "" || res.Prev >= day || seenDays[res.Prev] {
+		if res.Prev == "" {
+			break
+		}
+		if res.Prev >= day || seenDays[res.Prev] {
+			complete = false
 			break
 		}
 		day = res.Prev

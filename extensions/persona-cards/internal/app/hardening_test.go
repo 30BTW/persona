@@ -76,6 +76,198 @@ func TestReadChatReevaluatesCollectAfterResDaySnap(t *testing.T) {
 	})
 }
 
+func TestReadChatPaginationAnomaliesDoNotAdvanceWatermark(t *testing.T) {
+	newState := func(hub caller) state {
+		return state{
+			hub:     hub,
+			tz:      time.UTC,
+			cfg:     Config{MaxChats: 10, InternalSources: []string{"lark"}},
+			granted: map[string]bool{"kb.read": true, "sent.read": true},
+			now:     func() time.Time { return testNow },
+		}
+	}
+
+	t.Run("res_day_revisits_seen_day_marks_incomplete_and_keeps_watermark", func(t *testing.T) {
+		hub := stubCallerFunc(func(_ context.Context, method string, params, out any) error {
+			switch method {
+			case "kb.list":
+				*out.(*wire.KBListResult) = wire.KBListResult{
+					Items: []wire.KBEntry{{Kind: "chats", ID: "chat-loop-day", Source: "lark", Extra: "dm", Updated: at("2026-12-10", 9)}},
+				}
+				return nil
+			case "kb.day":
+				p := params.(wire.KBDayParams)
+				switch p.Day {
+				case "2026-12-10":
+					*out.(*wire.KBDayResult) = wire.KBDayResult{
+						Day: "2026-12-10", Prev: "2026-12-09", SentOrigin: "available",
+						Messages: []wire.KBDayMessage{{N: 1, Text: "10:00 我: 好的我看下哈"}},
+					}
+					return nil
+				case "2026-12-09":
+					// Broken hub snaps back to an already visited day before reaching floor.
+					*out.(*wire.KBDayResult) = wire.KBDayResult{
+						Day: "2026-12-10", Prev: "2026-12-08", SentOrigin: "available",
+						Messages: []wire.KBDayMessage{{N: 1, Text: "10:00 我: 重复返回的一天"}},
+					}
+					return nil
+				default:
+					return fmt.Errorf("unexpected day %s", p.Day)
+				}
+			default:
+				return fmt.Errorf("unexpected method %s", method)
+			}
+		})
+		s := newState(hub)
+		c := wire.KBEntry{Kind: "chats", ID: "chat-loop-day", Source: "lark", Extra: "dm", Updated: at("2026-12-10", 9)}
+		_, newest, _, complete := readChat(context.Background(), s, c, "dm", "2026-12-05", true, &scanReport{})
+		if complete {
+			t.Fatalf("readChat returned complete=true on repeated res.Day (newest=%q)", newest)
+		}
+
+		wm := watermarks{Chats: map[string]string{"chat-loop-day": "2026-12-05"}}
+		_, allComplete, err := collectAsOwner(context.Background(), s, at("2026-12-01", 0), &wm, true, &scanReport{})
+		if err != nil {
+			t.Fatalf("collectAsOwner: %v", err)
+		}
+		if allComplete {
+			t.Fatalf("collectAsOwner returned complete=true despite repeated res.Day")
+		}
+		if wm.Chats["chat-loop-day"] != "2026-12-05" {
+			t.Fatalf("watermark advanced on repeated res.Day: got %q, want %q", wm.Chats["chat-loop-day"], "2026-12-05")
+		}
+	})
+
+	for _, tc := range []struct {
+		name  string
+		pages map[string]wire.KBDayResult
+	}{
+		{
+			name: "res_prev_equals_day_self_loop",
+			pages: map[string]wire.KBDayResult{
+				"2026-12-10": {
+					Day: "2026-12-10", Prev: "2026-12-10", SentOrigin: "available",
+					Messages: []wire.KBDayMessage{{N: 1, Text: "10:00 我: 好的我看下哈"}},
+				},
+			},
+		},
+		{
+			name: "res_prev_greater_than_day_non_monotonic",
+			pages: map[string]wire.KBDayResult{
+				"2026-12-10": {
+					Day: "2026-12-10", Prev: "2026-12-11", SentOrigin: "available",
+					Messages: []wire.KBDayMessage{{N: 1, Text: "10:00 我: 好的我看下哈"}},
+				},
+			},
+		},
+		{
+			name: "res_prev_revisits_seen_day_cycle",
+			pages: map[string]wire.KBDayResult{
+				"2026-12-10": {
+					Day: "2026-12-10", Prev: "2026-12-09", SentOrigin: "available",
+					Messages: []wire.KBDayMessage{{N: 1, Text: "10:00 我: 第一天消息"}},
+				},
+				"2026-12-09": {
+					// Suppose res.Day unexpectedly jumps forward to 2026-12-12 and res.Prev points back to already-seen 2026-12-10,
+					// exercising the seenDays[res.Prev] branch even though res.Prev < day.
+					Day: "2026-12-12", Prev: "2026-12-10", SentOrigin: "available",
+					Messages: []wire.KBDayMessage{{N: 1, Text: "10:00 我: 环形分页消息"}},
+				},
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hub := stubCallerFunc(func(_ context.Context, method string, params, out any) error {
+				switch method {
+				case "kb.list":
+					*out.(*wire.KBListResult) = wire.KBListResult{
+						Items: []wire.KBEntry{{Kind: "chats", ID: "chat-prev-bad", Source: "lark", Extra: "dm", Updated: at("2026-12-10", 9)}},
+					}
+					return nil
+				case "kb.day":
+					p := params.(wire.KBDayParams)
+					res, ok := tc.pages[p.Day]
+					if !ok {
+						return fmt.Errorf("unexpected day %s", p.Day)
+					}
+					*out.(*wire.KBDayResult) = res
+					return nil
+				default:
+					return fmt.Errorf("unexpected method %s", method)
+				}
+			})
+			s := newState(hub)
+			c := wire.KBEntry{Kind: "chats", ID: "chat-prev-bad", Source: "lark", Extra: "dm", Updated: at("2026-12-10", 9)}
+			_, newest, _, complete := readChat(context.Background(), s, c, "dm", "2026-12-05", true, &scanReport{})
+			if complete {
+				t.Fatalf("readChat returned complete=true on %s (newest=%q)", tc.name, newest)
+			}
+
+			wm := watermarks{Chats: map[string]string{"chat-prev-bad": "2026-12-05"}}
+			_, allComplete, err := collectAsOwner(context.Background(), s, at("2026-12-01", 0), &wm, true, &scanReport{})
+			if err != nil {
+				t.Fatalf("collectAsOwner: %v", err)
+			}
+			if allComplete {
+				t.Fatalf("collectAsOwner returned complete=true despite %s", tc.name)
+			}
+			if wm.Chats["chat-prev-bad"] != "2026-12-05" {
+				t.Fatalf("watermark advanced on %s: got %q, want %q", tc.name, wm.Chats["chat-prev-bad"], "2026-12-05")
+			}
+		})
+	}
+
+	t.Run("normal_empty_prev_marks_complete_and_advances_watermark", func(t *testing.T) {
+		hub := stubCallerFunc(func(_ context.Context, method string, params, out any) error {
+			switch method {
+			case "kb.list":
+				*out.(*wire.KBListResult) = wire.KBListResult{
+					Items: []wire.KBEntry{{Kind: "chats", ID: "chat-ok", Source: "lark", Extra: "dm", Updated: at("2026-12-10", 9)}},
+				}
+				return nil
+			case "kb.day":
+				p := params.(wire.KBDayParams)
+				switch p.Day {
+				case "2026-12-10":
+					*out.(*wire.KBDayResult) = wire.KBDayResult{
+						Day: "2026-12-10", Prev: "2026-12-09", SentOrigin: "available",
+						Messages: []wire.KBDayMessage{{N: 1, Text: "10:00 我: 今天先这样"}},
+					}
+					return nil
+				case "2026-12-09":
+					*out.(*wire.KBDayResult) = wire.KBDayResult{
+						Day: "2026-12-09", Prev: "", SentOrigin: "available",
+						Messages: []wire.KBDayMessage{{N: 1, Text: "10:00 我: 昨天最早一条"}},
+					}
+					return nil
+				default:
+					return fmt.Errorf("unexpected day %s", p.Day)
+				}
+			default:
+				return fmt.Errorf("unexpected method %s", method)
+			}
+		})
+		s := newState(hub)
+		c := wire.KBEntry{Kind: "chats", ID: "chat-ok", Source: "lark", Extra: "dm", Updated: at("2026-12-10", 9)}
+		lines, newest, _, complete := readChat(context.Background(), s, c, "dm", "2026-12-05", true, &scanReport{})
+		if !complete || newest != "2026-12-10" || len(lines) != 2 {
+			t.Fatalf("readChat normal end = (lines=%d, newest=%q, complete=%v), want (2, 2026-12-10, true)", len(lines), newest, complete)
+		}
+
+		wm := watermarks{Chats: map[string]string{"chat-ok": "2026-12-05"}}
+		out, allComplete, err := collectAsOwner(context.Background(), s, at("2026-12-01", 0), &wm, true, &scanReport{})
+		if err != nil {
+			t.Fatalf("collectAsOwner: %v", err)
+		}
+		if !allComplete || len(out) != 2 {
+			t.Fatalf("collectAsOwner normal end = (lines=%d, complete=%v), want (2, true)", len(out), allComplete)
+		}
+		if wm.Chats["chat-ok"] != "2026-12-10" {
+			t.Fatalf("watermark did not advance on normal archive end: got %q, want %q", wm.Chats["chat-ok"], "2026-12-10")
+		}
+	})
+}
+
 func TestCollectAsOwnerPropagatesContextCancelWithoutMisclassifying(t *testing.T) {
 	t.Run("cancel_during_readChat_on_last_chat", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
