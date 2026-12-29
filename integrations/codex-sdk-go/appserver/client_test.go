@@ -818,3 +818,134 @@ func TestNotifyWriteFailureClosesClientAndFailsPendingCalls(t *testing.T) {
 		t.Fatal("pending Call hung after Notify transport write failure")
 	}
 }
+
+func TestApprovalNilResultFailsClosed(t *testing.T) {
+	cases := []struct {
+		name   string
+		result any
+	}{
+		{name: "nil result", result: nil},
+		{name: "zero ApprovalDecision", result: ApprovalDecision{}},
+		{name: "raw null result", result: json.RawMessage("null")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tr := newScriptedTransport()
+			c := NewClient(tr, WithApprovalHandler(func(ctx context.Context, req *ServerRequest, p *ApprovalRequest) (any, error) {
+				return tc.result, nil
+			}))
+			runDone := make(chan struct{})
+			go func() {
+				defer close(runDone)
+				_ = c.Run()
+			}()
+			t.Cleanup(func() {
+				_ = c.Close()
+				<-runDone
+			})
+
+			tr.WriteServer(serverLine(t, map[string]any{
+				"jsonrpc": JSONRPCVersion,
+				"id":      "req-null",
+				"method":  RequestCommandApproval,
+				"params":  map[string]any{"threadId": "th1", "command": "ls"},
+			}))
+
+			select {
+			case line := <-tr.in:
+				var resp Response
+				if err := json.Unmarshal(line, &resp); err != nil {
+					t.Fatal(err)
+				}
+				if resp.Error == nil || resp.Error.Code != CodeInternalError {
+					t.Fatalf("expected fail-closed CodeInternalError, got resp=%s", line)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("no response sent for nil approval result")
+			}
+		})
+	}
+}
+
+func TestRunStopsDispatchingAfterCloseOnNoopCloseTransport(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+
+	var events atomic.Int32
+	var approvals atomic.Int32
+	c := NewClient(
+		NewStdioTransport(r, io.Discard),
+		WithEventHandler(func(method string, p *EventParams) {
+			events.Add(1)
+		}),
+		WithApprovalHandler(func(ctx context.Context, req *ServerRequest, p *ApprovalRequest) (any, error) {
+			approvals.Add(1)
+			return Accept(), nil
+		}),
+	)
+
+	// Close before Run receives post-close frames on the stdio pipe (whose Close is a no-op).
+	if err := c.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	_, _ = w.Write([]byte(`{"jsonrpc":"2.0","method":"turn/started","params":{"threadId":"t1"}}` + "\n"))
+	_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"method":"item/commandExecution/requestApproval","params":{"threadId":"t1"}}` + "\n"))
+	_ = w.Close()
+
+	runErr := c.Run()
+	if !errors.Is(runErr, io.EOF) {
+		t.Fatalf("Run after Close err = %v, want io.EOF", runErr)
+	}
+	if events.Load() != 0 || approvals.Load() != 0 {
+		t.Fatalf("post-close callbacks fired: events=%d approvals=%d", events.Load(), approvals.Load())
+	}
+
+	// Also verify Close while Run is actively blocked in ReadFrame prevents dispatch of a late frame.
+	r2, w2, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r2.Close()
+	defer w2.Close()
+
+	firstSeen := make(chan struct{}, 1)
+	var events2 atomic.Int32
+	c2 := NewClient(
+		NewStdioTransport(r2, io.Discard),
+		WithEventHandler(func(method string, p *EventParams) {
+			if events2.Add(1) == 1 {
+				firstSeen <- struct{}{}
+			}
+		}),
+	)
+	runErrCh := make(chan error, 1)
+	go func() { runErrCh <- c2.Run() }()
+
+	_, _ = w2.Write([]byte(`{"jsonrpc":"2.0","method":"turn/started","params":{"threadId":"t1"}}` + "\n"))
+	select {
+	case <-firstSeen:
+	case <-time.After(2 * time.Second):
+		t.Fatal("first event not delivered")
+	}
+	if err := c2.Close(); err != nil {
+		t.Fatalf("c2.Close: %v", err)
+	}
+	_, _ = w2.Write([]byte(`{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"t1"}}` + "\n"))
+	_ = w2.Close()
+
+	select {
+	case err := <-runErrCh:
+		if !errors.Is(err, io.EOF) {
+			t.Fatalf("in-flight Run after Close err = %v, want io.EOF", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Run did not exit after Close")
+	}
+	if got := events2.Load(); got != 1 {
+		t.Fatalf("events2 = %d, want 1 (post-close event must not dispatch)", got)
+	}
+}

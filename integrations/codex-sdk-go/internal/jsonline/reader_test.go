@@ -6,6 +6,8 @@ import (
 	"io"
 	"os"
 	"testing"
+
+	"pgregory.net/rapid"
 )
 
 func TestReaderBasicLinesAndOffsets(t *testing.T) {
@@ -221,4 +223,190 @@ func TestReaderObservesAppendsAfterCleanEOF(t *testing.T) {
 	if _, err := r.Next(); !errors.Is(err, io.EOF) {
 		t.Fatalf("final EOF err = %v, want io.EOF", err)
 	}
+}
+
+type zeroNoErrReader struct {
+	calls int
+}
+
+func (z *zeroNoErrReader) Read([]byte) (int, error) {
+	z.calls++
+	return 0, nil
+}
+
+func TestReaderEmptyReadsReturnErrNoProgress(t *testing.T) {
+	src := &zeroNoErrReader{}
+	r := New(src)
+	if _, err := r.Next(); !errors.Is(err, io.ErrNoProgress) {
+		t.Fatalf("Next err = %v, want io.ErrNoProgress (calls=%d)", err, src.calls)
+	}
+}
+
+type dataAndErrReader struct {
+	data []byte
+	err  error
+	done bool
+}
+
+func (d *dataAndErrReader) Read(p []byte) (int, error) {
+	if d.done {
+		return 0, d.err
+	}
+	d.done = true
+	n := copy(p, d.data)
+	return n, d.err
+}
+
+func TestReaderDeliversBufferedLinesBeforeNonEOFError(t *testing.T) {
+	boom := errors.New("disk read interrupted")
+	r := New(&dataAndErrReader{
+		data: []byte("first\nsecond\npartial"),
+		err:  boom,
+	})
+
+	l1, err := r.Next()
+	if err != nil || string(l1) != "first" {
+		t.Fatalf("line 1 = %q err = %v, want first/nil", l1, err)
+	}
+	l2, err := r.Next()
+	if err != nil || string(l2) != "second" {
+		t.Fatalf("line 2 = %q err = %v, want second/nil", l2, err)
+	}
+	if _, err := r.Next(); !errors.Is(err, boom) {
+		t.Fatalf("line 3 err = %v, want %v", err, boom)
+	}
+}
+
+func TestReaderNewAtRejectsNegativeOffset(t *testing.T) {
+	rs := bytes.NewReader([]byte("alpha\n"))
+	if _, err := NewAt(rs, -1); err == nil {
+		t.Fatal("NewAt(-1) succeeded, want error")
+	}
+}
+
+type scriptedChunkReader struct {
+	data       []byte
+	pos        int
+	chunkSizes []int
+	zeroReads  []int // number of (0, nil) reads before chunk i
+	chunkIdx   int
+	zerosLeft  int
+	termErr    error
+	termWithN  bool // return termErr alongside the final chunk's n > 0 bytes
+}
+
+func (s *scriptedChunkReader) Read(p []byte) (int, error) {
+	if s.pos >= len(s.data) {
+		if s.termErr != nil {
+			return 0, s.termErr
+		}
+		return 0, io.EOF
+	}
+	if s.zerosLeft > 0 {
+		s.zerosLeft--
+		return 0, nil
+	}
+	sz := len(s.data) - s.pos
+	if s.chunkIdx < len(s.chunkSizes) && s.chunkSizes[s.chunkIdx] < sz {
+		sz = s.chunkSizes[s.chunkIdx]
+	}
+	if sz > len(p) {
+		sz = len(p)
+	}
+	n := copy(p[:sz], s.data[s.pos:s.pos+sz])
+	s.pos += n
+	s.chunkIdx++
+	if s.chunkIdx < len(s.zeroReads) {
+		s.zerosLeft = s.zeroReads[s.chunkIdx]
+	}
+	if s.pos >= len(s.data) && s.termWithN {
+		if s.termErr != nil {
+			return n, s.termErr
+		}
+		return n, io.EOF
+	}
+	return n, nil
+}
+
+func TestReaderStreamAndDeferredErrorRapid(t *testing.T) {
+	boom := errors.New("synthetic read error")
+	rapid.Check(t, func(t *rapid.T) {
+		numLines := rapid.IntRange(0, 8).Draw(t, "numLines")
+		var wire []byte
+		wantLines := make([]string, 0, numLines)
+		wantStarts := make([]int64, 0, numLines)
+		wantEnds := make([]int64, 0, numLines)
+
+		for range numLines {
+			start := int64(len(wire))
+			body := rapid.StringMatching(`[a-z0-9 ]{0,16}`).Draw(t, "line")
+			crlf := rapid.Bool().Draw(t, "crlf")
+			wire = append(wire, body...)
+			if crlf {
+				wire = append(wire, '\r', '\n')
+			} else {
+				wire = append(wire, '\n')
+			}
+			wantLines = append(wantLines, body)
+			wantStarts = append(wantStarts, start)
+			wantEnds = append(wantEnds, int64(len(wire)))
+		}
+		partial := ""
+		if rapid.Bool().Draw(t, "hasPartial") {
+			partial = rapid.StringMatching(`[a-z0-9]{1,12}`).Draw(t, "partial")
+			wire = append(wire, partial...)
+		}
+
+		chunkSizes := rapid.SliceOfN(rapid.IntRange(1, 12), 1, 16).Draw(t, "chunks")
+		zeroReads := rapid.SliceOfN(rapid.IntRange(0, 3), 1, 16).Draw(t, "zeros")
+		hasTermErr := rapid.Bool().Draw(t, "hasTermErr")
+		termWithN := rapid.Bool().Draw(t, "termWithN")
+
+		src := &scriptedChunkReader{
+			data:       wire,
+			chunkSizes: chunkSizes,
+			zeroReads:  zeroReads,
+			zerosLeft:  zeroReads[0],
+			termWithN:  termWithN,
+		}
+		if hasTermErr {
+			src.termErr = boom
+		}
+
+		r := New(src)
+		for i, want := range wantLines {
+			got, err := r.Next()
+			if err != nil {
+				t.Fatalf("line %d: unexpected err %v (want %q)", i, err, want)
+			}
+			if string(got) != want {
+				t.Fatalf("line %d = %q, want %q", i, got, want)
+			}
+			if r.LastStart() != wantStarts[i] {
+				t.Fatalf("line %d LastStart = %d, want %d", i, r.LastStart(), wantStarts[i])
+			}
+			if r.Offset() != wantEnds[i] {
+				t.Fatalf("line %d Offset = %d, want %d", i, r.Offset(), wantEnds[i])
+			}
+		}
+
+		_, err := r.Next()
+		switch {
+		case hasTermErr:
+			if !errors.Is(err, boom) {
+				t.Fatalf("terminal err = %v, want %v", err, boom)
+			}
+		case partial != "":
+			if !errors.Is(err, ErrPartialLine) {
+				t.Fatalf("partial err = %v, want ErrPartialLine", err)
+			}
+			if string(r.Partial()) != partial {
+				t.Fatalf("Partial() = %q, want %q", r.Partial(), partial)
+			}
+		default:
+			if !errors.Is(err, io.EOF) {
+				t.Fatalf("EOF err = %v, want io.EOF", err)
+			}
+		}
+	})
 }

@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/nwverse/persona/integrations/codex-sdk-go/internal/jsonline"
@@ -34,36 +35,208 @@ type Entry struct {
 	Time time.Time `json:"-"`
 }
 
-// UnmarshalJSON accepts the wire integer ts and tolerates a string timestamp
-// for forks that emit RFC3339.
+// UnmarshalJSON accepts the wire integer ts and tolerates fractional epoch
+// seconds, numeric strings, and RFC3339 timestamps for forks. Time is always
+// normalized to UTC. Non-object JSON values (such as null) return an error.
 func (e *Entry) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return errors.New("history: entry must be a JSON object")
+	}
 	type alias Entry
 	var head struct {
 		alias
 		TSRaw json.RawMessage `json:"ts"`
 	}
-	if err := json.Unmarshal(data, &head); err != nil {
+	if err := json.Unmarshal(trimmed, &head); err != nil {
 		return err
 	}
 	*e = Entry(head.alias)
-	if len(head.TSRaw) > 0 && string(head.TSRaw) != "null" {
-		var n int64
-		if err := json.Unmarshal(head.TSRaw, &n); err == nil {
-			e.TS = n
-		} else {
-			var s string
-			if err := json.Unmarshal(head.TSRaw, &s); err == nil && s != "" {
-				if t, perr := time.Parse(time.RFC3339Nano, s); perr == nil {
-					e.TS = t.Unix()
-					e.Time = t
-				}
-			}
-		}
+	tsRaw := bytes.TrimSpace(head.TSRaw)
+	if len(tsRaw) > 0 && !bytes.Equal(tsRaw, []byte("null")) {
+		parseEntryTimestamp(tsRaw, e)
 	}
 	if e.TS != 0 && e.Time.IsZero() {
 		e.Time = time.Unix(e.TS, 0).UTC()
 	}
 	return nil
+}
+
+func parseEntryTimestamp(tsRaw []byte, e *Entry) {
+	if len(tsRaw) > 0 && tsRaw[0] == '"' {
+		var s string
+		if err := json.Unmarshal(tsRaw, &s); err != nil {
+			return
+		}
+		s = strings.TrimSpace(s)
+		if s == "" {
+			return
+		}
+		if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+			t = t.UTC()
+			e.TS = t.Unix()
+			e.Time = t
+			return
+		}
+		parseDecimalTimestamp(s, true, e)
+		return
+	}
+	parseDecimalTimestamp(string(tsRaw), false, e)
+}
+
+// parseDecimalTimestamp parses an integer, fractional decimal, or scientific
+// epoch-seconds value into e.TS and e.Time without float64 precision loss.
+// Sub-nanosecond digits are truncated rather than rounded so an event never
+// advances into the following second.
+func parseDecimalTimestamp(s string, allowPlus bool, e *Entry) bool {
+	const maxEpochSec int64 = 1_000_000_000_000_000 // 1e15
+	if s == "" {
+		return false
+	}
+	neg := false
+	switch s[0] {
+	case '-':
+		neg = true
+		s = s[1:]
+	case '+':
+		if !allowPlus {
+			return false
+		}
+		s = s[1:]
+	}
+	if s == "" {
+		return false
+	}
+
+	mantissa := s
+	var exp int64
+	if idx := strings.IndexAny(s, "eE"); idx >= 0 {
+		mantissa = s[:idx]
+		expStr := s[idx+1:]
+		if expStr == "" {
+			return false
+		}
+		expNeg := false
+		if expStr[0] == '-' {
+			expNeg = true
+			expStr = expStr[1:]
+		} else if expStr[0] == '+' {
+			expStr = expStr[1:]
+		}
+		if expStr == "" || !allASCIIDigits(expStr) {
+			return false
+		}
+		// Accumulate in int64 with saturation so large exponents cannot wrap on
+		// 32-bit platforms (e.g. 1e4294967297).
+		const expCap int64 = 1_000_000_000
+		var val int64
+		for i := range len(expStr) {
+			if val < expCap {
+				val = val*10 + int64(expStr[i]-'0')
+				if val > expCap {
+					val = expCap
+				}
+			}
+		}
+		if expNeg {
+			exp = -val
+		} else {
+			exp = val
+		}
+	}
+
+	intPart, fracPart, hasDot := strings.Cut(mantissa, ".")
+	if hasDot {
+		if strings.Contains(fracPart, ".") {
+			return false
+		}
+		if !allowPlus && (intPart == "" || fracPart == "") {
+			return false
+		}
+	}
+	if intPart == "" && fracPart == "" {
+		return false
+	}
+	if !allASCIIDigits(intPart) || !allASCIIDigits(fracPart) {
+		return false
+	}
+
+	totalDigits := len(intPart) + len(fracPart)
+	firstNZ := -1
+	for i := range totalDigits {
+		var b byte
+		if i < len(intPart) {
+			b = intPart[i]
+		} else {
+			b = fracPart[i-len(intPart)]
+		}
+		if b != '0' {
+			firstNZ = i
+			break
+		}
+	}
+	if firstNZ < 0 {
+		return true
+	}
+
+	effDot := int64(len(intPart)) + int64(exp) - int64(firstNZ)
+	if effDot > 16 {
+		return false
+	}
+	if effDot <= -9 {
+		return true
+	}
+
+	digitAt := func(pos int64) byte {
+		if pos < 0 {
+			return '0'
+		}
+		idx := int64(firstNZ) + pos
+		if idx >= int64(totalDigits) {
+			return '0'
+		}
+		if idx < int64(len(intPart)) {
+			return intPart[idx]
+		}
+		return fracPart[idx-int64(len(intPart))]
+	}
+
+	var sec int64
+	for pos := int64(0); pos < effDot; pos++ {
+		sec = sec*10 + int64(digitAt(pos)-'0')
+	}
+	var nsec int64
+	for k := int64(0); k < 9; k++ {
+		nsec = nsec*10 + int64(digitAt(effDot+k)-'0')
+	}
+	if sec > maxEpochSec || (sec == maxEpochSec && nsec > 0) {
+		return false
+	}
+	if sec == 0 && nsec == 0 {
+		return true
+	}
+	var t time.Time
+	if neg {
+		if nsec == 0 {
+			t = time.Unix(-sec, 0).UTC()
+		} else {
+			t = time.Unix(-sec-1, 1_000_000_000-nsec).UTC()
+		}
+	} else {
+		t = time.Unix(sec, nsec).UTC()
+	}
+	e.TS = t.Unix()
+	e.Time = t
+	return true
+}
+
+func allASCIIDigits(s string) bool {
+	for i := range len(s) {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // ThreadIndex is one session_index.jsonl row.
@@ -134,15 +307,27 @@ func (r *Reader) NextThread() (*ThreadIndex, error) {
 		if err != nil {
 			return nil, err
 		}
-		if len(bytes.TrimSpace(line)) == 0 {
+		trimmed := bytes.TrimSpace(line)
+		if len(trimmed) == 0 {
 			continue
 		}
-		var t ThreadIndex
-		if err := json.Unmarshal(line, &t); err != nil {
+		t, err := decodeThreadIndex(trimmed)
+		if err != nil {
 			return nil, fmt.Errorf("history: malformed thread index row at %d: %w", r.jl.LastStart(), err)
 		}
 		return &t, nil
 	}
+}
+
+func decodeThreadIndex(trimmed []byte) (ThreadIndex, error) {
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return ThreadIndex{}, errors.New("thread index row must be a JSON object")
+	}
+	var t ThreadIndex
+	if err := json.Unmarshal(trimmed, &t); err != nil {
+		return ThreadIndex{}, err
+	}
+	return t, nil
 }
 
 // ReadEntries reads every valid entry of history.jsonl, accepting a final line
@@ -192,11 +377,12 @@ func ReadThreadIndex(path string) ([]ThreadIndex, error) {
 		if err != nil {
 			return out, err
 		}
-		if len(bytes.TrimSpace(line)) == 0 {
+		trimmed := bytes.TrimSpace(line)
+		if len(trimmed) == 0 {
 			continue
 		}
-		var t ThreadIndex
-		if err := json.Unmarshal(line, &t); err != nil {
+		t, err := decodeThreadIndex(trimmed)
+		if err != nil {
 			continue
 		}
 		out = append(out, t)

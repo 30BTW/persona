@@ -5,6 +5,7 @@ package jsonline
 
 import (
 	"errors"
+	"fmt"
 	"io"
 )
 
@@ -19,6 +20,10 @@ var ErrPartialLine = errors.New("jsonline: incomplete line without newline")
 // initial fill size.
 const defaultChunk = 64 * 1024
 
+// maxConsecutiveEmptyReads matches bufio.Reader's bound on (0, nil) reads from
+// an underlying io.Reader before reporting io.ErrNoProgress.
+const maxConsecutiveEmptyReads = 100
+
 // Reader reads newline-delimited lines while tracking the exact byte offset of
 // the next unconsumed line. It tolerates a line split across arbitrary reads:
 // a trailing fragment without '\n' is retained until the rest arrives.
@@ -30,6 +35,7 @@ type Reader struct {
 	buf  []byte
 	off  int // index of the next unconsumed byte in buf
 	eof  bool
+	err  error // non-EOF read error deferred until buffered complete lines drain
 	// lastStart is the absolute offset of the line returned by the last
 	// successful Next/NextFinal call.
 	lastStart int64
@@ -46,10 +52,14 @@ func New(r io.Reader) *Reader {
 // point: offset must be a value previously reported by Offset after a complete
 // line.
 func NewAt(rs io.ReadSeeker, offset int64) (*Reader, error) {
-	if _, err := rs.Seek(offset, io.SeekStart); err != nil {
+	if offset < 0 {
+		return nil, fmt.Errorf("jsonline: negative offset %d", offset)
+	}
+	pos, err := rs.Seek(offset, io.SeekStart)
+	if err != nil {
 		return nil, err
 	}
-	return &Reader{r: rs, base: offset}, nil
+	return &Reader{r: rs, base: pos}, nil
 }
 
 // Offset is the absolute byte offset of the next line to read. It only advances
@@ -91,6 +101,11 @@ func (r *Reader) Next() ([]byte, error) {
 			// Compaction is lazy (in fill): the returned line aliases buf and
 			// must stay valid for the caller until the next read.
 			return line, nil
+		}
+		if r.err != nil {
+			err := r.err
+			r.err = nil
+			return nil, err
 		}
 		if r.eof {
 			if refilled {
@@ -150,19 +165,32 @@ func (r *Reader) fill() error {
 		copy(grown, r.buf)
 		r.buf = grown
 	}
-	n, err := r.r.Read(r.buf[len(r.buf):cap(r.buf)])
-	r.buf = r.buf[:len(r.buf)+n]
-	if n > 0 {
-		r.eof = false
-	}
-	if err != nil {
-		if errors.Is(err, io.EOF) {
-			r.eof = true
+	for range maxConsecutiveEmptyReads {
+		n, err := r.r.Read(r.buf[len(r.buf):cap(r.buf)])
+		if n < 0 {
+			return errors.New("jsonline: reader returned negative count from Read")
+		}
+		r.buf = r.buf[:len(r.buf)+n]
+		if n > 0 {
+			r.eof = false
+			if err != nil {
+				if errors.Is(err, io.EOF) {
+					r.eof = true
+				} else {
+					r.err = err
+				}
+			}
 			return nil
 		}
-		return err
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				r.eof = true
+				return nil
+			}
+			return err
+		}
 	}
-	return nil
+	return io.ErrNoProgress
 }
 
 // compact moves unconsumed bytes to the front and re-bases the offset.

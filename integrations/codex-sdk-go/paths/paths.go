@@ -12,6 +12,7 @@ package paths
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -54,10 +55,13 @@ func (b Brand) Home() string {
 }
 
 // NormalizeRoot expands a leading "~" and resolves a relative root against the
-// user's home. Absolute roots are cleaned only. It returns root cleaned when
-// the user home is unavailable.
+// user's home. Absolute roots are cleaned only. Empty or whitespace-only input
+// returns "". It returns root cleaned when the user home is unavailable.
 func NormalizeRoot(root string) string {
 	root = strings.TrimSpace(root)
+	if root == "" {
+		return ""
+	}
 	home, _ := os.UserHomeDir()
 	switch {
 	case root == "~":
@@ -118,41 +122,81 @@ func ArchivedGlob(home string) string {
 
 // FindRollouts returns every rollout file under home's sessions tree and the
 // archived_sessions directory, sorted by path. It does not read file contents
-// and skips glob errors per pattern (a missing directory is not an error).
-// The returned paths are OS-native; use ToSlash for wire-safe comparison.
+// and skips missing or unreadable directories (a missing directory is not an
+// error). The returned paths are OS-native; use ToSlash for wire-safe
+// comparison.
 func FindRollouts(home string) ([]string, error) {
+	if strings.TrimSpace(home) == "" {
+		return nil, nil
+	}
 	var out []string
-	for _, pattern := range []string{DayGlob(home), ArchivedGlob(home)} {
-		matches, err := filepath.Glob(pattern)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, matches...)
-	}
-	sortStrings(out)
-	return dedupeSorted(out), nil
+	out = appendMatchingRollouts(out, ArchivedDir(home))
+	out = appendDayRollouts(out, SessionsDir(home))
+	slices.Sort(out)
+	return slices.Compact(out), nil
 }
 
-func sortStrings(in []string) {
-	for i := 1; i < len(in); i++ {
-		for j := i; j > 0 && in[j-1] > in[j]; j-- {
-			in[j-1], in[j] = in[j], in[j-1]
-		}
+func appendDayRollouts(out []string, sessionsDir string) []string {
+	years, err := os.ReadDir(sessionsDir)
+	if err != nil {
+		return out
 	}
-}
-
-func dedupeSorted(in []string) []string {
-	if len(in) < 2 {
-		return in
-	}
-	out := in[:0]
-	for _, p := range in {
-		if len(out) > 0 && out[len(out)-1] == p {
+	for _, year := range years {
+		if !isDirOrSymlink(year) {
 			continue
 		}
-		out = append(out, p)
+		yearDir := filepath.Join(sessionsDir, year.Name())
+		months, err := os.ReadDir(yearDir)
+		if err != nil {
+			continue
+		}
+		for _, month := range months {
+			if !isDirOrSymlink(month) {
+				continue
+			}
+			monthDir := filepath.Join(yearDir, month.Name())
+			days, err := os.ReadDir(monthDir)
+			if err != nil {
+				continue
+			}
+			for _, day := range days {
+				if !isDirOrSymlink(day) {
+					continue
+				}
+				out = appendMatchingRollouts(out, filepath.Join(monthDir, day.Name()))
+			}
+		}
 	}
 	return out
+}
+
+func appendMatchingRollouts(out []string, dir string) []string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return out
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		matched, err := filepath.Match(RolloutPattern, name)
+		if err != nil || !matched {
+			continue
+		}
+		full := filepath.Join(dir, name)
+		if entry.Type()&os.ModeSymlink != 0 {
+			if fi, statErr := os.Stat(full); statErr != nil || fi.IsDir() {
+				continue
+			}
+		}
+		out = append(out, full)
+	}
+	return out
+}
+
+func isDirOrSymlink(e os.DirEntry) bool {
+	return e.IsDir() || e.Type()&os.ModeSymlink != 0
 }
 
 // IsUUID reports whether id is a canonical UUID (hex groups, any case).
@@ -183,20 +227,31 @@ func IsUUID(id string) bool {
 // strict trailing-UUID shape (for example a malformed or .tmp file).
 func RolloutID(path string) string {
 	const ext, idLen = ".jsonl", 36
-	path = strings.TrimSuffix(path, ".zst")
-	if len(path) < idLen+len(ext) || !strings.HasSuffix(path, ext) {
+	base := baseName(path)
+	base = strings.TrimSuffix(base, ".zst")
+	if len(base) < idLen+len(ext) || !strings.HasSuffix(base, ext) {
 		return ""
 	}
-	end := len(path) - len(ext)
+	end := len(base) - len(ext)
 	start := end - idLen
-	if !IsUUID(path[start:end]) {
+	if !IsUUID(base[start:end]) {
 		return ""
 	}
 	// Walk left across "_<uuid>" fork segments to the root thread id.
-	for start >= idLen+1 && path[start-1] == '_' && IsUUID(path[start-idLen-1:start-1]) {
+	for start >= idLen+1 && base[start-1] == '_' && IsUUID(base[start-idLen-1:start-1]) {
 		end, start = start-1, start-idLen-1
 	}
-	return path[start:end]
+	if start > 0 && base[start-1] != '-' {
+		return ""
+	}
+	return base[start:end]
+}
+
+func baseName(path string) string {
+	if i := strings.LastIndexAny(path, `/\`); i >= 0 {
+		return path[i+1:]
+	}
+	return path
 }
 
 // ToSlash converts an OS path to forward-slash form for wire/JSON output and
@@ -235,7 +290,7 @@ func StripWinExtendedPath(p string) string {
 			return p
 		}
 		if forward {
-			return "//" + unc
+			return "//" + slashed
 		}
 		return `\\` + strings.ReplaceAll(unc, "/", `\`)
 	}

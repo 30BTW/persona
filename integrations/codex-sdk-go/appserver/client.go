@@ -1,12 +1,15 @@
 package appserver
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
+	"unicode/utf8"
 )
 
 // EventHandler receives decoded server notifications. The callback runs on the
@@ -104,7 +107,9 @@ func NewClient(tr Transport, opts ...Option) *Client {
 }
 
 // Run starts the read loop and blocks until the transport ends or Close. It
-// returns the read error (io.EOF for a clean close).
+// returns the read error (io.EOF for a clean close). Frames arriving after
+// Close are drained without dispatching callbacks or spawning approval
+// handlers.
 func (c *Client) Run() error {
 	c.wg.Add(1)
 	defer c.wg.Done()
@@ -114,8 +119,18 @@ func (c *Client) Run() error {
 			c.close(err)
 			return err
 		}
+		if c.isClosed() {
+			continue
+		}
 		c.dispatch(line)
 	}
+}
+
+func (c *Client) isClosed() bool {
+	c.mu.Lock()
+	closed := c.closed
+	c.mu.Unlock()
+	return closed
 }
 
 // Close closes the transport once, fails pending calls, and returns the
@@ -172,9 +187,14 @@ func (c *Client) resolve(resp *Response) {
 	ch <- r
 }
 
+func isJSONNull(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	return len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null"))
+}
+
 func (c *Client) handleNotification(n *Notification) {
 	var params EventParams
-	if len(n.Params) > 0 && string(n.Params) != "null" {
+	if !isJSONNull(n.Params) {
 		_ = json.Unmarshal(n.Params, &params)
 		params.Raw = append(json.RawMessage(nil), n.Params...)
 	}
@@ -185,7 +205,7 @@ func (c *Client) handleNotification(n *Notification) {
 
 func (c *Client) handleServerRequest(req *ServerRequest) {
 	var params ApprovalRequest
-	if len(req.Params) > 0 {
+	if !isJSONNull(req.Params) {
 		_ = json.Unmarshal(req.Params, &params)
 		params.Raw = append(json.RawMessage(nil), req.Params...)
 	}
@@ -205,18 +225,22 @@ func (c *Client) handleServerRequest(req *ServerRequest) {
 			result, err = c.onApproval(c.ctx, req, &params)
 		}
 		if err != nil {
-			_ = c.sendError(req.ID, CodeInternalError, err.Error())
+			_ = c.sendErrorBounded(req.ID, CodeInternalError, err.Error())
 			return
 		}
 		raw, mErr := json.Marshal(result)
 		if mErr != nil {
-			_ = c.sendError(req.ID, CodeInternalError, fmt.Sprintf("appserver: encode approval result: %v", mErr))
+			_ = c.sendErrorBounded(req.ID, CodeInternalError, fmt.Sprintf("appserver: encode approval result: %v", mErr))
+			return
+		}
+		if isJSONNull(raw) {
+			_ = c.sendErrorBounded(req.ID, CodeInternalError, "appserver: approval handler returned empty result")
 			return
 		}
 		if sErr := c.sendRawResult(req.ID, raw); sErr != nil {
 			var tooLarge frameTooLargeError
 			if errors.As(sErr, &tooLarge) {
-				_ = c.sendError(req.ID, CodeInternalError, sErr.Error())
+				_ = c.sendErrorBounded(req.ID, CodeInternalError, sErr.Error())
 			}
 		}
 	}()
@@ -269,7 +293,7 @@ func (c *Client) Call(ctx context.Context, method string, params any, resultOut 
 		if r.err != nil {
 			return r.err
 		}
-		if resultOut != nil && len(r.result) > 0 && string(r.result) != "null" {
+		if resultOut != nil && !isJSONNull(r.result) {
 			if err := json.Unmarshal(r.result, resultOut); err != nil {
 				return fmt.Errorf("appserver: decode %s result: %w", method, err)
 			}
@@ -317,6 +341,82 @@ func (c *Client) sendError(id ID, code int, message string) error {
 		return err
 	}
 	return c.writeLine(line)
+}
+
+// sendErrorBounded writes a JSON-RPC error response, truncating message at a
+// valid UTF-8 boundary when the encoded error frame exceeds the frame limit so
+// server requests do not hang unanswered. If even the minimum error envelope
+// cannot fit within the frame limit, the client is closed so the peer observes
+// disconnect rather than waiting indefinitely.
+func (c *Client) sendErrorBounded(id ID, code int, message string) error {
+	err := c.sendError(id, code, message)
+	var tooLarge frameTooLargeError
+	if err == nil || !errors.As(err, &tooLarge) {
+		return err
+	}
+	limit := tooLarge.limit
+	if c.maxFrame > 0 && (limit <= 0 || c.maxFrame < limit) {
+		limit = c.maxFrame
+	}
+	baseLine, bErr := encodeFrame(Response{JSONRPC: JSONRPCVersion, ID: id, Error: &RPCError{Code: code, Message: ""}})
+	if bErr != nil || limit <= 0 || len(baseLine) > limit {
+		c.close(err)
+		return err
+	}
+	budget := limit - len(baseLine)
+	if budget == 0 {
+		return c.writeBoundedErrorLine(baseLine)
+	}
+	candidate := message
+	if len(candidate) > budget {
+		candidate = candidate[:budget]
+		// Drop only an incomplete multi-byte UTF-8 sequence split at the cut boundary.
+		for cut := len(candidate) - 1; cut >= 0 && cut >= len(candidate)-utf8.UTFMax; cut-- {
+			if utf8.RuneStart(candidate[cut]) {
+				if !utf8.FullRuneInString(candidate[cut:]) {
+					candidate = candidate[:cut]
+				}
+				break
+			}
+		}
+	}
+	runes := []rune(strings.ToValidUTF8(candidate, "\uFFFD"))
+
+	fit := func(suffix string) ([]byte, bool) {
+		lo, hi := 0, len(runes)
+		var best []byte
+		for lo <= hi {
+			mid := (lo + hi) / 2
+			msg := string(runes[:mid]) + suffix
+			line, eErr := encodeFrame(Response{JSONRPC: JSONRPCVersion, ID: id, Error: &RPCError{Code: code, Message: msg}})
+			if eErr == nil && len(line) <= limit {
+				best = line
+				lo = mid + 1
+			} else {
+				hi = mid - 1
+			}
+		}
+		return best, best != nil
+	}
+
+	if line, ok := fit("..."); ok {
+		return c.writeBoundedErrorLine(line)
+	}
+	if line, ok := fit(""); ok {
+		return c.writeBoundedErrorLine(line)
+	}
+	return c.writeBoundedErrorLine(baseLine)
+}
+
+func (c *Client) writeBoundedErrorLine(line []byte) error {
+	err := c.writeLine(line)
+	if err != nil {
+		var tooLarge frameTooLargeError
+		if errors.As(err, &tooLarge) {
+			c.close(err)
+		}
+	}
+	return err
 }
 
 func (c *Client) checkFrameSize(line []byte) error {

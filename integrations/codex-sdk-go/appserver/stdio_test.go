@@ -1,9 +1,12 @@
 package appserver
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"net"
 	"os"
 	"testing"
 	"time"
@@ -96,4 +99,172 @@ func TestStdioTransportSkipsBlankLines(t *testing.T) {
 	if err := json.Unmarshal(line, &n); err != nil || n.Method != "ping" {
 		t.Fatalf("line=%s err=%v", line, err)
 	}
+}
+
+// nonConcurrentWriteCloser intentionally mutates unsynchronized state in both
+// Write and Close so -race (and explicit overlap checks) fail if stdioTransport
+// ever calls Close concurrently with an in-flight WriteFrame.
+type nonConcurrentWriteCloser struct {
+	entered chan struct{}
+	release chan struct{}
+	inWrite bool
+	closed  bool
+	overlap bool
+	buf     bytes.Buffer
+}
+
+func (w *nonConcurrentWriteCloser) Write(p []byte) (int, error) {
+	if w.closed {
+		return 0, io.ErrClosedPipe
+	}
+	w.inWrite = true
+	select {
+	case w.entered <- struct{}{}:
+	default:
+	}
+	<-w.release
+	n, err := w.buf.Write(p)
+	w.inWrite = false
+	return n, err
+}
+
+func (w *nonConcurrentWriteCloser) Close() error {
+	if w.inWrite {
+		w.overlap = true
+	}
+	w.closed = true
+	w.buf.WriteString("")
+	return nil
+}
+
+func TestStdioTransportCloseSerializesGenericWriterAndInterruptsPipe(t *testing.T) {
+	t.Run("serializes generic io.WriteCloser against in-flight WriteFrame", func(t *testing.T) {
+		w := &nonConcurrentWriteCloser{
+			entered: make(chan struct{}, 1),
+			release: make(chan struct{}),
+		}
+		tr := NewStdioTransport(bytes.NewReader(nil), w)
+
+		writeErrCh := make(chan error, 1)
+		go func() {
+			writeErrCh <- tr.WriteFrame([]byte(`{"jsonrpc":"2.0","method":"ping"}`))
+		}()
+
+		select {
+		case <-w.entered:
+		case <-time.After(2 * time.Second):
+			t.Fatal("WriteFrame did not enter writer")
+		}
+
+		closeErrCh := make(chan error, 1)
+		go func() {
+			closeErrCh <- tr.Close()
+		}()
+
+		// Release the in-flight Write so serialized Close can complete cleanly.
+		close(w.release)
+
+		select {
+		case err := <-writeErrCh:
+			if err != nil {
+				t.Fatalf("in-flight WriteFrame err = %v, want nil", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("in-flight WriteFrame did not finish")
+		}
+		select {
+		case err := <-closeErrCh:
+			if err != nil {
+				t.Fatalf("Close err = %v, want nil", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("Close did not finish")
+		}
+		if w.overlap {
+			t.Fatal("Close overlapped with in-flight Write on generic io.WriteCloser")
+		}
+		if !w.closed {
+			t.Fatal("generic writer was not closed")
+		}
+		if err := tr.WriteFrame([]byte(`{"jsonrpc":"2.0","method":"after"}`)); !errors.Is(err, ErrClosed) {
+			t.Fatalf("WriteFrame after Close err = %v, want ErrClosed", err)
+		}
+	})
+
+	t.Run("interrupts blocked io.PipeWriter without waiting on writeMu", func(t *testing.T) {
+		pr, pw := io.Pipe()
+		defer pr.Close()
+		tr := NewStdioTransport(bytes.NewReader(nil), pw)
+
+		writeErrCh := make(chan error, 1)
+		go func() {
+			writeErrCh <- tr.WriteFrame([]byte(`{"jsonrpc":"2.0","method":"blocked"}`))
+		}()
+
+		// Reading a single byte from the synchronous io.Pipe proves WriteFrame
+		// has acquired writeMu and is now blocked mid-write inside pw.Write
+		// waiting for the remaining bytes to be consumed.
+		var one [1]byte
+		if n, err := pr.Read(one[:]); err != nil || n != 1 {
+			t.Fatalf("pr.Read(1 byte) = %d, %v; want 1, nil", n, err)
+		}
+
+		closeDone := make(chan error, 1)
+		go func() { closeDone <- tr.Close() }()
+
+		select {
+		case err := <-closeDone:
+			if err != nil {
+				t.Fatalf("Close on pipe writer err = %v, want nil", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("Close deadlocked waiting on blocked io.PipeWriter")
+		}
+
+		select {
+		case err := <-writeErrCh:
+			if !errors.Is(err, io.ErrClosedPipe) {
+				t.Fatalf("blocked WriteFrame err = %v, want io.ErrClosedPipe", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("blocked WriteFrame did not unblock after Close")
+		}
+	})
+
+	t.Run("interrupts blocked net.Conn without waiting on writeMu", func(t *testing.T) {
+		clientConn, serverConn := net.Pipe()
+		defer serverConn.Close()
+		tr := NewStdioTransport(bytes.NewReader(nil), clientConn)
+
+		writeErrCh := make(chan error, 1)
+		go func() {
+			writeErrCh <- tr.WriteFrame([]byte(`{"jsonrpc":"2.0","method":"blocked-conn"}`))
+		}()
+
+		var one [1]byte
+		if n, err := serverConn.Read(one[:]); err != nil || n != 1 {
+			t.Fatalf("serverConn.Read(1 byte) = %d, %v; want 1, nil", n, err)
+		}
+
+		closeDone := make(chan error, 1)
+		go func() { closeDone <- tr.Close() }()
+
+		select {
+		case err := <-closeDone:
+			if err != nil {
+				t.Fatalf("Close on net.Conn err = %v, want nil", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("Close deadlocked waiting on blocked net.Conn")
+		}
+
+		select {
+		case err := <-writeErrCh:
+			if !errors.Is(err, io.ErrClosedPipe) && !errors.Is(err, net.ErrClosed) {
+				t.Fatalf("blocked net.Conn WriteFrame err = %v, want closed error", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("blocked net.Conn WriteFrame did not unblock after Close")
+		}
+	})
 }
