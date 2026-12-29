@@ -2,6 +2,7 @@ package node
 
 import (
 	"errors"
+	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -534,7 +535,7 @@ func TestUploadHardeningEdgeCases(t *testing.T) {
 		{"COM1", "_COM1"},
 		{"lpt9.json", "_lpt9.json"},
 	} {
-		if got := cleanNameForOS(tc.in, true); got != tc.want {
+		if got := filelocal.CleanUploadNameForOS(tc.in, true); got != tc.want {
 			t.Errorf("cleanNameForOS(%q, true) = %q, want %q", tc.in, got, tc.want)
 		}
 	}

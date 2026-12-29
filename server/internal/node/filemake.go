@@ -137,7 +137,7 @@ func (n *Node) writeText(p fileMakeParams) (*fileWritten, error) {
 		return nil, &rpc.Error{Code: proto.CodeTooLarge, Message: fmt.Sprintf("too large to save from here (over %d MB)", maxWriteBytes>>20)}
 	}
 	if p.Create {
-		dir, name := nodekit.SplitExactPath(p.Path)
+		dir, name := filelocal.SplitExactPath(p.Path)
 		if err := machinefile.CheckEntryName(name); err != nil {
 			return nil, err
 		}
@@ -151,7 +151,7 @@ func (n *Node) writeText(p fileMakeParams) (*fileWritten, error) {
 		if err := n.writable(filepath.Join(real, name)); err != nil {
 			return nil, err
 		}
-		path, err := workspace.ReserveNumbered(real, name, false)
+		path, err := filelocal.ReserveNumbered(real, name, false)
 		if err != nil {
 			return nil, err
 		}
@@ -247,7 +247,7 @@ type fileZipped struct {
 // readEntry is a path to read as itself: its folder's links followed through the read guard, its own name not (a
 // link is zipped as a link).
 func (n *Node) readEntry(path, cwd string) (string, error) {
-	shown, ok := nodekit.ExactPathTrimSlash(path)
+	shown, ok := filelocal.ExactPathTrimSlash(path)
 	if !ok {
 		return "", errors.New("empty path")
 	}

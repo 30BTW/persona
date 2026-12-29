@@ -18,6 +18,9 @@ type Methods struct {
 	handlers map[methodName]methodHandler
 	sessions map[methodName]sessionHandler
 	prefixes []prefixHandler
+	// requests holds late-dispatch handlers that run after the shared request
+	// admission chain. Ordinary Dispatch never sees them.
+	requests map[methodName]methodHandler
 }
 
 type prefixHandler struct {
@@ -47,6 +50,9 @@ func (a Admission) SessionID() string { return a.sessionID }
 func Bind[P, R any](t *Methods, name string, fn func(context.Context, P) (R, error)) {
 	m := methodName(name)
 	m.mustAllow(false, fn != nil)
+	if _, exists := t.requests[m]; exists {
+		m.reject(errRegisteredTwice)
+	}
 	register(&t.handlers, m, func(ctx context.Context, raw json.RawMessage) (any, error) {
 		p, err := methodParams[P](m, raw)
 		if err != nil {
@@ -60,6 +66,9 @@ func Bind[P, R any](t *Methods, name string, fn func(context.Context, P) (R, err
 func BindSession[P, R any](t *Methods, name string, fn func(context.Context, Admission, P) (R, error)) {
 	m := methodName(name)
 	m.mustAllow(true, fn != nil)
+	if _, exists := t.requests[m]; exists {
+		m.reject(errRegisteredTwice)
+	}
 	register(&t.sessions, m, func(ctx context.Context, a Admission, raw json.RawMessage) (any, error) {
 		p, err := methodParams[P](m, raw)
 		if err != nil {
@@ -67,6 +76,27 @@ func BindSession[P, R any](t *Methods, name string, fn func(context.Context, Adm
 		}
 		return fn(ctx, a, p)
 	})
+}
+
+// bindRequest registers a handler the shared admission chain reaches after the
+// session-specific steps. It is private to the node package and never visible
+// to the ordinary Dispatch table.
+func (t *Methods) bindRequest(name string, h methodHandler) {
+	m := methodName(name)
+	m.mustAllow(false, h != nil)
+	if _, exists := t.handlers[m]; exists {
+		m.reject(errRegisteredTwice)
+	}
+	if _, exists := t.sessions[m]; exists {
+		m.reject(errRegisteredTwice)
+	}
+	register(&t.requests, m, h)
+}
+
+// request returns a late-dispatch handler for name.
+func (t *Methods) request(name string) (methodHandler, bool) {
+	h, ok := t.requests[methodName(name)]
+	return h, ok
 }
 
 // Dispatch answers ordinary calls, leaving every protected name to the session layer.

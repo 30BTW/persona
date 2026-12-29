@@ -1,247 +1,30 @@
 package node
 
 import (
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hash"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/identity"
-	"github.com/nwverse/persona/server/internal/node/machineops/local/machinefile"
+	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
 	"github.com/nwverse/persona/server/internal/node/secgate/taskboundary"
-	"github.com/nwverse/persona/server/internal/node/workspace"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // Files sent from the phone to an agent (docs/protocol/protocol.md "Sending files"): the hub streams the upload in chunks
-// (file.upload.begin / chunk / end; one JSON line per chunk, never the whole file), the node writes it to a hidden
-// part file in the temp directory and, once every byte is there, renames it to the original name plus a timestamp.
-// Apps that know dest=attachment (#8361) send chat files to be kept instead (beginAttachment), and the message carries
-// each path in a <persona-file> tag.
-
-// uploadIdle is how long an upload may go without a chunk before its part file is removed (the hub died mid-way).
-const uploadIdle = 2 * time.Minute
-
-type uploads struct {
-	mu   sync.Mutex
-	open map[string]*upload
-}
-
-// uploadFile is the part file owned by one upload operation at a time.
-type uploadFile interface {
-	Write([]byte) (int, error)
-	Close() error
-	Name() string
-}
-
-type upload struct {
-	// mu protects lifecycle state; busy grants one caller exclusive file ownership.
-	// Lock it before uploads.mu; the registry lock never covers disk I/O.
-	mu      sync.Mutex
-	busy    bool
-	retired bool
-	epoch   uint64
-	closed  bool // only the file owner closes it
-
-	name    string // as the phone sent it
-	size    int64
-	written int64
-	f       uploadFile
-	idle    *time.Timer
-	random  bool // the final name starts with a random prefix instead of ending in a timestamp (terminal pastes)
-	// into: a folder the app is browsing (dest=dir): the file keeps its own name there, shown is that folder as the
-	// app knows it, conflict what a taken name does (proto.UploadConflict*).
-	into     bool
-	shown    string
-	conflict string
-	// want: the hex SHA-256 the bytes must hash to (an Agent's transfer, docs/protocol/file-transfer.md "Agents and the
-	// assistant"), checked before the file gets its name; hash hashes them as they are written.
-	want string
-	hash hash.Hash
-	// unpack: the bytes are a zip of a folder (file.pack), unpacked under the upload's name instead of kept as a file
-	// (transfer_unpack.go).
-	unpack bool
-	// check, when set, validates every final path an upload or unpack would create or replace
-	// (write guard, and agent startup-path guard for dest=path).
-	check func(string) error
-	// noReplace is the migration's no-overwrite publish mode. Its destination is only checked for availability,
-	// not pre-created, so a swapped or newly appearing target makes the atomic no-replace rename fail closed.
-	noReplace bool
-}
-
-// begin opens an upload into the temp directory (the chat's "Send file").
-func (u *uploads) begin(name string, size int64) (string, error) {
-	return u.beginIn(os.TempDir(), name, size, proto.MaxUploadBytes, false)
-}
-
-// beginIn opens an upload whose part file and final file live in dir (one directory, so the rename never crosses
-// file systems). random: the final name is <random>-<clean name>, which nobody can guess from the file name.
-func (u *uploads) beginIn(dir, name string, size, limit int64, random bool) (string, error) {
-	if size < 0 {
-		return "", fmt.Errorf("size is required")
-	}
-	if size > limit {
-		return "", &rpc.Error{Code: proto.CodeTooLarge, Message: fmt.Sprintf("file is larger than %d MB", limit>>20)}
-	}
-	f, err := os.CreateTemp(dir, ".persona-upload-*") // 0600
-	if err != nil {
-		return "", err
-	}
-	id := randHex(8)
-	up := &upload{name: name, size: size, f: f, random: random}
-	up.mu.Lock()
-	u.mu.Lock()
-	if u.open == nil {
-		u.open = map[string]*upload{}
-	}
-	u.open[id] = up
-	u.mu.Unlock()
-	u.armLocked(id, up)
-	up.mu.Unlock()
-	return id, nil
-}
-
-var errUploadRetired = errors.New("no such upload (it timed out or was cancelled)")
-
-func (u *uploads) lookup(id string) *upload {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	return u.open[id]
-}
-
-// expect has upload id check that its bytes hash to want (hex SHA-256) before it is given its name.
-func (u *uploads) expect(id, want string) error {
-	want = strings.ToLower(strings.TrimSpace(want))
-	if b, err := hex.DecodeString(want); err != nil || len(b) != sha256.Size {
-		return fmt.Errorf("sha256 must be 64 hex digits")
-	}
-	up := u.lookup(id)
-	if up == nil {
-		return errUploadRetired
-	}
-	up.mu.Lock()
-	defer up.mu.Unlock()
-	if up.written > 0 {
-		return fmt.Errorf("the upload has begun")
-	}
-	up.want, up.hash = want, sha256.New()
-	return nil
-}
-
-// start keeps the entry discoverable while granting exclusive file ownership.
-// Concurrent chunks/end fail as before, without retiring the active operation.
-func (u *uploads) start(id string) (*upload, error) {
-	up := u.lookup(id)
-	if up == nil {
-		return nil, errUploadRetired
-	}
-	up.mu.Lock()
-	defer up.mu.Unlock()
-	if up.retired {
-		return nil, errUploadRetired
-	}
-	if up.busy {
-		return nil, fmt.Errorf("upload is busy")
-	}
-	up.busy = true
-	up.stopIdleLocked()
-	return up, nil
-}
-
-func (up *upload) stopIdleLocked() {
-	up.epoch++ // an already-running callback belongs to the previous idle period
-	if up.idle != nil {
-		up.idle.Stop()
-		up.idle = nil
-	}
-}
-
-func (u *uploads) armLocked(id string, up *upload) {
-	up.stopIdleLocked()
-	epoch := up.epoch
-	up.idle = time.AfterFunc(uploadIdle, func() { u.expire(id, up, epoch) })
-}
-
-// retireLocked never restores an entry. The busy file owner performs cleanup
-// after its I/O settles; otherwise cancellation owns cleanup itself.
-func (u *uploads) retireLocked(id string, up *upload) {
-	up.retired = true
-	up.stopIdleLocked()
-	u.mu.Lock()
-	if u.open[id] == up {
-		delete(u.open, id)
-	}
-	u.mu.Unlock()
-}
-
-func (u *uploads) expire(id string, up *upload, epoch uint64) {
-	up.mu.Lock()
-	if up.retired || up.epoch != epoch {
-		up.mu.Unlock()
-		return
-	}
-	u.retireLocked(id, up)
-	cleanup := !up.busy
-	up.mu.Unlock()
-	if cleanup {
-		up.discard()
-	}
-}
-
-func (u *uploads) chunk(id string, offset int64, data []byte) (got int64, err error) {
-	up, err := u.start(id)
-	if err != nil {
-		return 0, err
-	}
-	defer func() {
-		up.mu.Lock()
-		up.busy = false
-		if up.retired && err == nil {
-			got, err = 0, errUploadRetired
-		}
-		if err != nil {
-			u.retireLocked(id, up)
-		} else {
-			u.armLocked(id, up)
-		}
-		cleanup := up.retired
-		up.mu.Unlock()
-		if cleanup {
-			up.discard()
-		}
-	}()
-	if offset != up.written {
-		return 0, fmt.Errorf("chunk at %d, expected %d", offset, up.written)
-	}
-	if int64(len(data)) > up.size-up.written {
-		return 0, fmt.Errorf("more data than the %d bytes announced", up.size)
-	}
-	n, err := up.f.Write(data)
-	if err != nil {
-		return 0, err
-	}
-	if n != len(data) {
-		return 0, io.ErrShortWrite
-	}
-	if up.hash != nil {
-		up.hash.Write(data)
-	}
-	up.written += int64(n)
-	return up.written, nil
-}
+// (file.upload.begin / chunk / end; one JSON line per chunk, never the whole file), and the machineops/local Files owner
+// writes it to a hidden part file in the temp directory and, once every byte is there, renames it to the original name plus
+// a timestamp. Apps that know dest=attachment (#8361) send chat files to be kept instead (beginAttachment), and the
+// message carries each path in a <persona-file> tag. Upload state and locking live in machineops/local; this file keeps
+// only the node-side destination policy, path guards and the method dispatch.
 
 // beginInto opens an upload into a folder of the home (dest=dir) under the file's own name, shortened as a numbered
 // copy's is when the file system cannot take it. With no conflict policy a taken name is refused here already, before
@@ -249,9 +32,6 @@ func (u *uploads) chunk(id string, offset int64, data []byte) (got int64, err er
 func (n *Node) beginInto(dir, cwd, name, conflict string, size, limit int64) (string, error) {
 	return n.beginIntoAs(dir, cwd, name, conflict, size, limit, false)
 }
-
-func validateUploadConflict(conflict string) error { return workspace.ValidateUploadConflict(conflict) }
-func validateUploadSize(size, limit int64) error   { return workspace.ValidateUploadSize(size, limit) }
 
 func (n *Node) uploadBoundaryCheck(sessionID string, reqBC *proto.BoundaryConstraints, reqCwd string) (func(string) error, bool) {
 	bc := proto.MergeBoundaryConstraints(n.sessionBoundaryConstraints(sessionID), reqBC)
@@ -317,7 +97,7 @@ func (n *Node) beginIntoAs(dir, cwd, name, conflict string, size, limit int64, u
 func (n *Node) beginIntoWithPolicy(dir, cwd, name, conflict string, size, limit int64, unpack, agent bool,
 	extra func(string) error, migration ...bool) (string, error) {
 	allowMigration := len(migration) > 0 && migration[0]
-	if err := validateUploadConflict(conflict); err != nil {
+	if err := filelocal.ValidateUploadConflict(conflict); err != nil {
 		return "", err
 	}
 	var shown, real string
@@ -330,10 +110,10 @@ func (n *Node) beginIntoWithPolicy(dir, cwd, name, conflict string, size, limit 
 	if err != nil {
 		return "", err
 	}
-	clean := cleanName(name)
+	clean := filelocal.CleanUploadNameForOS(name, runtime.GOOS == "windows")
 	if _, err := os.Lstat(filepath.Join(real, clean)); osproc.NameTooLong(err, clean) {
-		stem, ext := splitName(clean)
-		clean = cleanName(stem + ext)
+		stem, ext := filelocal.SplitUploadName(clean)
+		clean = filelocal.CleanUploadNameForOS(stem+ext, runtime.GOOS == "windows")
 		if _, err := os.Lstat(filepath.Join(real, clean)); osproc.NameTooLong(err, clean) {
 			return "", err // still too long for this file system (a lower limit, or the whole path)
 		}
@@ -354,16 +134,12 @@ func (n *Node) beginIntoWithPolicy(dir, cwd, name, conflict string, size, limit 
 			return "", errNotAFolder(clean)
 		}
 	}
-	id, err := n.ups.beginIn(real, clean, size, limit, false)
+	id, err := n.uploadOwner().BeginIn(real, clean, size, limit, false)
 	if err != nil {
 		return "", err
 	}
-	if up := n.ups.lookup(id); up != nil {
-		up.mu.Lock()
-		up.into, up.shown, up.conflict, up.unpack, up.check = true, shown, conflict, unpack, check
-		up.noReplace = allowMigration && conflict != proto.UploadConflictReplace
-		up.mu.Unlock()
-	}
+	n.uploadOwner().Configure(id, true, shown, conflict, unpack, check,
+		allowMigration && conflict != proto.UploadConflictReplace)
 	return id, nil
 }
 
@@ -459,10 +235,10 @@ func (n *Node) agentWritable(target string) error {
 func (n *Node) beginAt(target, name, conflict string, size int64, makeDirs, unpack bool, extra func(string) error,
 	migration ...bool) (string, error) {
 	allowMigration := len(migration) > 0 && migration[0]
-	if err := validateUploadConflict(conflict); err != nil {
+	if err := filelocal.ValidateUploadConflict(conflict); err != nil {
 		return "", err
 	}
-	if err := validateUploadSize(size, proto.MaxAgentTransferBytes); err != nil {
+	if err := filelocal.ValidateUploadSize(size, proto.MaxAgentTransferBytes); err != nil {
 		return "", err
 	}
 	want, err := n.expandTarget(target)
@@ -480,7 +256,7 @@ func (n *Node) beginAt(target, name, conflict string, size int64, makeDirs, unpa
 	if !folder {
 		dir, base = filepath.Dir(want), filepath.Base(want)
 	}
-	if err := n.uploadPathCheckWith(true, extra, allowMigration)(filepath.Join(dir, cleanName(base))); err != nil {
+	if err := n.uploadPathCheckWith(true, extra, allowMigration)(filepath.Join(dir, filelocal.CleanUploadNameForOS(base, runtime.GOOS == "windows"))); err != nil {
 		return "", err
 	}
 	if makeDirs {
@@ -492,8 +268,8 @@ func (n *Node) beginAt(target, name, conflict string, size int64, makeDirs, unpa
 }
 
 // beginInbox opens an upload into the machine's receive folder (dest=inbox, docs/protocol/file-transfer.md): dir is the
-// folder the hub's config names for this machine ("": proto.DefaultInboxDir), "~/" or absolute, and only a folder
-// the phone may write to (writeguard.go). It is made when missing. The file keeps its name; a taken one gets " 2",
+// folder the hub's config names for this machine ("": proto.DefaultInboxDir), "~/" or absolute, and only a folder the
+// phone may write to (writeguard.go). It is made when missing. The file keeps its name; a taken one gets " 2",
 // " 3"… (conflict keep), so nothing there is ever replaced.
 func (n *Node) beginInbox(dir, name string, size int64, unpack bool, extra func(string) error) (string, error) {
 	if dir == "" {
@@ -509,11 +285,11 @@ func (n *Node) beginInbox(dir, name string, size int64, unpack bool, extra func(
 	if err != nil {
 		return "", err
 	}
-	if err := validateUploadSize(size, proto.MaxInboxUploadBytes); err != nil {
+	if err := filelocal.ValidateUploadSize(size, proto.MaxInboxUploadBytes); err != nil {
 		return "", err
 	}
 	want = absPath(want)
-	if err := n.uploadPathCheckWith(false, extra)(filepath.Join(want, cleanName(name))); err != nil {
+	if err := n.uploadPathCheckWith(false, extra)(filepath.Join(want, filelocal.CleanUploadNameForOS(name, runtime.GOOS == "windows"))); err != nil {
 		return "", err
 	}
 	// writableDir checks again once it exists.
@@ -536,245 +312,17 @@ func (n *Node) beginAttachment(name string, size int64, now time.Time) (string, 
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
-	clean := cleanName(name)
+	clean := filelocal.CleanUploadNameForOS(name, runtime.GOOS == "windows")
 	if _, err := os.Lstat(filepath.Join(dir, clean)); osproc.NameTooLong(err, clean) {
-		stem, ext := splitName(clean)
-		clean = cleanName(stem + ext)
+		stem, ext := filelocal.SplitUploadName(clean)
+		clean = filelocal.CleanUploadNameForOS(stem+ext, runtime.GOOS == "windows")
 	}
-	id, err := n.ups.beginIn(dir, clean, size, proto.MaxUploadBytes, false)
+	id, err := n.uploadOwner().BeginIn(dir, clean, size, proto.MaxUploadBytes, false)
 	if err != nil {
 		return "", err
 	}
-	if up := n.ups.lookup(id); up != nil {
-		up.mu.Lock()
-		up.into, up.shown, up.conflict = true, dir, proto.UploadConflictKeep
-		up.mu.Unlock()
-	}
+	n.uploadOwner().Configure(id, true, dir, proto.UploadConflictKeep, false, nil, false)
 	return id, nil
-}
-
-// end checks the size and gives the file its name; it returns the absolute path.
-func (u *uploads) end(id string, now time.Time) (string, int64, error) {
-	f, err := u.endFile(id, now)
-	return f.Path, f.Size, err
-}
-
-// errChecksum: what was written does not hash to what the upload was begun with.
-func errChecksum(got, want string) error {
-	return &rpc.Error{Code: proto.CodeChecksumMismatch, Message: fmt.Sprintf("the bytes written hash to %s, not to the %s sent; nothing was kept", got, want)}
-}
-
-// endFile is end with all the answer says: for an upload begun with sha256, the bytes' hash, checked first (a
-// mismatch keeps nothing); for one begun with unpack, the folder it unpacked into and its files.
-func (u *uploads) endFile(id string, now time.Time) (proto.UploadedFile, error) {
-	up, err := u.start(id)
-	if err != nil {
-		return proto.UploadedFile{}, err
-	}
-	defer func() {
-		up.mu.Lock()
-		u.retireLocked(id, up)
-		up.busy = false
-		up.mu.Unlock()
-		up.discard()
-	}()
-	if err := up.close(); err != nil {
-		return proto.UploadedFile{}, err
-	}
-	part := up.f.Name()
-	if st, err := os.Stat(part); err != nil || st.Size() != up.size || up.written != up.size {
-		return proto.UploadedFile{}, fmt.Errorf("got %d of %d bytes", up.written, up.size)
-	}
-	sum := ""
-	if up.hash != nil {
-		if sum = hex.EncodeToString(up.hash.Sum(nil)); sum != up.want {
-			return proto.UploadedFile{}, errChecksum(sum, up.want)
-		}
-	}
-	var out proto.UploadedFile
-	switch {
-	case up.unpack:
-		out, err = u.finishUnpack(id, up)
-	case up.into:
-		out.Path, out.Size, err = u.finishInto(id, up)
-	default:
-		out.Path, out.Size, err = u.finishTemp(id, up, now)
-	}
-	if err != nil {
-		return proto.UploadedFile{}, err
-	}
-	out.Name, out.SHA256 = filepath.Base(out.Path), sum
-	return out, nil
-}
-
-// finishTemp names an upload into its folder (the temp directory, the node's uploads): name-<time>.ext, or a random
-// prefix.
-func (u *uploads) finishTemp(id string, up *upload, now time.Time) (string, int64, error) {
-	part := up.f.Name()
-	reserve := reserveName
-	if up.random {
-		reserve = reserveRandomName
-	}
-	path, err := reserve(filepath.Dir(part), up.name, now)
-	if err != nil {
-		return "", 0, err
-	}
-	if err := u.publish(id, up, path); err != nil { // replaces the empty reservation
-		_ = os.Remove(path)
-		return "", 0, err
-	}
-	return path, up.size, nil
-}
-
-// finishInto gives a dest=dir upload its own name in the folder, by the conflict policy; it returns the path as the
-// app knows the folder. The name is taken with O_EXCL (or replaced by rename) so a file that appeared meanwhile is
-// never overwritten unasked.
-func (u *uploads) finishInto(id string, up *upload) (string, int64, error) {
-	part := up.f.Name()
-	dir, name := filepath.Dir(part), up.name
-	mode := os.FileMode(0o644)
-	var path string
-	switch up.conflict {
-	case proto.UploadConflictReplace:
-		path = longPath(filepath.Join(dir, name))
-		if up.check != nil {
-			if err := up.check(path); err != nil {
-				return "", 0, err
-			}
-		}
-		if st, err := os.Lstat(path); err == nil {
-			if st.IsDir() {
-				return "", 0, errExists(name)
-			}
-			if st.Mode().IsRegular() {
-				mode = st.Mode().Perm() // the replaced file's permissions carry over
-			}
-		}
-	default:
-		var err error
-		if path, err = workspace.ReserveNumberedChecked(dir, name, up.conflict == proto.UploadConflictKeep, up.check, !up.noReplace); err != nil {
-			return "", 0, err
-		}
-	}
-	if err := os.Chmod(part, mode); err != nil {
-		if up.conflict != proto.UploadConflictReplace && !up.noReplace {
-			_ = os.Remove(path)
-		}
-		return "", 0, err
-	}
-	if err := u.publish(id, up, path); err != nil {
-		if up.conflict != proto.UploadConflictReplace && !up.noReplace {
-			_ = os.Remove(path) // the empty reservation
-		}
-		return "", 0, err
-	}
-	return filepath.Join(up.shown, filepath.Base(path)), up.size, nil
-}
-
-// publish serializes the final rename with cancellation on this upload only.
-// A successful rename is the commit point: a later abort cannot undo it.
-func (u *uploads) publish(id string, up *upload, path string) error {
-	up.mu.Lock()
-	defer up.mu.Unlock()
-	if up.retired {
-		return errUploadRetired
-	}
-	if up.noReplace && up.check != nil {
-		// The trusted manager may have changed since begin, and a parent link may have changed since selection.
-		if err := up.check(path); err != nil {
-			return err
-		}
-	}
-	if err := workspace.RenameUpload(up.f.Name(), path, up.noReplace); err != nil {
-		return err
-	}
-	u.retireLocked(id, up)
-	return nil
-}
-
-func (u *uploads) abort(id string) {
-	up := u.lookup(id)
-	if up == nil {
-		return
-	}
-	up.mu.Lock()
-	if up.retired {
-		up.mu.Unlock()
-		return
-	}
-	u.retireLocked(id, up)
-	cleanup := !up.busy
-	up.mu.Unlock()
-	if cleanup {
-		up.discard()
-	}
-}
-
-func (up *upload) close() error {
-	if up.closed {
-		return nil
-	}
-	up.closed = true
-	return up.f.Close()
-}
-
-func (up *upload) discard() {
-	_ = up.close()
-	_ = os.Remove(up.f.Name())
-}
-
-// reserveName creates an empty 0600 file for name-<time>.ext in dir and returns its path; on a clash within the
-// same second it tries again with a short random suffix.
-func reserveName(dir, name string, now time.Time) (string, error) {
-	stem, ext := splitName(cleanName(name))
-	base := stem + "-" + now.Format("20060102-150405")
-	for i := 0; i < 8; i++ {
-		n := base + ext
-		if i > 0 {
-			n = base + "-" + randHex(2) + ext
-		}
-		p := longPath(filepath.Join(dir, n))
-		f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-		if err == nil {
-			_ = f.Close()
-			return p, nil
-		}
-		if !errors.Is(err, os.ErrExist) {
-			return "", err
-		}
-	}
-	return "", fmt.Errorf("no free name for %s", name)
-}
-
-// reserveRandomName creates an empty 0600 file named <16 hex>-<clean name> in dir and returns its path. The name is
-// cut to what a file system takes, and never has a separator in it (cleanName), so it cannot leave dir.
-func reserveRandomName(dir, name string, _ time.Time) (string, error) {
-	stem, ext := splitName(cleanName(name))
-	for i := 0; i < 8; i++ {
-		p := filepath.Join(dir, randHex(8)+"-"+stem+ext)
-		f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-		if err == nil {
-			_ = f.Close()
-			return p, nil
-		}
-		if !errors.Is(err, os.ErrExist) {
-			return "", err
-		}
-	}
-	return "", fmt.Errorf("no free name for %s", name)
-}
-
-func cleanName(name string) string { return cleanNameForOS(name, runtime.GOOS == "windows") }
-func cleanNameForOS(name string, windows bool) string {
-	return workspace.CleanUploadNameForOS(name, windows)
-}
-func isWindowsReservedName(name string) bool   { return machinefile.IsWindowsReservedName(name) }
-func splitName(name string) (stem, ext string) { return workspace.SplitUploadName(name) }
-
-func randHex(n int) string {
-	b := make([]byte, n)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
 }
 
 // healthReportsDir is where the health space's reports go (dest=health): reports/ in the health directory, kept for
@@ -799,30 +347,23 @@ func healthReportsDirOf(home, space string) (string, error) {
 // uploadCall serves the file.upload.* methods.
 func (n *Node) uploadCall(method string, params json.RawMessage) (any, error) {
 	var p struct {
-		UploadID string `json:"upload_id"`
-		Name     string `json:"name"`
-		Dest     string `json:"dest"` // "terminal": a paste into a terminal (terminalUploadDir); "file": a task's file for its conversation (fileUploadDir); "health": a report (healthReportsDir); "dir": Dir; "inbox": the receive folder; "attachment": a chat attachment kept (attachmentDir); "" the temp directory
-		// HealthDir: dest=health, the manager's health space ("health-<id>"; "": the built-in's), echoed back so the hub
-		// can tell a node that does not know it (and would put the report in the built-in's).
-		HealthDir string `json:"health_dir"`
-		Dir       string `json:"dir"`      // dest=dir: the folder, ~/ or relative to Cwd; dest=inbox: the receive folder ("": the default)
-		Cwd       string `json:"cwd"`      // dest=dir
-		Conflict  string `json:"conflict"` // dest=dir, dest=path: proto.UploadConflict*
-		// Path: dest=path, where it goes (beginAt); MakeDirs makes the folders missing on the way.
-		Path     string `json:"path"`
-		MakeDirs bool   `json:"make_dirs"`
-		// AssistantMigration is the owner-confirmed settings flow's narrow exception for its own assistant directory.
-		AssistantMigration bool `json:"assistant_migration"`
-		// SHA256: the hex SHA-256 the bytes must hash to, checked at the end before the file gets its name; Unpack:
-		// they are a folder's zip (file.pack) to unpack (dest=path, dir or inbox). Both are echoed, so the manager can
-		// tell a node that does not know them.
+		UploadID            string                     `json:"upload_id"`
+		Name                string                     `json:"name"`
+		Dest                string                     `json:"dest"`
+		HealthDir           string                     `json:"health_dir"`
+		Dir                 string                     `json:"dir"`
+		Cwd                 string                     `json:"cwd"`
+		Conflict            string                     `json:"conflict"`
+		Path                string                     `json:"path"`
+		MakeDirs            bool                       `json:"make_dirs"`
+		AssistantMigration  bool                       `json:"assistant_migration"`
 		SHA256              string                     `json:"sha256"`
 		Unpack              bool                       `json:"unpack"`
 		SessionID           string                     `json:"session_id"`
 		BoundaryConstraints *proto.BoundaryConstraints `json:"boundary_constraints,omitempty"`
 		Size                int64                      `json:"size"`
 		Offset              int64                      `json:"offset"`
-		Data                []byte                     `json:"data"` // base64 in JSON
+		Data                []byte                     `json:"data"`
 	}
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, fmt.Errorf("bad params: %w", err)
@@ -835,22 +376,22 @@ func (n *Node) uploadCall(method string, params json.RawMessage) (any, error) {
 		bcChecked := false
 		switch p.Dest {
 		case "":
-			id, err = n.ups.begin(p.Name, p.Size)
+			id, err = n.uploadOwner().BeginIn(os.TempDir(), p.Name, p.Size, proto.MaxUploadBytes, false)
 		case proto.UploadDestTerminal:
 			dir := terminalUploadDir(n.dir, time.Now())
 			if err = os.MkdirAll(dir, 0o700); err == nil {
-				id, err = n.ups.beginIn(dir, p.Name, p.Size, proto.MaxTerminalUploadBytes, true)
+				id, err = n.uploadOwner().BeginIn(dir, p.Name, p.Size, proto.MaxTerminalUploadBytes, true)
 			}
 		case proto.UploadDestFile:
 			dir := fileUploadDir(n.dir, time.Now())
 			if err = os.MkdirAll(dir, 0o700); err == nil {
-				id, err = n.ups.beginIn(dir, p.Name, p.Size, proto.MaxFileUploadBytes, true)
+				id, err = n.uploadOwner().BeginIn(dir, p.Name, p.Size, proto.MaxFileUploadBytes, true)
 			}
 		case proto.UploadDestHealth:
 			var dir string
 			if dir, err = healthReportsDirOf(n.home, p.HealthDir); err == nil {
 				if err = os.MkdirAll(dir, 0o700); err == nil {
-					id, err = n.ups.beginIn(dir, p.Name, p.Size, proto.MaxUploadBytes, false)
+					id, err = n.uploadOwner().BeginIn(dir, p.Name, p.Size, proto.MaxUploadBytes, false)
 				}
 			}
 		case proto.UploadDestDir:
@@ -868,12 +409,12 @@ func (n *Node) uploadCall(method string, params json.RawMessage) (any, error) {
 			err = fmt.Errorf("unknown upload destination %q", p.Dest)
 		}
 		if err == nil && p.Unpack && p.Dest != proto.UploadDestDir && p.Dest != proto.UploadDestInbox && p.Dest != proto.UploadDestPath {
-			n.ups.abort(id)
+			n.uploadOwner().Abort(id)
 			err = fmt.Errorf("unpack is for dest=path, dir or inbox, not %q", p.Dest)
 		}
 		if err == nil && p.SHA256 != "" {
-			if err = n.ups.expect(id, p.SHA256); err != nil {
-				n.ups.abort(id)
+			if err = n.uploadOwner().Expect(id, p.SHA256); err != nil {
+				n.uploadOwner().Abort(id)
 			}
 		}
 		if err != nil {
@@ -901,20 +442,20 @@ func (n *Node) uploadCall(method string, params json.RawMessage) (any, error) {
 		}
 		return res, nil
 	case methodFileUploadChunk:
-		got, err := n.ups.chunk(p.UploadID, p.Offset, p.Data)
+		got, err := n.uploadOwner().Chunk(p.UploadID, p.Offset, p.Data)
 		if err != nil {
 			return nil, err
 		}
 		return map[string]any{"received": got}, nil
 	case methodFileUploadEnd:
-		f, err := n.ups.endFile(p.UploadID, time.Now())
+		f, err := n.uploadOwner().EndFile(p.UploadID, time.Now())
 		if err != nil {
 			return nil, err
 		}
 		n.logger.Printf("file from the phone: %s (%d bytes)", f.Path, f.Size)
 		return f, nil
 	case methodFileUploadAbort:
-		n.ups.abort(p.UploadID)
+		n.uploadOwner().Abort(p.UploadID)
 		return map[string]any{"ok": true}, nil
 	}
 	return nil, fmt.Errorf("unknown method %s", method)

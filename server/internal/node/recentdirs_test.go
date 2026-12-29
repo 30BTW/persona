@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -55,7 +56,7 @@ func TestDirsRecentExcludesAssistantDirectories(t *testing.T) {
 	n.metas["missing"] = quickMeta{cwd: filepath.Join(home, "missing"), mtime: newest}
 	seedLiveAgent(n, "live", host.Agent{Cwd: liveProject})
 
-	dirs, err := n.dirs("~")
+	dirs, err := filelocal.ListDirs(n.home, "~", n.recentDirs())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +75,7 @@ func TestDirsRecentExcludesAssistantDirectories(t *testing.T) {
 	if len(n.metas) != 8 || n.panes.View().AgentCount() != 4 {
 		t.Fatal("directory suggestions must preserve existing session metadata and agents")
 	}
-	if _, err := n.dirs(filepath.Join(root, "assistant")); err != nil {
+	if _, err := filelocal.ListDirs(n.home, filepath.Join(root, "assistant"), n.recentDirs()); err != nil {
 		t.Fatalf("explicitly browsing the assistant directory: %v", err)
 	}
 }
@@ -214,7 +215,7 @@ func TestDirsRecentOmitsExistingGoSuiteScratch(t *testing.T) {
 		"test": {cwd: scratch, mtime: now},
 		"real": {cwd: project, mtime: now.Add(-time.Minute)},
 	}}
-	dirs, err := n.dirs(project)
+	dirs, err := filelocal.ListDirs(n.home, project, n.recentDirs())
 	if err != nil {
 		t.Fatal(err)
 	}

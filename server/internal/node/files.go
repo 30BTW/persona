@@ -11,7 +11,6 @@ import (
 
 	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
 	"github.com/nwverse/persona/server/internal/node/machineops/local/machinefile"
-	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/workspace"
 )
 
@@ -35,7 +34,7 @@ func (h fileReadHost) FileChangedError() error { return errFileChanged }
 // resolvePath turns a path as the conversation wrote it into one on this machine: ~ is the home, a relative path is
 // in cwd. "" when there is nothing to resolve it against. Path bytes are kept intact (#4567).
 func (n *Node) resolvePath(path, cwd string) string {
-	return nodekit.ResolveExactPath(path, n.home, cwd)
+	return filelocal.ResolveExactPath(path, n.home, cwd)
 }
 
 // readFile reads a file for the phone's viewer, delegating paging, virtual/sysfs handling and UTF-8
@@ -154,7 +153,7 @@ func (n *Node) resolveDir(path, cwd string) (shown, real string, err error) {
 // expandPath turns a path as the app gives it (~/…, relative to cwd, empty for cwd itself) into a clean one; "" when
 // there is nothing to go by. Links are not followed. Path bytes are kept intact (#4567).
 func (n *Node) expandPath(path, cwd string) string {
-	return nodekit.ExpandExactPath(path, n.home, cwd)
+	return filelocal.ExpandExactPath(path, n.home, cwd)
 }
 
 // listDir lists a directory for the file tree in treeOrder. A folder over maxDirEntries keeps the first maxDirEntries in

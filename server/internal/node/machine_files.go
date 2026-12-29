@@ -168,7 +168,7 @@ func (n *Node) handleMachineFiles(ctx context.Context, method string, params jso
 		}
 		resp, err := eng.UploadChunk(&n.mfUps.reg, req)
 		if errors.Is(err, filelocal.UploadRetired) {
-			return nil, errUploadRetired
+			return nil, filelocal.UploadRetired
 		}
 		return resp, err
 	case proto.MethodMachineFilesUploadEnd:
@@ -178,7 +178,7 @@ func (n *Node) handleMachineFiles(ctx context.Context, method string, params jso
 		}
 		resp, err := eng.UploadEnd(&n.mfUps.reg, req)
 		if errors.Is(err, filelocal.UploadRetired) {
-			return nil, errUploadRetired
+			return nil, filelocal.UploadRetired
 		}
 		return resp, err
 	case proto.MethodMachineFilesUploadAbort:
@@ -200,4 +200,41 @@ func translateBrowserMarker(err error) error {
 		return errFileChanged
 	}
 	return err
+}
+
+// These registrations bind methods whose state and engines live in the
+// machineops/local owner. The root keeps decoding, the shared admission chain
+// and node-owned guards; machine.files still run through handleMachineFiles.
+
+func init() {
+	nodeRequest("dirs.list", func(n *Node, ctx context.Context, raw json.RawMessage) (any, error) {
+		var in struct {
+			Path string `json:"path"`
+		}
+		if len(raw) > 0 {
+			if err := json.Unmarshal(raw, &in); err != nil {
+				return nil, fmt.Errorf("bad params: %w", err)
+			}
+		}
+		return filelocal.ListDirs(n.home, in.Path, n.recentDirs())
+	})
+	for _, name := range []string{
+		methodFileUploadBegin, methodFileUploadChunk, methodFileUploadEnd, methodFileUploadAbort,
+	} {
+		nodeRequest(name, func(n *Node, ctx context.Context, raw json.RawMessage) (any, error) {
+			return n.uploadCall(name, raw)
+		})
+	}
+	for _, name := range []string{
+		proto.MethodMachineFilesRoots, proto.MethodMachineFilesList, proto.MethodMachineFilesPreview,
+		proto.MethodMachineFilesTail, proto.MethodMachineFilesChunk,
+		proto.MethodMachineFilesWrite, proto.MethodMachineFilesCreate,
+		proto.MethodMachineFilesRename, proto.MethodMachineFilesDelete,
+		proto.MethodMachineFilesUploadBegin, proto.MethodMachineFilesUploadChunk,
+		proto.MethodMachineFilesUploadEnd, proto.MethodMachineFilesUploadAbort,
+	} {
+		nodeRequest(name, func(n *Node, ctx context.Context, raw json.RawMessage) (any, error) {
+			return n.handleMachineFiles(ctx, name, raw)
+		})
+	}
 }

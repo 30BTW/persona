@@ -23,7 +23,6 @@
 "codex.settings"
 "codex.settings.set"
 "credential.gh_token"
-"dirs.list"
 "engine.use"
 "grok.settings"
 "grok.settings.set"
@@ -86,10 +85,6 @@ methodFileRename
 methodFileRestore
 methodFileThumb
 methodFileTrash
-methodFileUploadAbort
-methodFileUploadBegin
-methodFileUploadChunk
-methodFileUploadEnd
 methodFileWrite
 methodFileZip
 methodFsFind
@@ -131,11 +126,6 @@ prefix "task.workspace."
 prefix methodGitBackendPrefix
 proto.MethodMachineCleanup
 proto.MethodMachineDiagnose
-proto.MethodMachineFilesChunk
-proto.MethodMachineFilesList
-proto.MethodMachineFilesPreview
-proto.MethodMachineFilesRoots
-proto.MethodMachineFilesTail
 proto.MethodStartAnswer
 proto.MethodStartContinue
 
@@ -149,12 +139,4 @@ proto.MethodStartContinue
 methodFsTaskList #11552 #11612 #11681 #12378
 nodeproto.StopIfIdle #6924
 prefix "agentbot." #12806
-proto.MethodMachineFilesCreate #12448
-proto.MethodMachineFilesDelete #12448
-proto.MethodMachineFilesRename #12448
-proto.MethodMachineFilesUploadAbort #12448
-proto.MethodMachineFilesUploadBegin #12448
-proto.MethodMachineFilesUploadChunk #12448
-proto.MethodMachineFilesUploadEnd #12448
-proto.MethodMachineFilesWrite #12448
 proto.MethodMachineStorageCleanup #12392 #12473 #12478

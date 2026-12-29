@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
 	"github.com/nwverse/persona/server/internal/node/machineops/local/machinefile"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -513,7 +514,7 @@ func TestMachineFilesUploadRetiredAndLimitTranslation(t *testing.T) {
 	_, err := n.handleMachineFiles(ctx, proto.MethodMachineFilesUploadBegin, tooBig)
 	assertRPCCode(t, "handleMachineFiles upload limit", err, proto.CodeTooLarge)
 
-	// Aborting through Node's registry retires the upload and translates UploadRetired -> errUploadRetired.
+	// Aborting through Node's registry retires the upload and translates UploadRetired -> filelocal.UploadRetired.
 	beginRaw, _ := json.Marshal(proto.MachineFileUploadBeginRequest{Dir: root, Name: "ok.bin", Root: root, Size: 16})
 	res, err := n.handleMachineFiles(ctx, proto.MethodMachineFilesUploadBegin, beginRaw)
 	if err != nil {
@@ -522,11 +523,11 @@ func TestMachineFilesUploadRetiredAndLimitTranslation(t *testing.T) {
 	upID := res.(*proto.MachineFileUploadBeginResponse).UploadID
 	n.mfUps.abortAll()
 	chunkRaw, _ := json.Marshal(proto.MachineFileUploadChunkRequest{UploadID: upID, Offset: 0, Data: []byte("abc")})
-	if _, err := n.handleMachineFiles(ctx, proto.MethodMachineFilesUploadChunk, chunkRaw); !errors.Is(err, errUploadRetired) {
-		t.Fatalf("upload chunk after abortAll: got %v, want errUploadRetired", err)
+	if _, err := n.handleMachineFiles(ctx, proto.MethodMachineFilesUploadChunk, chunkRaw); !errors.Is(err, filelocal.UploadRetired) {
+		t.Fatalf("upload chunk after abortAll: got %v, want filelocal.UploadRetired", err)
 	}
 	endRaw, _ := json.Marshal(proto.MachineFileUploadEndRequest{UploadID: upID})
-	if _, err := n.handleMachineFiles(ctx, proto.MethodMachineFilesUploadEnd, endRaw); !errors.Is(err, errUploadRetired) {
-		t.Fatalf("upload end after abortAll: got %v, want errUploadRetired", err)
+	if _, err := n.handleMachineFiles(ctx, proto.MethodMachineFilesUploadEnd, endRaw); !errors.Is(err, filelocal.UploadRetired) {
+		t.Fatalf("upload end after abortAll: got %v, want filelocal.UploadRetired", err)
 	}
 }

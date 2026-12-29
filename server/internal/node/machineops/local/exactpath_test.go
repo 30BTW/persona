@@ -1,4 +1,4 @@
-package nodekit
+package local
 
 import (
 	"path/filepath"

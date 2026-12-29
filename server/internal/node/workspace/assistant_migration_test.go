@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/localpath"
+	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
 )
 
 func migrationID(id string) *string { return &id }
@@ -144,7 +145,7 @@ func TestRenameUploadNoReplaceDoesNotOverwriteSwappedTarget(t *testing.T) {
 	if err := os.WriteFile(freeFrom, []byte("free"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	freeTo, err := ReserveNumberedChecked(dir, "free.md", false, nil, false)
+	freeTo, err := filelocal.ReserveNumberedChecked(dir, "free.md", false, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -8,13 +8,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/identity"
-	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-func (n *Node) dirs(path string) (*proto.DirList, error) {
-	return filelocal.ListDirs(n.home, path, n.recentDirs())
-}
 
 // dirsByUse is every working directory a session on this node is known to have run in, with when it was last used
 // (its newest transcript, deleted ones included); a running agent's without a transcript yet has the zero time.

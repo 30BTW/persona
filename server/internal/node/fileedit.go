@@ -15,7 +15,6 @@ import (
 
 	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
 	"github.com/nwverse/persona/server/internal/node/machineops/local/machinefile"
-	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -38,7 +37,7 @@ func errNotFound(path string) error {
 }
 
 func (n *Node) entry(path, cwd string) (editEntry, error) {
-	shown, ok := nodekit.ExactPathTrimSlash(path)
+	shown, ok := filelocal.ExactPathTrimSlash(path)
 	if !ok {
 		return editEntry{}, errors.New("empty path")
 	}
@@ -132,7 +131,7 @@ func (n *Node) moveFiles(paths []string, cwd, dir, conflict string) (map[string]
 	if err != nil {
 		return nil, err
 	}
-	shownDir := nodekit.TrimTrailingSlashKeepSpace(dir)
+	shownDir := filelocal.TrimTrailingSlashKeepSpace(dir)
 	entries := make([]editEntry, 0, len(paths))
 	names := map[string]bool{}
 	for _, p := range paths {
@@ -471,7 +470,7 @@ func (n *Node) restoreOne(files, info string, t trashID) error {
 	if filepath.Dir(t.Real) == t.Real || machinefile.CheckEntryName(leaf) != nil {
 		return fmt.Errorf("bad trash_id")
 	}
-	if runtime.GOOS == "windows" && isWindowsReservedName(leaf) {
+	if runtime.GOOS == "windows" && machinefile.IsWindowsReservedName(leaf) {
 		return fmt.Errorf("bad trash_id")
 	}
 	// Resolve the parent directory directly without expandPath/TrimSpace so legitimate directories
@@ -499,7 +498,7 @@ func (n *Node) restoreOne(files, info string, t trashID) error {
 	}
 	if runtime.GOOS == "windows" {
 		if trimmed := strings.TrimRight(leaf, ". "); trimmed != leaf {
-			if trimmed == "" || trimmed == "." || trimmed == ".." || isWindowsReservedName(trimmed) {
+			if trimmed == "" || trimmed == "." || trimmed == ".." || machinefile.IsWindowsReservedName(trimmed) {
 				return fmt.Errorf("bad trash_id")
 			}
 			if err := n.writableTree(longPath(filepath.Join(realDir, trimmed))); err != nil {

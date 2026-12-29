@@ -384,7 +384,7 @@ func nodeBindingProblems(tree *sourceTree, dir string, f *ast.File) []string {
 				}
 			}
 		}
-		if id.Name != "Bind" && id.Name != "BindSession" && id.Name != "nodeRPC" {
+		if id.Name != "Bind" && id.Name != "BindSession" && id.Name != "nodeRPC" && id.Name != "nodeRequest" {
 			return true
 		}
 		if sel, ok := parent.(*ast.SelectorExpr); ok {
@@ -411,7 +411,7 @@ func nodeBindingProblems(tree *sourceTree, dir string, f *ast.File) []string {
 			return true
 		}
 		arg := 1
-		if id.Name == "nodeRPC" {
+		if id.Name == "nodeRPC" || id.Name == "nodeRequest" {
 			arg = 0
 		}
 		pkg, err := tree.pkg(dir)
@@ -420,7 +420,7 @@ func nodeBindingProblems(tree *sourceTree, dir string, f *ast.File) []string {
 			return true
 		}
 		method, known := tree.value(pkg, f, call.Args[arg])
-		if !known && (id.Name == "nodeRPC" || dir == "internal/node" && fn != nil && fn.Name.Name == "nodeRPC" && id.Name == "Bind") {
+		if !known && (id.Name == "nodeRPC" || id.Name == "nodeRequest" || dir == "internal/node" && fn != nil && fn.Name.Name == "nodeRPC" && id.Name == "Bind") {
 			return true // the legacy adapter validates these names during init
 		}
 		allowed := r.tableMayHold(method)

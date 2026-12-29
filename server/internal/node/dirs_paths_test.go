@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
 )
 
 func TestDirsAndResolveHomePaths(t *testing.T) {
@@ -18,7 +20,7 @@ func TestDirsAndResolveHomePaths(t *testing.T) {
 		paths = append(paths, `~\project`)
 	}
 	for _, path := range paths {
-		listed, err := n.dirs(path)
+		listed, err := filelocal.ListDirs(n.home, path, n.recentDirs())
 		if err != nil {
 			t.Fatalf("dirs(%q): %v", path, err)
 		}

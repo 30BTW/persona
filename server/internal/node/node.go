@@ -410,8 +410,9 @@ type Node struct {
 	uncertainResumes resumeStarts
 	// freshForks: branches nothing has started yet, which a message may start (stopped.go); a stopped agent may not.
 	freshForks     map[string]bool
-	starts         startLog           // sessions starting in the background (starting.go)
-	ups            uploads            // files arriving from the phone (upload.go)
+	starts         startLog // sessions starting in the background (starting.go)
+	uploadsOnce    sync.Once
+	uploads        *filelocal.Uploads // files arriving from the phone (machineops/local)
 	fileOps        fileOperations     // copy / zip progress polled by the phone and web (fileoperation.go)
 	archiveStreams archiveStreamCache // bounded in-memory cursors for file.archive_entry (file_archive.go)
 	sysOnce        sync.Once          // system: read once (metrics.go)
@@ -656,6 +657,18 @@ func nodeRPC[P, R any](name methodName, fn func(*Node, context.Context, P) (R, e
 	name.mustAllow(false, fn != nil)
 	register(&nodeBindings, name, func(n *Node, methods *Methods) {
 		Bind(methods, string(name), func(ctx context.Context, p P) (R, error) { return fn(n, ctx, p) })
+	})
+}
+
+// nodeRequest binds a handler that runs after the shared admission chain. The
+// handler decodes its own params with the legacy json.Unmarshal semantics.
+func nodeRequest(name string, fn func(*Node, context.Context, json.RawMessage) (any, error)) {
+	m := methodName(name)
+	m.mustAllow(false, fn != nil)
+	register(&nodeBindings, m, func(n *Node, methods *Methods) {
+		methods.bindRequest(name, func(ctx context.Context, raw json.RawMessage) (any, error) {
+			return fn(n, ctx, raw)
+		})
 	})
 }
 
@@ -2032,6 +2045,11 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			return nil, err
 		}
 	}
+	// Domain handlers registered through bindRequest own their method after the
+	// shared admission chain; they never fall through to the legacy switch.
+	if h, ok := n.methods().request(method); ok {
+		return h(ctx, params)
+	}
 	switch method {
 	case "session.attach":
 		return ok(n.attachCodex(ctx, p.SessionID))
@@ -2512,8 +2530,6 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			return nil, err
 		}
 		return n.launcherHTTP(ctx, p.Name, p.HTTP)
-	case "dirs.list":
-		return n.dirs(p.Path)
 	case "workspaces.list":
 		n.configured()
 		n.useBotmux(true, true)
@@ -3554,8 +3570,6 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		}
 		list, err := n.getClaudeSettings(i18n.Resolve(a.Locale))
 		return map[string]any{"settings": list}, err
-	case methodFileUploadBegin, methodFileUploadChunk, methodFileUploadEnd, methodFileUploadAbort:
-		return n.uploadCall(method, params)
 	case methodFileRename, methodFileMove, methodFileTrash, methodFileRestore:
 		return n.fileEditCall(method, params)
 	case methodFileMkdir, methodFileWrite, methodFileZip, methodFileCopy, methodFileChmod, methodFileOperation: // new folders, text files, zips, copies, permissions and their progress (filemake.go, filecopy.go)
@@ -3568,13 +3582,6 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			return nil, err
 		}
 		return n.readFileChunk(chunk)
-	case proto.MethodMachineFilesRoots, proto.MethodMachineFilesList, proto.MethodMachineFilesPreview,
-		proto.MethodMachineFilesTail, proto.MethodMachineFilesChunk,
-		proto.MethodMachineFilesWrite, proto.MethodMachineFilesCreate,
-		proto.MethodMachineFilesRename, proto.MethodMachineFilesDelete,
-		proto.MethodMachineFilesUploadBegin, proto.MethodMachineFilesUploadChunk,
-		proto.MethodMachineFilesUploadEnd, proto.MethodMachineFilesUploadAbort:
-		return n.handleMachineFiles(ctx, method, params)
 	case methodGitBlob:
 		var b proto.GitBlobRequest
 		if err := json.Unmarshal(params, &b); err != nil {
