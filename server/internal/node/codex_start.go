@@ -34,7 +34,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/screen"
-	"github.com/nwverse/persona/server/internal/shellcmd"
 )
 
 // A prepared thread needs one turn/start. An ordinary CLI takes the prompt as
@@ -160,31 +159,6 @@ func codexArgvHasModelOrProfile(argv []string) bool {
 	return codexstart.HasModelOrProfile(argv, codexstart.ValueFlags)
 }
 
-func (n *Node) codexConfigHomeForArgv(argv []string) (codexHome string, plainCodex bool) {
-	words := argv
-	var codexEnv, homeEnv string
-	for len(words) > 0 && shellcmd.AssignRe.MatchString(words[0]) {
-		key, val, _ := strings.Cut(words[0], "=")
-		switch key {
-		case "CODEX_HOME":
-			codexEnv = val
-		case "HOME":
-			homeEnv = val
-		}
-		words = words[1:]
-	}
-	if len(words) == 0 || filepath.Base(words[0]) != "codex" {
-		return "", false
-	}
-	if codexEnv != "" {
-		return proto.ExpandHome(codexEnv, firstNonEmpty(homeEnv, n.home)), true
-	}
-	if homeEnv != "" {
-		return filepath.Join(homeEnv, ".codex"), true
-	}
-	return n.codexHome(), true
-}
-
 // codexExecutionArgs is a Codex launcher's words argv running model execution e: its model in place of any the words
 // name, and its effort, which as the purpose's explicit choice takes precedence over the launcher's defaults.
 func codexExecutionArgs(argv []string, e modelExecution) []string {
@@ -210,7 +184,7 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 	}
 	execution.Source.Session = "" // a fresh Codex thread has no Persona session ID yet
 	if execution.Model == "" && !remote && !codexArgvHasModelOrProfile(argv) {
-		if codexHome, ok := n.codexConfigHomeForArgv(argv); ok {
+		if codexHome, ok := codexstart.ConfigHomeForArgv(argv, n.home, n.codexHome()); ok {
 			if err := validateCodexConfigModel(codexHome); err != nil {
 				return nil, err
 			}
@@ -320,7 +294,7 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 			argv = insertBeforeDashDash(argv, readonlyreport.Args(n.bin))
 		}
 		if n.codexOnSharedDaemon(argv) && !hookActive {
-			home, _ := n.codexConfigHomeForArgv(argv)
+			home, _ := codexstart.ConfigHomeForArgv(argv, n.home, n.codexHome())
 			if err := n.healCodexDaemonSocket(ctx, firstNonEmpty(home, n.codexHome())); err != nil {
 				return nil, err // a new tab would only show Codex failing to connect after the startup wait
 			}
@@ -329,6 +303,10 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 			// A launcher on an explicit app-server (--remote) sends no directory unless told one.
 			argv = append(argv, "-C", cwd)
 		}
+	}
+	deferPrompt := prepared == nil && !waiting && codexstart.ShouldDeferPrompt(runtime.GOOS, argv, filePrompt)
+	if deferPrompt {
+		filePrompt = ""
 	}
 	// A prepared thread carries the token in its thread/start MCP config, not the TUI environment.
 	fileReportToken := reportToken
@@ -375,11 +353,11 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 	defer typed.done()
 	exited := paneStartExit{file: file}
 	var id string
-	if prepared != nil || waiting {
+	if prepared != nil || waiting || deferPrompt {
 		err = n.waitCodexBox(ctx, pane, codexStartWait, &exited)
 		if prepared != nil {
 			id = prepared.raw
-		} else if errors.Is(err, errCodexBoxLate) && clearingSession(ctx) == nil {
+		} else if waiting && errors.Is(err, errCodexBoxLate) && clearingSession(ctx) == nil {
 			// Codex runs but its box has not come up yet: the row all the same, and its tab stays. Nothing is queued in it
 			// that could run later; the first message waits for the box itself (codexBoxFor).
 			n.logf("codex %s: its input box did not come within %s; offering the row anyway", pane, codexStartWait)
@@ -420,6 +398,12 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 			}
 		}
 	}
+	var promptSent bool
+	if err == nil && deferPrompt {
+		p := n.codexWaitPorts(ctx, []*paneStartExit{&exited})
+		p.Poll = n.readinessPoll()
+		id, promptSent, err = codexstart.DeliverDeferredStart(ctx, pane, cwd, prompt, startedAt, began, n.codexFirstInputPorts(ctx, 0), p)
+	}
 	if err != nil {
 		shown := codexstart.FailureScreen(ctx, pane, isCodexHooksReviewRefusal(err), n.readPane)
 		// Preserve the self-deleting start script and the pane at the failure before cleanup can close it (#21297).
@@ -428,7 +412,7 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 			Engine: "Codex", Pane: pane, Workspace: ws, Cwd: cwd, Launcher: launcher,
 			Code: rpcCode(err), Error: err.Error(),
 		}, scriptName, scriptContent, shown)
-		if adoptedPane(ctx) != nil && filePrompt != "" && n.codexMessageMayHaveGone(ctx, pane, file) {
+		if adoptedPane(ctx) != nil && (filePrompt != "" && n.codexMessageMayHaveGone(ctx, pane, file) || promptSent) {
 			// A switch's message (engine_switch.go) may be in the Codex the line started: no other start may get it too.
 			return nil, unconfirmedStart(fmt.Errorf("%v\n%s", err, lastLines(shown, 12)))
 		}

@@ -18,6 +18,8 @@ import (
 type FirstInputPorts = firstInputPorts
 
 type firstInputPorts struct {
+	// CanTypeText reports whether pane supports separate paste + Enter (nil defaults to true).
+	CanTypeText func(pane string) bool
 	// Ready reports whether the Codex composer is ready.
 	Ready func(ctx context.Context, pane string) error
 	// ReadVisible reads the visible pane text for dialog classification.
@@ -28,24 +30,34 @@ type firstInputPorts struct {
 	SendKeys func(ctx context.Context, pane string, keys ...string) error
 	// SendText types the paste-chip-wrapped prompt.
 	SendText func(ctx context.Context, pane, text string) error
+	// Prompt submits a whole prompt atomically on hosts that cannot SendText (Herdr Core).
+	Prompt func(ctx context.Context, pane, text string) error
 	// Paste wraps the prompt with paste markers.
 	Paste func(prompt string) string
 	// InertControls scrubs terminal-unsafe control characters.
 	InertControls func(text string) string
 	// Screen decodes the Codex screen state.
 	Screen func(ctx context.Context, pane string) (screen.CodexScreen, error)
+	// OnError handles finished-pane notifications after terminal read/write errors.
+	OnError func(pane string, err error)
 	// Uncertain marks a delivery error as possibly delivered.
 	Uncertain func(err error) error
+	// NotDelivered reports whether err guarantees nothing was written to pane.
+	NotDelivered func(err error) bool
 	// PromptUnconfirmed builds the timeout's unconfirmed-paste error with view.
 	PromptUnconfirmed func(view string) error
 	// Wait sleeps for d unless ctx is done; returns false on cancellation.
 	Wait func(ctx context.Context, d time.Duration) bool
+	// Now returns the clock time (nil defaults to time.Now).
+	Now func() time.Time
 	// ConfirmTimeout is the overall confirmation budget.
 	ConfirmTimeout time.Duration
 	// DialogPause is the pause after answering a dialog.
 	DialogPause time.Duration
 	// Step is the post-paste poll interval.
 	Step time.Duration
+	// RequiredStableLooks is how many consecutive polls must show the prompt before Enter.
+	RequiredStableLooks int
 }
 
 // FirstInput drives only startup, including a waiting row's first message. It

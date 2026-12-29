@@ -109,12 +109,8 @@ func (n *Node) codexPasteSubmitKey(ctx context.Context, pane, text string, submi
 		Paste:         func(s string) string { return pasteStart + s + pasteEnd },
 		InertControls: inertControls,
 		Screen:        n.codexScreen,
-		OnError: func(pane string, err error) {
-			if errors.Is(err, errTerminalFinished) {
-				n.refreshFinishedHerdrPane(pane)
-			}
-		},
-		Uncertain: uncertain,
+		OnError:       n.codexComposerError,
+		Uncertain:     uncertain,
 		PasteUnseen: func(ctx context.Context, wait time.Duration) error {
 			return errors.New(i18n.T(i18n.From(ctx), "node-terminal-input.codex_paste_unseen",
 				i18n.Args{"seconds": max(1, int(wait.Round(time.Second).Seconds()))}))
@@ -126,30 +122,36 @@ func (n *Node) codexPasteSubmitKey(ctx context.Context, pane, text string, submi
 	})
 }
 
-// typeCodexFirst handles only startup, including a waiting row's first message.
-// The skip/replay state machine lives in codexstart.FirstInput; this method
-// binds the node's pane, screen and localization boundaries.
-func (n *Node) typeCodexFirst(ctx context.Context, pane, prompt string) error {
-	return codexstart.FirstInput(ctx, pane, prompt, codexstart.FirstInputPorts{
-		Ready: func(ctx context.Context, pane string) error { return n.codexReady(ctx, pane, true) },
+func (n *Node) codexFirstInputPorts(ctx context.Context, confirmTimeout time.Duration) codexstart.FirstInputPorts {
+	return codexstart.FirstInputPorts{
+		CanTypeText: n.canTypeText,
+		Ready:       func(ctx context.Context, pane string) error { return n.codexReady(ctx, pane, true) },
 		ReadVisible: func(ctx context.Context, pane string) (string, error) {
 			return n.readPane(ctx, pane, "visible", screen.DialogLines)
 		},
 		SkipUpdateKeys: codexask.SkipUpdateKeys,
 		SendKeys:       n.sendKeys,
 		SendText:       n.sendText,
+		Prompt:         n.hostPrompt,
 		Paste:          func(prompt string) string { return pasteStart + prompt + pasteEnd },
 		InertControls:  inertControls,
 		Screen:         n.codexScreen,
+		OnError:        n.codexComposerError,
 		Uncertain:      uncertain,
+		NotDelivered:   func(err error) bool { return errors.Is(err, host.ErrNotDelivered) },
 		PromptUnconfirmed: func(view string) error {
-			return uncertain(errors.New(i18n.T(i18n.Default, "node-codex-start.paste_unconfirmed", i18n.Args{"view": view})))
+			return uncertain(errors.New(i18n.T(i18n.From(ctx), "node-codex-start.paste_unconfirmed", i18n.Args{"view": view})))
 		},
 		Wait:           sleepCtx,
-		ConfirmTimeout: 4*time.Second + codexDialogPause,
+		ConfirmTimeout: confirmTimeout,
 		DialogPause:    codexDialogPause,
 		Step:           codexStep,
-	})
+	}
+}
+
+// typeCodexFirst handles only startup, including a waiting row's first message.
+func (n *Node) typeCodexFirst(ctx context.Context, pane, prompt string) error {
+	return codexstart.FirstInput(ctx, pane, prompt, n.codexFirstInputPorts(ctx, 4*time.Second+codexDialogPause))
 }
 
 // The refusal cadence constant and line renderer live in

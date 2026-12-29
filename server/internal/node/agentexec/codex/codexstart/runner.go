@@ -433,6 +433,9 @@ func RunStartFile(f StartFile, codex bool, p RunnerPorts) error {
 			return err
 		}
 		path = argv[0]
+		if err := cmdLineCheck(argv); err != nil {
+			return fmt.Errorf("%s %w", StartErrorPrefix, err)
+		}
 	}
 	execFn := p.Exec
 	if execFn == nil {

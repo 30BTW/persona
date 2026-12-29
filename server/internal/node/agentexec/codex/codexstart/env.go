@@ -1,10 +1,41 @@
 package codexstart
 
 import (
+	"cmp"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/shellcmd"
 )
+
+// ConfigHomeForArgv resolves the effective CODEX_HOME for a plain codex argv
+// (with optional leading CODEX_HOME/HOME environment assignments).
+func ConfigHomeForArgv(argv []string, userHome, defaultCodexHome string) (codexHome string, plainCodex bool) {
+	words := argv
+	var codexEnv, homeEnv string
+	for len(words) > 0 && shellcmd.AssignRe.MatchString(words[0]) {
+		key, val, _ := strings.Cut(words[0], "=")
+		switch key {
+		case "CODEX_HOME":
+			codexEnv = val
+		case "HOME":
+			homeEnv = val
+		}
+		words = words[1:]
+	}
+	if len(words) == 0 || filepath.Base(words[0]) != "codex" {
+		return "", false
+	}
+	if codexEnv != "" {
+		return proto.ExpandHome(codexEnv, cmp.Or(homeEnv, userHome)), true
+	}
+	if homeEnv != "" {
+		return filepath.Join(homeEnv, ".codex"), true
+	}
+	return defaultCodexHome, true
+}
 
 // ComposeSeedEnv builds the environment for a short-lived app-server seed
 // process: the node's filtered base environment, any extra environment entries
