@@ -2,13 +2,17 @@ package node
 
 import (
 	"context"
+	"encoding/json"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/dialogwire"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexask"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
+	"github.com/nwverse/persona/server/internal/transcript"
 )
 
 // A Claude Code dialog that is not a tool's question can hold its terminal while herdr calls the agent done or idle:
@@ -112,11 +116,7 @@ func (n *Node) readDialogFor(pane string, p *paneDialog, codex bool) {
 	cancel()
 	head := ""
 	if err == nil && codex {
-		if screen.CodexHooksReview(text) {
-			head = "Hooks need review"
-		} else if d := screen.CodexRateLimitPicker(text); d != nil {
-			head = d.Question
-		}
+		head = codexask.RestingDialogHead(text)
 	} else if err == nil {
 		n.terminalEdits().SeeMode(pane, text)
 		n.seePluginAsk(p.session, pane, text) // "Turn on the plugin …?" for this build's plugin (claudeplugin_ask.go)
@@ -173,10 +173,14 @@ func (n *Node) forgetDialogs(live map[string]bool) {
 	n.dialogs.mu.Unlock()
 }
 
-// waitsOnUser rechecks whether the host reports the Agent blocked or its terminal shows a dialog the list can detect.
-// This includes an unaccepted allow, a dialog that kept out the first prompt, a resting Claude's picker (#4941),
-// and a resting herdr Codex's hook review (#27041). A forced close needs a fresh screen read for a screen-only dialog.
+// waitsOnUser rechecks whether the host reports the Agent blocked or its terminal shows a wait the list or force-close
+// can verify (unaccepted allow, lost first prompt, resting Claude picker #4941, resting Codex hooks/rate-limit #27041,
+// or resting Codex composer draft + cxq_ question deadlock #47087).
 func (n *Node) waitsOnUser(ctx context.Context, id string) bool {
+	return n.forceCloseAllowed(ctx, id, nil)
+}
+
+func (n *Node) forceCloseAllowed(ctx context.Context, id string, params json.RawMessage) bool {
 	a, ok := n.agent(id)
 	if !ok {
 		return false
@@ -184,25 +188,49 @@ func (n *Node) waitsOnUser(ctx context.Context, id string) bool {
 	if a.AgentStatus == proto.StatusBlocked {
 		return true
 	}
-	onList := n.panes.View().OnAgentsList(id)
-	if onList || n.isDriving(id) {
+	if n.panes.View().OnAgentsList(id) || n.isDriving(id) {
 		return false
 	}
-	// A host that still calls an unaccepted allow or a lost first prompt working can leave a dialog
-	// holding the terminal. Those rows are blocked (sessions.go), so close may act only when the
-	// current screen still shows that dialog; a plain working Agent is never read.
 	if n.allowDialog(id) != "" || n.lostFirstPromptDialog(id) {
 		return n.dialogShown(ctx, a.PaneID)
 	}
-	// Use the list's codexTurnOver correction so a hook review listed as blocked gets the same screen check here.
 	status := a.AgentStatus
 	if a.Agent == "codex" && status == proto.StatusWorking && n.codexTurnOver(id, time.Now()) {
 		status = proto.StatusDone
 	}
-	if restingCodexPane(a, status) {
-		return n.codexHooksShown(ctx, a.PaneID)
+	if n.codexForceCloseWait(ctx, id, a, status, params) {
+		return true
 	}
 	return restingClaude(a, a.AgentStatus) && n.dialogShown(ctx, a.PaneID)
+}
+
+func (n *Node) codexForceCloseWait(ctx context.Context, id string, a host.Agent, status string, params json.RawMessage) bool {
+	if !codexask.IsCodexTerminalPane(a.Agent, a.PaneID, host.ParsePane(a.PaneID).Kind == host.Botmux) {
+		return false
+	}
+	hasCodexQID := codexask.HasCodexQuestionParams(params)
+	turnWorking, hasOpenAsync := false, false
+	if status == proto.StatusIdle || status == proto.StatusDone {
+		if tail := n.cx.tail(id, n.codexPath(id)); tail != nil {
+			tail.mu.Lock()
+			if tail.read() {
+				turnWorking = tail.asks.TurnWorking()
+				hasOpenAsync = slices.ContainsFunc(tail.asks.Open(), func(q transcript.CodexAsk) bool { return q.Async })
+			}
+			tail.mu.Unlock()
+		}
+	}
+	hasRef := hasCodexQID || hasOpenAsync
+	if !hasRef || status != proto.StatusIdle && status != proto.StatusDone {
+		return restingCodexPane(a, status) && n.codexHooksShown(ctx, a.PaneID)
+	}
+	_, t, err := n.codexOwner(id)
+	appWorking := err == nil && t.status == proto.StatusWorking
+	if turnWorking || appWorking {
+		return false
+	}
+	s, serr := n.codexScreen(ctx, a.PaneID)
+	return codexask.ForceCloseRestingCodex(codexask.NewForceCloseCodexInput(a.Agent, status, false, false, turnWorking, appWorking, serr == nil, s, hasRef))
 }
 
 // dialogShown reads the pane now: a forced close must not act on a dialog already gone.
@@ -211,10 +239,9 @@ func (n *Node) dialogShown(ctx context.Context, pane string) bool {
 	return err == nil && screen.DialogHead(text) != ""
 }
 
-// codexHooksShown rechecks the recognized resting dialog before a forced close.
 func (n *Node) codexHooksShown(ctx context.Context, pane string) bool {
 	text, err := n.dialogScreen(ctx, pane)
-	return err == nil && (screen.CodexHooksReview(text) || screen.CodexRateLimitPicker(text) != nil)
+	return err == nil && codexask.RestingDialogHead(text) != ""
 }
 
 // lostFirstPromptDialog: the first message was kept out by a dialog, even when the host or a transcript in

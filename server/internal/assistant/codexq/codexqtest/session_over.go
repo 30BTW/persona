@@ -275,6 +275,9 @@ func CheckSessionOver(t *testing.T, boot func(*testing.T) func(*Node) SkipFleet)
 			}
 		})
 	})
+	t.Run("force archive clears draft-blocked codex question and preserves boundaries", func(t *testing.T) {
+		CheckForceArchiveDeadlock(t, boot)
+	})
 	t.Run("sequences", func(t *testing.T) {
 		reached := map[string]int{}
 		synctest.Test(t, func(t *testing.T) {

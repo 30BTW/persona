@@ -27,7 +27,7 @@ func codexSkipBoot(t *testing.T) func(*codexqtest.Node) codexqtest.SkipFleet {
 	st := newFleetMem()
 	return func(node *codexqtest.Node) codexqtest.SkipFleet {
 		ft, _ := bubbleCardFleet(t)
-		fleet := codexqtest.NewSkipFleet(ft.s.fleetHandler(http.NotFoundHandler()), ft.event, ft.s.pendingIx, ft.s.pendingInteractions, st, codexqtest.NewManager(ft.sessions, ft.s.noteAgentArchive, ft.s.NodeDetached, ft.s.pendingDisplayInteractions, ft.toldOf, ft.s.expireLoop, func(ctx context.Context) { ft.s.running.Store(&ctx) }))
+		fleet := codexqtest.NewSkipFleet(ft.s.fleetHandler(ft.s), ft.event, ft.s.pendingIx, ft.s.pendingInteractions, st, codexqtest.NewManager(ft.sessions, ft.s.noteAgentArchive, ft.s.NodeDetached, ft.s.pendingDisplayInteractions, ft.toldOf, ft.s.expireLoop, func(ctx context.Context) { ft.s.running.Store(&ctx) }))
 		over := &fleetOver{fleetMem: st, finishOccurrence: fleet.Finish, insertInteraction: fleet.Save(st.InsertInteraction)}
 		ft.s.setStore(func() Store { return codexSkipStore{over} })
 		ft.d.mu.Lock()

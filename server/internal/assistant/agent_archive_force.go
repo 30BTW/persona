@@ -25,26 +25,9 @@ func (s *Service) forceArchivePrecheck(ctx context.Context, mid, sid string) (pr
 	if err != nil {
 		return proto.Session{}, nil, err
 	}
-	if !archiveread.ConfirmationArchiveSafe(row) {
-		return proto.Session{}, nil, forceArchiveRefusal(row)
-	}
-	if !listed {
-		return proto.Session{}, nil, archiveRefusal(http.StatusConflict, "agent_busy", i18n.ErrEnglish("hub-agent_archives.force_unverified"))
-	}
-	if !archiveread.ConfirmationArchiveSafe(raw) {
-		// The decorated target is blocked even if the raw row no longer is.
-		// Do not suggest plain archive from that less restrictive snapshot.
-		if archiveread.ArchiveBusy(raw) {
-			return proto.Session{}, nil, archiveRefusal(http.StatusConflict, "agent_busy", i18n.ErrEnglish("hub-agent_archives."+archiveread.BusyRefusalKey(raw, false)))
-		}
-		return proto.Session{}, nil, archiveRefusal(http.StatusConflict, "agent_busy", i18n.ErrEnglish("hub-agent_archives.force_unverified"))
-	}
-	ixIDs, hasQuestion := idleclose.CollectForceConfirmations(s.pendingInteractions(), row.MachineID, sid)
-	if hasQuestion {
-		return proto.Session{}, nil, archiveRefusal(http.StatusConflict, "agent_busy", i18n.ErrEnglish("hub-agent_archives.force_question"))
-	}
-	if len(ixIDs) == 0 && idleclose.IsAntigravityDesktop(row, raw, sid) {
-		return proto.Session{}, nil, archiveRefusal(http.StatusConflict, "agent_busy", i18n.ErrEnglish("hub-agent_archives.force_unverified"))
+	ixIDs, refusalKey := idleclose.EvaluateForceArchivePrecheck(row, raw, listed, sid, s.pendingInteractions())
+	if refusalKey != "" {
+		return proto.Session{}, nil, archiveRefusal(http.StatusConflict, "agent_busy", i18n.ErrEnglish("hub-agent_archives."+refusalKey))
 	}
 	return row, ixIDs, nil
 }
@@ -120,13 +103,4 @@ func (s *Service) confirmationArchiveFenceAt(ctx context.Context, row proto.Sess
 	}
 	delete(b.pending, key)
 	return changedAt, nil
-}
-
-// An idle session does not qualify for force cancellation, even if plain archive
-// is available. Keep that distinction from the busy-state refusal.
-func forceArchiveRefusal(row proto.Session) error {
-	if !archiveread.CloseBusy(row) {
-		return archiveRefusal(http.StatusConflict, "agent_busy", i18n.ErrEnglish("hub-agent_archives.force_not_blocked"))
-	}
-	return archiveRefusal(http.StatusConflict, "agent_busy", i18n.ErrEnglish("hub-agent_archives."+archiveread.BusyRefusalKey(row, true)))
 }

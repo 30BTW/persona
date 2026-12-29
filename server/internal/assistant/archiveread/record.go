@@ -67,7 +67,22 @@ func (r record) Active(s proto.Session, mark uint64) bool {
 	if r.wrote > mark {
 		return false
 	}
-	return s.UpdatedAt.After(r.ActiveAfter()) || ArchiveBusy(s) && (r.ClosedAt.IsZero() || s.Status != proto.StatusBlocked)
+	return s.UpdatedAt.After(r.ActiveAfter()) || ArchiveBusy(s) && (r.ClosedAt.IsZero() || !r.staleClosedWait(s))
+}
+
+// staleClosedWait reports whether s is a stale pre-close wait snapshot that must not undo a close fence or completed
+// close: a blocked confirmation row, or a non-working Codex row force-archived while its pending cxq_ question card is
+// being cleared. Any actual running work (working, starting, or background tasks) still restores the session.
+func (r record) staleClosedWait(s proto.Session) bool {
+	if s.Starting || s.Status == proto.StatusWorking || s.State == proto.StateWorking ||
+		s.BackgroundWorking || s.BackgroundWaiting || todoruntime.BackgroundRunning(s) {
+		return false
+	}
+	if s.Status == proto.StatusBlocked {
+		return true
+	}
+	return r.Source != nil && r.Source.Action == proto.ArchiveActionForceArchive &&
+		s.Agent == "codex" && (s.Status == proto.StatusIdle || s.Status == proto.StatusDone)
 }
 
 // PersonaOnly reports an automatic archive Persona owns alone: the tool that owns the session is not asked to archive

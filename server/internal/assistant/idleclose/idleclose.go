@@ -615,18 +615,8 @@ func IsAntigravityDesktop(row, raw proto.Session, sid string) bool {
 // CollectForceConfirmations filters pending interactions for (machineID, sid), reporting whether a non-confirmation
 // question interaction blocks force-archive or whether no confirmations were captured.
 func CollectForceConfirmations(pending []proto.Interaction, machineID, sid string) (ixIDs []string, hasQuestion bool) {
-	for _, ix := range pending {
-		if ix.MachineID != machineID || ix.SessionID != sid {
-			continue
-		}
-		if ix.Kind != proto.IxPermission && ix.Kind != proto.IxPlan && ix.Kind != proto.IxScreen {
-			return nil, true
-		}
-		if ix.ID != "" {
-			ixIDs = append(ixIDs, ix.ID)
-		}
-	}
-	return ixIDs, false
+	ixIDs, _, hasQuestion = CollectForceTargets(pending, machineID, sid)
+	return ixIDs, hasQuestion
 }
 
 // CapturedIDSet builds a membership lookup map from confirmation interaction IDs.

@@ -23,12 +23,28 @@ import (
 // Node is a node whose codex.answer stays at the node until the test settles it. Make it inside a synctest bubble:
 // an attempt waiting there counts as blocked, so synctest.Wait returns with the manager's worker at a known step.
 type Node struct {
-	mu      sync.Mutex
-	seen    []proto.Resolution
-	waiting int
-	results chan error
-	closed  chan struct{}
-	first   *proto.CodexInteractions
+	mu       sync.Mutex
+	seen     []proto.Resolution
+	closes   []json.RawMessage
+	closeErr error
+	waiting  int
+	results  chan error
+	closed   chan struct{}
+	first    *proto.CodexInteractions
+}
+
+// SetCloseErr configures the error returned for subsequent session.close RPCs.
+func (n *Node) SetCloseErr(err error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.closeErr = err
+}
+
+// CloseCalls returns every session.close payload received by this node.
+func (n *Node) CloseCalls() []json.RawMessage {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return append([]json.RawMessage(nil), n.closes...)
 }
 
 // ListsFirst has the node's listing reach the next manager that starts with it before that manager has restored
@@ -46,6 +62,16 @@ func NewNode() *Node {
 
 // Call answers the manager's node calls. A codex.answer waits for Settle, or for Close.
 func (n *Node) Call(method string, params json.RawMessage) (any, error) {
+	if method == "session.close" {
+		n.mu.Lock()
+		n.closes = append(n.closes, append(json.RawMessage(nil), params...))
+		err := n.closeErr
+		n.mu.Unlock()
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, nil
+	}
 	if method != "codex.answer" {
 		return map[string]any{}, nil
 	}
@@ -76,6 +102,14 @@ func (n *Node) Call(method string, params json.RawMessage) (any, error) {
 
 // Settle gives the attempt at the node its result.
 func (n *Node) Settle(err error) { n.results <- err }
+
+// SettleOrDone delivers err to an in-flight codex.answer attempt unless done closes first.
+func (n *Node) SettleOrDone(err error, done <-chan struct{}) {
+	select {
+	case n.results <- err:
+	case <-done:
+	}
+}
 
 // Close fails the attempt at the node and every later one, as a manager that restarted no longer hears them.
 func (n *Node) Close() { close(n.closed) }

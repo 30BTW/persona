@@ -169,7 +169,7 @@ func CancelCapturedConfirmations(pending []proto.Interaction, machineID, sid str
 		if ix.MachineID != machineID || ix.SessionID != sid || !captured[ix.ID] {
 			continue
 		}
-		r, ok := CancelResolution(ix.Kind)
+		r, ok := CancelResolutionFor(ix)
 		if !ok {
 			r = proto.Resolution{Dismiss: true}
 		}

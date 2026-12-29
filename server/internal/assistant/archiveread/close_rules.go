@@ -65,6 +65,25 @@ func ConfirmationArchiveSafe(row proto.Session) bool {
 	if row.Assistant || row.Status != proto.StatusBlocked {
 		return false
 	}
+	return waitArchiveSafe(row)
+}
+
+// CodexQuestionArchiveSafe reports whether a non-assistant Codex session carrying a force-cancellable native question
+// (cxq_) has no active work or side effects beyond that wait: its status is blocked, idle, or done (never working,
+// offline, or unknown), and clearing the wait leaves CloseBusy false.
+func CodexQuestionArchiveSafe(row proto.Session) bool {
+	if row.Assistant || row.Agent != "codex" {
+		return false
+	}
+	switch row.Status {
+	case proto.StatusBlocked, proto.StatusIdle, proto.StatusDone:
+		return waitArchiveSafe(row)
+	default:
+		return false
+	}
+}
+
+func waitArchiveSafe(row proto.Session) bool {
 	row.Status = proto.StatusIdle
 	if row.State == proto.StateNeedsYou {
 		row.State = proto.StateIdle
