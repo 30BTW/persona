@@ -1188,8 +1188,10 @@ final class AppModel {
     var mainClear = MainClearState()
 
     @ObservationIgnored private(set) var chats: [SessionKey: ChatStore] = [:]
+    /// Coordinates non-reentrant per-group flushes and coalesced retry timers for `Outbox.swift`.
+    @ObservationIgnored let outboxFlushGate = OutboxQueueEngine.FlushGate<String>()
     /// The groups whose outbox is going out now (`flushOutbox`): one group sending does not hold back another.
-    @ObservationIgnored var flushingOutbox = Set<String>()
+    var flushingOutbox: Set<String> { outboxFlushGate.active }
     /// Kept messages (#10194) a Retry or Delete is on its way for: a second tap does nothing.
     @ObservationIgnored var undeliveredActions: [SessionKey: Set<String>] = [:]
     /// Conversations whose owner explicitly triggered "Stop background tasks and send" and the request is in flight (#25101).
@@ -1217,7 +1219,7 @@ final class AppModel {
         }
     }
     /// Per group: the one retry of its waiting messages due in a few seconds (`retryOutboxSoon`).
-    @ObservationIgnored var outboxRetry: [String: Task<Void, Never>] = [:]
+    var outboxRetry: [String: Task<Void, Never>] { outboxFlushGate.retryTasks }
     /// Messages whose bubble a line of the chat with their words, and no `client_msg_id`, took while their request was still
     /// out. It may be their copy, or the same words from a little earlier that the app had not read yet: how the send ends
     /// says which (`settleEchoed`). Not drawn; in the outbox like the others.
@@ -1238,7 +1240,7 @@ final class AppModel {
     /// Active background wake leases (silent push, HealthKit workout wake); suspending links while
     /// another lease is held would cut short an in-flight background tool call.
     @ObservationIgnored var backgroundWakeLeases: Set<UUID> = []
-    @ObservationIgnored let outboxWriter = Debouncer(.milliseconds(300))
+    @ObservationIgnored let outboxWriter = OutboxQueueEngine.DebouncedWriter(delay: .milliseconds(300))
     /// This device's own recent sends, and the withdrawn ones already handled (#24231, WithdrawnMessages.swift).
     @ObservationIgnored var ownSends = OwnSends()
     @ObservationIgnored let ownSendsWriter = Debouncer(.milliseconds(300))
