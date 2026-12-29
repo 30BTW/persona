@@ -633,6 +633,68 @@ func TestReadBlobRejectsCorruptSizeAndMissingEOF(test *testing.T) {
 	}
 }
 
+func TestDiscardBlobCleansUpAfterContextCancellation(test *testing.T) {
+	fixture := testService(test, friday)
+	baseCtx := test.Context()
+
+	// 1) Cancellation mid-writeBlob must still delete the unsealed blob instead of leaking it.
+	ctx, cancel := context.WithCancel(baseCtx)
+	writes := 0
+	answer(fixture.host, "storage.blob.write", func(request wire.StorageBlobWriteParams) (wire.StorageBlobWriteResult, error) {
+		writes++
+		if writes == 1 {
+			cancel()
+			return wire.StorageBlobWriteResult{}, context.Canceled
+		}
+		return wire.StorageBlobWriteResult{}, nil
+	})
+	payload := bytes.Repeat([]byte("z"), ext.StorageBytesMost+128)
+	if _, err := fixture.writeBlob(ctx, "review.2026-W49", payload); err == nil {
+		test.Fatal("expected writeBlob to fail on cancellation")
+	}
+	fixture.storage.mu.Lock()
+	leakedAfterWrite := len(fixture.storage.blobs)
+	fixture.storage.mu.Unlock()
+	if leakedAfterWrite != 0 {
+		test.Fatalf("cancelled writeBlob leaked %d blob(s)", leakedAfterWrite)
+	}
+
+	// 2) Calling discardBlob with an already-canceled context must still delete the obsolete blob,
+	// and a terminal non-conflict commit failure (invalid_params) must clean up the newly written blob.
+	fixture.storage.install(fixture.host)
+	big := sampleReview()
+	big.Pages[0].Script = strings.Repeat("a", ext.StorageBytesMost+128)
+	must(test, fixture.saveReview(baseCtx, storedReview{reviewData: big}))
+	loaded, err := fixture.review(baseCtx, big.ID)
+	must(test, err)
+	if loaded.blob == "" {
+		test.Fatal("expected blob-backed review")
+	}
+
+	canceled, stop := context.WithCancel(baseCtx)
+	stop()
+	fixture.discardBlob(canceled, reviewKey(big.ID), loaded.blob)
+	fixture.storage.mu.Lock()
+	leakedAfterDiscard := len(fixture.storage.blobs)
+	fixture.storage.mu.Unlock()
+	if leakedAfterDiscard != 0 {
+		test.Fatalf("discardBlob with canceled ctx leaked %d blob(s)", leakedAfterDiscard)
+	}
+
+	answer(fixture.host, "storage.transaction", func(request wire.StorageTransactionParams) (wire.StorageTransactionResult, error) {
+		return wire.StorageTransactionResult{}, &ext.Error{Code: "invalid_params"}
+	})
+	if err := fixture.saveReview(baseCtx, storedReview{reviewData: big}); rpcCode(err) != "invalid_params" {
+		test.Fatalf("expected invalid_params, got %v", err)
+	}
+	fixture.storage.mu.Lock()
+	leakedAfterRejectedCommit := len(fixture.storage.blobs)
+	fixture.storage.mu.Unlock()
+	if leakedAfterRejectedCommit != 0 {
+		test.Fatalf("rejected commit leaked %d blob(s)", leakedAfterRejectedCommit)
+	}
+}
+
 func TestConcurrentReviewMeetingAndSettingsOperations(test *testing.T) {
 	fixture := testService(test, friday)
 	ctx := test.Context()

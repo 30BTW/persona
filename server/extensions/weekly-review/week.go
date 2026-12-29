@@ -67,7 +67,10 @@ func isoWeek(at time.Time) reviewID {
 // Keep the offsets in the stored timestamps. Reinterpreting saved data in
 // today's home zone could move a review to the following day or ISO year.
 // A midnight spring-forward gap starts the civil day at 01:00 local instead
-// of 00:00, so the first instant may be the 01:00 hour boundary.
+// of 00:00, so the first instant may be 01:00, and a week ending at that
+// spring-forward transition closes the preceding civil day at cutoff 1440.
+// Conversely, a week ending at the repeated 00:00 of a midnight fall-back
+// closes the first hour of that seventh civil day with cutoff 0.
 func savedWindow(data reviewData) (weekWindow, bool) {
 	from, fromErr := time.Parse(time.RFC3339, data.From)
 	to, toErr := time.Parse(time.RFC3339, data.To)
@@ -77,12 +80,21 @@ func savedWindow(data reviewData) (weekWindow, bool) {
 	}
 	first := civilDate(from)
 	last := civilDate(to.Add(-time.Nanosecond))
+	cutoff := to.Hour()*60 + to.Minute()
+	_, fromOffset := from.Zone()
+	_, toOffset := to.Zone()
+	if cutoff == 0 {
+		if from.Hour() == 0 && first.AddDate(0, 0, windowDays-2).Equal(last) && fromOffset-toOffset == 3600 {
+			last = civilDate(to)
+		} else {
+			cutoff = 1440
+		}
+	} else if from.Hour() == 0 && to.Hour() == 1 && to.Minute() == 0 && first.AddDate(0, 0, windowDays).Equal(last) && toOffset-fromOffset == 3600 {
+		last = last.AddDate(0, 0, -1)
+		cutoff = 1440
+	}
 	if !first.AddDate(0, 0, windowDays-1).Equal(last) || isoWeek(last) != data.ID {
 		return weekWindow{}, false
-	}
-	cutoff := to.Hour()*60 + to.Minute()
-	if cutoff == 0 {
-		cutoff = 1440
 	}
 	return weekWindow{from: from, to: to, first: first, last: last, cutoff: cutoff}, true
 }
@@ -115,7 +127,7 @@ func preparedWindow(data reviewData, loc *time.Location) (from, to time.Time, mo
 	first := civilDate(expectedFrom.In(loc))
 	last := civilDate(expectedTo.Add(-time.Nanosecond).In(loc))
 	cutoff := expectedTo.In(loc).Hour()*60 + expectedTo.In(loc).Minute()
-	if cutoff == 0 {
+	if civilDate(expectedTo.In(loc)).After(last) {
 		cutoff = 1440
 	}
 	if expectedFrom.Equal(from) && first.Equal(stored.first) && last.Equal(stored.last) && cutoff == stored.cutoff {
@@ -130,7 +142,15 @@ func dueIn(now time.Time, loc *time.Location, weekday, minutes int) time.Time {
 	back := (int(local.Weekday()) + 6) % 7
 	day := civilDate(local).AddDate(0, 0, -back+weekday-1)
 	due := time.Date(day.Year(), day.Month(), day.Day(), minutes/60, minutes%60, 0, 0, loc)
-	if due.Year() != day.Year() || due.Month() != day.Month() || due.Day() != day.Day() {
+	if due.Year() != day.Year() || due.Month() != day.Month() || due.Day() != day.Day() || due.Hour()*60+due.Minute() != minutes {
+		start, end := due.ZoneBounds()
+		for _, bound := range []time.Time{end, start} {
+			if !bound.IsZero() {
+				if next := bound.In(loc); next.Year() == day.Year() && next.Month() == day.Month() && next.Day() == day.Day() {
+					return next
+				}
+			}
+		}
 		return dayStart(day.Year(), day.Month(), day.Day(), loc)
 	}
 	return due

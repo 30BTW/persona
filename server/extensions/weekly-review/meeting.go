@@ -262,19 +262,7 @@ func (svc *service) pick(ctx context.Context, id reviewID, pick reviewMeetingPic
 				Brief: brief(svc.lang, svc.assistantName(ctx), svc.loc, record.reviewData)}
 			return reviewData{ID: id, Ring: &request}, nil
 		}
-		if pick.Approval != "" {
-			if clock.on() {
-				if err := svc.follow(ctx, record.reviewData, booking, clock, rev); err != nil {
-					return reviewData{}, err
-				}
-				rev, err = svc.read(ctx, meetingKey, &clock)
-				if err != nil || clock.on() {
-					return reviewData{}, cmp.Or(err, errCallOn)
-				}
-			}
-			clock.Manual = pick.Approval
-		}
-		err = svc.callNow(ctx, record.reviewData, available, clock, rev)
+		err = svc.callNow(ctx, record.reviewData, available, clock, rev, pick.Approval)
 	case reviewMeetingChoiceSlot:
 		if !newest {
 			return reviewData{}, errMeetingNotReady

@@ -1,9 +1,11 @@
 package weeklyreview
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -65,6 +67,10 @@ func (svc *service) meetingLoop(ctx context.Context) {
 }
 
 func weekOf(review reviewData, loc *time.Location) int {
+	if raw := review.ID.String(); validWeek(raw) {
+		week, _ := strconv.Atoi(raw[6:])
+		return week
+	}
 	end, err := time.Parse(time.RFC3339, review.To)
 	if err != nil {
 		return 0
@@ -120,7 +126,20 @@ func (svc *service) meetingClock(ctx context.Context) error {
 		}
 	}
 	if booking.State != wire.AppointmentStateBooked {
-		return nil
+		if clock.Week == (reviewID{}) || clock.Week == id ||
+			!slices.ContainsFunc(index.Reviews, func(line reviewSummary) bool { return line.ID == clock.Week }) {
+			return nil
+		}
+		id = clock.Week
+		available, err = svc.available(ctx, id)
+		if err != nil {
+			return err
+		}
+		svc = svc.inZone(available.Timezone)
+		booking = available.Booking
+		if booking.State != wire.AppointmentStateBooked {
+			return nil
+		}
 	}
 	record, err := svc.review(ctx, id)
 	if err != nil || record.ID == (reviewID{}) {
@@ -129,7 +148,7 @@ func (svc *service) meetingClock(ctx context.Context) error {
 	due, now := booking.DueAt, svc.now()
 	clock = clock.forBooking(id, stamp(due, svc.loc))
 	if clock.Manual != "" {
-		return svc.callNow(ctx, record.reviewData, available, clock, rev)
+		return svc.callNow(ctx, record.reviewData, available, clock, rev, "")
 	}
 	if clock.on() {
 		return svc.follow(ctx, record.reviewData, booking, clock, rev)
@@ -238,17 +257,19 @@ func (svc *service) follow(ctx context.Context, review reviewData, booking wire.
 	return svc.save(ctx, meetingKey, clock, rev)
 }
 
-func (svc *service) callNow(ctx context.Context, review reviewData, available wire.AppointmentAvailability, clock meetingRecord, rev string) error {
+func (svc *service) callNow(ctx context.Context, review reviewData, available wire.AppointmentAvailability, clock meetingRecord, rev string, approval wire.AppointmentApprovalID) error {
 	svc = svc.inZone(available.Timezone)
 	if clock.on() {
 		if err := svc.follow(ctx, review, available.Booking, clock, rev); err != nil {
 			return err
 		}
 		var err error
+		clock = meetingRecord{}
 		rev, err = svc.read(ctx, meetingKey, &clock)
 		if err != nil {
 			return err
 		}
+		clock = clock.forBooking(review.ID, stamp(available.Booking.DueAt, svc.loc))
 		if clock.on() {
 			return errCallOn
 		}
@@ -256,16 +277,19 @@ func (svc *service) callNow(ctx context.Context, review reviewData, available wi
 	if clock.State == reviewMeetingCallEnded {
 		return errNotBooked
 	}
-	if quiet(svc.now().In(svc.loc), available.QuietHours) && clock.Manual == "" {
+	savedManual := clock.Manual
+	effectiveApproval := cmp.Or(approval, savedManual)
+	if quiet(svc.now().In(svc.loc), available.QuietHours) && effectiveApproval == "" {
 		return errCallQuiet
 	}
-	result, err := svc.ring(ctx, review, available.Booking, wire.AppointmentRingModeManual, clock.Manual)
+	result, err := svc.ring(ctx, review, available.Booking, wire.AppointmentRingModeManual, effectiveApproval)
 	if err != nil && !terminalApprovalError(err) {
 		return err
 	}
 	if result.Outcome == wire.AppointmentRingOutcomePending {
-		if clock.Manual == "" {
-			clock.Manual = result.ApprovalID
+		pendingID := cmp.Or(result.ApprovalID, effectiveApproval)
+		if pendingID != "" && pendingID != savedManual {
+			clock.Manual = pendingID
 			if err = svc.save(ctx, meetingKey, clock, rev); err != nil {
 				return err
 			}
@@ -275,7 +299,7 @@ func (svc *service) callNow(ctx context.Context, review reviewData, available wi
 	if result.Outcome == wire.AppointmentRingOutcomeAccepted {
 		return svc.rememberRing(ctx, clock, rev, result.Receipt)
 	}
-	if clock.Manual != "" {
+	if savedManual != "" {
 		clock.Manual = ""
 		if saveErr := svc.save(ctx, meetingKey, clock, rev); saveErr != nil {
 			return saveErr

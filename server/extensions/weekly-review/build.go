@@ -45,6 +45,9 @@ const (
 
 func pagesOf(lang string, loc *time.Location, from, to time.Time, inputs facts) ([]reviewPage, []reviewSourceUse) {
 	translate := func(key string, args ...arguments) string { return textFor(lang, key, args...) }
+	if inputs.messagesRead() {
+		inputs.messages, _ = filterWindowMessages(loc, from, to, inputs.messages)
+	}
 
 	var done, created, stuck, worked []todo
 	if inputs.todosRead() {
@@ -184,22 +187,70 @@ func effortPage(translate func(string, ...arguments) string, worked []todo) revi
 	return page
 }
 
+func activityWindowBounds(loc *time.Location, from, to time.Time) (firstDate, lastDate string, firstHour, lastHour int, days []string, index map[string]int) {
+	loc = zoneOrUTC(loc)
+	if !to.After(from) {
+		return "", "", 0, -1, nil, nil
+	}
+	first := from.In(loc)
+	end := to.In(loc)
+	lastInstant := end.Add(-time.Nanosecond)
+	firstDay := civilDate(first)
+	lastDay := civilDate(lastInstant)
+	firstHour = first.Hour()
+	if _, zoneEnd := first.ZoneBounds(); !zoneEnd.IsZero() && zoneEnd.Before(end) {
+		if after := zoneEnd.In(loc); civilDate(after).Equal(firstDay) && after.Hour() < firstHour {
+			firstHour = after.Hour()
+		}
+	}
+	lastHour = lastInstant.Hour()
+	if zoneStart, _ := lastInstant.ZoneBounds(); !zoneStart.IsZero() && zoneStart.After(first) {
+		if before := zoneStart.Add(-time.Nanosecond).In(loc); civilDate(before).Equal(lastDay) && before.Hour() > lastHour {
+			lastHour = before.Hour()
+		}
+	}
+	index = make(map[string]int, windowDays)
+	for day := firstDay; !day.After(lastDay); day = day.AddDate(0, 0, 1) {
+		date := day.Format(time.DateOnly)
+		index[date] = len(days)
+		days = append(days, date)
+	}
+	if len(days) > 0 {
+		firstDate, lastDate = days[0], days[len(days)-1]
+	}
+	return firstDate, lastDate, firstHour, lastHour, days, index
+}
+
+func filterWindowMessages(loc *time.Location, from, to time.Time, messages []wire.ActivityHour) (kept []wire.ActivityHour, outOfWindow bool) {
+	firstDate, lastDate, firstHour, lastHour, _, index := activityWindowBounds(loc, from, to)
+	for _, message := range messages {
+		if message.Hour < 0 || message.Hour >= 24 || message.Count <= 0 {
+			continue
+		}
+		if _, ok := index[message.Date]; !ok ||
+			(message.Date == firstDate && message.Hour < firstHour) ||
+			(message.Date == lastDate && message.Hour > lastHour) {
+			outOfWindow = true
+			continue
+		}
+		kept = append(kept, message)
+	}
+	return kept, outOfWindow
+}
+
 func rhythmPage(translate func(string, ...arguments) string, loc *time.Location, from, to time.Time, messages []wire.ActivityHour) reviewPage {
 	page := reviewPage{Kind: reviewPageKindRhythm, Title: translate("page_rhythm")}
-	loc = zoneOrUTC(loc)
-	first := from.In(loc)
-	last := to.In(loc).Add(-time.Nanosecond)
-	index := map[string]int{}
-	lastDay := civilDate(last)
-	for day := civilDate(first); !day.After(lastDay); day = day.AddDate(0, 0, 1) {
-		date := day.Format(time.DateOnly)
-		index[date] = len(page.Days)
+	firstDate, lastDate, firstHour, lastHour, days, index := activityWindowBounds(loc, from, to)
+	for _, date := range days {
 		page.Days = append(page.Days, reviewDay{Date: date, Hours: make([]int, 24)})
 	}
 	var byHour [24]int
 	placed := 0
 	for _, message := range messages {
 		if message.Hour < 0 || message.Hour >= 24 || message.Count <= 0 {
+			continue
+		}
+		if (message.Date == firstDate && message.Hour < firstHour) || (message.Date == lastDate && message.Hour > lastHour) {
 			continue
 		}
 		if position, ok := index[message.Date]; ok {

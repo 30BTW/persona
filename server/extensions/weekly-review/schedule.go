@@ -192,9 +192,14 @@ func (svc *service) gather(ctx context.Context, sources reviewSettingsSources, f
 	}
 	if inputs.assistantOn {
 		result, err := svc.activity(ctx, wire.ActivityReadParamsOwnerActivity, from, to)
-		if err == nil && result.Truncated {
-			// Partial hour counts would understate the week's rhythm, so they count as unread.
-			result, err = wire.ActivityReadResult{}, errIncompleteActivity
+		if err == nil {
+			if result.Truncated {
+				// Partial hour counts would understate the week's rhythm, so they count as unread.
+				result, err = wire.ActivityReadResult{}, errIncompleteActivity
+			} else if _, outOfWindow := filterWindowMessages(svc.loc, from, to, result.Hours); outOfWindow {
+				// Activity hours outside the review window indicate a zone mismatch with the hub.
+				result, err = wire.ActivityReadResult{}, errIncompleteActivity
+			}
 		}
 		inputs.messages, inputs.messagesErr = result.Hours, err
 	}
