@@ -239,3 +239,43 @@ it("never falls back to a sidebar row anchor when a header New group editor resi
     sidebarRow.remove();
   }
 });
+
+it("counts pinned chats carrying an existing tag in the header New group preview while excluding chats already in another group", async () => {
+  layout.visibility = "pinned";
+  profile = {
+    ...profile,
+    conversation_pins_supported: true,
+    conversation_pins_orthogonal: true,
+    conversation_groups: [{ tag: "work", color: "blue" }],
+    pinned_conversations: [
+      { conversation_id: "pin-a", machine_id: "hub" },
+      { conversation_id: "pin-b", machine_id: "hub" },
+      { conversation_id: "pin-solo", machine_id: "hub" },
+    ],
+    conversations: [
+      { ...chat, tags: [] },
+      { ...chat, session_id: "pin-a", title: "Pin A", tags: ["test"] },
+      { ...chat, session_id: "pin-b", title: "Pin B", tags: ["test"] },
+      { ...chat, session_id: "pin-solo", title: "Pin Solo", tags: ["pin-only"] },
+      { ...chat, session_id: "grp-work", title: "In Work", tags: ["work", "test"] },
+      { ...chat, session_id: "rec-tagged", title: "Recent Tagged", tags: ["test"] },
+    ],
+  };
+  await act(async () => { await refreshAssistant(); });
+  await render({ ...chat, tags: [] });
+
+  await press(button(t("chat-chatview.tag_group")));
+  await press(await waitForRow(t("conversation-groups.new_group")));
+  await vi.waitFor(async () => { await act(async () => {}); expect(document.querySelector('[data-conversation-group-editor="new"]')).toBeTruthy(); });
+
+  const dialog = document.querySelector<HTMLElement>('[data-conversation-group-editor="new"]')!;
+  expect(dialog.textContent).toContain("pin-only");
+  expect(dialog.textContent).toContain("test");
+
+  const input = dialog.querySelector<HTMLInputElement>("input")!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "test");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(dialog.textContent).toContain(t("conversation-groups.others_join", { count: 3, name: "test" }));
+});
