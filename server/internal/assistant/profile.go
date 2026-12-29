@@ -1834,7 +1834,9 @@ func (s *Service) viewConversations(ctx context.Context, v Settings, withArchive
 			return s.preserveOfflineConversations(ctx, v, machine, rows)
 		},
 	)
-	return sidebar.ViewConversations(ctx, host, v.MachineID, v.Main, v.MainMachineID, withArchived, space)
+	rows := sidebar.ViewConversations(ctx, host, v.MachineID, v.Main, v.MainMachineID, withArchived, space)
+	s.projectSupervision(rows)
+	return rows
 }
 
 func (s *Service) publishSidebar(ctx context.Context) {

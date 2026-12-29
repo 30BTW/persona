@@ -22,6 +22,8 @@ CREATE INDEX IF NOT EXISTS messages_chat ON messages (chat, position);
 CREATE INDEX IF NOT EXISTS messages_topic ON messages (chat, root) WHERE root NOT IN ('', '0');
 CREATE TABLE IF NOT EXISTS names (id TEXT PRIMARY KEY, name TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sends (key TEXT PRIMARY KEY, result TEXT, account TEXT, owner TEXT);
+CREATE TABLE IF NOT EXISTS pending_reactions (
+  account TEXT NOT NULL, request TEXT NOT NULL, receipt TEXT NOT NULL UNIQUE, PRIMARY KEY (account, request));
 CREATE TABLE IF NOT EXISTS guest_requests (
   id TEXT PRIMARY KEY, chat TEXT NOT NULL, sender TEXT NOT NULL, claimed INTEGER NOT NULL DEFAULT 0,
   created_at REAL NOT NULL DEFAULT 0);
@@ -474,6 +476,7 @@ class Store:
                 cur = self._db.execute("DELETE FROM messages WHERE at < ? AND (history_only = 1 OR seq <= ?)", (before_at, upto_seq))
             gone = cur.rowcount
             self._db.execute("DELETE FROM reactions WHERE id NOT IN (SELECT id FROM messages)")
+            self._db.execute("DELETE FROM pending_reactions WHERE request NOT IN (SELECT id FROM messages)")
             self._db.execute("DELETE FROM guest_requests WHERE id NOT IN (SELECT id FROM messages)")
             self._db.execute("DELETE FROM trusted_requests WHERE id NOT IN (SELECT id FROM messages)")
             self._db.execute("DELETE FROM meta WHERE key GLOB 'route:*' AND substr(key, 7) NOT IN (SELECT id FROM messages)")
@@ -549,6 +552,21 @@ class Store:
     def claimed(self, key):
         """True when key was taken for a send, whatever that send ended with."""
         return self._one("SELECT 1 FROM sends WHERE key = ? AND (account IS NULL OR owner IS NOT NULL)", key) is not None
+
+    def defer_reaction(self, account, request, receipt):
+        """Retries and split replies share one receipt for this account and request."""
+        with self._lock, self._db:
+            self._db.execute("INSERT OR IGNORE INTO pending_reactions VALUES (?, ?, ?)", (account, request, receipt))
+            return self._db.execute("SELECT receipt FROM pending_reactions WHERE account = ? AND request = ?",
+                                    (account, request)).fetchone()["receipt"]
+
+    def pending_reaction(self, account, receipt):
+        """An absent row is settled. Hide the request when its account is signed out."""
+        return self._one("SELECT CASE WHEN account = ? THEN request END AS request "
+                         "FROM pending_reactions WHERE receipt = ?", account, receipt)
+
+    def clear_reaction(self, account, request):
+        self._do("DELETE FROM pending_reactions WHERE account = ? AND request = ?", account, request)
 
     def register_guest_request(self, msg_id, chat, sender, created_at):
         """Records a request handed to the hub. The row is durable so a later answer can be checked after a restart."""

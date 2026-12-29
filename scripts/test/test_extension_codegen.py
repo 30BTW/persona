@@ -134,6 +134,18 @@ class ExtensionCodegenTests(unittest.TestCase):
         with self.assertRaisesRegex(GEN.SchemaError, "cyclic validation alias"):
             self.definitions({"First": {"$ref": "#/$defs/Second"}, "Second": {"$ref": "#/$defs/First"}})
 
+    def test_payload_choice_preserves_required_groups(self):
+        fields = {k: {"type": "string"} for k in ("id", "body", "receipt", "target")}
+        schema = {"type": "object", "properties": fields, "required": ["target"],
+                  "oneOf": [{"required": ["id", "body"]}, {"required": ["receipt"]}]}
+        ts = GEN.gen_ts(self.definitions({"Change": schema}))
+        self.assertIn("target: string;", ts)
+        self.assertIn("{ id: string; body: string; receipt?: never }", ts)
+        self.assertIn("{ id?: never; body?: never; receipt: string }", ts)
+        for invalid in ([], ["id"], ["target"], ["unknown"], ["receipt", "receipt"]):
+            with self.subTest(invalid=invalid), self.assertRaises(GEN.SchemaError):
+                self.definitions({"Change": dict(schema, oneOf=[schema["oneOf"][0], {"required": invalid}])})
+
     def test_invalid_payload_choice_is_not_guessed(self):
         with self.assertRaisesRegex(GEN.SchemaError, "single required payload"):
             self.definitions({"Bad": {"type": "object", "properties": {"payload": {"type": "string"}},

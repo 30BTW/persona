@@ -54,8 +54,9 @@ type channelPrefs struct {
 const channelRecentKeep = 5
 
 type channelsState struct {
-	Runs []*channel.Run `json:"runs,omitempty"`
-	Asks []*channel.Ask `json:"asks,omitempty"`
+	WorkReceipts channelpace.WorkReceipts `json:"work_receipts,omitempty"`
+	Runs         []*channel.Run           `json:"runs,omitempty"`
+	Asks         []*channel.Ask           `json:"asks,omitempty"`
 	// Seen are, by channel, the ids of the latest messages taken (the chat apps deliver some again).
 	Seen          map[string][]string  `json:"seen,omitempty"`
 	ChannelAnchor channelroute.Anchors `json:"channel_anchor,omitempty"`
@@ -347,5 +348,6 @@ func (s *Service) channelLoop(ctx context.Context) {
 		}
 		s.recoverChannelAdmissions(ctx)
 		s.sweepChannelRuns()
+		channelpace.SettleWork(ctx, channelPorts{s}, channelPorts{s}.channelsApp)
 	}
 }

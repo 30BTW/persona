@@ -497,10 +497,8 @@ func botImageName(key, mime string) string {
 
 func (h *Manager) channelsCall(ctx context.Context, method string, params json.RawMessage) (any, error) {
 	var a struct {
-		Channel string            `json:"channel"`
-		On      bool              `json:"on"`
-		Step    string            `json:"step"`
-		Values  map[string]string `json:"values"`
+		Channel string `json:"channel"`
+		On      bool   `json:"on"`
 		// ToneCard is the tone card an answer was written with (#28985): the hub keeps it in the ledger, never the program.
 		ToneCard proto.ToneCardRef `json:"tone_card"`
 		channel.SendParams

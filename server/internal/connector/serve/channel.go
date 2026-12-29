@@ -85,9 +85,13 @@ func (s *server) channelCall(ctx context.Context, method string, params json.Raw
 		}
 		return struct{}{}, nil
 	case channel.MEdit:
-		var p channel.EditParams
-		if err := json.Unmarshal(params, &p); err != nil {
+		p, err := channel.ParseEdit(params, "contribution")
+		if err != nil {
 			return nil, err
+		}
+		// A text editor has no authority to act on a work receipt.
+		if p.WorkReceipt != "" {
+			return nil, noCapability(c, "work receipts")
 		}
 		ed, ok := c.(channel.Editor)
 		if !ok {

@@ -317,9 +317,9 @@ The generator understands only what is below; anything else stops it with an err
 - A definition is one of:
   - **A validation-only alias**: `$ref` to an existing named native type, optionally with validation overlays. The
     generator reuses that type and rejects alias cycles; no second model is generated.
-  - **A struct**: `"type": "object"` + `properties` + `required`. An object `oneOf` may contain single-field
-    `required` alternatives for exactly one payload; TS generates an exclusive union, other models rely on schema
-    validation. Validation-only `allOf`, `anyOf` and `not` overlays constrain combinations such as source versus process runtimes in both canonical validators; they do not generate additional models. Known fields keep their types. An object that says
+  - **A struct**: `"type": "object"` + `properties` + `required`. An object `oneOf` may contain disjoint
+    `required` groups for exactly one payload. TypeScript requires every field in the chosen group and forbids
+    fields from other groups. Use validation overlays to reject partial combinations at runtime. Validation-only `allOf`, `anyOf` and `not` overlays constrain combinations such as source versus process runtimes in both canonical validators; they do not generate additional models. Known fields keep their types. An object that says
     `additionalProperties: true` or a sub-schema also keeps extra keys (see "Custom contributions" below); one that
     says nothing or `false` is generated as before.
   - **A string enum**: `"type": "string"` + `enum`. The field stays a string in every language (an unknown value

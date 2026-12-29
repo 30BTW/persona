@@ -193,7 +193,7 @@ const (
 	// ChannelsSend: {channel, ref, text, kind, reply_to?, ask?} → {message_id?}: one piece to the owner (retried with the same
 	// ref, but not with ask, a question's buttons); CodeCannotSend when there is nowhere to send to yet.
 	ChannelsSend = "channels.send"
-	// ChannelsEdit: {channel, message_id, text} → {}: the text of a message sent before, without its buttons (tried again).
+	// ChannelsEdit: {channel, work_receipt} to finish an indicator, or {channel, message_id, text} → {}: the text of a message sent before, without its buttons (tried again).
 	ChannelsEdit = "channels.edit"
 	// ChannelsTyping: {channel, on} → {}.
 	ChannelsTyping = "channels.typing"

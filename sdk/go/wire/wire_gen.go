@@ -8875,6 +8875,8 @@ type ChannelSendParams struct {
 	Kind         string `json:"kind"`
 	// The owner's message it answers (ChannelMessage.id).
 	ReplyTo string `json:"reply_to,omitempty"`
+	// Experimental. This answer reports progress while the conversation still supervises open work.
+	WorkPending bool `json:"work_pending,omitempty"`
 	// Pictures to send after text, in order, to a channel with capabilities.images_out only: JPEG or PNG of at most 3 MB
 	// each. text may then be empty. They belong to this ref: sent once with it, like the text.
 	Images []ChannelBlob `json:"images,omitempty"`
@@ -8895,6 +8897,9 @@ type ChannelAsk struct {
 // ChannelSendResult: channel.send's answer: the chat app's id of what was sent, for channel.edit.
 type ChannelSendResult struct {
 	MessageID string `json:"message_id,omitempty"`
+	// Experimental. Return this opaque, account-scoped receipt for a pending answer to opt into a receipt-only
+	// channel.edit. Reuse it for retries and split pieces of the same reply.
+	WorkReceipt string `json:"work_receipt,omitempty"`
 }
 
 // ChannelPressStatus: what became of a press. answered: it counted. processing: it was taken and its result is not
@@ -8960,13 +8965,15 @@ type ChannelTypingParams struct {
 	On           bool   `json:"on"`
 }
 
-// ChannelEditParams: channel.edit (capabilities.progress, or capabilities.asks buttons): replace the text of a
-// message sent before. On a message sent with ask it also removes the buttons: the question is over and text says how
-// it ended.
+// ChannelEditParams: channel.edit replaces the text of a previous message (progress or asks buttons) and removes any
+// question buttons. A program that issued a work receipt also accepts a receipt-only edit to finish the original
+// indicator without changing message content.
 type ChannelEditParams struct {
 	Contribution string `json:"contribution"`
-	MessageID    string `json:"message_id"`
-	Text         string `json:"text"`
+	MessageID    string `json:"message_id,omitempty"`
+	Text         string `json:"text,omitempty"`
+	// Only the opaque receipt issued by this channel. Retrying the same receipt has no further effect.
+	WorkReceipt string `json:"work_receipt,omitempty"`
 }
 
 // KBImportCheckpointParams: the host selects the provider, source, account and chat for this import.

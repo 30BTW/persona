@@ -14,13 +14,20 @@ import (
 // recentWindow is how long a finished todo, workflow or subagent stays in done_recent.
 const recentWindow = 24 * time.Hour
 
-// TodoYield is one todo fact: id, origin, completion/start evidence, phase and wait, cancellation, supervision,
+// TodoYield is one todo fact: current supervisor, origin, completion/start evidence, phase and wait, cancellation, supervision,
 // whether its owner decision is held for the next briefing and the finite SLA deadline that ends the hold.
-type TodoYield func(id, origin string, doneAt *time.Time, startError string, waitState *assistantwire.TaskWaitState,
+type TodoYield func(supervisor, origin string, doneAt *time.Time, startError string, waitState *assistantwire.TaskWaitState,
 	doneBy string, cancelledAt *time.Time, phase assistantwire.TaskPhase, supervision string, held bool, heldUntil time.Time)
 
 // TodoSource calls yield once for each todo while the caller holds its lock.
 type TodoSource func(TodoYield)
+
+// Counts belong to the originating conversation. Responsibility can move to a different supervisor.
+// A wait contributes no running count but still prevents the supervisor from looking finished.
+type originWork map[string]struct {
+	counts     convwork.Totals
+	supervised proto.WorkPhase
+}
 
 // Cache memoizes todo-origin totals keyed by todo mutation generation and recent-window validity.
 // A zero generation bypasses caching so direct in-memory fixtures remain immediately visible.
@@ -30,7 +37,7 @@ type Cache struct {
 	gen        uint64
 	computedAt time.Time // wall clock only, so a system clock rollback cannot hide behind a monotonic reading
 	validUntil time.Time // earliest doneAt+recentWindow among counted done todos; zero when none
-	byOrigin   map[string]convwork.Totals
+	byOrigin   originWork
 	stored     uint64 // the epoch byOrigin was computed at: the totals stand while it is still the current epoch
 	// epoch counts Invalidate calls. It is atomic because Invalidate takes no lock: the manager calls it while holding
 	// its acceptance book's lock (every write of the book invalidates), and a compute holds mu, so a lock here would
@@ -62,7 +69,7 @@ func (c *Cache) sinceEpoch() uint64 {
 	return c.epoch.Load()
 }
 
-func (c *Cache) lookup(now time.Time, gen uint64) (map[string]convwork.Totals, bool) {
+func (c *Cache) lookup(now time.Time, gen uint64) (originWork, bool) {
 	if c == nil || gen == 0 {
 		return nil, false
 	}
@@ -76,7 +83,7 @@ func (c *Cache) lookup(now time.Time, gen uint64) (map[string]convwork.Totals, b
 	return nil, false
 }
 
-func (c *Cache) compute(now time.Time, gen uint64, todos TodoSource) map[string]convwork.Totals {
+func (c *Cache) compute(now time.Time, gen uint64, todos TodoSource) originWork {
 	if byOrigin, kept := c.computeSince(now, gen, c.sinceEpoch(), todos); kept {
 		return byOrigin
 	}
@@ -85,7 +92,7 @@ func (c *Cache) compute(now time.Time, gen uint64, todos TodoSource) map[string]
 }
 
 // computeSince is compute for a source read at epoch: false, and nothing kept, when an Invalidate came after it.
-func (c *Cache) computeSince(now time.Time, gen, epoch uint64, todos TodoSource) (map[string]convwork.Totals, bool) {
+func (c *Cache) computeSince(now time.Time, gen, epoch uint64, todos TodoSource) (originWork, bool) {
 	if c == nil || gen == 0 {
 		byOrigin, _ := streamOriginTotals(now, todos)
 		return byOrigin, true
@@ -111,18 +118,18 @@ func (c *Cache) computeSince(now time.Time, gen, epoch uint64, todos TodoSource)
 	return byOrigin, true
 }
 
-func (c *Cache) totals(now time.Time, gen uint64, todos TodoSource) map[string]convwork.Totals {
+func (c *Cache) totals(now time.Time, gen uint64, todos TodoSource) originWork {
 	if byOrigin, ok := c.lookup(now, gen); ok {
 		return byOrigin
 	}
 	return c.compute(now, gen, todos)
 }
 
-func (c *Cache) totalsCached(now time.Time, gen uint64, withSource func(func(uint64, TodoSource))) map[string]convwork.Totals {
+func (c *Cache) totalsCached(now time.Time, gen uint64, withSource func(func(uint64, TodoSource))) originWork {
 	if byOrigin, ok := c.lookup(now, gen); ok {
 		return byOrigin
 	}
-	var byOrigin map[string]convwork.Totals
+	var byOrigin originWork
 	// A source read before an Invalidate that came while it was read is read again (each round needs a new
 	// Invalidate, so this ends): what is cached, and returned to publish, is never older than the latest change.
 	for withSource != nil {
@@ -159,6 +166,11 @@ func (c *Cache) TodoWorkAt(now time.Time, gen uint64, todos TodoSource) map[stri
 	return workMap(c.totals(now, gen, todos))
 }
 
+// Supervising checks the same generation as the session list without allocating a map of wire values.
+func (c *Cache) Supervising(session string, gen uint64, withSource func(func(uint64, TodoSource))) bool {
+	return c.totalsCached(time.Now(), gen, withSource)[session].supervised != ""
+}
+
 // TodoWorkCached summarizes each origin conversation's todos, invoking withSource only on a cache miss.
 func (c *Cache) TodoWorkCached(now time.Time, gen uint64, withSource func(func(uint64, TodoSource))) map[string]proto.WorkState {
 	return workMap(c.totalsCached(now, gen, withSource))
@@ -177,12 +189,12 @@ func DecorateAt(sessions []proto.Session, now time.Time, todos TodoSource, dedup
 }
 
 // decorateWithTotals applies precomputed origin totals to sessions.
-func decorateWithTotals(sessions []proto.Session, now time.Time, byOrigin map[string]convwork.Totals, dedup map[string]proto.SessionChildren) {
+func decorateWithTotals(sessions []proto.Session, now time.Time, byOrigin originWork, dedup map[string]proto.SessionChildren) {
 	var wire convworkadapt.Work
 	var zeroTotals convwork.Totals
 	for i := range sessions {
 		s := &sessions[i]
-		totals := byOrigin[s.SessionID]
+		totals := byOrigin[s.SessionID].counts
 		for _, agent := range s.Subagents {
 			if b, ok := subagentBucket(agent, now); ok {
 				totals = totals.Add(b)
@@ -222,12 +234,14 @@ func decorateWithTotals(sessions []proto.Session, now time.Time, byOrigin map[st
 	}
 }
 
-func workMap(byOrigin map[string]convwork.Totals) map[string]proto.WorkState {
+func workMap(byOrigin originWork) map[string]proto.WorkState {
 	out := make(map[string]proto.WorkState, len(byOrigin))
 	var wire convworkadapt.Work
 	for origin, totals := range byOrigin {
-		totals.Accept(&wire)
-		out[origin] = wire.Counts()
+		totals.counts.Accept(&wire)
+		w := wire.Counts()
+		w.Phase = totals.supervised
+		out[origin] = w
 	}
 	return out
 }
@@ -242,14 +256,31 @@ func TodoWork(now time.Time, todos TodoSource) map[string]proto.WorkState {
 // streamOriginTotals classifies todos in a single pass without allocating an intermediate fact slice.
 // It returns the per-origin totals and the earliest time at which any counted done todo leaves recentWindow or a
 // held decision's SLA ends.
-func streamOriginTotals(now time.Time, todos TodoSource) (map[string]convwork.Totals, time.Time) {
+func streamOriginTotals(now time.Time, todos TodoSource) (originWork, time.Time) {
 	if todos == nil {
 		return nil, time.Time{}
 	}
-	var byOrigin map[string]convwork.Totals
+	var byOrigin originWork
 	var validUntil time.Time
-	todos(func(id, origin string, doneAt *time.Time, startError string, waitState *assistantwire.TaskWaitState,
+	todos(func(supervisor, origin string, doneAt *time.Time, startError string, waitState *assistantwire.TaskWaitState,
 		doneBy string, cancelledAt *time.Time, phase assistantwire.TaskPhase, supervision string, held bool, heldUntil time.Time) {
+		// A worker report still needs review. A failed launch stores done_at but
+		// stays with the supervisor for remedy or cancellation (Todo.closedForGood).
+		if supervisor != "" && (doneAt == nil || startError != "") && cancelledAt == nil && doneBy != "cancelled" &&
+			supervision != "cancelled" && supervision != "accepted" {
+			if byOrigin == nil {
+				byOrigin = originWork{}
+			}
+			w := byOrigin[supervisor]
+			if startError != "" || phase == assistantwire.TaskPhaseWaiting || supervision == "parked" || supervision == "needs_user" || supervision == "user_check" {
+				if w.supervised == "" {
+					w.supervised = proto.WorkBlocked
+				}
+			} else {
+				w.supervised = proto.WorkWorking
+			}
+			byOrigin[supervisor] = w
+		}
 		if origin == "" {
 			return
 		}
@@ -265,9 +296,11 @@ func streamOriginTotals(now time.Time, todos TodoSource) (map[string]convwork.To
 			return
 		}
 		if byOrigin == nil {
-			byOrigin = map[string]convwork.Totals{}
+			byOrigin = originWork{}
 		}
-		byOrigin[origin] = byOrigin[origin].Add(b)
+		w := byOrigin[origin]
+		w.counts = w.counts.Add(b)
+		byOrigin[origin] = w
 		if doneAt != nil && !doneAt.IsZero() {
 			exp := doneAt.Add(recentWindow)
 			if validUntil.IsZero() || exp.Before(validUntil) {

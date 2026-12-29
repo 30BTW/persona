@@ -10,6 +10,7 @@ import (
 )
 
 type fact struct {
+	supervisor  string
 	origin      string
 	doneAt      *time.Time
 	startError  string
@@ -31,7 +32,7 @@ func decorateDedup(t *testing.T, sessions []proto.Session, facts []fact, now tim
 	t.Helper()
 	convworkapply.DecorateAt(sessions, now, func(yield convworkapply.TodoYield) {
 		for _, f := range facts {
-			yield(f.origin, f.origin, f.doneAt, f.startError, f.waitState, f.doneBy, f.cancelledAt, f.phase, f.supervision, f.held, f.heldUntil)
+			yield(f.supervisor, f.origin, f.doneAt, f.startError, f.waitState, f.doneBy, f.cancelledAt, f.phase, f.supervision, f.held, f.heldUntil)
 		}
 	}, dedup)
 }

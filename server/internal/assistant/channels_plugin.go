@@ -3,7 +3,6 @@ package assistant
 import (
 	"context"
 	"errors"
-	"fmt"
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistant/channelimages"
 	"github.com/nwverse/persona/server/internal/assistant/channelpace"
@@ -29,40 +28,33 @@ import (
 // channelSend sends text to channel id's owner: in pieces its messages hold, each once by its ref. To a channel that
 // sends pictures, an answer's or a push's pictures on lines of their own go with the last piece.
 func (s *Service) channelSend(ctx context.Context, id, ref, text, kind, replyTo string) error {
-	return s.channelSendFrom(ctx, id, channel.SendParams{Ref: ref, Text: text, Kind: kind, ReplyTo: replyTo}, "", proto.ToneCardRef{}, nil, nil)
+	return s.channelSendFrom(ctx, id, channel.SendParams{Ref: ref, Text: text, Kind: kind, ReplyTo: replyTo}, "", "", proto.ToneCardRef{}, nil, nil)
 }
 
 // channelSendFrom is channelSend for an answer of a conversation on machine, whose pictures may also be files there,
 // written with tone card card (the ledger row of a mention channel's answer names it).
-func (s *Service) channelSendFrom(ctx context.Context, id string, reply channel.SendParams, machine string, card proto.ToneCardRef, current func() bool, into func(map[string]any) bool) error {
-	v, ok, err := s.pluginChannelNow(ctx, id)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return fmt.Errorf("%w %s", errNoChannel, id)
-	}
-	collect := func(text string) (string, []channel.Blob) {
+func (s *Service) channelSendFrom(ctx context.Context, id string, reply channel.SendParams, machine, session string, card proto.ToneCardRef, current func() bool, into func(map[string]any) bool) error {
+	collect := func(v channel.View, text string) (string, []channel.Blob) {
 		var local channelimages.Root
 		if reply.Kind == channel.OutAnswer && v.Kind != channel.KindMention {
 			local = s.channelLocalRoot(ctx, machine)
 		}
 		return channelimages.Collect(ctx, id, text, s.lang(ctx), local, s.remoteImages, s.channelPicture, s.logf)
 	}
-	return channelroute.SendPieces(v, reply, card, collect, func(params map[string]any) error {
-		if current != nil && !current() {
-			return errChannelAdmissionChanged
-		}
-		if into != nil && into(params) {
-			return nil // it went into the run's progress message
-		}
-		err := s.appCall(ctx, AppChannels, ChannelsSend, params, nil)
-		var re *rpc.Error
-		if errors.As(err, &re) && re.Code == CodeCannotSend {
-			return cannotSendError{msg: strings.TrimSpace(re.Message)}
-		}
-		return err
-	})
+	ports := channelPorts{s}
+	err := channelpace.SendPieces(ctx, ports, ports.channelsApp, id, reply, session, card, collect, current, into)
+	if errors.Is(err, channelpace.ErrAdmissionChanged) {
+		return errChannelAdmissionChanged
+	}
+	var re *rpc.Error
+	if errors.As(err, &re) && re.Code == CodeCannotSend {
+		return cannotSendError{msg: strings.TrimSpace(re.Message)}
+	}
+	return err
+}
+func (p channelPorts) WorkBookLocked() *channelpace.WorkReceipts { return &p.s.chans.st.WorkReceipts }
+func (p channelPorts) WorkPending(ctx context.Context, session string) bool {
+	return p.s.ensureTodosLoaded(ctx) != nil || p.s.todos.workCache.Supervising(session, p.s.todos.gen.Load(), p.s.withTodoWorkSource)
 }
 func (s *Service) channelLocalRoot(ctx context.Context, machine string) channelimages.Root {
 	if d, ok := s.device(ctx, machine); ok && d.Kind == "local" {
@@ -92,7 +84,7 @@ func (e extensionSink) answer(ctx context.Context, r *channel.Run, answer, note 
 	exts := e.s.runExts(r, channelpace.AnswerExtKeys...)
 	return channelpace.AnswerSink(ctx, e.id, r, answer, note, took, quiet, exts, e.message(ctx, r),
 		func(ctx context.Context, p channel.SendParams, machine string, card proto.ToneCardRef, into func(map[string]any) bool) error {
-			return e.s.channelSendFrom(ctx, e.id, p, machine, card, nil, into)
+			return e.s.channelSendFrom(ctx, e.id, p, machine, r.SessionID, card, nil, into)
 		}, e.s.logf)
 }
 func (e extensionSink) message(ctx context.Context, r *channel.Run) channelpace.Progress {

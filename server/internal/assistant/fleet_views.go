@@ -13,6 +13,7 @@ func (s *Service) attachViews(machine string, list []proto.Session) time.Time {
 	now := time.Now()
 	snoozeDue := s.agentPrefs().ApplySnoozes(machine, list, now)
 	cards, _ := s.visiblePendingCards()
+	s.projectSupervision(list)
 	s.fleet.views.Attach(list, func(sess *proto.Session) bool {
 		return s.mutedAs(machine, sess.SessionID, sess.SpaceName) || sess.IsSnoozedAt(now)
 	}, cards)
@@ -32,4 +33,10 @@ func (s *Service) attachViews(machine string, list []proto.Session) time.Time {
 func (s *Service) attachArchivedViews(machine string, rows []proto.Session) {
 	cards, _ := s.visiblePendingCards()
 	s.fleet.archViews.Attach(rows, func(sess *proto.Session) bool { return s.mutedAs(machine, sess.SessionID, sess.SpaceName) }, cards)
+}
+
+func (s *Service) projectSupervision(list []proto.Session) {
+	s.fleet.rep.mu.RLock()
+	fleetinventory.ProjectSupervision(list, s.fleet.rep.originWork, s.fleet.rep.sessions)
+	s.fleet.rep.mu.RUnlock()
 }

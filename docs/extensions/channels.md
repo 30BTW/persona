@@ -295,10 +295,18 @@ keep their assigned computers.
 
 | Method | Parameters | Returns |
 | --- | --- | --- |
-| `channel.send` | `{contribution, ref, text, kind, reply_to?, images?, ask?}`: `text` is Markdown (already split by `max_text`), `kind` is `answer` / `note` / `ask` / `push`; `images` (`[{mime, data}]`, only with `images_out`) are pictures to send after the text, and `text` may then be empty; `ask` (only with `asks: buttons`) is a question's buttons ("Questions with buttons") | `{message_id?}`; if sending is impossible (no conversation it can send to yet), return error code `cannot_send`; if the chat app turned the buttons of `ask` down and nothing was sent, `no_buttons` |
+| `channel.send` | `{contribution, ref, text, kind, reply_to?, images?, ask?, work_pending?}`: `text` is Markdown (already split by `max_text`), `kind` is `answer` / `note` / `ask` / `push`; `images` (`[{mime, data}]`, only with `images_out`) are pictures to send after the text, and `text` may then be empty; `ask` (only with `asks: buttons`) is a question's buttons ("Questions with buttons") | `{message_id?, work_receipt?}`; if sending is impossible (no conversation it can send to yet), return error code `cannot_send`; if the chat app turned the buttons of `ask` down and nothing was sent, `no_buttons` |
+| `channel.edit` (experimental receipt only) | `{contribution, work_receipt}` returned by this program for a pending answer | `{}` after updating the original status, including on repeat calls |
 | `channel.typing` | `{contribution, on}` | `{}` (called only with `typing`) |
 | `channel.edit` | `{contribution, message_id, text}`: replace the text; on a message sent with `ask`, also remove its buttons | `{}` (called only with `progress` or `asks: buttons`) |
 | `channel.press` (extension → hub) | `{contribution, message_id, token, action, owner, confirmed?}`: the owner pressed a button | `{status, text}` ("Questions with buttons") |
+
+**Experimental progress receipts.** A reply to a request can carry `work_pending: true` while the conversation
+supervises open work. The program can keep its in-progress indicator and return an opaque `work_receipt` scoped to
+the account and request. Use the same receipt for split pieces and retries. The manager persists it separately from
+the turn and calls `channel.edit` with only the receipt and contribution when that conversation no longer supervises open work. Settlement only updates
+the indicator. A receipt cannot be combined with text, a message ID or a destination. It never posts text or forwards another turn. Unbinding drops outstanding receipts. A channel that
+does not return a receipt receives no callback. Older managers and programs retain their existing behavior.
 
 Errors beyond the error code include only `message`, never content or secrets. If hub's `channel.send` fails (other than `cannot_send`), retry 3 times after 1, 2, and 4 seconds, with the same `ref`. A message with `ask` is not sent again: the first one may have arrived, and the question would be there twice. After `no_buttons` the hub asks in text, and the reply is typed.
 

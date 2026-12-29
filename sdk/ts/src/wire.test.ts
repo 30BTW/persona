@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { connect, type ConnectorTool, type ConnectorToolAccess, type Contributes, type Manifest } from "./index.ts";
-import { parseConnectorToolAccess } from "./wire.ts";
+import { CALLS, type ChannelSendParams, type ChannelSendResult, type ChannelEditParams, parseConnectorToolAccess } from "./wire.ts";
 import { testFixtures } from "./test-fixtures.ts";
 
 const fixture = new URL("Manifest.custom-contributions.json", testFixtures);
@@ -69,4 +69,29 @@ test("SDK manifest and initialize retain custom contributions", async () => {
   } finally {
     connection.close();
   }
+});
+
+test("channel progress receipts settle through a receipt-only edit", () => {
+  const send: ChannelSendParams = {
+    contribution: "example", ref: "progress", text: "Started", kind: "answer", reply_to: "request", work_pending: true,
+  };
+  const result = { work_receipt: "receipt" } satisfies ChannelSendResult;
+  const settle: ChannelEditParams = { contribution: send.contribution, work_receipt: result.work_receipt };
+  expect(CALLS["channel.edit"]).toEqual({ from: "hub", params: "ChannelEditParams", result: "Empty" });
+  expect(settle).toEqual({ contribution: "example", work_receipt: "receipt" });
+});
+
+test("channel edits require one complete form", () => {
+  const edit = { contribution: "example", message_id: "m", text: "" } satisfies ChannelEditParams;
+  const receipt = { contribution: "example", work_receipt: "receipt" } satisfies ChannelEditParams;
+  expect(edit.text).toBe("");
+  expect(receipt.work_receipt).toBe("receipt");
+  // @ts-expect-error An edit must say what to change.
+  const missing: ChannelEditParams = { contribution: "example" };
+  // @ts-expect-error A message edit needs replacement text.
+  const incomplete: ChannelEditParams = { contribution: "example", message_id: "m" };
+  // @ts-expect-error A receipt must not address a message.
+  const mixed: ChannelEditParams = { ...edit, ...receipt };
+  // @ts-expect-error A receipt must not carry even an empty replacement.
+  const extra: ChannelEditParams = { ...receipt, text: "" };
 });

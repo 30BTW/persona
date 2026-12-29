@@ -33,13 +33,9 @@ func makeScaleFacts(now time.Time) []fact {
 }
 
 func sourceOfFacts(facts []fact) convworkapply.TodoSource {
-	ids := make([]string, len(facts))
-	for i := range facts {
-		ids[i] = fmt.Sprintf("t%d", i)
-	}
 	return func(yield convworkapply.TodoYield) {
-		for i, f := range facts {
-			yield(ids[i], f.origin, f.doneAt, f.startError, f.waitState, f.doneBy, f.cancelledAt, f.phase, f.supervision, f.held, f.heldUntil)
+		for _, f := range facts {
+			yield(f.supervisor, f.origin, f.doneAt, f.startError, f.waitState, f.doneBy, f.cancelledAt, f.phase, f.supervision, f.held, f.heldUntil)
 		}
 	}
 }
@@ -204,7 +200,7 @@ func TestHeldSLADeadlineAndInvalidateRecompute(t *testing.T) {
 	withSource := func(fn func(uint64, convworkapply.TodoSource)) {
 		scans++
 		fn(5, func(yield convworkapply.TodoYield) {
-			yield("t", "conv", nil, "", nil, "", nil, assistantwire.TaskPhaseWaiting, "needs_user", held, heldUntil)
+			yield("", "conv", nil, "", nil, "", nil, assistantwire.TaskPhaseWaiting, "needs_user", held, heldUntil)
 		})
 	}
 
@@ -366,7 +362,7 @@ func TestCacheInvalidateDuringAComputeNeitherBlocksNorKeepsIt(t *testing.T) {
 			if first {
 				cache.Invalidate() // under the compute's lock: must not wait for it
 			}
-			yield("t0", "conv", nil, "", nil, "", nil, assistantwire.TaskPhaseWaiting, "needs_user", false, time.Time{})
+			yield("", "conv", nil, "", nil, "", nil, assistantwire.TaskPhaseWaiting, "needs_user", false, time.Time{})
 		})
 	}
 	if got := cache.TodoWorkCached(now, 1, withSource)["conv"].NeedsYou; got != 1 || reads != 2 {

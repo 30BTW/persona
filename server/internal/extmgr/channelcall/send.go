@@ -73,9 +73,13 @@ func Send(ctx context.Context, program Program, caps channel.Capabilities, p cha
 // Edit replaces the text of a message sent before and takes its buttons off (channels.edit's params): again on a failure,
 // since the same edit twice changes nothing.
 func Edit(ctx context.Context, program Program, caps channel.Capabilities, params json.RawMessage) error {
-	var p channel.EditParams
-	if err := json.Unmarshal(params, &p); err != nil {
+	p, err := channel.ParseEdit(params, "channel")
+	if err != nil {
 		return err
+	}
+	if p.WorkReceipt != "" {
+		// The host targets the program. Recovery retries failed receipts on its next tick.
+		return program(ctx, channel.MEdit, map[string]string{"work_receipt": p.WorkReceipt}, nil)
 	}
 	p.Contribution = ""
 	if caps.MaxText > 0 {

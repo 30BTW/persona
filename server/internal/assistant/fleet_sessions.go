@@ -999,12 +999,8 @@ func todoWorkSource(todos map[string]*Todo, held func(string) (bool, time.Time))
 			if t == nil {
 				continue
 			}
-			supervision := ""
-			if t.Supervision != nil {
-				supervision = t.Supervision.State
-			}
 			h, until := held(t.ID)
-			yield(t.ID, t.Origin, t.DoneAt, t.StartError, t.WaitState, t.DoneBy, t.CancelledAt, t.Phase, supervision, h, until)
+			yield(supervisorOf(*t), t.Origin, t.DoneAt, t.StartError, t.WaitState, t.DoneBy, t.CancelledAt, t.Phase, t.Supervision.state(*t), h, until)
 		}
 	}
 }

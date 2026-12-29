@@ -11,6 +11,7 @@ package channel
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -595,24 +596,49 @@ type (
 		Text    string `json:"text"`
 		Kind    string `json:"kind"`
 		ReplyTo string `json:"reply_to,omitempty"`
+		// WorkPending is experimental. The answer is progress, even though this turn has ended.
+		WorkPending bool `json:"work_pending,omitempty"`
 		// Images are sent after Text, only to a channel with ImagesOut.
 		Images []Blob `json:"images,omitempty"`
 		// Ask is a question's buttons, only to a channel with asks: buttons.
 		Ask *wire.ChannelAsk `json:"ask,omitempty"`
 	}
 	SendResult struct {
-		MessageID string `json:"message_id,omitempty"`
+		// WorkReceipt opts into a later status-only callback. Only the issuing channel can interpret it.
+		WorkReceipt string `json:"work_receipt,omitempty"`
+		MessageID   string `json:"message_id,omitempty"`
 	}
 	TypingParams struct {
 		Contribution string `json:"contribution,omitempty"`
 		On           bool   `json:"on"`
 	}
 	EditParams struct {
+		WorkReceipt  string `json:"work_receipt,omitempty"`
 		Contribution string `json:"contribution,omitempty"`
 		MessageID    string `json:"message_id"`
 		Text         string `json:"text"`
 	}
 )
+
+// ParseEdit keeps a receipt separate from an ordinary message edit. Check field
+// presence before decoding: even empty or null text must not accompany a receipt.
+func ParseEdit(raw json.RawMessage, target string) (EditParams, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return EditParams{}, err
+	}
+	var edit EditParams
+	if err := json.Unmarshal(raw, &edit); err != nil {
+		return EditParams{}, err
+	}
+	if _, present := fields["work_receipt"]; present || edit.WorkReceipt != "" {
+		delete(fields, target)
+		if len(fields) != 1 || !present || edit.WorkReceipt == "" {
+			return EditParams{}, errors.New("expected a receipt-only channel edit")
+		}
+	}
+	return edit, nil
+}
 
 // InPlugin is a method's name under the plugin protocol.
 func InPlugin(method string) string { return Namespace + "." + method }

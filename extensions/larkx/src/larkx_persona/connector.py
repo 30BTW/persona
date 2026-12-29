@@ -139,8 +139,8 @@ AGENT_RETRY_SECONDS = [2, 5, 15]
 # The hub's code for a visitor's conversation it refused; its message is written for the visitor. Any other failure's
 # text may name the owner's computers, so it is only logged.
 GUEST_START_REFUSED = "guest_start_refused"
-# Reactions the user's own request gets: "on it" as soon as it is handed to the hub, swapped for "done" once an
-# answer went out under it. Feishu's own reaction keys.
+# Reactions the user's own request gets: "on it" as soon as it is handed to the hub, swapped for "done" once the
+# answer is final or the supervised work behind a progress update settles. Feishu's own reaction keys.
 REACT_ON_IT = "OnIt"
 REACT_DONE = "DONE"
 # The send key a hook delivery claims, once per message id: a message with one is a hook command, not an /agent.
@@ -793,7 +793,7 @@ class Connector:
             "items.list": self.items_list, "items.doc_title": self.items_doc_title,
             "login.step": self.login_step, "logout": self.logout,
         }
-        self.channel_methods = {"send": self.channel_send, "typing": self.channel_typing}
+        self.channel_methods = {"send": self.channel_send, "typing": self.channel_typing, "edit": self.channel_edit}
 
     def forward_message(self, message_id, target_chat_id, *, thread_id=None, cid=None):
         """Forward one existing message through the backend's native single-message operation."""
@@ -2294,8 +2294,34 @@ class Connector:
         )
         with self._session_lock:
             if self._signed_in and self._account_id == me:
-                self._react_done(request["id"])
+                if p.get("work_pending") is True and p.get("kind") == "answer":
+                    out["work_receipt"] = self.store.defer_reaction(me, request["id"], secrets.token_hex(16))
+                else:
+                    self._react_done(request["id"])
+                    self.store.clear_reaction(me, request["id"])
         return out
+
+    def channel_edit(self, params):
+        """An issued receipt can only finish its original request's reaction."""
+        if "work_receipt" not in params:
+            raise RpcError("unknown method channel.edit", "unknown_method")
+        receipt = params["work_receipt"]
+        if not isinstance(receipt, str) or not receipt or params.keys() - {"contribution", "work_receipt"}:
+            raise RpcError("expected a receipt-only channel edit", "invalid_params")
+        with self._session_lock:
+            if not self._signed_in:
+                raise RpcError(SIGNED_OUT_ERROR, CANNOT_SEND)
+            me = self._account_id
+            pending = self.store.pending_reaction(me, receipt)
+            if pending:
+                if pending["request"] is None:
+                    # The issuing account can settle this receipt after signing back in.
+                    raise RpcError(SIGNED_OUT_ERROR, CANNOT_SEND)
+                request = self.store.message(pending["request"])
+                if request and not request.get("recalled"):
+                    self._react_done(request["id"])
+                self.store.clear_reaction(me, pending["request"])
+        return {}
 
     def _reply_route(self, request, me):
         if self.routes:

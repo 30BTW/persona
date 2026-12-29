@@ -243,6 +243,7 @@ func (p channelPorts) SaveForget(_ context.Context, id string, runs []*channel.R
 	c := &p.s.chans
 	state := c.st
 	state.Runs, state.Asks, state.ChannelAnchor = runs, asks, anchors
+	state.WorkReceipts = state.WorkReceipts.Without(id)
 	if st := p.s.store(); st != nil {
 		wctx, cancel := context.WithTimeout(context.Background(), channelpace.ForgetTimeout)
 		defer cancel()

@@ -160,16 +160,17 @@ def gen_ts(defs: dict[str, Def], calls: list[Call] | None = None, header: list[s
             out.append(f"export type {d.name} = {{" if d.exclusive else f"export interface {d.name} {{")
             if d.union:
                 out.append(f"  {defs[d.union].discriminator}: {json.dumps(d.tag)};")
-            out += fields([f for f in d.fields if f.name not in d.exclusive])
+            payloads = {name for group in d.exclusive for name in group}
+            out += fields([f for f in d.fields if f.name not in payloads])
             if d.extra:
                 out += ["  /** Extra keys are opaque JSON; declared properties keep their own types. */",
                         f"  [key: string]: {any_type};"]
             if d.exclusive:
                 out += ["} & ("]
-                for payload in d.exclusive:
-                    parts = [f"{f.name}{'' if f.name == payload else '?'}: "
-                             + (ttype(f.type) if f.name == payload else "never")
-                             for f in d.fields if f.name in d.exclusive]
+                for group in d.exclusive:
+                    parts = [f"{f.name}{'' if f.name in group else '?'}: "
+                             + (ttype(f.type) if f.name in group else "never")
+                             for f in d.fields if f.name in payloads]
                     out.append("  | { " + "; ".join(parts) + " }")
                 out += [");", ""]
             else:

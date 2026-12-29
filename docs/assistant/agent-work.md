@@ -188,6 +188,12 @@ for 24 hours. A row with no triage state keeps `phase` empty and carries only th
 when zero, so older clients and hubs remain compatible. Clients use the same counts for managed tasks and for
 runtime-native background agents instead of special-casing assistant conversations.
 
+An Assistant conversation supervising open tasks stays in the working phase after its own turn ends. When all
+remaining tasks are waiting, it shows background waiting. A worker report still awaiting review keeps the
+conversation active. A cancelled sibling cannot end other work. Closing the last task restores the stopped
+turn's usual unread or seen state. This follows the current supervisor even after a handoff. The counts above
+still belong to the origin. The runtime remains free to accept messages and supervisor wakes.
+
 ## Responsibilities (in the manager since 2026-11-04)
 
 Triage belongs to the **manager** (currently just one: the assistant process `personad assistant`, `server/internal/assistant/agents_*.go`). The hub is only a transport
