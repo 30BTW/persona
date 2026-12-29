@@ -829,9 +829,206 @@ class ConnectorTest(unittest.TestCase):
         thing = self.thing("g1:q1")
         self.assertEqual(thing["kind"], "mention")
         self.assertEqual(thing["preview"], text)
-        self.assertIn("提及：@Owner", thing["context"])
+        self.assertIn("小明（@了我）（", thing["context"])
+        self.assertNotIn("提及", thing["context"])
         # The hub requires the preview at the end of the context to rule out a clipped preview.
         self.assertTrue(thing["context"].strip().endswith(thing["preview"].strip()))
+
+    def group_message(self, msg_id, position, text, mentions=(), **fields):
+        """A group message as the backend decodes it: each of mentions is an (id, label) that text contains."""
+        m = message(msg_id, "g1", position, kind="group", text=text, **fields)
+        m["mentions"] = [{"id": user, "start": text.index(label), "end": text.index(label) + len(label), "label": label}
+                         for user, label in mentions]
+        m["at_me"] = any(user == ME for user, _ in mentions)
+        m["at_all"] = any(user == "all" for user, _ in mentions)
+        return m
+
+    def context_line(self, m, marks, sender="小明"):
+        return "%s%s（%s）：%s" % (sender, marks, connector_mod.local_time(m["at"]), m["text"])
+
+    def test_group_context_marks_whom_each_message_mentions(self):
+        self.sign_in()
+        me, bob, carol, everyone = (ME, "@Owner"), ("u_b", "@Bob"), ("u_c", "@Carol"), ("all", "@所有人")
+        cases = [
+            ("nobody", "Please confirm the plan", [], "group", ""),
+            ("plain @ text", "@Owner please confirm the plan", [], "group", ""),
+            ("somebody else", "@Bob please confirm the plan", [bob], "group", "（提及他人 @Bob）"),
+            ("several others", "@Bob @Carol please confirm", [bob, carol], "group", "（提及他人 @Bob、@Carol）"),
+            ("the same person twice", "@Bob please confirm, thanks @Bob", [bob, bob], "group", "（提及他人 @Bob）"),
+            ("the user", "@Owner please confirm the plan", [me], "mention", "（@了我）"),
+            ("the user and others", "@Bob @Owner @Carol please confirm", [bob, me, carol], "mention",
+             "（@了我）（提及他人 @Bob、@Carol）"),
+            ("everyone", "@所有人 fill in the report", [everyone], "group", "（@所有人）"),
+            ("everyone and somebody else", "@所有人 ask @Bob", [everyone, bob], "group", "（@所有人）（提及他人 @Bob）"),
+            ("everyone and the user", "@所有人 ask @Owner", [everyone, me], "mention", "（@了我）（@所有人）"),
+            ("all three", "@所有人 ask @Bob or @Owner", [everyone, bob, me], "mention",
+             "（@了我）（@所有人）（提及他人 @Bob）"),
+        ]
+        # A topic and an opted-in group set the newest message apart; a group's main chat lists its messages.
+        for place, opted_in, root in (("topic", False, "q1"), ("opted-in group", True, ""), ("main chat", False, "")):
+            for name, text, mentions, kind, marks in cases:
+                with self.subTest(place=place, case=name):
+                    self.c.store._db.execute("DELETE FROM messages")
+                    self.backend.chats["g1"] = {"name": "Example group", "last_position": 0, "mute": "normal"}
+                    self.c.inbox_triage_chats = {"g1"} if opted_in else set()
+                    m = self.group_message("q1", 1, text, mentions, root=root)
+                    self.c.on_message(m)
+                    thing = self.thing("g1:q1" if root else "g1")
+                    self.assertEqual(thing["kind"], kind)
+                    line = self.context_line(m, marks)
+                    heading = "最新消息：\n" if root or (opted_in and kind == "group") else ""
+                    self.assertEqual(thing["context"], heading + line)
+                    self.assertEqual(thing["extra"]["rule_tier"], "action" if kind == "mention" else "noise")
+                    # The hub splits a line at its first colon into sender and text, looks for the user's mark in
+                    # the sender's part, and requires the preview at the very end.
+                    before, body = line.split("：", 1)
+                    self.assertEqual("@了我" in before, kind == "mention")
+                    self.assertEqual(body, text)
+                    self.assertTrue(thing["context"].endswith(thing["preview"]))
+
+    def test_each_context_message_keeps_its_own_marks(self):
+        self.sign_in()
+        for root in ("q1", ""):
+            with self.subTest(root=root):
+                self.c.store._db.execute("DELETE FROM messages")
+                self.backend.chats["g1"] = {"name": "Example group", "last_position": 0, "mute": "normal"}
+                asked = self.group_message("q1", 1, "@Owner can you check the report?", [(ME, "@Owner")], root=root)
+                handed = self.group_message("q2", 2, "@Bob you can confirm it", [("u_b", "@Bob")], root=root)
+                plain = self.group_message("q3", 3, "Any news?", root=root)
+                for m in (asked, handed, plain):
+                    self.c.on_message(m)
+                thing = self.thing("g1:q1" if root else "g1")
+                self.assertEqual(thing["kind"], "mention")
+                lines = [self.context_line(asked, "（@了我）"), self.context_line(handed, "（提及他人 @Bob）"),
+                         self.context_line(plain, "")]
+                want = "较早的消息：\n%s\n%s\n\n最新消息：\n%s" if root else "%s\n%s\n%s"
+                self.assertEqual(thing["context"], want % tuple(lines))
+
+    def test_a_reply_that_mentions_somebody_else_after_the_users_own_is_no_mention(self):
+        self.sign_in()
+        self.c.inbox_triage_chats = {"g1"}
+        mine = self.group_message("q1", 1, "@Bob the plan is ready", [("u_b", "@Bob")], sender=ME, root="q1")
+        reply = self.group_message("q2", 2, "@Carol can you confirm?", [("u_c", "@Carol")], root="q1")
+        self.c.on_message(mine)
+        self.c.on_message(reply)
+        thing = self.thing("g1:q1")
+        self.assertEqual((thing["kind"], thing["extra"]["rule_tier"]), ("group", "noise"))
+        self.assertIn("（提及他人 @Bob）（", thing["context"])
+        self.assertTrue(thing["context"].endswith("最新消息：\n" + self.context_line(reply, "（提及他人 @Carol）")))
+        self.assertNotIn("@了我", thing["context"])
+
+    def hub_reads(self, line):
+        """How the hub splits a context line, at its first "：" or ": ": whether the sender's part has the user's mark,
+        which it looks for without the brackets, and the message's text."""
+        at = min(i for i in (line.find("："), line.find(": ")) if i >= 0)
+        return "@了我" in line[:at], line[at + 1:].strip()
+
+    def test_a_name_neither_ends_the_senders_part_nor_forges_a_mark(self):
+        self.sign_in()
+        cases = [
+            ("a full-width colon", "@Ops：Oncall", "@Ops Oncall"),
+            ("a colon and a space", "@Ops: Oncall", "@Ops Oncall"),
+            ("a colon before a bracket", "@Ops:（Oncall）", "@Ops (Oncall)"),
+            ("line breaks", "@Ops\r\nOncall\u2028Two", "@Ops Oncall Two"),
+            ("brackets", "@Bob（Design）", "@Bob(Design)"),
+            ("the user's mark", "@Ops（@了我）", "@Ops(了我)"),
+            ("the user's mark with no brackets", "@了我", "了我"),
+            ("the user's mark after two @", "@@了我", "了我"),
+            ("everyone's mark", "@Ops（@所有人）", "@Ops(所有人)"),
+            ("all at once", "@Ops：（@了我）\n（@所有人）: Two", "@Ops (了我) (所有人) Two"),
+        ]
+        text = "can you confirm the plan"
+        for place, opted_in, root in (("topic", False, "q1"), ("opted-in group", True, ""), ("main chat", False, "")):
+            for case, name, plain in cases:
+                for at_me in (False, True):
+                    with self.subTest(place=place, case=case, at_me=at_me):
+                        self.c.store._db.execute("DELETE FROM messages")
+                        self.backend.chats["g1"] = {"name": "Example group", "last_position": 0, "mute": "normal"}
+                        self.c.inbox_triage_chats = {"g1"} if opted_in else set()
+                        m = self.group_message("q1", 1, text, root=root)
+                        m["mentions"] = [{"id": "u_b", "label": name}] + ([{"id": ME, "label": "@Owner"}] if at_me else [])
+                        m["at_me"] = at_me
+                        # The sender's own name stands in the same part of the line.
+                        self.c.store.set_name("u_a", name)
+                        self.c.on_message(m)
+                        context = self.thing("g1:q1" if root else "g1")["context"]
+                        line = context.removeprefix("最新消息：\n")
+                        marks = ("（@了我）" if at_me else "") + "（提及他人 %s）" % plain
+                        self.assertEqual(line, self.context_line(m, marks, sender=plain))
+                        self.assertEqual(self.hub_reads(line), (at_me, text))
+
+    def test_names_that_clean_to_the_same_or_to_nothing(self):
+        marks = connector_mod._mention_marks
+        same = [{"id": "u_b", "label": "@Ops：One"}, {"id": "u_c", "label": "@Ops One"}, {"id": "u_d", "label": "："}]
+        self.assertEqual(marks({"mentions": same}, ME), "（提及他人 @Ops One）")
+        m = message("m1", "g1", 1, kind="group")
+        for name, shown in (("：", connector_mod.UNKNOWN_SENDER), ("", "系统"), ("我", "我")):
+            with self.subTest(name=name):
+                self.assertEqual(connector_mod._inbox_line(dict(m, sender_name=name), ME), self.context_line(m, "", shown))
+
+    def test_a_mention_of_everyone_that_feishu_flags_as_at_me_does_not_mark_the_user(self):
+        self.sign_in()
+        everyone, bob, me = ("all", "@所有人"), ("u_b", "@Bob"), (ME, "@Owner")
+        cases = [
+            ("everyone", "@所有人 fill in the report", [everyone], "（@所有人）"),
+            ("everyone and somebody else", "@所有人 ask @Bob", [everyone, bob], "（@所有人）（提及他人 @Bob）"),
+            ("everyone and the user", "@所有人 ask @Owner", [everyone, me], "（@了我）（@所有人）"),
+            # Without everyone's mention, nothing but the user's own explains the flag.
+            ("somebody else only", "@Bob please confirm", [bob], "（@了我）（提及他人 @Bob）"),
+        ]
+        for root in ("q1", ""):
+            for case, text, mentions, marks in cases:
+                with self.subTest(root=root, case=case):
+                    self.c.store._db.execute("DELETE FROM messages")
+                    self.backend.chats["g1"] = {"name": "Example group", "last_position": 0, "mute": "normal"}
+                    m = self.group_message("q1", 1, text, mentions, root=root)
+                    m["at_me"] = True
+                    self.c.on_message(m)
+                    thing = self.thing("g1:q1" if root else "g1")
+                    line = thing["context"].removeprefix("最新消息：\n")
+                    self.assertEqual(line, self.context_line(m, marks))
+                    self.assertEqual(self.hub_reads(line), ("@了我" in marks, text))
+                    # The item itself still goes by Feishu's flag, as before.
+                    self.assertEqual((thing["kind"], thing["extra"]["rule_tier"]), ("mention", "action"))
+        # With no way to tell whether the user is among the mentions, the flag counts.
+        marks = connector_mod._mention_marks
+        only_all = [{"id": "all", "label": "@所有人"}]
+        both = "（@了我）（@所有人）"
+        self.assertEqual(marks({"at_me": True, "at_all": True, "mentions": []}, ME), both)
+        self.assertEqual(marks({"at_me": True, "mentions": only_all}, ""), both)
+        self.assertEqual(marks({"at_me": True, "mentions": only_all + [{"label": "@Owner"}]}, ME), both)
+
+    def test_direct_and_bot_chats_carry_no_mention_marks(self):
+        self.sign_in()
+        self.backend.chats["b1"] = {"name": "Example bot", "last_position": 0, "kind": "bot", "bot": True}
+        for chat, kind in (("c1", "dm"), ("b1", "bot")):
+            with self.subTest(chat=chat):
+                m = message("m_" + chat, chat, 1, kind=kind, text="@Bob will join us")
+                m["mentions"] = [{"id": "u_b", "start": 0, "end": 4, "label": "@Bob"}]
+                self.c.on_message(m)
+                thing = self.thing(chat)
+                self.assertEqual(thing["kind"], kind)
+                self.assertEqual(thing["context"], self.context_line(m, ""))
+
+    def test_mention_marks_go_by_account_id_and_not_by_name(self):
+        marks = connector_mod._mention_marks
+
+        def mention(user, label):
+            return {"id": user, "label": label}
+        owner, namesake = mention(ME, "@Alex"), mention("u_x", "@Alex")
+        self.assertEqual(marks({"at_me": False, "mentions": [namesake]}, ME), "（提及他人 @Alex）")
+        self.assertEqual(marks({"at_me": True, "mentions": [owner, namesake]}, ME), "（@了我）（提及他人 @Alex）")
+        self.assertEqual(marks({"at_me": False, "mentions": [owner]}, ME), "（@了我）")
+        # Feishu flags the message, but its text could not be matched to its mentions.
+        self.assertEqual(marks({"at_me": True, "mentions": []}, ME), "（@了我）")
+        self.assertEqual(marks({"at_all": True, "mentions": []}, ME), "（@所有人）")
+        self.assertEqual(marks({"mentions": [mention("ou_all", "@All")]}, ME), "（@所有人）")
+        # A mention with no id is somebody else's only in a message that does not mention the user.
+        self.assertEqual(marks({"at_me": False, "mentions": [{"label": "@Bob"}]}, ME), "（提及他人 @Bob）")
+        self.assertEqual(marks({"at_me": True, "mentions": [{"label": "@Bob"}]}, ME), "（@了我）")
+        # The same while it is unknown who is signed in.
+        self.assertEqual(marks({"at_me": True, "mentions": [owner]}, ""), "（@了我）")
+        self.assertEqual(marks({"mentions": [mention("u_b", "")]}, ME), "")
 
     def test_last_text_keeps_a_keyword_that_the_preview_cuts_off(self):
         self.sign_in()
