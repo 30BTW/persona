@@ -387,6 +387,14 @@ func (v *ToldView) Info(info json.RawMessage) json.RawMessage {
 	return told
 }
 
+// Of returns the to-dos extensions may be told of for machine (empty when v is nil).
+func (v *ToldView) Of(machine string) sessioncache.Told {
+	if v == nil {
+		return sessioncache.Told{}
+	}
+	return v.book.Of(v.host, machine)
+}
+
 // Rows are machine's rows list.
 func (v *ToldView) Rows(machine string, list []proto.Session) []proto.Session {
 	if v == nil {

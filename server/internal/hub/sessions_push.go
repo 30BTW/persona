@@ -74,6 +74,7 @@ func (h *Hub) broadcastSessions(m *Machine, list []proto.Session) {
 	if keptListOf(list) != keptListOf(m.keptSessions()) {
 		return
 	}
+	h.listCache.Legacy().InvalidateMachine(m.cfg.ID)
 	before := h.listCache.TransportIndex().Revision()
 	if h.listCache.Enabled() { // a paginated reader: its index reads the sessions themselves
 		h.indexSessionsLocked(m.cfg.ID, stamped(shown, owner), enc)

@@ -417,6 +417,7 @@ func (h *Hub) pruneSessionListMachines() bool {
 // list (sessions.revs): the "revs" broadcast updates whole-list apps, but paged
 // readers only ever see what the index holds.
 func (h *Hub) reindexSessions(m *Machine) {
+	h.listCache.Legacy().InvalidateMachine(m.cfg.ID)
 	h.sessionsMu.Lock()
 	defer h.sessionsMu.Unlock()
 	if h.listCache.Indexed(m.cfg.ID) { // a paginated reader, and the machine was not pruned

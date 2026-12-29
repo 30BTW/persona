@@ -491,3 +491,19 @@ func TestToldBookStateMachineProperties(t *testing.T) {
 		}
 	})
 }
+
+func TestToldViewOf(t *testing.T) {
+	var nilView *extsocket.ToldView
+	if !nilView.Of("m1").Same(sessioncache.Told{}) {
+		t.Fatal("nil ToldView.Of must return empty Told")
+	}
+	var b extsocket.ToldBook
+	h := &toldHub{owners: map[string]string{"m1": "assistant"}}
+	conn := new(byte)
+	b.Take(h, "m1", "assistant", conn, ids("todo_1"))()
+	view := b.View(h)
+	got := view.Of("m1")
+	if !got.Names("todo_1") || got.Names("todo_2") {
+		t.Fatalf("ToldView.Of returned unexpected set: names(todo_1)=%v names(todo_2)=%v", got.Names("todo_1"), got.Names("todo_2"))
+	}
+}

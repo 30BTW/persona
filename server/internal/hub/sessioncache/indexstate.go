@@ -24,7 +24,12 @@ type indexState struct {
 	unaligned    map[string]bool
 	crossFold    CrossFoldBook
 	recentStarts RecentStarts
+	legacy       LegacyListCache
 }
+
+// Legacy returns the bounded versioned-ETag and pre-compressed gzip cache for unpaged GET /api/v1/sessions.
+// It has its own lock and may be used concurrently with or without sessionsMu.
+func (s *IndexState) Legacy() *LegacyListCache { return &s.legacy }
 
 // RecentStarts returns the short-lived exact-lookup fallback book for newly started sessions.
 // It has its own lock and may be accessed concurrently with or without sessionsMu.
@@ -111,6 +116,7 @@ func (s *IndexState) MachineIDs() []string {
 func (s *IndexState) DropMachine(mid string) {
 	s.index.RemoveSource(mid)
 	s.told.RemoveSource(mid)
+	s.legacy.InvalidateMachine(mid)
 	delete(s.machines, mid)
 	delete(s.unaligned, mid)
 }

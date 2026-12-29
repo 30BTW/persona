@@ -1113,23 +1113,20 @@ func (h *Hub) listSessions(w http.ResponseWriter, r *http.Request) {
 		h.pagedSessions(w, r, named)
 		return
 	}
-	mid := r.URL.Query().Get("machine_id")
-	em := extensionManager(r) // an extension's token: its manager's machines only
+	mid, em, p, told := r.URL.Query().Get("machine_id"), extensionManager(r), principalOf(r.Context()), h.toldTo(r)
 	if em != "" && mid != "" && h.machineOwner(mid) != em {
 		writeErrCode(w, http.StatusForbidden, codeOtherManager, errOtherManager)
 		return
 	}
-	// Stream each kept list to avoid copying the fleet before encoding.
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	out := sessioncache.NewLegacyList(w, h.requestLang(r))
+	scope := sessioncache.NewLegacyListScope(named, mid, em, p.Extension, h.requestLang(r), p.Role, h.spacesHidden(r), told != nil)
+	var stack [8]sessioncache.LegacyMachineInput
+	inputs := stack[:0]
 	for _, m := range h.machinesNow() {
-		owner := h.machineOwner(m.cfg.ID)
-		if mid != "" && m.cfg.ID != mid || em != "" && owner != em || named != "" && owner != named {
-			continue
+		if owner := h.machineOwner(m.cfg.ID); (mid == "" || m.cfg.ID == mid) && (em == "" || owner == em) && (named == "" || owner == named) {
+			inputs = append(inputs, sessioncache.NewLegacyMachineInput(m.cfg.ID, owner, m.keptSessions(), h.deletedAt(m.cfg.ID), told.Of(m.cfg.ID)))
 		}
-		out.Add(h.toldTo(r).Rows(m.cfg.ID, h.withoutSpaceSessions(r, h.shown(m.cfg.ID, m.keptSessions()))), owner)
 	}
-	out.Close()
+	h.listCache.Legacy().Serve(w, r, scope, inputs, gzipWanted(r))
 }
 
 type sessionStartRequest struct {

@@ -229,10 +229,8 @@ func TestAgents8000Measurement(t *testing.T) {
 	}
 }
 
-// The whole list (GET /api/v1/sessions) is every machine's sessions as bounded summaries of the decorated rows,
-// read from the kept lists and written out a session at a time: the bytes writeJSON gives for them all, the lists
-// unchanged, and what an answer allocates bounded by the write buffer rather than the answer's size: 67,450 B for
-// this 403 KB answer measured, 2,445,645 B (6.07x the answer) when it was copied and encoded whole.
+// TestLegacyListStreams verifies unpaged GET /api/v1/sessions matches writeJSON on bounded decorated rows
+// without mutating kept slices, and stays within its per-request allocation budget.
 func TestLegacyListStreams(t *testing.T) {
 	if !isolatedSessionAllocation(t) {
 		return
@@ -244,8 +242,6 @@ func TestLegacyListStreams(t *testing.T) {
 		m.sessions = busyList()
 		m.sessions[0].Manager = "someone-else"
 	}
-	// The legacy answer's rows are the decorated lists' sessions bounded (proto.Session.CutLegacyList): the same
-	// keys as before with long texts cut and the task arrays left out, stamped with each machine's manager.
 	var decorated []proto.Session
 	for _, m := range h.machines {
 		for _, s := range h.shown(m.cfg.ID, h.decorated(m)) {
@@ -255,16 +251,12 @@ func TestLegacyListStreams(t *testing.T) {
 			decorated = append(decorated, cut)
 		}
 	}
-	for _, c := range []struct {
-		query string
-		want  []proto.Session
-	}{{"", decorated}, {"?machine_id=none", []proto.Session{}}} {
-		want := httptest.NewRecorder()
-		writeJSON(want, map[string]any{"sessions": c.want})
-		got := httptest.NewRecorder()
-		h.listSessions(got, httptest.NewRequest("GET", "/api/v1/sessions"+c.query, nil))
+	for query, rows := range map[string][]proto.Session{"": decorated, "?machine_id=none": {}} {
+		want, got := httptest.NewRecorder(), httptest.NewRecorder()
+		writeJSON(want, map[string]any{"sessions": rows})
+		h.listSessions(got, httptest.NewRequest("GET", "/api/v1/sessions"+query, nil))
 		if got.Body.String() != want.Body.String() || got.Header().Get("Content-Type") != want.Header().Get("Content-Type") {
-			t.Fatalf("%q: the whole list differs from the bounded decorated lists", c.query)
+			t.Fatalf("%q: the whole list differs from the bounded decorated lists", query)
 		}
 	}
 	if h.machines[0].sessions[0].Manager != "someone-else" || h.machines[1].sessions[1].Manager != "" {
@@ -282,8 +274,6 @@ func TestLegacyListStreams(t *testing.T) {
 	}
 }
 
-// discardResponse counts the body and keeps none of it, as a connection's writer passes it on: what an answer
-// allocates is then the handler's own, not a recorder's copy of the body.
 type discardResponse struct {
 	header http.Header
 	n      int

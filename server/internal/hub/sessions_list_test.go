@@ -348,10 +348,7 @@ func TestRuntimeListPagesAndSummary(t *testing.T) {
 	}
 }
 
-// The whole-list answer (no opt-in keys) keeps its exact legacy shape — the keys apps that never opted into the
-// bounded API decode — while its rows are bounded like a summary's: long texts cut, the task arrays left out, none
-// of the summary's own additions (pane_source, the counts scalars) added. A whole fleet's answer was hundreds of KB
-// per pull while every sessions_list hint reread it.
+// TestLegacyListBoundedRows verifies legacy bounded rows, ETag/304, gzip, isolation, and invalidation.
 func TestLegacyListBoundedRows(t *testing.T) {
 	h := newTestHub(t)
 	m := newMachine(h, MachineConfig{ID: "demo"})
@@ -362,35 +359,45 @@ func TestLegacyListBoundedRows(t *testing.T) {
 		UpdatedAt: now, LastText: strings.Repeat("你", 600), Activity: strings.Repeat("a", 600),
 		Subagents: []proto.Subagent{{ID: "sub", Running: true}}, Background: []proto.BackgroundTask{{ID: "task"}},
 		Workflows: []proto.Workflow{{TaskID: "flow", Running: true}}, Queued: []string{"waiting"}, Ports: []proto.Port{{Port: 3000}},
-	}}
-	w := httptest.NewRecorder()
-	h.listSessions(w, httptest.NewRequest("GET", "/api/v1/sessions", nil))
-	if w.Code != 200 {
-		t.Fatalf("%d %s", w.Code, w.Body.String())
-	}
-	body := w.Body.String()
-	for _, gained := range []string{`"pane_source"`, `"waiting"`, `"background_count"`, `"running_subagents"`, `"background_tasks_count"`} {
-		if strings.Contains(body, gained) {
-			t.Fatalf("legacy answer gained %s: %s", gained, body)
+	}, {MachineID: "demo", SessionID: "sp", Space: "health", Status: proto.StatusIdle, UpdatedAt: now}}
+	srv := gzipResponses(nil, http.HandlerFunc(h.listSessions))
+	get := func(ctx context.Context, hdr ...string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", "/api/v1/sessions", nil).WithContext(ctx)
+		for i := 0; i+1 < len(hdr); i += 2 {
+			r.Header.Set(hdr[i], hdr[i+1])
 		}
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, r)
+		return w
 	}
-	for _, kept := range []string{`"subagents"`, `"background"`, `"workflows"`, `"queued"`, `"ports"`} {
-		if strings.Contains(body, kept) {
-			t.Fatalf("legacy answer kept the task array %s: %s", kept, body)
-		}
+	w := get(t.Context())
+	body, tag := w.Body.String(), w.Header().Get("ETag")
+	if w.Code != 200 || tag == "" {
+		t.Fatalf("%d tag=%q %s", w.Code, tag, body)
 	}
-	var v struct {
-		Sessions []proto.Session `json:"sessions"`
+	if slices.ContainsFunc([]string{`"pane_source"`, `"waiting"`, `"background_count"`, `"running_subagents"`, `"background_tasks_count"`, `"subagents"`, `"background"`, `"workflows"`, `"queued"`, `"ports"`}, func(k string) bool { return strings.Contains(body, k) }) {
+		t.Fatalf("legacy answer kept/gained disallowed key: %s", body)
 	}
-	if err := json.Unmarshal([]byte(body), &v); err != nil {
-		t.Fatal(err)
+	var v listTestPage
+	if err := json.Unmarshal([]byte(body), &v); err != nil || len(v.Sessions) != 2 || len([]rune(v.Sessions[0].Title)) != 256 || len([]rune(v.Sessions[0].LastText)) != 180 || len([]rune(v.Sessions[0].Activity)) != 120 {
+		t.Fatalf("decode/bounds: err=%v len=%d", err, len(v.Sessions))
 	}
-	if len(v.Sessions) != 1 {
-		t.Fatalf("rows: %d", len(v.Sessions))
+	if r304 := get(t.Context(), "If-None-Match", tag); r304.Code != 304 || r304.Body.Len() != 0 {
+		t.Fatalf("304: %d len=%d", r304.Code, r304.Body.Len())
 	}
-	row := v.Sessions[0]
-	if len([]rune(row.Title)) != 256 || len([]rune(row.LastText)) != 180 || len([]rune(row.Activity)) != 120 {
-		t.Fatalf("texts not bounded: title=%d last_text=%d activity=%d", len([]rune(row.Title)), len([]rune(row.LastText)), len([]rune(row.Activity)))
+	if gz := get(t.Context(), "Accept-Encoding", "gzip"); gz.Code != 200 || gz.Header().Get("Content-Encoding") != "gzip" || gz.Header().Get("ETag") != tag || gunzip(t, gz.Body.Bytes()) != body {
+		t.Fatalf("gzip: %d enc=%q tag=%q", gz.Code, gz.Header().Get("Content-Encoding"), gz.Header().Get("ETag"))
+	}
+	if ro := get(context.WithValue(t.Context(), principalKey{}, principal{Role: roleReadOnly}), "If-None-Match", tag); ro.Code != 200 || ro.Header().Get("ETag") == tag || strings.Contains(ro.Body.String(), `"sp"`) {
+		t.Fatalf("read-only isolation: %d tag=%q body=%s", ro.Code, ro.Header().Get("ETag"), ro.Body.String())
+	}
+	if ja := get(t.Context(), "Accept-Language", "ja", "If-None-Match", tag); ja.Code != 200 || ja.Header().Get("ETag") == tag {
+		t.Fatalf("lang isolation: %d tag=%q", ja.Code, ja.Header().Get("ETag"))
+	}
+	m.sessions[0].Title = "changed"
+	h.sessionsChanged(m)
+	if upd := get(t.Context(), "If-None-Match", tag); upd.Code != 200 || upd.Header().Get("ETag") == tag || !strings.Contains(upd.Body.String(), `"changed"`) {
+		t.Fatalf("invalidation: %d tag=%q", upd.Code, upd.Header().Get("ETag"))
 	}
 }
 
