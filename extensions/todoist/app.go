@@ -139,6 +139,14 @@ func requestOnly(err error) bool {
 	return errors.Is(err, errNotFound) || errors.Is(err, errBadRequest)
 }
 
+type scrubbedError struct {
+	msg string
+	err error
+}
+
+func (e scrubbedError) Error() string { return e.msg }
+func (e scrubbedError) Unwrap() error { return e.err }
+
 func (a *app) scrubFor(c *client, err error) error {
 	if err == nil {
 		return nil
@@ -154,7 +162,7 @@ func (a *app) scrubFor(c *client, err error) error {
 	if text == orig {
 		return err
 	}
-	return errors.New(text)
+	return scrubbedError{msg: text, err: err}
 }
 
 func (a *app) status() map[string]any {

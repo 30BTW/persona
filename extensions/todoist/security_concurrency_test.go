@@ -943,7 +943,7 @@ func TestApprovalSummaryAntiSpoofingAndCompleteAlignment(t *testing.T) {
 	}
 }
 
-func TestDeclarativeUIHardeningAndCheckViewBounds(t *testing.T) {
+func TestDeclarativeUIBoundsAndCheckView(t *testing.T) {
 	f := newFakeTodoist(t)
 	a := f.app()
 

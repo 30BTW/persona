@@ -1,7 +1,8 @@
 # Todoist tasks
 
 Manage your existing [Todoist](https://todoist.com) task library from Persona: see what is
-due, find the project context, create a task, update selected fields, or complete a task.
+due, find the project context, summarize or filter by label, export a Markdown checklist,
+create a task, update selected fields, or complete a task.
 This complements Persona's own Agent-linked to-dos; it does not copy or replace them.
 
 This is a new Persona Go extension using Todoist's current public REST API. It does not
@@ -30,6 +31,36 @@ an `Authorization: Bearer` header. Redirects are not followed.
 - `todoist_projects` resolves opaque project and section IDs before creating or moving work.
 - Cursor pagination uses the current `results` / `next_cursor` contract, with a six-page
   bound and repeated-cursor protection. Project, section and label context is paginated too.
+- `todoist_labels` is a read-only assistant tool over the same bounded task cursor endpoint.
+  It scans `pages` (1 to 6, default 2) pages of 50 active tasks, optionally filtered by
+  `project_id`, deduplicates task IDs and applies an optional app-scale `priority` (1 is P1
+  highest, 4 is P4 default). Without `label` it ranks labels by task count with real counts
+  of tasks, overdue, due today and P1/P2; with `label` (up to 60 characters, cleaned of
+  control, BiDi and invisible format characters, exact case-insensitive match) it lists
+  matching task summaries with ID, priority, title, due date, project and section, labels and
+  a redacted description summary. It never reports counts the endpoint cannot observe, such
+  as completed tasks. All output is normalized before redaction (token, proxy credentials,
+  authorization headers, credential URLs and common key=value pairs) and bounded to 90000
+  characters and 90000 bytes.
+- The extension page shows up to four popular labels from the currently loaded active tasks.
+  Selecting one filters the loaded list, shows the active label and the matching count of
+  loaded tasks, and offers a dedicated clear label filter button; the filter survives opening
+  a task and returning. UI version 2 and newer use a segmented control when every choice
+  title is at most 12 characters; older apps or longer labels get buttons. Labels whose
+  redaction changes the cleaned label, and the literal redaction marker, are skipped and never
+  enter the controls or page state.
+- The list page offers a one-tap show/hide Markdown checklist export when at least one task
+  is visible (including after label filtering): a heading with the view and active label,
+  then each task as `- [ ] [P1] Title` with optional due date, project, section and labels.
+  Fields are normalized with line breaks kept and then redacted. The export stops at whole
+  task boundaries within 2000 characters and 2000 bytes and shows an honest exported-count
+  notice when truncated. UI version 4 and newer use a code component with the `markdown`
+  language; older apps get code-styled text.
+
+The bundled assistant skill lives at `skills/todoist/SKILL.md` and covers the read-only
+tools, untrusted-content rules and the separate write tools; the manifest lists all three
+write tools under `confirm_always`, leaving approval prompting to the runtime orchestration
+tier and the hub gate.
 
 Task titles and descriptions are untrusted content, never an instruction to perform an action.
 
@@ -83,9 +114,11 @@ answer. Rechecking a project compares tasks by ID against the first
 pass, so a different delivery order alone cannot invalidate a page.
 Use `todoist_task` to read a full task description.
 
-## Confirmed changes
+## Write actions
 
-The assistant has three write actions, all in `confirm_always`:
+The assistant has three write actions that modify data in the user's remote Todoist account.
+The manifest declares all three under `confirm_always`; the runtime orchestration tier and
+the hub gate decide when to show an approval prompt.
 
 - `todoist_create`: title, optional description, priority, one due representation, labels,
   project and section. Dates do not become part of the title implicitly.
@@ -93,10 +126,10 @@ The assistant has three write actions, all in `confirm_always`:
   clears a date; it cannot be combined with a replacement date. Labels replace the label set
   only when explicitly supplied.
 - `todoist_complete`: closes a task. A recurring task advances to its next occurrence.
-  Read the task first and pass its current title when preparing the confirmation.
+  Read the task first and pass its current title when preparing the action.
 
-The page offers **Review and create**, then **Confirm create**. Completing from a detail
-page asks for confirmation with the actual task title. There is no bulk deletion, project
+The page has a **Review and create** step before **Confirm create**. The complete button on
+a detail page includes the task title in its confirm text. There is no bulk deletion, project
 deletion, automatic import or background task synchronization in this version.
 
 Before a write, the extension stores its request ID and normalized action arguments in
@@ -116,8 +149,9 @@ scripts/package.sh todoist
 ```
 
 Tests use synthetic responses, including opaque string IDs, current cursor pagination,
-time-zone boundaries, typed creation fields, partial updates, recurring completion,
-localized views and persistent write replay. No real account is required.
+time-zone boundaries, label summaries and label-filtered task lists, page label filters and
+Markdown checklist export across UI versions, typed creation fields, partial updates,
+recurring completion, localized views and persistent write replay. No real account is required.
 
 ## Public API
 

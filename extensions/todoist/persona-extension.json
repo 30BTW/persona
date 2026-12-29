@@ -2,9 +2,9 @@
   "manifest_version": 1,
   "id": "todoist",
   "name": "Todoist 任务",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "icon": "assets/icon.png",
-  "description": "在 Persona 里查看和搜索自己的 Todoist 任务：今天、逾期、近期，保留项目、分区、标签和截止时间；创建、修改和完成任务前在手机上确认。token 加密存在 hub，不与 Persona 的 Agent 待办混用。",
+  "description": "在 Persona 里查看和搜索自己的 Todoist 任务：今天、逾期、近期，保留项目、分区、标签和截止时间；只读标签统计与筛选、页面热门标签快筛与 Markdown 清单导出；创建、修改和完成任务会修改远端 Todoist 数据并声明在 confirm_always 中。token 加密存在 hub，不与 Persona 的 Agent 待办混用。",
   "publisher": "nwverse",
   "homepage": "https://github.com/nwverse/persona-extensions/blob/main/extensions/todoist/README.md",
   "tags": ["任务", "待办", "Todoist", "计划"],
@@ -23,6 +23,7 @@
       "hosts": ["todoist.com"], "agent_tools": ["todoist_*"],
       "confirm_always": ["todoist_create", "todoist_update", "todoist_complete"]
     }],
+    "skills": [{"id": "todoist", "title": "Todoist tasks", "dir": "skills/todoist"}],
     "ui": [{"id": "todoist", "title": "任务", "placement": "nav_page", "icon": "check"}]
   },
   "secrets": [{

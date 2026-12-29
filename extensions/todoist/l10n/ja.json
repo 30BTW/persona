@@ -1,0 +1,12 @@
+{
+  "name": "Todoistタスク",
+  "description": "PersonaでTodoistのタスクを表示・検索：今日、期限切れ、今後7日間をプロジェクト・セクション・ラベル・期限とともに表示。読み取り専用のラベル集計と絞り込み、ページのラベルクイックフィルター、Markdownチェックリスト出力。作成・更新・完了はリモートのTodoistデータを変更しconfirm_alwaysに宣言されます。トークンはhubに暗号化保存され、PersonaのエージェントToDoとは分離されています。",
+  "tags": ["タスク", "ToDo", "Todoist", "計画"],
+  "ui": {"todoist": "タスク"},
+  "secrets": {
+    "api_token": {
+      "title": "Todoist APIトークン",
+      "description": "Todoist設定のIntegrations > Developerからコピーします。api.todoist.comへのBearerトークンとしてのみ送信されます。"
+    }
+  }
+}

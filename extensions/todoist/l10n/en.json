@@ -1,0 +1,12 @@
+{
+  "name": "Todoist tasks",
+  "description": "View and search your Todoist tasks in Persona: today, overdue and upcoming with project, section, labels and due time; read-only label summaries and filters, popular label quick filters on the page and Markdown checklist export; create, update and complete actions modify remote Todoist data and are declared under confirm_always. The token is encrypted in the hub and stays separate from Persona agent to-dos.",
+  "tags": ["Tasks", "To-do", "Todoist", "Planning"],
+  "ui": {"todoist": "Tasks"},
+  "secrets": {
+    "api_token": {
+      "title": "Todoist API Token",
+      "description": "Copy it from Todoist settings under Integrations > Developer; it is sent only as a Bearer token to api.todoist.com"
+    }
+  }
+}

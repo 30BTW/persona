@@ -1,0 +1,12 @@
+{
+  "name": "Todoist 任务",
+  "description": "在 Persona 里查看和搜索自己的 Todoist 任务：今天、逾期、近期，保留项目、分区、标签和截止时间；只读标签统计与筛选、页面热门标签快筛与 Markdown 清单导出；创建、修改和完成任务会修改远端 Todoist 数据并声明在 confirm_always 中。token 加密存在 hub，不与 Persona 的 Agent 待办混用。",
+  "tags": ["任务", "待办", "Todoist", "计划"],
+  "ui": {"todoist": "任务"},
+  "secrets": {
+    "api_token": {
+      "title": "Todoist API Token",
+      "description": "在 Todoist 设置的 Integrations › Developer 中复制；只作为 Bearer 令牌发往 api.todoist.com"
+    }
+  }
+}
