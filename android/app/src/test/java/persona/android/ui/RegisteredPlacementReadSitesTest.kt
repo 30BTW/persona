@@ -1,5 +1,7 @@
 package persona.android.ui
 
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import persona.core.moduleapi.SecondaryAction
@@ -46,10 +48,20 @@ class RegisteredPlacementReadSitesTest {
         val assistant = "../feature/assistant/src/main/kotlin/persona/feature/assistant"
         val chat = "../feature/chat/src/main/kotlin/persona/feature/chat"
         val drawer = File("$assistant/SidebarDrawerHeader.kt").readText()
-        // The same global-search action draws in the wide header and the merged footer, gated by one id.
-        assertTrue(
-            "global search must be gated in both header and footer",
-            drawer.split("SecondaryAction.SidebarSearch").size - 1 >= 2,
+        // The same global-search action draws in the wide header, the merged footer and the narrow header,
+        // each gated by one id; the expanded inline search field is intentionally not gated.
+        assertEquals(
+            "global search must be gated at all three header drawings",
+            3,
+            drawer.split("SecondaryAction.SidebarSearch").size - 1,
+        )
+        // Main edit tags is judged at both main-conversation hosts (the native ratchet keeps the
+        // narrow title-menu source); both read the same registration.
+        val assistantScreen = File("$assistant/AssistantScreen.kt").readText()
+        assertEquals(
+            "AssistantDrawer must gate the MainConversationRow callback",
+            1,
+            assistantScreen.split("SecondaryAction.MainEditTags").size - 1,
         )
         assertTrue(drawer.contains("SecondaryAction.MainEditTags"))
 
@@ -77,8 +89,23 @@ class RegisteredPlacementReadSitesTest {
             screen.contains("if (stoppedSession.canConfigureStoppedClaudeModes) {") &&
                 screen.contains("HeaderModeButton("),
         )
+        // The native host guard only recognises the binding inside the registered sheet containers, so the
+        // status sheet and session overview each read the same header placement and hide their row.
+        val contextGate = Regex(
+            "currentConversationShell\\(\\)\\.header\\s*\\.shown\\(ConversationHeaderAction\\.ContextDetails\\)",
+        )
         File("$chat/ChatStatusSheet.kt").readText().let { sheet ->
-            assertTrue(sheet.contains("ConversationHeaderAction.ContextDetails"))
+            assertTrue(sheet.contains(contextGate))
+            assertTrue(sheet.contains("onInspectContext != null && inspectorShown"))
         }
+        File("$chat/SessionOverviewSheet.kt").readText().let { overview ->
+            assertTrue(overview.contains(contextGate))
+            assertTrue(overview.contains("overview-inspect-context"))
+            assertTrue(overview.contains("inspectContextEnabled"))
+        }
+        assertFalse(
+            "ChatScreen callback sites must stay unchanged for the native host ratchet",
+            screen.contains(contextGate),
+        )
     }
 }

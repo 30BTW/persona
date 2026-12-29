@@ -42,6 +42,20 @@ import persona.core.designsystem.FeedbackStyle
 import persona.core.designsystem.LocalAppFeedback
 import persona.core.navigation.AppTab
 import persona.core.navigation.Navigator
+import persona.core.contracts.UIPlacementAccess
+import persona.core.contracts.UIPlacementEditorState
+import persona.core.contracts.UIPlacementSnapshot
+import persona.core.contracts.generated.UIPlacementBinding
+import persona.core.contracts.generated.UIPlacementBucket
+import persona.core.contracts.generated.UIPlacementEntry
+import persona.core.contracts.generated.UIPlacementLayout
+import persona.core.contracts.generated.UIPlacementRecommendation
+import persona.core.contracts.generated.UIPlacementScope
+import persona.core.contracts.generated.UIPlacementVisibility
+import persona.core.moduleapi.LocalUIPlacementState
+import persona.core.moduleapi.SecondaryAction
+import persona.core.moduleapi.SecondaryPlacementRegion
+import kotlinx.coroutines.flow.MutableStateFlow
 
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [35], qualifiers = "en-xhdpi")
@@ -59,23 +73,29 @@ class ConversationTagsScreenTest {
         updatedAt = java.time.Instant.parse("2026-11-17T12:00:00Z").minusSeconds(minutes * 60).toString(),
     )
 
-    private fun show(hub: HistoryHub): HistoryHub {
+    private fun show(
+        hub: HistoryHub,
+        placement: MutableStateFlow<UIPlacementEditorState>? = null,
+    ): HistoryHub {
         val requested = hub.assistant.value.mainSession
         rule.setFlatSidebarContent {
-            CompositionLocalProvider(LocalAppFeedback provides object : AppFeedback {
-                override fun failure(failure: Throwable, operation: Boolean): Boolean {
-                    notices += failure.message.orEmpty()
-                    return true
-                }
-                override fun notice(message: String): Boolean {
-                    notices += message
-                    return true
-                }
-                override fun notice(message: String, style: FeedbackStyle): Boolean {
-                    notices += message
-                    return true
-                }
-            }) {
+            CompositionLocalProvider(
+                LocalAppFeedback provides object : AppFeedback {
+                    override fun failure(failure: Throwable, operation: Boolean): Boolean {
+                        notices += failure.message.orEmpty()
+                        return true
+                    }
+                    override fun notice(message: String): Boolean {
+                        notices += message
+                        return true
+                    }
+                    override fun notice(message: String, style: FeedbackStyle): Boolean {
+                        notices += message
+                        return true
+                    }
+                },
+                LocalUIPlacementState provides placement,
+            ) {
                 AssistantScreen(navigator, hub, hub, startConversation = { error("Unexpected creation") },
                     requestedSession = requested, management = hub, composerService = null,
                     chatContent = { Text("chat:${it.sessionId}") })
@@ -231,6 +251,41 @@ class ConversationTagsScreenTest {
         rule.waitForIdle()
         assertEquals(listOf(main.key to emptyList<String>()), hub.tagWrites)
         rule.onAllNodesWithText("Edit tags").assertCountEquals(0)
+    }
+
+    private fun mainEditTagsHiddenState(): MutableStateFlow<UIPlacementEditorState> {
+        val bucket = UIPlacementBucket(
+            UIPlacementScope("global"),
+            SecondaryPlacementRegion.SidebarConversationMenu.region.id,
+            listOf(
+                UIPlacementEntry(
+                    SecondaryAction.MainEditTags.id,
+                    UIPlacementBinding(hosts = listOf("android")),
+                    UIPlacementVisibility.Hidden,
+                ),
+            ),
+        )
+        return MutableStateFlow(
+            UIPlacementEditorState(
+                UIPlacementSnapshot(
+                    UIPlacementLayout(baseline = listOf(bucket)),
+                    UIPlacementRecommendation("r", listOf(bucket)),
+                ),
+                UIPlacementAccess.Ready,
+            ),
+        )
+    }
+
+    @Test fun hiddenMainEditTagsRemovesTheTitleMenuEntry() {
+        show(HistoryHub(chat("main", "Main")), mainEditTagsHiddenState())
+        rule.onNodeWithTag("sidebar-header-main").performTouchInput { longClick() }
+        rule.onNodeWithText("Edit tags…").assertDoesNotExist()
+    }
+
+    @Test fun ordinaryRowsKeepEditTagsWhenTheMainEntryIsHidden() {
+        show(HistoryHub(chat("main", "Main"), chat("plain", "Plain chat")), mainEditTagsHiddenState())
+        openAllAndLongPress("Plain chat")
+        rule.onNodeWithText("Edit tags…").assertExists()
     }
 
     @Test @Config(qualifiers = "en-w400dp-h1200dp-xhdpi")

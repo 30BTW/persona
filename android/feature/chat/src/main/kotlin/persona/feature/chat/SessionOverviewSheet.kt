@@ -197,7 +197,10 @@ internal fun SessionOverviewSheet(
     val contextRows = remember(effectiveSession, info, res) {
         overviewContextRows(res, effectiveSession, info)
     }
-    val totalContextRowCount = contextRows.size + if (onInspectContext != null) 1 else 0
+    val contextDetailsShown = currentConversationShell().header
+        .shown(ConversationHeaderAction.ContextDetails)
+    val inspectContextEnabled = onInspectContext != null && contextDetailsShown
+    val totalContextRowCount = contextRows.size + if (inspectContextEnabled) 1 else 0
 
     val hasBackground = !effectiveSession.assistant && bgSections != null && (
         bgSession.loop != null ||
@@ -356,7 +359,7 @@ internal fun SessionOverviewSheet(
             }
 
             // 2. Context
-            overviewContextSection(contextRows, copyText, res, onInspectContext, onDismiss)
+            overviewContextSection(contextRows, copyText, res, if (inspectContextEnabled) onInspectContext else null, onDismiss)
 
             // 3. Subagents
             if (subagentsSectionMounted) {

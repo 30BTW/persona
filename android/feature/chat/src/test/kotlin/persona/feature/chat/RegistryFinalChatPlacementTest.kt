@@ -19,9 +19,9 @@ import persona.core.moduleapi.SecondaryPlacement
 import persona.core.moduleapi.UIPlacementFormFactor
 
 /**
- * Four-state coverage for the fixed composer slots and the header context-details leaf read from the status sheet
- * (#45619): no data, an old hub that does not know the id, an explicit hidden override, and restoration to the
- * native fallback.
+ * Four-state coverage for the fixed composer slots and the header context-details leaf read by the status sheet
+ * and the session overview (#45619): no data, an old hub that does not know the id, an explicit hidden override,
+ * and restoration to the native fallback.
  */
 class RegistryFinalChatPlacementTest {
     private val form = UIPlacementFormFactor.Compact

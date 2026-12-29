@@ -133,13 +133,16 @@ private fun NarrowSidebarHeaderTrailing(
     showMainShortcut: Boolean,
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        CompactSidebarIconButton(
-            icon = PersonaIcons.search,
-            contentDescription = stringResource(R.string.assistant_search_chats),
-            selected = searchActive,
-            onClick = onToggleSearch,
-            modifier = Modifier.testTag("sidebar-header-search"),
-        )
+        val searchPlacement = rememberSecondaryPlacement(SecondaryPlacementRegion.SidebarHeader)
+        if (searchPlacement.shown(SecondaryAction.SidebarSearch)) {
+            CompactSidebarIconButton(
+                icon = PersonaIcons.search,
+                contentDescription = stringResource(R.string.assistant_search_chats),
+                selected = searchActive,
+                onClick = onToggleSearch,
+                modifier = Modifier.testTag("sidebar-header-search"),
+            )
+        }
         if (showMainShortcut) NarrowMainChatButton(
             main = main,
             selected = mainSelected,

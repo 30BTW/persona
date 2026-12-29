@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -77,9 +79,12 @@ import persona.core.contracts.generated.UIPlacementRevision
 import persona.core.contracts.generated.UIPlacementScope
 import persona.core.contracts.generated.UIPlacementVisibility
 import persona.core.designsystem.AppStyle
+import persona.core.designsystem.AppStyleStore
+import persona.core.designsystem.LocalAppStyleStore
 import persona.core.designsystem.PersonaTheme
 import persona.core.moduleapi.LocalUIPlacementState
 import persona.core.moduleapi.SecondaryAction
+import persona.core.moduleapi.SecondaryPlacementRegion
 import persona.core.navigation.AssistantRoute
 import persona.core.navigation.TodoDetailRoute
 
@@ -789,6 +794,84 @@ class AssistantSidebarContentTest {
         rule.onNodeWithTag("sidebar-all-chats").performClick()
         rule.waitForIdle()
         rule.onAllNodesWithTag("sidebar-all-chats-directions-filter").assertCountEquals(0)
+    }
+
+    @Test
+    @Config(qualifiers = "en-w1000dp-h1600dp-xhdpi")
+    fun mergedMainRowEditTagsFollowsTheSharedPlacementGate() {
+        val main = Session(machineId = "hub", sessionId = "main", title = "Main chat", assistant = true, status = "idle")
+        val choice = AssistantManagerChoice.current.value
+        val snapshot = AssistantSnapshot(
+            mainSession = main.key,
+            conversations = listOf(main),
+            manager = choice.manager,
+            managerId = choice.shown,
+        )
+        val management = testManagement(emptyList())
+        val repository = object : AssistantRepository {
+            override val assistant = MutableStateFlow(snapshot)
+            override suspend fun refresh() = Unit
+            override suspend fun conversationPinsUpdater(): suspend (List<persona.core.contracts.api.ConversationPin>) -> Unit =
+                { pins -> snapshot.copy(conversationPins = pins) }
+        }
+        val placements = MutableStateFlow(UIPlacementEditorState())
+        val merged = MergedSidebarContent(
+            list = { _, _, _, _ -> },
+            usage = {},
+            agents = emptyList(),
+            agentMachines = emptyMap(),
+            pinnedAgents = emptySet(),
+            onSearchAgent = {},
+            agentsInFront = false,
+            showKnowledge = false,
+        )
+        rule.setContent {
+            val context = LocalContext.current
+            val styles = remember(context) {
+                AppStyleStore(context).apply { setSidebarConversationTreeEnabled(false) }
+            }
+            PersonaTheme(style = AppStyle.Glass, reduceMotion = true) {
+                CompositionLocalProvider(
+                    LocalAppStyleStore provides styles,
+                    LocalAssistantHost provides testBindings(management, repository),
+                    LocalUIPlacementState provides placements,
+                ) {
+                    Box(Modifier.width(1000.dp).height(1600.dp)) {
+                        AssistantSidebarContent(
+                            snapshot, repository, null, operations, demo = false,
+                            onOpen = {}, onAction = {}, onSettings = {},
+                            onInbox = {}, onKnowledge = {}, onTodos = {}, todoCount = 0, showTodos = false,
+                            inboxCount = 0, settingsCount = 0, settingsDot = false, settingsBadge = null,
+                            pages = emptyList(), onPage = {}, onRetired = {}, merged = merged,
+                        )
+                    }
+                }
+            }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Chat actions").performClick()
+        rule.onNodeWithText("Edit tags…").assertExists()
+
+        val bucket = UIPlacementBucket(
+            UIPlacementScope("global"),
+            SecondaryPlacementRegion.SidebarConversationMenu.region.id,
+            listOf(
+                UIPlacementEntry(
+                    SecondaryAction.MainEditTags.id,
+                    UIPlacementBinding(hosts = listOf("android")),
+                    UIPlacementVisibility.Hidden,
+                ),
+            ),
+        )
+        placements.value = UIPlacementEditorState(
+            UIPlacementSnapshot(
+                UIPlacementLayout(baseline = listOf(bucket)),
+                UIPlacementRecommendation("r", listOf(bucket)),
+            ),
+            UIPlacementAccess.Ready,
+        )
+        rule.waitForIdle()
+        rule.onNodeWithText("Edit tags…").assertDoesNotExist()
     }
 
     private fun testManagement(archived: List<Session>) = object : AssistantManagement {

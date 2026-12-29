@@ -4,7 +4,9 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Rule
@@ -123,5 +125,72 @@ class SidebarSearchPlacementTest {
 
         rule.onNodeWithContentDescription("Search chats").assertExists()
         rule.onNodeWithContentDescription("Search").assertExists()
+    }
+
+    private fun showNarrowTopBar(placementState: MutableStateFlow<UIPlacementEditorState>, searchVisible: Boolean = false) {
+        rule.setContent {
+            PersonaTheme(reduceMotion = true) {
+                CompositionLocalProvider(
+                    LocalUIPlacementState provides placementState,
+                    LocalWindowLayout provides WindowLayout(regular = false),
+                ) {
+                    SidebarDrawerTopBar(
+                        narrowDrawer = true,
+                        assistantName = "Helper",
+                        switcher = null,
+                        drawer = true,
+                        merged = false,
+                        searchInHead = true,
+                        arranging = false,
+                        onExitArrange = {},
+                        query = "",
+                        onQuery = {},
+                        searchVisible = searchVisible,
+                        onSearchVisibleChange = {},
+                        main = null,
+                        mainSelected = false,
+                        onMain = {},
+                        onEndMain = null,
+                        onCopyMain = {},
+                        onEditMainTags = null,
+                        onDiagnosticsMain = null,
+                        onFullSearch = {},
+                        onFoldColumn = null,
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+    }
+
+    @Test fun narrowDrawerSearchIconSharesTheSameIdAndKeepsTheMainShortcut() {
+        val placementState = MutableStateFlow(UIPlacementEditorState(null, UIPlacementAccess.Ready))
+        showNarrowTopBar(placementState)
+
+        rule.onNodeWithTag("sidebar-header-search").assertExists()
+        rule.onNodeWithTag("sidebar-header-main").assertExists()
+
+        placementState.value = UIPlacementEditorState(snapshot(UIPlacementVisibility.Hidden), UIPlacementAccess.Ready)
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("sidebar-header-search").assertDoesNotExist()
+        // The main-conversation shortcut is a different action and stays.
+        rule.onNodeWithTag("sidebar-header-main").assertExists()
+
+        placementState.value = UIPlacementEditorState(null, UIPlacementAccess.Ready)
+        rule.waitForIdle()
+        rule.onNodeWithTag("sidebar-header-search").assertExists()
+    }
+
+    @Test fun hidingSearchWhileItIsOpenKeepsTheExpandedInlineField() {
+        val placementState = MutableStateFlow(
+            UIPlacementEditorState(snapshot(UIPlacementVisibility.Hidden), UIPlacementAccess.Ready),
+        )
+        showNarrowTopBar(placementState, searchVisible = true)
+
+        // The toggle icon disappears; the already-expanded input owns its own clear/collapse and stays mounted.
+        rule.onNodeWithTag("sidebar-header-search").assertDoesNotExist()
+        rule.onNode(hasSetTextAction()).assertExists()
+        rule.onNodeWithTag("sidebar-header-main").assertExists()
     }
 }
