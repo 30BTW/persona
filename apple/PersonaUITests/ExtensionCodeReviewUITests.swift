@@ -24,7 +24,7 @@ final class ExtensionCodeReviewUITests: XCTestCase {
             app.launchArguments = ["-pairURL", pair, "-tab", "settings", "-ui.style", style, "-ui.scheme", scheme,
                                    "-openExtension", "showcase", "-openExtensionPage", "snapshots",
                                    "-extension.code.ignoreWhitespace", "NO"]
-            app.launchPersona()
+            app.launchPinned()
             dismissSystemAlerts(wait: 4)
             let row = app.buttons["plugin-ui-action-snapshot-code-review-v5"]
             XCTAssertTrue(row.waitForExistence(timeout: 20), app.debugDescription)

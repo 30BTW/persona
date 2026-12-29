@@ -19,7 +19,7 @@ final class BeautifulStyleTests: XCTestCase {
         let pair = "persona://pair?url=" + hub.addingPercentEncoding(withAllowedCharacters: .alphanumerics)! + "&token=mock"
         app.launchArguments = ["-pairURL", pair, "-ui.style", style, "-tab", "dev",
                                "-openSession", session]
-        app.launchPersona()
+        app.launchPinned()
         return app
     }
 

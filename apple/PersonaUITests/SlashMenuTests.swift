@@ -20,7 +20,7 @@ final class SlashMenuTests: XCTestCase {
         let pair = "persona://pair?url=" + hub.addingPercentEncoding(withAllowedCharacters: .alphanumerics)! + "&token=mock"
         app.launchArguments = ["-pairURL", pair, "-ui.style", "glass", "-tab", "dev",
                                "-openSession", "studio/a1f3c2d4-0000-4000-8000-000000000003"]
-        app.launchPersona()
+        app.launchPinned()
         return app
     }
 

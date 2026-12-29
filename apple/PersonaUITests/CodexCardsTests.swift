@@ -70,7 +70,7 @@ final class CodexCardsTests: XCTestCase {
         let app = XCUIApplication()
         let pair = "persona://pair?url=" + hub.addingPercentEncoding(withAllowedCharacters: .alphanumerics)! + "&token=mock"
         app.launchArguments = ["-pairURL", pair, "-openSession", orders]
-        app.launchPersona()
+        app.launchPinned()
         dismissSystemAlert(wait: 3)
 
         let title = anything(app, "Codex 需要你授权")
@@ -143,7 +143,7 @@ final class CodexCardsTests: XCTestCase {
         let app = XCUIApplication()
         let pair = "persona://pair?url=" + hub.addingPercentEncoding(withAllowedCharacters: .alphanumerics)! + "&token=mock"
         app.launchArguments = ["-pairURL", pair, "-openSession", orders]
-        app.launchPersona()
+        app.launchPinned()
         dismissSystemAlert(wait: 3)
         XCTAssertTrue(anything(app, "Codex 需要你授权").waitForExistence(timeout: 20), app.debugDescription)
         approve(app).tap()
@@ -172,7 +172,7 @@ final class CodexCardsTests: XCTestCase {
         let app = XCUIApplication()
         let pair = "persona://pair?url=" + hub.addingPercentEncoding(withAllowedCharacters: .alphanumerics)! + "&token=mock"
         app.launchArguments = ["-pairURL", pair, "-openSession", orders, "-ui.style", "beautiful"]
-        app.launchPersona()
+        app.launchPinned()
         XCTAssertTrue(anything(app, "同意 Bash 吗？").waitForExistence(timeout: 20), app.debugDescription)
         nudge(app)
         XCTAssertTrue(anything(app, "总是同意").exists && anything(app, "以后不再问以 curl -s 开头的命令").exists, "总是同意 says what it allows")
@@ -199,7 +199,7 @@ final class CodexCardsTests: XCTestCase {
         let app = XCUIApplication()
         let pair = "persona://pair?url=" + hub.addingPercentEncoding(withAllowedCharacters: .alphanumerics)! + "&token=mock"
         app.launchArguments = ["-pairURL", pair, "-openSession", orders, "-ui.style", "beautiful"]
-        app.launchPersona()
+        app.launchPinned()
         XCTAssertTrue(anything(app, "订单列表的索引怎么加？").waitForExistence(timeout: 20), app.debugDescription)
         nudge(app)
         app.buttons["Next question"].firstMatch.tap()
@@ -237,7 +237,7 @@ final class CodexCardsTests: XCTestCase {
             let app = XCUIApplication()
             let pair = "persona://pair?url=" + hub.addingPercentEncoding(withAllowedCharacters: .alphanumerics)! + "&token=mock"
             app.launchArguments = ["-pairURL", pair, "-openSession", orders] + extra
-            app.launchPersona()
+            app.launchPinned()
             XCTAssertTrue(anything(app, "订单列表的索引怎么加？").waitForExistence(timeout: 20), app.debugDescription)
             shot("question-\(name)")
             anything(app, "只给 user_id 加索引").tap()
@@ -282,7 +282,7 @@ final class CodexCardsTests: XCTestCase {
         let app = XCUIApplication()
         let pair = "persona://pair?url=" + hub.addingPercentEncoding(withAllowedCharacters: .alphanumerics)! + "&token=mock"
         app.launchArguments = ["-pairURL", pair, "-openSession", orders, "-showInfo", "YES"]
-        app.launchPersona()
+        app.launchPinned()
         let row = anything(app, "连接")
         XCTAssertTrue(row.waitForExistence(timeout: 20), app.debugDescription)
         nudge(app)

@@ -91,7 +91,7 @@ final class IPadLayoutTests: XCTestCase {
         for (name, tint) in [("glass", "style"), ("glass", "coral")] {
             let style = "\(name)-\(tint)"
             app.launchArguments = base + ["-ui.style", name, "-ui.color", tint]
-            app.launchPersona() // this test names its styles itself
+            app.launchPinned() // preserves the explicit -ui.style above
             XCTAssertTrue(app.staticTexts["选一个 Agent"].waitForExistence(timeout: 20))
             sleep(1)
             var image = app.screenshot().image

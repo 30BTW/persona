@@ -121,7 +121,7 @@ class ScreenStepsCardTests: XCTestCase {
         app.launchArguments = ["-pairURL", pair, "-openSession", "macbook/" + review, "-ui.scheme", scheme]
         if let size { app.launchArguments += ["-UIPreferredContentSizeCategoryName", size] }
         app.launchArguments += ["-ui.style", style]
-        app.launchPersona()
+        app.launchPinned()
         dismissAlerts()
         return app
     }

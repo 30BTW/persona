@@ -18,7 +18,7 @@ final class ExtensionRowActionsUITests: XCTestCase {
             let app = XCUIApplication()
             app.launchArguments = ["-pairURL", pair, "-tab", "settings", "-ui.style", style, "-ui.scheme", scheme,
                                    "-openExtension", "showcase", "-openExtensionPage", "row-actions"]
-            app.launchPersona()
+            app.launchPinned()
             dismissSystemAlerts(wait: 4)
             XCTAssertTrue(app.descendants(matching: .any)["extension-ui-ready"].waitForExistence(timeout: 20), app.debugDescription)
 

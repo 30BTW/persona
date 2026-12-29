@@ -22,7 +22,7 @@ final class SourceTagRowTests: XCTestCase {
         let app = XCUIApplication()
         let pair = "persona://pair?url=" + hub.addingPercentEncoding(withAllowedCharacters: .alphanumerics)! + "&token=mock"
         app.launchArguments = ["-pairURL", pair, "-dev.openChat", "", "-tab", "dev", "-openAgentsFresh", "YES", "-ui.style", style]
-        app.launchPersona()
+        app.launchPinned()
 
         // The Needs You cards fill the first screen: the list's own Terminal / Lark Group filters bring those rows up.
         for (filter, label) in [("terminal", "终端"), ("feishu", "飞书群")] {

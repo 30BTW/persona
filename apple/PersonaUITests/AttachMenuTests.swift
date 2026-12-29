@@ -290,14 +290,13 @@ final class AttachMenuTests: XCTestCase {
         app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "作为上下文")).firstMatch
     }
 
-    /// Always with a style: the app writes the style it launched with back to its settings on a fresh install. This test
-    /// names its styles itself, so not `launchPinned()`: its `-ui.style` comes later and wins, and the BeautifulUI
-    /// screenshots came out in Liquid Glass.
+    /// Always with a style: the app writes the style it launched with back to its settings on a fresh install.
+    /// `launchPinned()` preserves an explicit `-ui.style` (#5683) and also pins the screenshot banner.
     @MainActor private func launch(_ extra: [String], scheme: String, style: String = UITestStyle.name) -> XCUIApplication {
         let app = XCUIApplication()
         let pair = "persona://pair?url=" + hub.addingPercentEncoding(withAllowedCharacters: .alphanumerics)! + "&token=mock"
         app.launchArguments = ["-pairURL", pair, "-showCameraRows", "YES", "-ui.scheme", scheme, "-ui.style", style] + extra
-        app.launchPersona()
+        app.launchPinned()
         return app
     }
 

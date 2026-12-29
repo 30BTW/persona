@@ -241,7 +241,7 @@ final class ChatBottomFadeTests: XCTestCase {
         let pair = "persona://pair?url=" + hub.addingPercentEncoding(withAllowedCharacters: .alphanumerics)! + "&token=mock"
         app.launchArguments = ["-pairURL", pair, "-openChatsFresh", "YES", "-openImagesFresh", "YES",
                                "-ui.style", style, "-ui.scheme", appearance] + args
-        app.launchPersona()
+        app.launchPinned()
         // The app's icon follows the appearance: switching it, the system says so in an alert over the chat.
         _ = waitUntil(4) { self.dismissIconNotice(app) }
         return app

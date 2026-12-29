@@ -71,7 +71,7 @@ final class InboxScrollEdgeTests: XCTestCase {
         app = XCUIApplication()
         if acceptAlert { // a first launch may change the icon: the system's alert, once
             app.launchArguments = ["-pairURL", pair, "-ui.scheme", look, "-ui.style", style, "-dev.openChat", ""]
-            app.launchPersona()
+            app.launchPinned()
             acceptIconAlert()
             app.terminate()
         }
@@ -79,7 +79,7 @@ final class InboxScrollEdgeTests: XCTestCase {
                                "-inbox.source", "", "-inbox.grouping", "time",
                                // every section with Done's title at the end (the section bar's All, #9053)
                                "-showInboxSection", "all"]
-        app.launchPersona()
+        app.launchPinned()
         acceptIconAlert(timeout: 2)
     }
 

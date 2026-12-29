@@ -18,7 +18,7 @@ final class ExtensionShowcaseShotsUITests: XCTestCase {
             let app = XCUIApplication()
             app.launchArguments = ["-pairURL", pair, "-tab", "settings", "-ui.style", style, "-ui.scheme", scheme,
                                    "-openExtension", "showcase", "-openExtensionPage", page]
-            app.launchPersona()
+            app.launchPinned()
             dismissSystemAlerts(wait: 4)
             XCTAssertTrue(app.descendants(matching: .any)["extension-ui-ready"].waitForExistence(timeout: 20),
                           "\(page) did not open:\n\(app.debugDescription)")

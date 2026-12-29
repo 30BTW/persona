@@ -20,7 +20,7 @@ final class LookPickerTests: XCTestCase {
             for (page, id) in [("color", "color-style"), ("style", "style-glass")] {
                 let app = XCUIApplication()
                 app.launchArguments = ["-pairURL", pair, "-tab", "settings", "-openAppearance", page, "-openPersona", "persona"]
-                app.launchPersona()
+                app.launchPinned()
                 _ = app.collectionViews.firstMatch.waitForExistence(timeout: 10)
                 let bar = app.windows.firstMatch.frame.maxY - 40
                 let e = app.buttons[id]
@@ -39,7 +39,7 @@ final class LookPickerTests: XCTestCase {
         let app = XCUIApplication()
         let pair = "persona://pair?url=" + hub.addingPercentEncoding(withAllowedCharacters: .alphanumerics)! + "&token=mock"
         app.launchArguments = ["-pairURL", pair, "-tab", "settings", "-openAppearance", page] + extra
-        app.launchPersona()
+        app.launchPinned()
         return app
     }
 

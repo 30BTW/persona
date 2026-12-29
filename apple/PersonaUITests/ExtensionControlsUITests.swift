@@ -18,7 +18,7 @@ final class ExtensionControlsUITests: XCTestCase {
             let pair = "persona://pair?url=" + hub.addingPercentEncoding(withAllowedCharacters: .alphanumerics)! + "&token=mock"
             app.launchArguments = ["-pairURL", pair, "-tab", "settings", "-ui.style", style, "-ui.scheme", scheme,
                                    "-openExtension", "showcase", "-openExtensionPage", "controls"]
-            app.launchPersona()
+            app.launchPinned()
             dismissSystemAlerts(wait: 4)
             let main = app.switches["plugin-ui-switch-light.main"]
             XCTAssertTrue(main.waitForExistence(timeout: 20), app.debugDescription)
