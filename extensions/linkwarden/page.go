@@ -71,16 +71,31 @@ func encodeState(st pageState) string {
 			return raw
 		}
 	case "review-save":
-		clean := pageState{Mode: "review-save", DraftID: st.DraftID}
+		// A review page must keep SaveURL to stay confirmable: keep only the
+		// page identity and URL when the full state is too large, and reject
+		// the state if even that cannot fit.
+		clean := pageState{Mode: "review-save", DraftID: st.DraftID, SaveURL: st.SaveURL}
 		if raw := ext.EncodeState(clean); raw != "" && len(raw) <= wire.StateMost {
 			return raw
 		}
+		return ""
 	}
 	st.Query, st.Tag, st.SaveURL, st.ShowMarkdown, st.Pages = "", "", "", false, 0
 	if raw := ext.EncodeState(st); raw != "" && len(raw) <= wire.StateMost {
 		return raw
 	}
 	return ext.EncodeState(pageState{Mode: "list"})
+}
+
+// encodeReviewSaveState keeps the full review state, including SaveURL, within
+// the wire limit. A URL whose escaped state does not fit is rejected rather
+// than entering a confirmation page that could not save it.
+func encodeReviewSaveState(st pageState) (string, error) {
+	raw := encodeState(st)
+	if raw == "" || len(raw) > wire.StateMost {
+		return "", errors.New("the review URL is too long for the page state")
+	}
+	return raw, nil
 }
 
 func (a *app) render(ctx context.Context, r *ext.UIRequest) (*wire.View, error) {
@@ -185,6 +200,11 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		if err != nil {
 			return nil, err
 		}
+		next := st
+		next.Mode, next.SaveURL = "review-save", u
+		if _, err := encodeReviewSaveState(next); err != nil {
+			return nil, err
+		}
 		st.SaveURL, st.Mode = u, "review-save"
 	case "save":
 		if st.DraftID == "" {
@@ -229,7 +249,7 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		return saveView(r, st), nil
 	}
 	if st.Mode == "review-save" {
-		return reviewSaveView(r, st), nil
+		return reviewSaveViewChecked(r, st)
 	}
 	if st.Mode == "detail" {
 		if st.LinkID <= 0 {
@@ -340,8 +360,16 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	// the empty component is never counted as a row.
 	shown := rendered
 	atPageCap := pagesWanted >= maxSearchPages
-	hardCut := droppedValid || (serverMore && (atPageCap || shown >= maxViewLinks))
-	moreOffered := serverMore && !atPageCap && shown < maxViewLinks && len(loaded) < maxViewLinks
+	atLoadedCap := len(loaded) >= maxViewLinks
+	moreOffered := serverMore && !atPageCap && !atLoadedCap
+	moreAttached := moreOffered && fullState != "" && len(fullState) <= wire.StateMost
+	// Truncation is decided from loaded/scanned entries rather than matched
+	// rows: a sparse tag filter can match few or no rows while the loaded cap,
+	// the page cap or an omitted Load more leaves unscanned pages behind.
+	hardCut := droppedValid || (serverMore && (atPageCap || atLoadedCap || !moreAttached))
+	if st.Tag != "" && serverMore && shown == 0 {
+		hardCut = true
+	}
 
 	switch {
 	case shown > 0:
@@ -362,7 +390,7 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		}
 		section.Items = append(section.Items, emptyComponent(r, title))
 	}
-	if moreOffered && fullState != "" && len(fullState) <= wire.StateMost {
+	if moreAttached {
 		section.More = &wire.More{Title: t.more, Action: wire.Action{ID: "more"}}
 	}
 
@@ -370,9 +398,13 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	if collectionsTruncated && v.Filter != nil {
 		footers = append(footers, fmt.Sprintf(t.collectionsTruncated, maxFilterChoices-1))
 	}
-	if hardCut && shown > 0 {
+	if hardCut {
 		// The notice lives in the footer so it never consumes the item budget.
-		footers = append(footers, fmt.Sprintf(t.listTruncated, shown))
+		if shown > 0 {
+			footers = append(footers, fmt.Sprintf(t.listTruncated, shown))
+		} else {
+			footers = append(footers, t.listFiltered)
+		}
 	}
 	if len(footers) > 0 {
 		section.Footer = clipText(strings.Join(footers, "\n"), 1800)
@@ -735,11 +767,23 @@ func saveView(r *ext.UIRequest, st pageState) *wire.View {
 }
 
 func reviewSaveView(r *ext.UIRequest, st pageState) *wire.View {
+	v, err := reviewSaveViewChecked(r, st)
+	if err != nil {
+		return nil
+	}
+	return v
+}
+
+func reviewSaveViewChecked(r *ext.UIRequest, st pageState) (*wire.View, error) {
+	state, err := encodeReviewSaveState(st)
+	if err != nil {
+		return nil, err
+	}
 	t := textsFor(r.Locale)
-	return &wire.View{Title: t.review, State: encodeState(st), Sections: []wire.Section{{Items: []wire.Component{
+	return &wire.View{Title: t.review, State: state, Sections: []wire.Section{{Items: []wire.Component{
 		{Type: wire.ComponentText, Text: clipText(st.SaveURL, 2000)},
 		{Type: wire.ComponentButton, Title: t.confirm, Action: &wire.Action{ID: "save", Confirm: t.save + "\n" + st.SaveURL}},
-	}}}}
+	}}}}, nil
 }
 
 // linkTitle is what a link is called: its name, else its description, else its address, as Linkwarden shows it. A link

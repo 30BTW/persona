@@ -115,12 +115,12 @@ func skipHeaderValueEnd(s string, start int) int {
 // expansion cannot shift offsets into the original message.
 func redactNetworkError(message, secret string) string {
 	if secret != "" {
-		message = strings.ReplaceAll(message, secret, "[REDACTED]")
+		message = replaceSecretPercentInsensitive(message, secret, "[REDACTED]")
 		if escaped := url.QueryEscape(secret); escaped != "" && escaped != secret {
-			message = strings.ReplaceAll(message, escaped, "[REDACTED]")
+			message = replaceSecretPercentInsensitive(message, escaped, "[REDACTED]")
 		}
 		if escaped := url.PathEscape(secret); escaped != "" && escaped != secret {
-			message = strings.ReplaceAll(message, escaped, "[REDACTED]")
+			message = replaceSecretPercentInsensitive(message, escaped, "[REDACTED]")
 		}
 	}
 	message = redactURLUserinfo(message)
@@ -163,6 +163,75 @@ func addSecretVariants(dst map[string]struct{}, s string) {
 	if p := url.PathEscape(s); p != "" {
 		dst[p] = struct{}{}
 	}
+}
+
+// normalizePercentHex uppercases the two hex digits of every percent escape so
+// encoded spellings such as ab%2fcd and ab%2Fcd compare equal without changing
+// the byte length of the text.
+func normalizePercentHex(s string) string {
+	if !strings.Contains(s, "%") {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '%' && i+2 < len(s) && isHexDigit(s[i+1]) && isHexDigit(s[i+2]) {
+			b.WriteByte('%')
+			b.WriteByte(asciiUpperHex(s[i+1]))
+			b.WriteByte(asciiUpperHex(s[i+2]))
+			i += 2
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+func isHexDigit(b byte) bool {
+	return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
+}
+
+func asciiUpperHex(b byte) byte {
+	if b >= 'a' && b <= 'f' {
+		return b - ('a' - 'A')
+	}
+	return b
+}
+
+// replaceSecretPercentInsensitive replaces secret in text with marker while
+// matching percent-encoded spellings case-insensitively. Positions stay aligned
+// because normalization preserves byte length.
+func replaceSecretPercentInsensitive(text, secret, marker string) string {
+	if text == "" || secret == "" {
+		return text
+	}
+	if !strings.Contains(secret, "%") {
+		return strings.ReplaceAll(text, secret, marker)
+	}
+	normSecret := normalizePercentHex(secret)
+	normText := normalizePercentHex(text)
+	if len(normSecret) != len(secret) || len(normText) != len(text) {
+		return strings.ReplaceAll(text, secret, marker)
+	}
+	var b strings.Builder
+	last := 0
+	for pos := 0; pos <= len(normText)-len(normSecret); {
+		rel := strings.Index(normText[pos:], normSecret)
+		if rel < 0 {
+			break
+		}
+		start := pos + rel
+		end := start + len(normSecret)
+		b.WriteString(text[last:start])
+		b.WriteString(marker)
+		last = end
+		pos = end
+	}
+	if last == 0 {
+		return text
+	}
+	b.WriteString(text[last:])
+	return b.String()
 }
 
 // collectProxyURLSecrets records the credentials embedded in a proxy URL,
@@ -325,12 +394,15 @@ func redactSecrets(text, token string) string {
 		return secrets[i] < secrets[j]
 	})
 	marker := chooseRedactionMarker(secrets)
+	// Replace configured tokens and proxy credentials first so a secret that
+	// contains commas, semicolons, quotes or parentheses is removed whole
+	// before the generic Bearer/Basic rules can match a prefix of it.
+	for _, s := range secrets {
+		text = replaceSecretPercentInsensitive(text, s, marker)
+	}
 	text = replaceAuthHeader(text, marker)
 	text = replaceBearer(text, marker)
 	text = replaceBasic(text, marker)
-	for _, s := range secrets {
-		text = strings.ReplaceAll(text, s, marker)
-	}
 	text = redactURLUserinfoWith(text, marker)
 	return text
 }

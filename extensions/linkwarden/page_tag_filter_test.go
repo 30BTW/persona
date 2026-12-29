@@ -971,3 +971,148 @@ func TestPageConcurrentRenderAndActions(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func rangeTestLinks(start, n int, tag string) []link {
+	links := make([]link, 0, n)
+	for i := 0; i < n; i++ {
+		var tags json.RawMessage
+		if tag != "" {
+			tags = tagsObjects(tag)
+		}
+		links = append(links, tagTestLink(int64(start+i), fmt.Sprintf("Bookmark %d", start+i), tags))
+	}
+	return links
+}
+
+func TestSparseTagFilterDisclosesTruncationAtLoadedCap(t *testing.T) {
+	first := rangeTestLinks(1, 125, "other")
+	second := rangeTestLinks(126, 125, "other")
+	first[0].Tags = tagsObjects("reading", "other")
+	second[0].Tags = tagsObjects("reading", "other")
+	f := newTaggedLinkwarden(t, map[string]tagPageFixture{
+		"":    {links: first, next: 125},
+		"125": {links: second, next: 250},
+	})
+	a := f.app()
+	v, err := a.page(t.Context(), uiRequest("en", 6), pageState{Mode: "list", Pages: 1, Tag: "reading"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wire.CheckView(v); err != nil {
+		t.Fatal(err)
+	}
+	if rows := listRowKeys(v.Sections[0]); len(rows) != 2 {
+		t.Fatalf("sparse rows = %d: %v", len(rows), rows)
+	}
+	if v.Sections[0].More != nil {
+		t.Fatal("More must be hidden once the loaded row cap is reached")
+	}
+	if v.Sections[0].Footer == "" || !strings.Contains(v.Sections[0].Footer, "2") {
+		t.Fatalf("loaded-cap truncation footer missing: %q", v.Sections[0].Footer)
+	}
+}
+
+func TestSparseTagFilterDisclosesZeroMatchTruncationAtPageCap(t *testing.T) {
+	pages := map[string]tagPageFixture{}
+	for i := 0; i < maxSearchPages; i++ {
+		start := i*50 + 1
+		next := int64((i + 1) * 50)
+		key := ""
+		if i > 0 {
+			key = fmt.Sprintf("%d", i*50)
+		}
+		pages[key] = tagPageFixture{links: rangeTestLinks(start, 50, "other"), next: next}
+	}
+	f := newTaggedLinkwarden(t, pages)
+	a := f.app()
+	v, err := a.page(t.Context(), uiRequest("en", 6), pageState{Mode: "list", Pages: maxSearchPages - 1, Tag: "missing"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wire.CheckView(v); err != nil {
+		t.Fatal(err)
+	}
+	if len(listRowKeys(v.Sections[0])) != 0 {
+		t.Fatal("expected zero matching rows")
+	}
+	if v.Sections[0].More != nil {
+		t.Fatal("More must be hidden at the page cap")
+	}
+	if v.Sections[0].Footer == "" || !strings.Contains(v.Sections[0].Footer, textsFor("en").listFiltered) {
+		t.Fatalf("zero-match page-cap footer missing: %q", v.Sections[0].Footer)
+	}
+	empty := findViewComponent(v, func(c wire.Component) bool {
+		return c.Type == wire.ComponentEmpty && c.Title == textsFor("en").noTagBookmarks
+	})
+	if empty == nil {
+		t.Fatalf("zero-match empty state missing: %+v", v.Sections[0].Items)
+	}
+}
+
+func TestSparseTagFilterZeroMatchWithMoreOfferedDisclosesUnscannedPages(t *testing.T) {
+	f := newTaggedLinkwarden(t, map[string]tagPageFixture{
+		"": {links: rangeTestLinks(1, 50, "other"), next: 50},
+	})
+	a := f.app()
+	v, err := a.page(t.Context(), uiRequest("en", 6), pageState{Mode: "list", Pages: 0, Tag: "missing"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wire.CheckView(v); err != nil {
+		t.Fatal(err)
+	}
+	if len(listRowKeys(v.Sections[0])) != 0 {
+		t.Fatal("expected zero matching rows")
+	}
+	if v.Sections[0].More == nil {
+		t.Fatal("More should stay available while pages remain")
+	}
+	if v.Sections[0].Footer == "" || !strings.Contains(v.Sections[0].Footer, textsFor("en").listFiltered) {
+		t.Fatalf("zero-match unscanned-pages footer missing: %q", v.Sections[0].Footer)
+	}
+}
+
+func TestReviewSaveRejectsStateOverflowInsteadOfDroppingURL(t *testing.T) {
+	overflowURL := "https://example.com/?q=" + strings.Repeat(`"`, 8165)
+	u, err := validHTTPURL(overflowURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	overflowState := pageState{Mode: "review-save", DraftID: "d1", SaveURL: u}
+	if len(ext.EncodeState(overflowState)) <= wire.StateMost {
+		t.Fatal("test URL did not overflow the page state limit")
+	}
+	if got := encodeState(overflowState); got != "" {
+		t.Fatalf("encodeState dropped the URL but returned a state: %q", got)
+	}
+	if _, err := encodeReviewSaveState(overflowState); err == nil {
+		t.Fatal("expected an explicit error for an oversized review-save state")
+	}
+
+	f := newTaggedLinkwarden(t, map[string]tagPageFixture{"": {links: sampleTaggedLinks()}})
+	a := f.app()
+	act := withPageAction(uiRequest("en", 6), "review-save", pageState{Mode: "save", DraftID: "d1"})
+	act.Values = map[string]string{"url": overflowURL}
+	if res, err := a.action(t.Context(), act); err == nil || res != nil {
+		t.Fatalf("review-save overflow accepted: %+v %v", res, err)
+	}
+	raw := ext.EncodeState(overflowState)
+	if _, err := a.render(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6, State: raw}}); err == nil {
+		t.Fatal("render accepted an unsaveable review-save state")
+	}
+
+	normal := "https://example.com/search?q=" + strings.Repeat("a", 2500)
+	act = withPageAction(uiRequest("en", 6), "review-save", pageState{Mode: "save", DraftID: "d1"})
+	act.Values = map[string]string{"url": normal}
+	res, err := a.action(t.Context(), act)
+	if err != nil || res.View == nil {
+		t.Fatalf("normal review-save failed: %+v %v", res, err)
+	}
+	if err := wire.CheckView(res.View); err != nil {
+		t.Fatal(err)
+	}
+	st := decodeViewState(t, res.View)
+	if st.Mode != "review-save" || st.SaveURL == "" || st.DraftID != "d1" {
+		t.Fatalf("normal review state lost identity or URL: %+v", st)
+	}
+}

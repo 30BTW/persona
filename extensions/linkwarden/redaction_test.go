@@ -132,3 +132,78 @@ func TestRedactProxyEnvSchemeLessAndShortKeys(t *testing.T) {
 		t.Fatalf("long key redaction changed: %q", out)
 	}
 }
+
+func TestRedactSecretsMatchesPercentEncodedCaseInsensitively(t *testing.T) {
+	token := "ab/cd"
+	for _, in := range []string{
+		"token ab%2fcd",
+		"token ab%2Fcd",
+	} {
+		out := redactSecrets(in, token)
+		if strings.Contains(strings.ToLower(out), "ab%2") {
+			t.Fatalf("percent-encoded secret survived in %q: %q", in, out)
+		}
+		if !strings.Contains(out, "[REDACTED]") {
+			t.Fatalf("percent-encoded secret not redacted in %q: %q", in, out)
+		}
+	}
+	if _, ok := safeHTTPSURL("https://example.com/a?k=ab%2fcd", token); ok {
+		t.Fatal("safeHTTPSURL accepted a URL carrying a lowercase percent-encoded secret")
+	}
+	if u, ok := safeHTTPSURL("https://example.com/a%2fb", token); !ok || u == "" {
+		t.Fatalf("safeHTTPSURL rejected an unrelated lowercase percent escape: %q %v", u, ok)
+	}
+	if msg := redactNetworkError("error ab%2fcd", token); strings.Contains(strings.ToLower(msg), "ab%2") {
+		t.Fatalf("redactNetworkError leaked lowercase percent-encoded secret: %q", msg)
+	}
+	t.Setenv("HTTPS_PROXY", "http://user:ab%2Fcd@proxy.example:8080")
+	if out := redactSecrets("proxy ab%2fcd", ""); strings.Contains(strings.ToLower(out), "ab%2") {
+		t.Fatalf("proxy password with lowercase percent escape leaked: %q", out)
+	}
+	// Mixed-case escapes for a secret with multiple encoded characters.
+	multi := "a/b?c"
+	for _, in := range []string{"a%2fb%3Fc", "a%2Fb%3fc", "a%2fb%3fc"} {
+		if out := redactSecrets("x "+in, multi); strings.Contains(strings.ToLower(out), "%2f") || strings.Contains(strings.ToLower(out), "%3f") {
+			t.Fatalf("mixed percent escapes leaked in %q: %q", in, out)
+		}
+	}
+	// A raw secret that itself contains percent escapes matches either hex case.
+	if out := redactSecrets("token ab%2Fcd", "ab%2fcd"); strings.Contains(strings.ToLower(out), "ab%2fcd") {
+		t.Fatalf("raw percent-escape secret leaked: %q", out)
+	}
+	if out := redactSecrets("token a%2Fb%3Fc", "a%2fb%3fc"); strings.Contains(strings.ToLower(out), "%2f") || strings.Contains(strings.ToLower(out), "%3f") {
+		t.Fatalf("raw mixed percent-escape secret leaked: %q", out)
+	}
+}
+
+func TestRedactSecretsReplacesKnownSecretsBeforeBearerRules(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		token string
+		in    string
+	}{
+		{"comma", "abc,SECRET", "Bearer abc,SECRET"},
+		{"semicolon", "abc;SECRET", "Basic abc;SECRET"},
+		{"quote", `abc"SECRET`, `Bearer abc"SECRET`},
+		{"paren", "abc)SECRET", "Bearer abc)SECRET"},
+		{"header comma", "abc,SECRET", "Authorization: Bearer abc,SECRET"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := redactSecrets(tc.in, tc.token)
+			if strings.Contains(out, "SECRET") || strings.Contains(out, ",SECRET") || strings.Contains(out, ";SECRET") {
+				t.Fatalf("known secret leaked: %q", out)
+			}
+			if !strings.Contains(out, "[REDACTED]") {
+				t.Fatalf("known secret not redacted: %q", out)
+			}
+		})
+	}
+	t.Setenv("HTTPS_PROXY", "http://user:abc,SECRET@proxy.example:8080")
+	out := redactSecrets("Bearer abc,SECRET", "")
+	if strings.Contains(out, "SECRET") || strings.Contains(out, "abc,") {
+		t.Fatalf("proxy credential with comma leaked: %q", out)
+	}
+	if !strings.Contains(out, "[REDACTED]") {
+		t.Fatalf("proxy credential with comma not redacted: %q", out)
+	}
+}
