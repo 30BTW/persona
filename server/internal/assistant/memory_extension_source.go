@@ -180,11 +180,11 @@ func (s *Service) memoryRecallCaller() memrecall.RecallCaller {
 	return c
 }
 
-func (s *Service) recallTrustedEntries(ctx context.Context, scene memoryapp.Scene) ([]memoryapp.Entry, bool) {
-	return kbtools.ReadTrustedEntries(ctx, s.memoryProvider(), scene, func(rctx context.Context) ([]memoryapp.Entry, bool) {
+func (s *Service) recallTrustedIndex(ctx context.Context, scene memoryapp.Scene) (*memoryapp.RecallTodoIndex, bool) {
+	return kbtools.ReadTrustedIndex(ctx, s.memoryProvider(), scene, func(rctx context.Context) (*memoryapp.RecallTodoIndex, bool) {
 		b, err := s.memoryExtension.MemoryExtensionEntries(rctx, true)
 		c, isCache := s.memoryExtension.(*memoryExtensionCache)
-		return b.Entries, err == nil && (!isCache || c.cache().Healthy())
+		return memoryapp.ResolveRecallTodoIndex(b.Trusted, b.Entries), err == nil && (!isCache || c.cache().Healthy())
 	})
 }
 
@@ -200,9 +200,7 @@ func (s *Service) recallOwnership(ctx context.Context, machine, session string, 
 }
 
 func (s *Service) unifiedRecallForTurn(ctx context.Context, machine, session, query string, f assembleFor, dedup *memrecall.TurnDedup) memrecall.UnifiedRecallOutcome {
-	return memoryapp.UnifiedRecall(ctx, memrecall.MemoryRecallEnabled(os.Getenv), s.memoryRecallCaller(), &s.live.turnRecall, dedup, f.Scene, session, query, f.Space, s.recallOwnership(ctx, machine, session, f), kbtools.SceneQueryAllowed, s.recallTrustedEntries, memoryapp.TodoStateLookup(s.store(), s.location), func(err error) bool {
-		return errors.Is(err, extmgr.ErrMemoryMethodUndeclared) || errors.Is(err, extmgr.ErrMemoryMethodUnknown)
-	}, normalizeMemoryLine)
+	return memoryapp.UnifiedRecall(ctx, memrecall.MemoryRecallEnabled(os.Getenv), s.memoryRecallCaller(), &s.live.turnRecall, dedup, f.Scene, session, query, f.Space, s.recallOwnership(ctx, machine, session, f), kbtools.SceneQueryAllowed, f.MemoryCheck, s.recallTrustedIndex, memoryapp.TodoStateLookup(s.store(), s.location), kbtools.IsRecallUnsupported, normalizeMemoryLine)
 }
 
 func (s *Service) handleToolErrorRecall(ctx context.Context, machine string, q assistantwire.ToolErrorRecallQuery) assistantwire.ToolErrorRecallReply {
@@ -210,7 +208,7 @@ func (s *Service) handleToolErrorRecall(ctx context.Context, machine string, q a
 		return assistantwire.ToolErrorRecallReply{}
 	}
 	f := s.assembleForConversation(ctx, string(q.SessionID), memoryapp.RoleRecall)
-	return memoryapp.ToolErrorRecall(ctx, s.memoryRecallCaller(), &s.live.turnRecall, f.Scene, string(q.SessionID), q.ToolScope, q.ErrorSig, s.recallOwnership(ctx, machine, string(q.SessionID), f), s.recallTrustedEntries, memoryapp.TodoStateLookup(s.store(), s.location))
+	return memoryapp.ToolErrorRecall(ctx, s.memoryRecallCaller(), &s.live.turnRecall, f.Scene, string(q.SessionID), q.ToolScope, q.ErrorSig, s.recallOwnership(ctx, machine, string(q.SessionID), f), f.MemoryCheck, s.recallTrustedIndex, memoryapp.TodoStateLookup(s.store(), s.location))
 }
 
 // ownersPersonal says whether session on machine is the owner's own non-guest conversation.
@@ -413,7 +411,5 @@ func (s *Service) recallExtensionMemoryByQuery(ctx context.Context, machine, ses
 		return nil, ""
 	}
 	f := s.assembleForConversation(ctx, session, memoryapp.RoleRecall)
-	return memoryapp.RecallByQueryWithTodo(ctx, memrecall.ActiveRecallEnabled(os.Getenv), s.memoryRecallCaller(), &s.live.turnRecall, f.Scene, session, project, q, s.recallOwnership(ctx, machine, session, f), s.recallTrustedEntries, memoryapp.TodoStateLookup(s.store(), s.location), func(err error) bool {
-		return errors.Is(err, extmgr.ErrMemoryMethodUndeclared) || errors.Is(err, extmgr.ErrMemoryMethodUnknown) || errors.Is(err, extmgr.ErrMemoryProviderMissing)
-	}, normalizeMemoryLine)
+	return memoryapp.RecallByQueryWithTodo(ctx, memrecall.ActiveRecallEnabled(os.Getenv), s.memoryRecallCaller(), &s.live.turnRecall, f.Scene, session, project, q, s.recallOwnership(ctx, machine, session, f), f.MemoryCheck, s.recallTrustedIndex, memoryapp.TodoStateLookup(s.store(), s.location), kbtools.IsActiveRecallUnsupported, normalizeMemoryLine)
 }

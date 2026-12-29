@@ -80,6 +80,7 @@ type memoryExtensionEntry = memoryapp.Entry
 // memoryExtensionBatch joins validated rows with per-source cache diagnostics.
 type memoryExtensionBatch struct {
 	Entries          []memoryapp.Entry
+	Trusted          *memoryapp.RecallTodoIndex
 	Tagged           bool
 	Names            []string
 	StandingBytes    int
@@ -88,7 +89,7 @@ type memoryExtensionBatch struct {
 }
 
 func extensionBatch(m memoryapp.Merged) memoryExtensionBatch {
-	return memoryExtensionBatch{Entries: m.Entries(), Tagged: m.Tagged(), Names: m.Names(), StandingBytes: m.Budget(), Drops: m.Drops(), SourceGeneration: m.Generation()}
+	return memoryExtensionBatch{Entries: m.Entries(), Trusted: m.RecallTodoIndex(), Tagged: m.Tagged(), Names: m.Names(), StandingBytes: m.Budget(), Drops: m.Drops(), SourceGeneration: m.Generation()}
 }
 
 // standingBudget applies the pure memoryapp budget rule with this manager's choices (#15312).

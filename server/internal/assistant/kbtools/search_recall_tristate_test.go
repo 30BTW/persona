@@ -33,7 +33,7 @@ func (f fakeSearchTodoStore) ReadTodoState(_ context.Context, id string) (db.Tod
 	return row, nil
 }
 
-func TestKBSearchTodoBoundFailClosedWithoutTodoLookup(t *testing.T) {
+func TestKBSearchTodoCheckToggleAndFailClosed(t *testing.T) {
 	h := newHost(t)
 	if _, err := h.e.ApplyUser(kb.KindProject, "warehouse", kb.UserUpdate{}); err != nil {
 		t.Fatal(err)
@@ -59,13 +59,47 @@ func TestKBSearchTodoBoundFailClosedWithoutTodoLookup(t *testing.T) {
 		}}}
 	})
 	ctx := WithMemoryPersonal(kbrel.WithCaller(t.Context(), kbrel.Caller{Known: true}), true)
-	out, err := NewWithSync(h, reader).Tool(ctx, "kb_search", []byte(`{"query":"warehouse"}`))
-	if err != nil {
-		t.Fatal(err)
+
+	// Switch off (default / WithTodoStoreIf(false, ...)) follows the one-step rollback contract.
+	for _, tc := range []struct {
+		name string
+		opts []Option
+	}{
+		{"default off", nil},
+		{"WithTodoStoreIf false", []Option{WithTodoStoreIf(false, nil)}},
+		{"WithTodoStateIf false", []Option{WithTodoStateIf(false, func(context.Context, string) int { return memoryapp.TodoStateClosed })}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := NewWithSync(h, reader, tc.opts...).Tool(ctx, "kb_search", []byte(`{"query":"warehouse"}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			matches := semanticResults(t, out)
+			if len(matches) != 2 {
+				t.Fatalf("%s filtered todo-bound entry while switch is off: %+v", tc.name, matches)
+			}
+		})
 	}
-	matches := semanticResults(t, out)
-	if len(matches) != 1 || matches[0].Text != "Warehouse evergreen summary." {
-		t.Fatalf("todo-bound entry leaked without to-do lookup: %+v", matches)
+
+	// Switch on with nil lookup or nil store fails closed on todo-bound entries while keeping plain entries.
+	for _, tc := range []struct {
+		name string
+		opts []Option
+	}{
+		{"WithTodoState nil", []Option{WithTodoState(nil)}},
+		{"WithTodoStore nil", []Option{WithTodoStore(nil)}},
+		{"WithTodoStoreIf true nil", []Option{WithTodoStoreIf(true, nil)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := NewWithSync(h, reader, tc.opts...).Tool(ctx, "kb_search", []byte(`{"query":"warehouse"}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			matches := semanticResults(t, out)
+			if len(matches) != 1 || matches[0].Text != "Warehouse evergreen summary." {
+				t.Fatalf("%s leaked todo-bound entry: %+v", tc.name, matches)
+			}
+		})
 	}
 }
 
@@ -146,7 +180,7 @@ func TestKBSearchTodoTriStateWithStore(t *testing.T) {
 		return got
 	}
 
-	got := run(WithTodoStore(store))
+	got := run(WithTodoStoreIf(true, store))
 	want := []string{
 		"Warehouse open to-do note.",
 		"Warehouse someday to-do note.",
@@ -155,6 +189,9 @@ func TestKBSearchTodoTriStateWithStore(t *testing.T) {
 	}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("with live store got %q, want %q", got, want)
+	}
+	if gotOff := run(WithTodoStoreIf(false, store)); len(gotOff) != len(entries) {
+		t.Fatalf("WithTodoStoreIf(false) got %d matches, want all %d", len(gotOff), len(entries))
 	}
 
 	nonTodoOnly := []string{"Warehouse date-only note.", "Warehouse plain note."}
@@ -165,7 +202,7 @@ func TestKBSearchTodoTriStateWithStore(t *testing.T) {
 		{"store query error", []Option{WithTodoStore(fakeSearchTodoStore{err: errors.New("store unavailable")})}},
 		{"nil store", []Option{WithTodoStore(nil)}},
 		{"unsupported store", []Option{WithTodoStore(struct{}{})}},
-		{"nil lookup", nil},
+		{"nil lookup with check on", []Option{WithTodoState(nil)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := run(tc.opts...); strings.Join(got, "|") != strings.Join(nonTodoOnly, "|") {
@@ -220,6 +257,7 @@ func TestKBSearchTodoTriStateProperties(t *testing.T) {
 	ctx := WithMemoryPersonal(kbrel.WithCaller(t.Context(), kbrel.Caller{Known: true}), true)
 
 	rapid.Check(t, func(rt *rapid.T) {
+		todoCheck := rapid.Bool().Draw(rt, "todoCheck")
 		hasWhen := rapid.Bool().Draw(rt, "hasWhen")
 		event := rapid.SampledFrom([]string{"", "todo_closed"}).Draw(rt, "event")
 		ref := rapid.SampledFrom([]string{"", " ", "todo-a", " todo-a ", "todo-b"}).Draw(rt, "ref")
@@ -254,18 +292,22 @@ func TestKBSearchTodoTriStateProperties(t *testing.T) {
 			return []wire.MemoryEntriesResult{{Tagged: true, Entries: []wire.MemoryEntry{entry}}}
 		})
 		var opts []Option
-		if hasLookup {
-			opts = append(opts, WithTodoState(func(context.Context, string) int { return state }))
+		if todoCheck {
+			var lookup func(context.Context, string) int
+			if hasLookup {
+				lookup = func(context.Context, string) int { return state }
+			}
+			opts = append(opts, WithTodoState(lookup))
 		}
 		matches := NewWithSync(h, reader, opts...).searchRecall(ctx, h.e, "warehouse", "", true)
 
 		want := true
-		if hasWhen && event == "todo_closed" {
+		if todoCheck && hasWhen && event == "todo_closed" {
 			want = !badMode && hasLookup && strings.TrimSpace(ref) != "" && state == memoryapp.TodoStateOpen
 		}
 		if got := len(matches) == 1; got != want {
-			rt.Fatalf("searchRecall(hasWhen=%v event=%q ref=%q badMode=%v hasLookup=%v state=%d) = %v, want %v",
-				hasWhen, event, ref, badMode, hasLookup, state, got, want)
+			rt.Fatalf("searchRecall(todoCheck=%v hasWhen=%v event=%q ref=%q badMode=%v hasLookup=%v state=%d) = %v, want %v",
+				todoCheck, hasWhen, event, ref, badMode, hasLookup, state, got, want)
 		}
 	})
 }
@@ -383,6 +425,52 @@ func TestReadTrustedEntriesSceneConfiguredModes(t *testing.T) {
 					t.Fatalf("%s = (%v, %v), want (nil, false)", tc.name, entries, ok)
 				}
 			})
+		}
+	})
+
+	t.Run("scene configured preserves colliding local IDs across multiple extensions", func(t *testing.T) {
+		prov := &fakeSceneTrustedProvider{
+			configured: true,
+			gen:        1,
+			reads: []extmgr.MemorySourceRead{
+				{
+					Extension:    "ext-a",
+					SceneMatched: true,
+					Pages: []wire.MemoryEntriesResult{{Tagged: true, Entries: []wire.MemoryEntry{
+						{ID: "shared-id", Text: "ext-a plain", Status: "active"},
+					}}},
+				},
+				{
+					Extension:    "ext-b",
+					SceneMatched: true,
+					Pages: []wire.MemoryEntriesResult{{Tagged: true, Entries: []wire.MemoryEntry{
+						{
+							ID: "shared-id", Text: "ext-b closed todo", Status: "active",
+							When: &wire.MemoryWhen{Mode: "limited", End: &wire.MemoryWhenEnd{Event: "todo_closed", Ref: "todo-closed"}},
+						},
+					}}},
+				},
+			},
+		}
+		entries, ok := ReadTrustedEntries(t.Context(), prov, scene, nil)
+		if !ok || len(entries) != 2 {
+			t.Fatalf("ReadTrustedEntries colliding = (len=%d ok=%v), want (2, true)", len(entries), ok)
+		}
+		todoFn := func(ref string) int {
+			if ref == "todo-closed" {
+				return memoryapp.TodoStateClosed
+			}
+			return memoryapp.TodoStateUnknown
+		}
+		if !memoryapp.RecallTodoAllows(entries, "ext-a", "shared-id", todoFn) {
+			t.Fatal("ext-a plain item unexpectedly blocked")
+		}
+		if memoryapp.RecallTodoAllows(entries, "ext-b", "shared-id", todoFn) {
+			t.Fatal("ext-b closed todo item bypassed scene trusted read collision")
+		}
+		idx, ok := ReadTrustedIndex(t.Context(), prov, scene, nil)
+		if !ok || !idx.Allows("ext-a", "shared-id", todoFn) || idx.Allows("ext-b", "shared-id", todoFn) {
+			t.Fatalf("ReadTrustedIndex colliding failed: ok=%v", ok)
 		}
 	})
 

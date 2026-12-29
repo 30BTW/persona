@@ -117,7 +117,7 @@ func (c *Component) searchRecall(ctx context.Context, e *kb.Engine, query, kind 
 	var chatSources map[kbwire.SourceID]string
 	var todoCache map[string]int
 	var todoState func(string) int
-	if c.todoState != nil {
+	if c.todoCheck && c.todoState != nil {
 		todoState = func(ref string) int {
 			if readCtx.Err() != nil {
 				return memoryapp.TodoStateUnknown
@@ -137,7 +137,7 @@ func (c *Component) searchRecall(ctx context.Context, e *kb.Engine, query, kind 
 	for _, entry := range merged.Entries() {
 		picked := entry.Assistant("")
 		ref := entry.SourceRef()
-		if !entry.Searchable() || !memoryapp.TodoWhenAllows(picked.When, todoState) || privateFactText(picked.Text) || picked.OriginSpace != space && !(space == "" && picked.OriginSpace == "main") || !searchSourceMatches(ref, kind, space, messages) {
+		if !entry.Searchable() || (c.todoCheck && !memoryapp.TodoWhenAllows(picked.When, todoState)) || privateFactText(picked.Text) || picked.OriginSpace != space && !(space == "" && picked.OriginSpace == "main") || !searchSourceMatches(ref, kind, space, messages) {
 			continue
 		}
 		if !entry.AllSources(func(src string) bool {

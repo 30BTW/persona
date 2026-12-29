@@ -28,6 +28,8 @@ func ReadSource(extension, contribution, dataset, name string, pages []wire.Memo
 type Merged struct {
 	generation      *uint64
 	entries         []Entry
+	trusted         []Entry
+	recallIndex     *RecallTodoIndex
 	tagged          bool
 	names           []string
 	standingBytes   int
@@ -42,6 +44,24 @@ func (m Merged) Budget() int                    { return m.standingBytes }
 func (m Merged) Drops() map[string]int          { return m.drops }
 func (m Merged) SemanticDrops() map[string]int  { return m.semantic }
 func (m Merged) Outcome() memrecall.ReadOutcome { return m.outcome }
+
+// TrustedEntries returns validated entries retaining per-source (source, id)
+// records without cross-source deduplication for recall validity verification.
+func (m Merged) TrustedEntries() []Entry {
+	if m.trusted != nil {
+		return m.trusted
+	}
+	return m.entries
+}
+
+// RecallTodoIndex returns the pre-built read-only (source, id) to-do index for
+// direct recall verification, preserving colliding local IDs across sources.
+func (m Merged) RecallTodoIndex() *RecallTodoIndex {
+	if m.recallIndex != nil {
+		return m.recallIndex
+	}
+	return NewRecallTodoIndex(m.TrustedEntries())
+}
 
 // CachedPool restores the validated entries and trust metadata of a cache hit.
 func CachedPool(entries []Entry, tagged bool, names []string, budget int, drops map[string]int, generation *uint64) Merged {
@@ -80,6 +100,49 @@ func MergeSearchSources(reads []SourceRead) Merged {
 	return mergeSources(reads, false)
 }
 
+// MergeTrustedSources validates entries across all non-failed sources while
+// preserving every (source, entryID) record without cross-source deduplication
+// or standing-cache observation filtering.
+func MergeTrustedSources(reads []SourceRead) []Entry {
+	var out []Entry
+	for _, r := range reads {
+		if r.failed {
+			continue
+		}
+		entries, tagged, _, _ := validatedBatch(r.pages)
+		for _, e := range entries {
+			if r.namespace != "" {
+				e.id = r.namespace + e.record.ID
+			}
+			out = append(out, e.AtSource(r.extension, tagged, r.sceneMatched))
+		}
+	}
+	return out
+}
+
+// MergeTrustedIndex validates entries across all non-failed sources and builds
+// a read-only (source, entryID) to-do index directly without cross-source
+// deduplication.
+func MergeTrustedIndex(reads []SourceRead) *RecallTodoIndex {
+	var idx *RecallTodoIndex
+	for _, r := range reads {
+		if r.failed {
+			continue
+		}
+		entries, tagged, _, _ := validatedBatch(r.pages)
+		for _, e := range entries {
+			if r.namespace != "" {
+				e.id = r.namespace + e.record.ID
+			}
+			indexRecallTodoEntry(&idx, e.AtSource(r.extension, tagged, r.sceneMatched))
+		}
+	}
+	if idx == nil {
+		return emptyRecallTodoIndex
+	}
+	return idx
+}
+
 func mergeSources(reads []SourceRead, assemblyOrder bool) Merged {
 	if assemblyOrder && slices.ContainsFunc(reads, func(r SourceRead) bool { return r.namespace != "" }) {
 		// Assembly spends from the end. Configured providers arrive highest priority first.
@@ -105,18 +168,20 @@ func mergeSources(reads []SourceRead, assemblyOrder bool) Merged {
 		out.standingBytes = max(out.standingBytes, budget)
 		added := false
 		for _, e := range entries {
+			if r.namespace != "" {
+				e.id = r.namespace + e.record.ID
+			}
+			scoped := e.AtSource(r.extension, tagged, r.sceneMatched)
+			out.trusted = append(out.trusted, scoped)
 			// These rows require live source checks unavailable in the standing cache.
 			if assemblyOrder && (e.record.Observation || len(e.record.SourceRefs) > 0 || strings.HasPrefix(e.SourceRef(), "shared:")) {
 				continue
-			}
-			if r.namespace != "" {
-				e.id = r.namespace + e.record.ID
 			}
 			if seen[e.ID()] {
 				continue
 			}
 			seen[e.ID()] = true
-			out.entries = append(out.entries, e.AtSource(r.extension, tagged, r.sceneMatched))
+			out.entries = append(out.entries, scoped)
 			added = true
 		}
 		if added && r.name != "" {
@@ -124,5 +189,6 @@ func mergeSources(reads []SourceRead, assemblyOrder bool) Merged {
 		}
 	}
 	out.semantic = semantic
+	out.recallIndex = NewRecallTodoIndex(out.trusted)
 	return out
 }

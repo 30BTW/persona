@@ -81,11 +81,22 @@ func ReadScene(ctx context.Context, provider interface{ MemorySourcesGeneration(
 	return MergeProviderReads(reads).WithPool(pool, gen, scene)
 }
 
+// IsRecallUnsupported reports whether err signals a provider without memory.recall support.
+func IsRecallUnsupported(err error) bool {
+	return errors.Is(err, extmgr.ErrMemoryMethodUndeclared) || errors.Is(err, extmgr.ErrMemoryMethodUnknown)
+}
+
+// IsActiveRecallUnsupported reports whether err signals no active recall provider or method.
+func IsActiveRecallUnsupported(err error) bool {
+	return IsRecallUnsupported(err) || errors.Is(err, extmgr.ErrMemoryProviderMissing)
+}
+
 // ReadTrustedEntries loads server-side trusted entries for direct recall
-// validity verification. When provider is scene-configured, it reads live
-// entries for scene via MemorySceneReads; otherwise it delegates to loadBatch.
-// Any missing provider, cancelled context, or failed read returns (nil, false)
-// so callers fail closed.
+// validity verification, preserving per-source (source, entryID) records
+// without cross-source deduplication. When provider is scene-configured, it
+// reads live entries for scene via MemorySceneReads; otherwise it delegates to
+// loadBatch. Any missing provider, cancelled context, or failed read returns
+// (nil, false) so callers fail closed.
 func ReadTrustedEntries(ctx context.Context, provider any, scene memoryapp.Scene, loadBatch func(context.Context) ([]memoryapp.Entry, bool)) ([]memoryapp.Entry, bool) {
 	if ctx == nil || ctx.Err() != nil || provider == nil {
 		return nil, false
@@ -99,11 +110,46 @@ func ReadTrustedEntries(ctx context.Context, provider any, scene memoryapp.Scene
 	return loadBatch(ctx)
 }
 
+// ReadTrustedIndex loads a pre-indexed (source, entryID) to-do index for
+// direct recall validity verification without cross-source deduplication. When
+// provider is scene-configured, it builds the index from live MemorySceneReads;
+// otherwise it delegates to loadBatch for O(1) warm-cache reuse.
+func ReadTrustedIndex(ctx context.Context, provider any, scene memoryapp.Scene, loadBatch func(context.Context) (*memoryapp.RecallTodoIndex, bool)) (*memoryapp.RecallTodoIndex, bool) {
+	if ctx == nil || ctx.Err() != nil || provider == nil {
+		return nil, false
+	}
+	if memoryapp.SceneConfigured(provider) {
+		return ReadSceneTrustedIndex(ctx, provider, scene)
+	}
+	if loadBatch == nil {
+		return nil, false
+	}
+	return loadBatch(ctx)
+}
+
 // ReadSceneTrusted reads trusted entries from a scene-configured provider via
-// MemorySceneReads without dropping observation/source-ref rows. Returns
-// (entries, true) only when the read completes cleanly without timeout,
+// MemorySceneReads without cross-source deduplication or observation dropping.
+// Returns (entries, true) only when the read completes cleanly without timeout,
 // generation drift, revocation, or source errors.
 func ReadSceneTrusted(ctx context.Context, provider any, scene memoryapp.Scene) ([]memoryapp.Entry, bool) {
+	sources, ok := readSceneTrustedSources(ctx, provider, scene)
+	if !ok {
+		return nil, false
+	}
+	return memoryapp.MergeTrustedSources(sources), true
+}
+
+// ReadSceneTrustedIndex reads live scene sources and builds a (source, entryID)
+// to-do index directly without cross-source deduplication.
+func ReadSceneTrustedIndex(ctx context.Context, provider any, scene memoryapp.Scene) (*memoryapp.RecallTodoIndex, bool) {
+	sources, ok := readSceneTrustedSources(ctx, provider, scene)
+	if !ok {
+		return nil, false
+	}
+	return memoryapp.MergeTrustedIndex(sources), true
+}
+
+func readSceneTrustedSources(ctx context.Context, provider any, scene memoryapp.Scene) ([]memoryapp.SourceRead, bool) {
 	if ctx == nil || ctx.Err() != nil || provider == nil {
 		return nil, false
 	}
@@ -138,7 +184,7 @@ func ReadSceneTrusted(ctx context.Context, provider any, scene memoryapp.Scene) 
 		}
 		sources = append(sources, memoryapp.ReadSource(r.Extension, r.Contribution, r.Dataset, r.Name, r.Pages, r.Drops, r.SceneMatched, false))
 	}
-	return memoryapp.MergeSearchSources(sources).Entries(), true
+	return sources, true
 }
 
 // Automatic reads require complete results. Only a screened personal main turn may include owner-only entries.

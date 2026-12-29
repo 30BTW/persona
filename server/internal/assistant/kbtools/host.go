@@ -58,22 +58,45 @@ func WithLogger(logf func(string, ...any)) Option {
 	return func(c *Component) { c.logf = logf }
 }
 
-// WithTodoState wires the live tri-state to-do lookup used by semantic search
-// to gate to-do-bound memories fail-closed.
+// WithTodoState enables semantic search tri-state to-do filtering using
+// todoState. Passing a nil callback still enforces fail-closed filtering.
 func WithTodoState(todoState func(context.Context, string) int) Option {
-	return func(c *Component) { c.todoState = todoState }
+	return func(c *Component) {
+		c.todoCheck = true
+		c.todoState = todoState
+	}
 }
 
-// WithTodoStore wires the hub store used to resolve live tri-state to-do
-// status in the host's time zone for semantic search filtering.
+// WithTodoStateIf enables semantic search tri-state to-do filtering only when
+// enabled is true (matching the assistant.memory_applicability one-step
+// rollback contract).
+func WithTodoStateIf(enabled bool, todoState func(context.Context, string) int) Option {
+	if !enabled {
+		return nil
+	}
+	return WithTodoState(todoState)
+}
+
+// WithTodoStore enables semantic search tri-state to-do filtering against
+// store in the host's time zone.
 func WithTodoStore(store any) Option {
 	return func(c *Component) {
 		loc := func(context.Context) *time.Location { return time.UTC }
 		if c.host != nil {
 			loc = c.host.Location
 		}
+		c.todoCheck = true
 		c.todoState = memoryapp.TodoStateLookup(store, loc)
 	}
+}
+
+// WithTodoStoreIf enables semantic search tri-state to-do filtering against
+// store only when enabled is true (assistant.memory_applicability).
+func WithTodoStoreIf(enabled bool, store any) Option {
+	if !enabled {
+		return nil
+	}
+	return WithTodoStore(store)
 }
 
 // Component is the kb tools on a Host. It holds no state.
@@ -82,6 +105,7 @@ type Component struct {
 	syncSource      syncReader
 	memorySource    any
 	callerAuthority CallerAuthority
+	todoCheck       bool
 	todoState       func(context.Context, string) int
 	logf            func(string, ...any)
 }
