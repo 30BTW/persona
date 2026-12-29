@@ -98,6 +98,7 @@ const text = (seq, role, body) => role === 'user'
 async function setup(t, opts = {}) {
   const n = await startFakeNode(t, { tools: opts.tools, features: opts.features })
   const ctl = controller()
+  if (opts.resolveAgent) ctl.resolveAgent = opts.resolveAgent
   const ev = bus()
   const answered = []
   const rt = createDshRuntime({
@@ -110,6 +111,7 @@ async function setup(t, opts = {}) {
     agents: opts.agents,
     permissionPresets: opts.permissionPresets,
     jobs: opts.jobs,
+    modelController: opts.modelController,
     models: opts.models,
   }, { socketPath: n.path, pushDelayMs: 5, retryMs: 20, interactions: opts.interactions, maxSessions: opts.maxSessions,
     runtime: opts.runtime, name: opts.name, launcher: opts.launcher, assistant: opts.assistant, presets: opts.presets,
@@ -1952,6 +1954,143 @@ test('advertises only the main DSH launcher by default and expands sub-provider 
   const groupLauncher = expanded.n.hello.launchers.find((l) => l.name === 'provider-b')
   assert.ok(groupLauncher, 'provider group launcher is advertised when exposeProviderLaunchers is true')
   assert.equal(groupLauncher.models.length, 1)
+})
+
+// Host model ids can overlap across providers. Deliberately put the default in the second group.
+function reasoningCatalog() {
+  return {
+    default: { provider: 'second', model: 'shared', reasoningEffort: 'low' },
+    groups: [
+      { id: 'first', name: 'First', models: [{ id: 'shared', name: 'Plain model' }] },
+      { id: 'second', name: 'Second', models: [{ id: 'shared', name: 'Reasoning model', reasoning: {
+        efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }], defaultEffort: 'low',
+      } }] },
+    ],
+  }
+}
+
+test('reads modelController catalog and advertises only the supported efforts of each model (#49130)', async (t) => {
+  const { n, rt } = await setup(t, {
+    modelController: { catalog: async () => reasoningCatalog() },
+    resolveAgent: assert.fail, // Catalog reads must not resume a session.
+    models: { list: async () => [{ provider: 'legacy', models: [{ id: 'stale' }] }] },
+  })
+  rt.start()
+  await n.ready
+  const { models } = await n.peer.call('launchers.models', { launcher: 'dsh' })
+  assert.equal(models.length, 2)
+  const [plain, reasoning] = models
+  assert.notEqual(plain.id, reasoning.id)
+  assert.equal(plain.provider, 'first')
+  assert.deepEqual(plain.efforts ?? [], [])
+  assert.deepEqual(plain.effort_options ?? [], [])
+  assert.equal(plain.default_effort, undefined)
+  assert.equal(reasoning.provider, 'second')
+  assert.equal(reasoning.default, true)
+  assert.deepEqual(reasoning.efforts, ['low', 'high'])
+  assert.deepEqual(reasoning.effort_options, [{ id: 'low' }, { id: 'high' }])
+  assert.equal(reasoning.default_effort, 'low')
+  const broadcast = await until('reasoning catalog update', () => n.all('runtime.launchers').flatMap(e => e.launchers ?? []).find(l => l.name === 'dsh' && l.models?.some(m => m.efforts?.length)))
+  assert.deepEqual(broadcast.models, models)
+})
+
+test('applies the requested effort to the DSH session before the first and follow-up prompts (#49130)', async (t) => {
+  const events = []
+  let active = { provider: 'first', model: 'shared' }
+  const resolveAgent = async sessionId => {
+    assert.ok(ctl.sessions.has(sessionId))
+    return { agent: { status: 'idle', model: {
+      current: () => active,
+      select: value => { active = { ...value }; events.push(['select', { ...active }]) },
+    } } }
+  }
+  const { n, rt, ctl } = await setup(t, { assistant: true, resolveAgent, modelController: { catalog: async () => reasoningCatalog() } })
+  ctl.prompt = async () => { events.push(['prompt', { ...active }]); return { accepted: true } }
+  rt.start()
+  await n.ready
+  const { models } = await n.peer.call('launchers.models', { launcher: 'dsh' })
+  const id = models.find(m => m.provider === 'second').id
+  const high = { provider: 'second', model: 'shared', reasoningEffort: 'high' }
+  const low = { ...high, reasoningEffort: 'low' }
+  const { session } = await n.peer.call('session.start', { cwd: '/w/effort', launcher: 'dsh', assistant: true, model: id, effort: 'high', prompt: 'first' })
+  assert.deepEqual(events, [['select', high], ['prompt', high]])
+  await n.peer.call('session.send', { session_id: session.session_id, launcher: 'dsh', assistant: true, model: id, effort: 'low', text: 'second' })
+  await n.peer.call('session.send', { session_id: session.session_id, assistant: true, text: 'inherit' })
+  assert.deepEqual(events.slice(2), [['select', low], ['prompt', low], ['prompt', low]])
+  assert.deepEqual(ctl.selectedModels, [], 'the controller that also updates host defaults was not called')
+})
+
+test('refuses unsupported effort before creating or prompting a session (#49130)', async (t) => {
+  const { n, rt, ctl } = await setup(t, { resolveAgent: assert.fail, modelController: { catalog: async () => reasoningCatalog() } })
+  rt.start()
+  await n.ready
+  const { models } = await n.peer.call('launchers.models', { launcher: 'dsh' })
+  for (const [provider, effort] of [['first', 'high'], ['second', 'max']]) {
+    await assert.rejects(n.peer.call('session.start', { cwd: '/w/effort', model: models.find(m => m.provider === provider).id, effort, prompt: 'not delivered' }), { code: 'bad_request' })
+  }
+  assert.equal(ctl.sessions.size, 0)
+  assert.equal(ctl.prompts.length, 0)
+  assert.equal(ctl.selectedModels.length, 0)
+})
+
+test('an effort-only start uses the actual session model, not the first catalog row (#49130)', async (t) => {
+  const model = { provider: 'second', model: 'shared' }
+  let last = { ...model, reasoningEffort: 'low' }
+  const selections = []
+  const { n, rt, ctl } = await setup(t, { modelController: { catalog: async () => ({ ...reasoningCatalog(), default: { provider: 'first', model: 'shared' } }) },
+    resolveAgent: async () => ({ agent: { status: 'idle', model: { current: () => last, select: s => { last = s; selections.push(s) } } } }),
+  })
+  rt.start()
+  await n.ready
+  const { session } = await n.peer.call('session.start', { cwd: '/w/effort-only', effort: 'high' })
+  assert.deepEqual(selections, [{ ...model, reasoningEffort: 'high' }])
+  assert.equal(session.effort, 'high')
+  assert.deepEqual(ctl.prompts, [])
+})
+
+test('does not advertise effort controls on a host without session-local model selection (#49130)', async (t) => {
+  const { n, rt, ctl } = await setup(t, { modelController: { catalog: async () => reasoningCatalog() } })
+  rt.start()
+  await n.ready
+  const { models } = await n.peer.call('launchers.models', {})
+  assert.equal(models.length, 2)
+  assert.ok(models.every(m => !m.efforts?.length && !m.effort_options?.length && m.default_effort === undefined))
+  await assert.rejects(n.peer.call('session.start', { cwd: '/w/legacy', effort: 'high' }), { code: 'unsupported' })
+  assert.equal(ctl.sessions.size, 0)
+})
+
+test('a modern model-only pick stays session-local and preserves the effort of the same model (#49130)', async (t) => {
+  let current = { provider: 'second', model: 'shared', reasoningEffort: 'high' }
+  const selections = []
+  const resolveAgent = async () => ({ agent: { status: 'idle', model: {
+    current: () => current,
+    select: value => { current = { ...value }; selections.push(current) },
+  } } })
+  const { n, rt, ctl } = await setup(t, { assistant: true, resolveAgent, modelController: { catalog: async () => reasoningCatalog() } })
+  rt.start()
+  await n.ready
+  const { models } = await n.peer.call('launchers.models', {})
+  const { session } = await n.peer.call('session.start', { cwd: '/w/model-only', assistant: true, model: models.find(m => m.provider === 'second').id })
+  assert.deepEqual(selections, [])
+  assert.equal(current.reasoningEffort, 'high')
+  await n.peer.call('session.send', { session_id: session.session_id, assistant: true, model: models.find(m => m.provider === 'first').id, text: 'change model' })
+  assert.deepEqual(selections, [{ provider: 'first', model: 'shared' }])
+  assert.deepEqual(ctl.selectedModels, [])
+  assert.equal(ctl.prompts.length, 1)
+})
+
+test('does not change a running turn or deliver a prompt if a requested selection was not confirmed (#49130)', async (t) => {
+  const agent = { status: 'running', model: { current: () => ({ provider: 'second', model: 'shared', reasoningEffort: 'low' }), select() {} } }
+  const { n, rt, ctl } = await setup(t, { assistant: true, resolveAgent: async () => ({ agent }), modelController: { catalog: async () => reasoningCatalog() } })
+  rt.start()
+  await n.ready
+  ctl.add('live', { cwd: '/w/live' })
+  const send = () => n.peer.call('session.send', { session_id: 'live', assistant: true, effort: 'high', text: 'not delivered' })
+  await assert.rejects(send(), { code: 'busy' })
+  agent.status = 'idle'
+  await assert.rejects(send(), { code: 'unavailable' })
+  assert.deepEqual(ctl.prompts, [])
+  assert.deepEqual(ctl.selectedModels, [])
 })
 
 test('reads models from the session controller modelCatalog when nothing else provides them (#6451)', async (t) => {
