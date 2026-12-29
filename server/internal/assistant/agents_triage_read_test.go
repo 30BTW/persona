@@ -81,6 +81,79 @@ func TestTriageRetryReadsTheTurnOnce(t *testing.T) {
 	}
 }
 
+// A retry of a failed model call that cannot read the to-dos leaves the read turn retryable (#48557): the failed
+// attempt stays in memory and backfill retries after the cooldown once the to-dos can be read again.
+func TestTriageIdleRetryKeepsModelFailureAfterTodoReadError(t *testing.T) {
+	ctx := t.Context()
+	f, st := newFakeHub(), &restoredTodoCIStore{}
+	c := stopped("s1", "修好了")
+	c.UpdatedAt = time.Now().Add(-time.Hour)
+	f.setSessions("box", c)
+	s := newServiceOn(t, f, st)
+	if err := s.putTriageSwitches(ctx, TriageSwitches{Enabled: true, Wake: true}); err != nil {
+		t.Fatal(err)
+	}
+	key := [2]string{"box", "s1"}
+	triage(t, s, "s1") // no model answer: the model call fails
+	if _, ok := s.workEntry(key); ok {
+		t.Fatal("a turn whose model call failed was triaged")
+	}
+	s.work.mu.Lock()
+	tried := s.work.tried[key]
+	s.work.mu.Unlock()
+	if !tried.modelFailed || len(triageCalls(f)) != 1 {
+		t.Fatalf("failed attempt: modelFailed=%v, %d model calls", tried.modelFailed, len(triageCalls(f)))
+	}
+	// The user reads the turn: it becomes idle, and backfill still retries the same turn's failed model triage.
+	setTriageAnswer(f, `{"phase":"done","line":"登录修好了"}`)
+	c.State = proto.StateIdle
+	f.setSessions("box", c)
+	// The to-dos cannot be read during the retry: the attempt exits without saving a result.
+	st.failTodo.Store(true)
+	s.todos.mu.Lock()
+	s.todos.loaded = false
+	s.todos.mu.Unlock()
+	s.work.mu.Lock()
+	tried.at = time.Now().Add(-workRetryTriage - time.Second)
+	s.work.tried[key] = tried
+	s.work.mu.Unlock()
+	triage(t, s, "s1")
+	if _, ok := s.workEntry(key); ok {
+		t.Fatal("a result was saved while the to-dos could not be read")
+	}
+	s.work.mu.Lock()
+	kept := s.work.tried[key]
+	s.work.mu.Unlock()
+	if !kept.modelFailed {
+		t.Fatal("the to-do read failure cleared the model-failure marker")
+	}
+	if got := len(triageCalls(f)); got != 1 {
+		t.Fatalf("the model was called during the failed retry: %d calls", got)
+	}
+	// The ten-minute cooldown still holds: backfill does not retry before it elapses.
+	s.backfillWork(ctx, s.newWorkView(ctx), time.Now())
+	if got := len(triageCalls(f)); got != 1 {
+		t.Fatalf("retried before the cooldown: %d calls", got)
+	}
+	// After the cooldown, with the to-dos readable, backfill saves the retry and clears the marker.
+	st.failTodo.Store(false)
+	s.work.mu.Lock()
+	kept.at = time.Now().Add(-workRetryTriage - time.Second)
+	s.work.tried[key] = kept
+	s.work.mu.Unlock()
+	s.backfillWork(ctx, s.newWorkView(ctx), time.Now())
+	waitForTriage(t, s, "s1")
+	if e := entryOf(t, s, "s1"); e.Work.Phase != proto.WorkDone {
+		t.Fatalf("work %+v", e.Work)
+	}
+	s.work.mu.Lock()
+	cleared := s.work.tried[key].modelFailed
+	s.work.mu.Unlock()
+	if cleared {
+		t.Fatal("a successful triage kept the model-failure marker")
+	}
+}
+
 // Triage never has a stopped agent started to read its turn. A session not running is not triaged; a read its runtime
 // refuses because it would start the agent (not_loaded: Paseo loads an agent it let go to answer for its items) counts
 // as read with nothing in it: the row's last words stand in for the reply, and the retry asks the node nothing.
