@@ -173,13 +173,16 @@ func (pl *Plugin) redactErrorWith(err error, extraTokens ...string) string {
 	if err == nil {
 		return ""
 	}
-	text := err.Error()
+	tokens := make([]string, 0, len(extraTokens)+1)
 	for _, tok := range extraTokens {
 		if tok != "" {
-			text = redactSecrets(text, tok)
+			tokens = append(tokens, tok)
 		}
 	}
-	return redactSecrets(text, pl.snapshot().key)
+	if active := pl.snapshot().key; active != "" {
+		tokens = append(tokens, active)
+	}
+	return redactSecretsMany(rawErrorText(err, tokens...), tokens...)
 }
 
 // clientMessage is the bounded, scrubbed text sent to the manager over the

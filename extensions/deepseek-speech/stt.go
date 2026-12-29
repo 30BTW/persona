@@ -64,7 +64,7 @@ func transcribeWAV(ctx context.Context, client *http.Client, endpoint, key strin
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, &body)
 	if err != nil {
-		return sttResult{}, &failure{service: serviceASR, kind: failInvalidURL, err: err}
+		return sttResult{}, scrubError(&failure{service: serviceASR, kind: failInvalidURL, err: err}, key)
 	}
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	if key != "" {

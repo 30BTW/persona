@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -232,6 +233,234 @@ func TestRedactSecretsClosesBlindSpots(t *testing.T) {
 	t.Run("validSecret rejects C1 control characters", func(t *testing.T) {
 		if validSecret("sk-ok\u009b31m") {
 			t.Fatal("validSecret accepted C1 CSI control character")
+		}
+	})
+}
+
+func TestRedactQueryBracketIdempotencyAndSuffixes(t *testing.T) {
+	t.Run("idempotent on bracketed query placeholders and wrapped URLs", func(t *testing.T) {
+		for _, tc := range []struct {
+			in   string
+			tok  string
+			want string
+		}{
+			{"https://example.com/v1?token=[REDACTED]", "", "https://example.com/v1?token=[REDACTED]"},
+			{"https://example.com/v1?token=[REDACTED]&ok=1", "", "https://example.com/v1?token=[REDACTED]&ok=1"},
+			{"https://example.com/v1?signature=[REDACTED]&ok=1", "", "https://example.com/v1?signature=[REDACTED]&ok=1"},
+			{"https://example.com/v1?key=[REDACTED]", "", "https://example.com/v1?key=[REDACTED]"},
+			{"https://example.com/v1?token=abc[1]def&id=9", "", "https://example.com/v1?token=[REDACTED]&id=9"},
+			{"https://example.com/v1?signature=abc[1]def&id=9", "", "https://example.com/v1?signature=[REDACTED]&id=9"},
+			{"https://example.com/v1?token=[a]b&id=9", "", "https://example.com/v1?token=[REDACTED]&id=9"},
+			{"[https://example.com/v1?token=abc[1]def]", "", "[https://example.com/v1?token=[REDACTED]]"},
+			{"[https://example.com/v1?token=secret], retry", "", "[https://example.com/v1?token=[REDACTED]], retry"},
+			{"[https://example.com/v1?token=secret]: 401", "", "[https://example.com/v1?token=[REDACTED]]: 401"},
+			{"[https://example.com/v1?token=secret]#frag", "", "[https://example.com/v1?token=[REDACTED]]#frag"},
+			{"https://example.com/v1?api_key=part_suffix&id=9", "part", "https://example.com/v1?api_key=[REDACTED]&id=9"},
+		} {
+			first := redactSecrets(tc.in, tc.tok)
+			if first != tc.want {
+				t.Errorf("redactSecrets(%q, %q) = %q, want %q", tc.in, tc.tok, first, tc.want)
+			}
+			second := redactSecrets(first, tc.tok)
+			if second != first {
+				t.Errorf("redactSecrets not idempotent on %q: first=%q second=%q", tc.in, first, second)
+			}
+		}
+		if got := redactQuerySecrets("https://example.com/v1?token=[REDACTED]"); got != "https://example.com/v1?token=[REDACTED]" {
+			t.Errorf("redactQuerySecrets not idempotent: %q", got)
+		}
+	})
+}
+
+func TestRedactQueryLiteralParenAndUnmatchedBracket(t *testing.T) {
+	cases := []struct {
+		in     string
+		secret string
+		want   string
+	}{
+		{"https://example.com/v1?signature=abc)def&id=9", "def", "https://example.com/v1?signature=[REDACTED]&id=9"},
+		{"https://example.com/v1?token=abc]def&id=9", "def", "https://example.com/v1?token=[REDACTED]&id=9"},
+		{"https://example.com/v1?token=abc))def&id=9", "def", "https://example.com/v1?token=[REDACTED]&id=9"},
+		{"https://example.com/v1?token=abc)def", "def", "https://example.com/v1?token=[REDACTED]"},
+		{"https://example.com/v1?token=abc)&id=9", "abc)", "https://example.com/v1?token=[REDACTED]&id=9"},
+		{"(https://example.com/v1?token=secret)", "secret", "(https://example.com/v1?token=[REDACTED])"},
+		{"(https://example.com/v1?token=abc)def)", "def", "(https://example.com/v1?token=[REDACTED])"},
+		{"(https://example.com/v1?token=secret), retry", "secret", "(https://example.com/v1?token=[REDACTED]), retry"},
+	}
+	for _, tc := range cases {
+		first := redactSecrets(tc.in, "")
+		if strings.Contains(first, tc.secret) {
+			t.Errorf("redactSecrets(%q) leaked %q in %q", tc.in, tc.secret, first)
+		}
+		if first != tc.want {
+			t.Errorf("redactSecrets(%q) = %q, want %q", tc.in, first, tc.want)
+		}
+		if second := redactSecrets(first, ""); second != first {
+			t.Errorf("redactSecrets not idempotent on %q: first=%q second=%q", tc.in, first, second)
+		}
+	}
+}
+
+func TestRedactLowercaseCustomAuthSchemes(t *testing.T) {
+	cases := []struct {
+		in     string
+		secret string
+		keep   string
+	}{
+		{"Authorization: hmac cred_secret_123", "cred_secret_123", ""},
+		{"Authorization: custom tok_secret_456", "tok_secret_456", ""},
+		{"Authorization: hmac key=abc, sig=sig_secret_789", "sig_secret_789", ""},
+		{"Proxy-Authorization: hawk cred_proxy_999", "cred_proxy_999", ""},
+		{"Authorization: hmac\tcred_tab_321", "cred_tab_321", ""},
+		{"Authorization: hmac cred_line_111\nX-Trace: keep-this", "cred_line_111", "\nX-Trace: keep-this"},
+		{`{"Authorization": "hmac json_cred_222", "ok": true}`, "json_cred_222", `"ok": true`},
+	}
+	for _, tc := range cases {
+		first := redactSecrets(tc.in, "")
+		if strings.Contains(first, tc.secret) {
+			t.Errorf("redactSecrets(%q) leaked %q in %q", tc.in, tc.secret, first)
+		}
+		if tc.keep != "" && !strings.Contains(first, tc.keep) {
+			t.Errorf("redactSecrets(%q) lost %q in %q", tc.in, tc.keep, first)
+		}
+		if second := redactSecrets(first, ""); second != first {
+			t.Errorf("redactSecrets not idempotent on %q: first=%q second=%q", tc.in, first, second)
+		}
+	}
+
+	for _, prose := range []string{
+		"basically fine",
+		"hmac verification failed",
+		"authorization failed for request",
+		"custom scheme rejected",
+	} {
+		if got := redactSecrets(prose, ""); got != prose {
+			t.Errorf("ordinary prose corrupted: redactSecrets(%q) = %q", prose, got)
+		}
+	}
+}
+
+func TestScrubErrorOrderPreventsDelimiterKeyTailLeak(t *testing.T) {
+	sentinel := errors.New("upstream rejected")
+
+	t.Run("failure.msg and failure.err with delimiter-bearing keys", func(t *testing.T) {
+		cases := []struct {
+			name string
+			err  error
+			key  string
+			tail string
+		}{
+			{
+				name: "query ampersand in msg",
+				err: &failure{
+					service: serviceASR,
+					kind:    failForbidden,
+					status:  http.StatusUnauthorized,
+					msg:     "GET https://example.com/v1?api_key=abc&tail_leak_1",
+				},
+				key:  "abc&tail_leak_1",
+				tail: "tail_leak_1",
+			},
+			{
+				name: "query ampersand in wrapped err",
+				err: &failure{
+					service: serviceTTS,
+					kind:    failNetwork,
+					err:     fmt.Errorf("Post %q: %w", "https://example.com/v1?api_key=abc&tail_leak_2", sentinel),
+				},
+				key:  "abc&tail_leak_2",
+				tail: "tail_leak_2",
+			},
+			{
+				name: "sk key with ampersand",
+				err: &failure{
+					service: serviceASR,
+					kind:    failForbidden,
+					status:  http.StatusUnauthorized,
+					msg:     "Bearer sk-abc&tail_leak_3 rejected",
+				},
+				key:  "sk-abc&tail_leak_3",
+				tail: "tail_leak_3",
+			},
+			{
+				name: "bearer key with comma",
+				err: &failure{
+					service: serviceASR,
+					kind:    failForbidden,
+					status:  http.StatusUnauthorized,
+					msg:     "Authorization: Bearer abc,tail_leak_4",
+				},
+				key:  "abc,tail_leak_4",
+				tail: "tail_leak_4",
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				scrubbed := scrubError(tc.err, tc.key)
+				if scrubbed == nil {
+					t.Fatal("scrubError returned nil")
+				}
+				got := scrubbed.Error()
+				if strings.Contains(got, tc.key) || strings.Contains(got, tc.tail) {
+					t.Fatalf("scrubError leaked secret tail %q in %q", tc.tail, got)
+				}
+				var f *failure
+				if !errors.As(scrubbed, &f) {
+					t.Fatalf("scrubError broke errors.As(*failure): %T", scrubbed)
+				}
+				if tc.name == "query ampersand in wrapped err" && !errors.Is(scrubbed, sentinel) {
+					t.Fatal("scrubError broke errors.Is unwrap chain")
+				}
+			})
+		}
+	})
+
+	t.Run("redactErrorWith scrubs all keys before generic redaction and preserves earlier scrubs", func(t *testing.T) {
+		const key = "abc&tail_leak_5"
+		pl := newPlugin(settingsForm{}, key, "en", nil)
+		f := &failure{
+			service: serviceASR,
+			kind:    failForbidden,
+			status:  http.StatusUnauthorized,
+			msg:     "https://example.com/v1?api_key=" + key,
+		}
+		got := pl.redactErrorWith(f, "other_candidate")
+		if strings.Contains(got, "tail_leak_5") {
+			t.Fatalf("redactErrorWith leaked tail: %q", got)
+		}
+
+		scrubbed := scrubError(f, key)
+		otherPlugin := newPlugin(settingsForm{}, "different_active_key", "en", nil)
+		reScrubbed := otherPlugin.redactErrorWith(scrubbed, "yet_another_key")
+		if strings.Contains(reScrubbed, "tail_leak_5") {
+			t.Fatalf("re-scrubbing already redactedError re-exposed secret tail: %q", reScrubbed)
+		}
+	})
+
+	t.Run("end-to-end transcribeWAV and synthesize with delimiter-bearing key", func(t *testing.T) {
+		const key = "abc&tail_e2e_6"
+		encoded := url.QueryEscape(key)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":{"message":"https://example.com/v1?api_key=` + key + ` encoded=` + encoded + `"}}`))
+		}))
+		defer srv.Close()
+
+		_, err := transcribeWAV(t.Context(), srv.Client(), srv.URL+"/asr", key, make([]byte, bytesPerSec/2), 0)
+		if err == nil {
+			t.Fatal("expected transcribeWAV error")
+		}
+		if strings.Contains(err.Error(), "tail_e2e_6") || strings.Contains(err.Error(), encoded) {
+			t.Fatalf("transcribeWAV leaked delimiter key tail: %v", err)
+		}
+
+		err = synthesize(t.Context(), srv.Client(), srv.URL+"/tts", key, voiceStella, "hi", func(int, []byte) error { return nil })
+		if err == nil {
+			t.Fatal("expected synthesize error")
+		}
+		if strings.Contains(err.Error(), "tail_e2e_6") || strings.Contains(err.Error(), encoded) {
+			t.Fatalf("synthesize leaked delimiter key tail: %v", err)
 		}
 	})
 }

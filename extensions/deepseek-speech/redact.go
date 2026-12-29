@@ -144,13 +144,70 @@ func redactURLUserInfo(text string) string {
 	return b.String()
 }
 
-func isQueryStop(b byte) bool {
+func isQueryHardStop(b byte) bool {
 	switch b {
-	case ' ', '\t', '\r', '\n', '"', '\'', ')', ']', '#', '<', '>', '`', '\\':
+	case ' ', '\t', '\r', '\n', '"', '\'', '#', '<', '>', '`', '\\':
 		return true
 	default:
 		return false
 	}
+}
+
+func isQueryStop(b byte) bool {
+	return b == ')' || b == ']' || isQueryHardStop(b)
+}
+
+// isQueryWrapperEnd reports whether an unmatched ')' or ']' at pos closes an
+// outer delimiter wrapping a URL rather than appearing inside a secret value.
+func isQueryWrapperEnd(text string, pos int) bool {
+	j := pos
+	for j < len(text) && (text[j] == ')' || text[j] == ']') {
+		j++
+	}
+	if j == len(text) || isQueryHardStop(text[j]) {
+		return true
+	}
+	switch text[j] {
+	case ',', ';', '.', ':':
+		return j+1 == len(text) || isQueryHardStop(text[j+1])
+	default:
+		return false
+	}
+}
+
+func isSecretTokenWrapperEnd(text string, pos int) bool {
+	j := pos
+	for j < len(text) && (text[j] == ')' || text[j] == ']') {
+		j++
+	}
+	if j == len(text) || isSecretStop(text[j]) || isQueryHardStop(text[j]) {
+		return true
+	}
+	switch text[j] {
+	case '.', ':':
+		return j+1 == len(text) || isSecretStop(text[j+1]) || isQueryHardStop(text[j+1])
+	default:
+		return false
+	}
+}
+
+func scanSecretToken(text string, start int) int {
+	end := start
+	bracketDepth := 0
+	for end < len(text) && !isSecretStop(text[end]) {
+		switch text[end] {
+		case '[':
+			bracketDepth++
+		case ']':
+			if bracketDepth > 0 {
+				bracketDepth--
+			} else if isSecretTokenWrapperEnd(text, end) {
+				return end
+			}
+		}
+		end++
+	}
+	return end
 }
 
 // redactQuerySecrets hides credential values in URL query strings, including
@@ -177,7 +234,28 @@ func redactQuerySecrets(text string) string {
 			_, secret := secretQueryParams[name]
 			i++
 			if secret {
-				for i < len(text) && text[i] != '&' && !isQueryStop(text[i]) {
+				bracketDepth := 0
+				parenDepth := 0
+			scanSecret:
+				for i < len(text) && text[i] != '&' && !isQueryHardStop(text[i]) {
+					switch text[i] {
+					case '[':
+						bracketDepth++
+					case ']':
+						if bracketDepth > 0 {
+							bracketDepth--
+						} else if isQueryWrapperEnd(text, i) {
+							break scanSecret
+						}
+					case '(':
+						parenDepth++
+					case ')':
+						if parenDepth > 0 {
+							parenDepth--
+						} else if isQueryWrapperEnd(text, i) {
+							break scanSecret
+						}
+					}
 					i++
 				}
 			} else {
@@ -189,7 +267,7 @@ func redactQuerySecrets(text string) string {
 			if secret {
 				b.WriteString(text[start:eq])
 				b.WriteByte('=')
-				b.WriteString("[REDACTED]")
+				b.WriteString(redactedMarker)
 				if end < len(text) {
 					if text[end] == '&' {
 						continue
@@ -231,20 +309,19 @@ func isKnownAuthScheme(word string) bool {
 	}
 }
 
+// looksLikeAuthScheme reports whether word is a valid RFC 9110 auth-scheme
+// token beginning with an ASCII letter (including all-lowercase custom schemes
+// such as "hmac" or "hawk").
 func looksLikeAuthScheme(word string) bool {
 	if word == "" || !isASCIILetter(word[0]) {
 		return false
 	}
-	if isKnownAuthScheme(word) {
-		return true
-	}
 	for i := 0; i < len(word); i++ {
-		c := word[i]
-		if c < 'a' || c > 'z' {
-			return true
+		if !isSchemeByte(word[i]) {
+			return false
 		}
 	}
-	return false
+	return true
 }
 
 func isMultiTokenAuthScheme(word string) bool {
@@ -293,14 +370,15 @@ func redactHeaderValue(text, keyword string) string {
 						schemeEnd++
 					}
 					if schemeEnd > secretStart && schemeEnd < len(text) && (text[schemeEnd] == ' ' || text[schemeEnd] == '\t') {
+						credStart := schemeEnd + 1
+						for credStart < len(text) && (text[credStart] == ' ' || text[credStart] == '\t') {
+							credStart++
+						}
 						scheme := text[secretStart:schemeEnd]
 						if isKnownAuthScheme(scheme) {
-							secretStart = schemeEnd + 1
-							for secretStart < len(text) && (text[secretStart] == ' ' || text[secretStart] == '\t') {
-								secretStart++
-							}
+							secretStart = credStart
 							multiToken = isMultiTokenAuthScheme(scheme)
-						} else if looksLikeAuthScheme(scheme) {
+						} else if looksLikeAuthScheme(scheme) && credStart < len(text) && text[credStart] != '\r' && text[credStart] != '\n' {
 							multiToken = true
 						}
 					}
@@ -326,9 +404,7 @@ func redactHeaderValue(text, keyword string) string {
 						end++
 					}
 				} else {
-					for end < len(text) && !isSecretStop(text[end]) {
-						end++
-					}
+					end = scanSecretToken(text, secretStart)
 				}
 				if end > secretStart {
 					b.WriteString(text[i:secretStart])
@@ -376,9 +452,7 @@ func redactBareScheme(text, scheme string) string {
 						end++
 					}
 				} else {
-					for end < len(text) && !isSecretStop(text[end]) {
-						end++
-					}
+					end = scanSecretToken(text, start)
 				}
 				if end > start {
 					b.WriteString(text[i:start])
@@ -434,9 +508,7 @@ func redactNamedAssignment(text, name string) string {
 						end++
 					}
 				} else {
-					for end < len(text) && !isSecretStop(text[end]) {
-						end++
-					}
+					end = scanSecretToken(text, k)
 				}
 				if end > k {
 					b.WriteString(text[i:k])
@@ -475,37 +547,49 @@ func redactSKKeys(text string) string {
 	return b.String()
 }
 
+const redactedMarker = "[REDACTED]"
+
+func replaceOutsideMarker(text, needle string) string {
+	if needle == "" || needle == redactedMarker {
+		return text
+	}
+	if !strings.Contains(redactedMarker, needle) {
+		return strings.ReplaceAll(text, needle, redactedMarker)
+	}
+	var b strings.Builder
+	b.Grow(len(text))
+	for i := 0; i < len(text); {
+		if strings.HasPrefix(text[i:], redactedMarker) {
+			b.WriteString(redactedMarker)
+			i += len(redactedMarker)
+			continue
+		}
+		if strings.HasPrefix(text[i:], needle) {
+			b.WriteString(redactedMarker)
+			i += len(needle)
+			continue
+		}
+		b.WriteByte(text[i])
+		i++
+	}
+	return b.String()
+}
+
 func scrubLiteralSecret(text, secret string) string {
 	if secret == "" {
 		return text
 	}
-	text = strings.ReplaceAll(text, secret, "[REDACTED]")
+	text = replaceOutsideMarker(text, secret)
 	if escaped := url.QueryEscape(secret); escaped != secret {
-		text = strings.ReplaceAll(text, escaped, "[REDACTED]")
+		text = replaceOutsideMarker(text, escaped)
 	}
 	if escaped := url.PathEscape(secret); escaped != secret {
-		text = strings.ReplaceAll(text, escaped, "[REDACTED]")
+		text = replaceOutsideMarker(text, escaped)
 	}
 	return text
 }
 
-// redactSecrets strips credential material from text. token is the configured
-// API key when known, removed verbatim (and query/path-escaped) first.
-func redactSecrets(text, token string) string {
-	text = scrubLiteralSecret(text, token)
-	// Redact URL userinfo before inserting other brackets so authority scans
-	// cannot be truncated by earlier "[REDACTED]" markers.
-	text = redactURLUserInfo(text)
-	text = redactQuerySecrets(text)
-	for _, keyword := range []string{"proxy-authorization", "authorization", "bearer", "basic"} {
-		text = redactHeaderValue(text, keyword)
-	}
-	text = redactBareScheme(text, "bearer")
-	text = redactBareScheme(text, "basic")
-	for _, name := range namedSecretKeys {
-		text = redactNamedAssignment(text, name)
-	}
-	text = redactSKKeys(text)
+func scrubProxyEnvPasswords(text string) string {
 	for _, envKey := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"} {
 		raw := strings.TrimSpace(os.Getenv(envKey))
 		if raw == "" {
@@ -520,6 +604,33 @@ func redactSecrets(text, token string) string {
 	return text
 }
 
+func redactSecretsMany(text string, tokens ...string) string {
+	for _, tok := range tokens {
+		text = scrubLiteralSecret(text, tok)
+	}
+	text = scrubProxyEnvPasswords(text)
+	// Redact URL userinfo before inserting other brackets so authority scans
+	// cannot be truncated by earlier "[REDACTED]" markers.
+	text = redactURLUserInfo(text)
+	text = redactQuerySecrets(text)
+	for _, keyword := range []string{"proxy-authorization", "authorization", "bearer", "basic"} {
+		text = redactHeaderValue(text, keyword)
+	}
+	text = redactBareScheme(text, "bearer")
+	text = redactBareScheme(text, "basic")
+	for _, name := range namedSecretKeys {
+		text = redactNamedAssignment(text, name)
+	}
+	text = redactSKKeys(text)
+	return text
+}
+
+// redactSecrets strips credential material from text. token is the configured
+// API key when known, removed verbatim (and query/path-escaped) first.
+func redactSecrets(text, token string) string {
+	return redactSecretsMany(text, token)
+}
+
 // redactedError keeps the original error chain (so errors.Is and errors.As
 // keep working) while exposing a credential-free message.
 type redactedError struct {
@@ -530,12 +641,28 @@ type redactedError struct {
 func (e *redactedError) Error() string { return e.text }
 func (e *redactedError) Unwrap() error { return e.err }
 
+// rawErrorText returns the unredacted text of a *failure chain (with literal
+// tokens scrubbed before truncation) so scrubError and redactErrorWith can
+// remove literal keys before generic redaction splits delimiter-bearing keys.
+// Already-scrubbed *redactedError wrappers are returned as-is so previously
+// redacted keys are never re-exposed.
+func rawErrorText(err error, tokens ...string) string {
+	switch e := err.(type) {
+	case *failure:
+		return e.rawMessage(tokens...)
+	case *redactedError:
+		return e.text
+	default:
+		return err.Error()
+	}
+}
+
 // scrubError redacts key from err's message without breaking its unwrap chain.
 func scrubError(err error, key string) error {
 	if err == nil {
 		return nil
 	}
-	text := redactSecrets(err.Error(), key)
+	text := redactSecrets(rawErrorText(err, key), key)
 	if text == err.Error() {
 		return err
 	}

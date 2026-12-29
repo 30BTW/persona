@@ -46,7 +46,7 @@ func synthesize(ctx context.Context, client *http.Client, endpoint, key, voice, 
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
-		return &failure{service: serviceTTS, kind: failInvalidURL, err: err}
+		return scrubError(&failure{service: serviceTTS, kind: failInvalidURL, err: err}, key)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if key != "" {

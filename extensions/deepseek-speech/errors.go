@@ -28,19 +28,28 @@ type failure struct {
 	err     error
 }
 
-func (f *failure) Error() string {
+func (f *failure) rawMessage(tokens ...string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s %s", f.service, f.kind)
 	if f.status != 0 {
 		fmt.Fprintf(&b, ", status %d", f.status)
 	}
 	if f.msg != "" {
-		fmt.Fprintf(&b, ": %s", cut(f.msg, 200))
+		msg := f.msg
+		for _, tok := range tokens {
+			msg = scrubLiteralSecret(msg, tok)
+		}
+		msg = scrubProxyEnvPasswords(msg)
+		fmt.Fprintf(&b, ": %s", cut(msg, 200))
 	}
 	if f.err != nil {
-		fmt.Fprintf(&b, ": %v", f.err)
+		fmt.Fprintf(&b, ": %s", rawErrorText(f.err, tokens...))
 	}
-	return redactSecrets(b.String(), "")
+	return b.String()
+}
+
+func (f *failure) Error() string {
+	return redactSecrets(f.rawMessage(), "")
 }
 
 func (f *failure) Unwrap() error { return f.err }
