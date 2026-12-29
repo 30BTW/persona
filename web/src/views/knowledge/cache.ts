@@ -107,8 +107,7 @@ export function updateProjectCache(targetScope: string, deleted?: string) {
 }
 
 /** Drops a deleted recording from cached entries, meeting/recording lists and searches for `targetScope`. */
-export function forgetRecording(id: string, recordingScope = currentKBScope()) {
-  const targetScope = recordingScope || confirmedDefaultManager() || "";
+export function forgetRecording(id: string, targetScope = knowledgeCacheScope()) {
   const lower = id.toLowerCase();
   const entryPrefix = `${targetScope}|recordings/`;
   for (const [k, v] of entries) {

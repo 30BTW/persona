@@ -157,4 +157,48 @@ describe("forgetRecording", () => {
     expect(searches.get(searchKey("weekly"))).toBeUndefined();
     expect(searches.get("other-manager|weekly")).toBeDefined();
   });
+
+  it("keeps invalidation on the original scope even after the roster default changes", () => {
+    const recA: KBEntry = { kind: "recordings", id: "rec-1", name: "Home call", relevance: 1 };
+    const recB: KBEntry = { kind: "recordings", id: "rec-1", name: "Work call", relevance: 1 };
+    const legacy: KBEntry = { kind: "recordings", id: "rec-1", name: "Legacy call", relevance: 1 };
+    try {
+      remember([legacy], "");
+      lists.set(listKey("meetings", undefined, ""), { items: [legacy] });
+      searches.set(searchKey("call", ""), [{ entry: legacy, count: 1 }]);
+
+      setRosterDefault("home");
+      remember([recA]);
+      lists.set(listKey("meetings"), { items: [recA] });
+      lists.set(listKey("recordings"), { items: [recA] });
+      searches.set(searchKey("call"), [{ entry: recA, count: 1 }]);
+
+      setRosterDefault("work");
+      remember([recB]);
+      lists.set(listKey("meetings"), { items: [recB] });
+      lists.set(listKey("recordings"), { items: [recB] });
+      searches.set(searchKey("call"), [{ entry: recB, count: 1 }]);
+
+      forgetRecording("REC-1", "home");
+      expect(known("recordings", "rec-1")).toEqual(recB);
+      expect(lists.get(listKey("meetings"))?.items).toEqual([recB]);
+      expect(lists.get(listKey("recordings"))?.items).toEqual([recB]);
+      expect(searches.get(searchKey("call"))).toEqual([{ entry: recB, count: 1 }]);
+
+      forgetRecording("REC-1", "");
+      expect(known("recordings", "rec-1")).toEqual(recB);
+      expect(lists.get(listKey("meetings"))?.items).toEqual([recB]);
+      expect(searches.get(searchKey("call"))).toEqual([{ entry: recB, count: 1 }]);
+      expect(lists.get(listKey("meetings", undefined, ""))?.items).toEqual([]);
+      expect(searches.get(searchKey("call", ""))).toBeUndefined();
+
+      chooseManager("home");
+      expect(known("recordings", "rec-1")).toBeUndefined();
+      expect(lists.get(listKey("meetings"))?.items).toEqual([]);
+      expect(lists.get(listKey("recordings"))?.items).toEqual([]);
+      expect(searches.get(searchKey("call"))).toBeUndefined();
+    } finally {
+      resetManagerChoice();
+    }
+  });
 });

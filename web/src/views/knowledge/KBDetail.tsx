@@ -5,7 +5,7 @@
 import { useCallback, useId, type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { api, ApiError, credentialOwner, enc, getToken, isAbort, subscribeCredentialOwner } from "../../lib/api";
 import { plainErrorText } from "./plain-error";
-import { MANAGER_HEADER, shownManager, useChosenManager, useKnownDefault } from "../../lib/manager-choice";
+import { MANAGER_HEADER, shownManager, useChosenManager, useConfirmedDefault, useKnownDefault } from "../../lib/manager-choice";
 import { useProjectWorkspace } from "../../lib/project-workspace";
 import { Tabs, TabPanel } from "../../ui/Tabs";
 import { DisclosureSection } from "../../ui/DisclosureSection";
@@ -58,7 +58,7 @@ import { Icon } from "../../ui/icons";
 import { BrandMark } from "../../ui/BrandMark";
 import { connectorBrand } from "../../lib/connectors";
 import { Markdown } from "../../ui/Markdown";
-import { currentKBScope, known, remember } from "./cache";
+import { known, remember } from "./cache";
 import {
   canDeleteRecordingDetail,
   isRecordingHidden,
@@ -171,7 +171,10 @@ function OwnedEntryDetail({ kind, id, query, reloadKey, listCollapsed, onToggleL
   const [confirmDeleteRecording, setConfirmDeleteRecording] = useState(false);
   const [asking, setAsking] = useState(false);
   const deleteVersion = useRecordingDeleteVersion();
-  const cacheScope = currentKBScope();
+  const picked = useChosenManager();
+  const recordingScope = picked ?? "";
+  const confirmedDefault = useConfirmedDefault();
+  const detailCacheScope = picked ?? (confirmedDefault ? manager : "");
   const [allLog, setAllLog] = useState(false);
   const [allMatches, setAllMatches] = useState(false);
   const [allMoments, setAllMoments] = useState(false);
@@ -249,29 +252,29 @@ function OwnedEntryDetail({ kind, id, query, reloadKey, listCollapsed, onToggleL
 
   // Refresh projects, entries linking the deleted recording, or a reopened deleted recording once committed on the hub.
   useEffect(() => subscribeRecordingDeleteCommitted((event) => {
-    if (event.scope !== cacheScope) return;
+    if (event.cacheScope !== detailCacheScope) return;
     const lower = event.id.toLowerCase();
     const linked = Boolean(d?.links?.some((link) => link.kind === "recordings" && link.id.toLowerCase() === lower));
     if (kind === "projects" || linked || (kind === "recordings" && id.toLowerCase() === lower)) {
       setRetry((x) => x + 1);
     }
-  }), [cacheScope, kind, id, d]);
+  }), [detailCacheScope, kind, id, d]);
 
   const base = known(kind, id);
   const e: KBEntry = d ? entryFromDetail(base, d) : (base ?? { kind, id, name: id, relevance: 0 });
   const canDeleteRecording = useMemo(
-    () => canDeleteRecordingDetail(d, e, { scope: cacheScope }),
+    () => canDeleteRecordingDetail(d, e, { scope: recordingScope, cacheScope: detailCacheScope }),
     // deleteVersion tracks live running state from RecordingDetail as well as pending/in-flight deletions.
-    [d, e, cacheScope, deleteVersion],
+    [d, e, recordingScope, detailCacheScope, deleteVersion],
   );
   useEffect(() => {
     if (!canDeleteRecording) setConfirmDeleteRecording(false);
   }, [canDeleteRecording]);
   const detailWithVisibleLinks = useMemo(() => {
     if (!d?.links?.length) return d;
-    const links = d.links.filter((link) => !(link.kind === "recordings" && isRecordingHidden(link.id, cacheScope)));
+    const links = d.links.filter((link) => !(link.kind === "recordings" && isRecordingHidden(link.id, detailCacheScope)));
     return links.length === d.links.length ? d : { ...d, links };
-  }, [d, cacheScope, deleteVersion]);
+  }, [d, detailCacheScope, deleteVersion]);
   const status = statusLabel(projectInfo(e)?.status);
 
   // the main conversation opens at once with the message on its way (no main one yet: this starts it)
@@ -688,7 +691,8 @@ function OwnedEntryDetail({ kind, id, query, reloadKey, listCollapsed, onToggleL
                 tone="danger"
                 onClick={() => {
                   setConfirmDeleteRecording(false);
-                  if (scheduleRecordingDelete({ entry: e, scope: cacheScope, auth })) {
+                  const deleteAuth = detailCacheScope ? auth : { token, tokenOwner: owner };
+                  if (scheduleRecordingDelete({ entry: e, scope: recordingScope, cacheScope: detailCacheScope, auth: deleteAuth })) {
                     navigate({ name: "kb", kind: "meetings" }, true);
                   }
                 }}

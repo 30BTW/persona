@@ -10,7 +10,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { t } from "../../i18n";
 import { api, enc, errorText } from "../../lib/api";
 import type { KBDetail, KBEntry, MeetingRoom } from "../../lib/kb";
-import { MANAGER_HEADER } from "../../lib/manager-choice";
+import { confirmedDefaultManager, MANAGER_HEADER } from "../../lib/manager-choice";
 import { dropToastsSaying, toast } from "../../ui/atoms";
 import { currentKBScope, forgetRecording } from "./cache";
 
@@ -33,11 +33,13 @@ export interface RecordingDeleteAuth {
 export interface ScheduleRecordingDeleteInput {
   entry: KBEntry;
   scope?: string;
+  cacheScope?: string;
   auth?: RecordingDeleteAuth;
 }
 
 export interface CommittedRecordingDelete {
   scope: string;
+  cacheScope: string;
   id: string;
   hadImported: boolean;
 }
@@ -45,6 +47,7 @@ export interface CommittedRecordingDelete {
 interface PendingRecordingDelete {
   key: string;
   scope: string;
+  cacheScope: string;
   id: string;
   entry: KBEntry;
   auth?: RecordingDeleteAuth;
@@ -63,6 +66,19 @@ let lifecycleBound = false;
 
 function recKey(scope: string, id: string): string {
   return `${scope}|${id.toLowerCase()}`;
+}
+
+function headerManager(headers?: Record<string, string>): string | undefined {
+  if (!headers) return undefined;
+  const value = new Headers(headers).get(MANAGER_HEADER)?.trim();
+  return value || undefined;
+}
+
+function resolveRecordingCacheScope(scope: string, auth?: RecordingDeleteAuth): string {
+  if (scope) return scope;
+  const confirmed = confirmedDefaultManager();
+  if (!confirmed) return "";
+  return headerManager(auth?.headers) ?? confirmed;
 }
 
 function emit(): void {
@@ -177,7 +193,7 @@ export async function fetchActiveRecordingIds(signal?: AbortSignal): Promise<Set
 
 /** Whether a recording is hidden locally (in its Undo window or awaiting DELETE confirmation). */
 export function isRecordingHidden(id: string, scope = currentKBScope()): boolean {
-  const key = recKey(scope, id);
+  const key = recKey(scope || confirmedDefaultManager() || "", id);
   return pending.has(key) || inFlight.has(key);
 }
 
@@ -205,26 +221,28 @@ export function canDeleteRecordingEntry(
   entry: KBEntry,
   activeIds: ReadonlySet<string>,
   scope = currentKBScope(),
+  cacheScope = scope || confirmedDefaultManager() || "",
 ): boolean {
   if (entry.kind !== "recordings") return false;
   if (isAllDayRecording(entry)) return false;
   if (activeIds.has(entry.id.toLowerCase())) return false;
   if (isLiveRecordingRunning(entry.id, scope)) return false;
-  return !isRecordingHidden(entry.id, scope);
+  return !isRecordingHidden(entry.id, cacheScope);
 }
 
 /** Whether a recording detail page may offer Delete. */
 export function canDeleteRecordingDetail(
   detail: KBDetail | undefined,
   entry: KBEntry,
-  options?: { room?: Pick<MeetingRoom, "state"> | null; scope?: string; now?: number },
+  options?: { room?: Pick<MeetingRoom, "state"> | null; scope?: string; cacheScope?: string; now?: number },
 ): boolean {
   if (!detail || detail.kind !== "recordings") return false;
   if (isAllDayRecording(entry, detail.meta)) return false;
   const scope = options?.scope ?? currentKBScope();
+  const cacheScope = options?.cacheScope ?? (scope || confirmedDefaultManager() || "");
   if (isRecordingInProgress(detail.meta, options?.room, detail.paused, options?.now)) return false;
   if (isLiveRecordingRunning(detail.id, scope)) return false;
-  return !isRecordingHidden(detail.id, scope);
+  return !isRecordingHidden(detail.id, cacheScope);
 }
 
 /** Subscribes a React component to pending/in-flight/live recording delete state changes. */
@@ -280,9 +298,10 @@ async function commitPendingDelete(key: string, keepalive: boolean): Promise<voi
   }
 
   // Both {"deleted": true} and {"deleted": false} (already absent on the hub) count as success.
-  forgetRecording(item.id, item.scope);
+  forgetRecording(item.id, item.cacheScope);
   const event: CommittedRecordingDelete = {
     scope: item.scope,
+    cacheScope: item.cacheScope,
     id: item.id,
     hadImported: Boolean(item.entry.imported),
   };
@@ -292,16 +311,18 @@ async function commitPendingDelete(key: string, keepalive: boolean): Promise<voi
 }
 
 /** Hides the recording immediately, offers a 10-second Undo toast, and commits DELETE once the window expires. */
-export function scheduleRecordingDelete({ entry, scope = currentKBScope(), auth }: ScheduleRecordingDeleteInput): boolean {
+export function scheduleRecordingDelete({ entry, scope = currentKBScope(), cacheScope, auth }: ScheduleRecordingDeleteInput): boolean {
   const id = entry.id;
-  const key = recKey(scope, id);
+  const targetCacheScope = cacheScope ?? resolveRecordingCacheScope(scope, auth);
+  const key = recKey(targetCacheScope, id);
   if (pending.has(key) || inFlight.has(key)) return false;
 
-  // Pin the manager scope captured at confirmation time so switching assistants during the Undo window cannot reroute DELETE.
+  // Pin the manager scope captured at confirmation time so switching assistants or changing the default during the Undo window cannot reroute DELETE.
+  const pinnedManager = targetCacheScope || scope;
   const headers = auth?.headers
     ? { ...auth.headers }
-    : scope
-      ? { [MANAGER_HEADER]: scope }
+    : pinnedManager
+      ? { [MANAGER_HEADER]: pinnedManager }
       : undefined;
   const pinnedAuth: RecordingDeleteAuth = {
     ...(auth ? { token: auth.token, tokenOwner: auth.tokenOwner } : {}),
@@ -314,7 +335,7 @@ export function scheduleRecordingDelete({ entry, scope = currentKBScope(), auth 
     void commitPendingDelete(key, false);
   }, RECORDING_DELETE_UNDO_MS);
 
-  pending.set(key, { key, scope, id, entry, auth: pinnedAuth, toastText, timer });
+  pending.set(key, { key, scope, cacheScope: targetCacheScope, id, entry, auth: pinnedAuth, toastText, timer });
   syncLifecycleListeners();
   emit();
 

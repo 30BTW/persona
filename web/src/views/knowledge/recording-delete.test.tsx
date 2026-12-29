@@ -10,7 +10,7 @@ import { resetKBDetailPartsForTest } from "../../core/ModuleKBDetail";
 import { initI18n, t } from "../../i18n";
 import { setToken } from "../../lib/api";
 import type { KBDetailResponse, KBEntry, KBResult } from "../../lib/kb";
-import { chooseManager, MANAGER_HEADER, resetManagerChoice, setRosterDefault } from "../../lib/manager-choice";
+import { chooseManager, MANAGER_HEADER, resetManagerChoice, setRosterDefault, settleRosterDefault } from "../../lib/manager-choice";
 import { getState, reset as resetStore, subscribe } from "../../lib/store";
 import { dropToastsSaying, Toasts } from "../../ui/atoms";
 import { known, listKey, lists, remember, searches, searchKey } from "./cache";
@@ -229,6 +229,7 @@ beforeEach(async () => {
       };
       calls.push(recorded);
 
+      if (method === "GET" && path === "/managers") return json({ error: "not found" }, 404);
       if (method === "GET" && path === "/kb/meetings") return json({ items: meetings, tags: [] });
       if (method === "GET" && path === "/kb/recordings") return json({ items: recordings, tags: [] });
       if (method === "GET" && path === "/recordings" && parsed.searchParams.get("now") === "1") {
@@ -553,7 +554,84 @@ describe("deleting recordings from the Knowledge meetings list", () => {
     await flushMicrotasks();
 
     expect(deleteCalls()).toHaveLength(1);
+    expect(deleteCalls()[0]!.headers.get(MANAGER_HEADER)).toBe("assistant");
+  });
+
+  it("pins DELETE to the original default from the Meetings list when the Hub default changes during Undo", async () => {
+    vi.useFakeTimers();
+    const recA = recordings[0]!;
+    const recB = recEntry({ id: PHONE_ID, name: "Work sprint planning", extra: "phone" });
+    let hubDefault = "assistant";
+    const byManager: Record<string, KBEntry[]> = {
+      assistant: [recA],
+      "work-assistant": [recB],
+    };
+    deleteHandler = (id, call) => {
+      const receiver = call.headers.get(MANAGER_HEADER) ?? hubDefault;
+      byManager[receiver] = (byManager[receiver] ?? []).filter((r) => r.id.toLowerCase() !== id.toLowerCase());
+      return json({ deleted: true });
+    };
+
+    meetings = [];
+    recordings = [recA];
+    lists.set(listKey("recordings"), { items: [recA] });
+    searches.set(searchKey("sprint"), [{ entry: recA, count: 1 }]);
+    await renderMeetingsList();
+    await openContextMenuAndConfirm("Sprint planning");
+
+    // Hub default rotates from assistant (A) to work-assistant (B) during the Undo window.
+    hubDefault = "work-assistant";
+    recordings = [recB];
+    await act(async () => {
+      setRosterDefault("work-assistant");
+    });
+    await flushMicrotasks();
+    remember([recB]);
+    lists.set(listKey("meetings"), { items: [recB] });
+    lists.set(listKey("recordings"), { items: [recB] });
+    searches.set(searchKey("sprint"), [{ entry: recB, count: 1 }]);
+    expect(row("Work sprint planning")).toBeTruthy();
+
+    await act(async () => {
+      vi.advanceTimersByTime(RECORDING_DELETE_UNDO_MS);
+    });
+    await flushMicrotasks();
+
+    expect(deleteCalls()).toHaveLength(1);
+    expect(deleteCalls()[0]!.headers.get(MANAGER_HEADER)).toBe("assistant");
+    expect(byManager.assistant).toEqual([]);
+    expect(byManager["work-assistant"]).toEqual([recB]);
+    expect(known("recordings", PHONE_ID)).toEqual(recB);
+    expect(lists.get(listKey("meetings"))?.items).toEqual([recB]);
+    expect(lists.get(listKey("recordings"))?.items).toEqual([recB]);
+    expect(searches.get(searchKey("sprint"))).toEqual([{ entry: recB, count: 1 }]);
+    expect(row("Work sprint planning")).toBeTruthy();
+
+    chooseManager("assistant");
+    expect(known("recordings", PHONE_ID)).toBeUndefined();
+    expect(lists.get(listKey("meetings"))?.items).toEqual([]);
+    expect(lists.get(listKey("recordings"))?.items).toEqual([]);
+    expect(searches.get(searchKey("sprint"))).toBeUndefined();
+  });
+
+  it("omits X-Persona-Manager when deleting a recording from the Meetings list on a legacy Hub without a roster", async () => {
+    vi.useFakeTimers();
+    resetManagerChoice();
+    lists.clear();
+    searches.clear();
+    await renderMeetingsList();
+    await openContextMenuAndConfirm("Sprint planning");
+
+    await act(async () => {
+      vi.advanceTimersByTime(RECORDING_DELETE_UNDO_MS);
+    });
+    await flushMicrotasks();
+
+    expect(calls.some((c) => c.method === "GET" && c.path === "/managers")).toBe(true);
+    expect(deleteCalls()).toHaveLength(1);
     expect(deleteCalls()[0]!.headers.get(MANAGER_HEADER)).toBeNull();
+    expect(known("recordings", PHONE_ID)).toBeUndefined();
+    expect(lists.get(listKey("meetings"))?.items?.some((x) => x.id === PHONE_ID)).toBe(false);
   });
 
   it.each([
@@ -727,8 +805,85 @@ describe("deleting from the recording detail page and refreshing linked projects
 
     const projectReadsAfter = calls.filter((c) => c.method === "GET" && c.path === "/kb/projects/alpha").length;
     expect(deleteCalls().map((c) => c.path)).toEqual([`/kb/recordings/${PHONE_ID}`]);
+    expect(deleteCalls()[0]!.headers.get(MANAGER_HEADER)).toBe("assistant");
     expect(projectReadsAfter).toBe(projectReadsBefore + 1);
     expect(host.textContent).not.toContain("Sprint planning");
     expect(host.textContent).toContain("Ada");
+  });
+
+  it("omits X-Persona-Manager when deleting a recording from detail on a legacy Hub without a roster", async () => {
+    vi.useFakeTimers();
+    resetManagerChoice();
+    settleRosterDefault();
+    window.history.replaceState({}, "", `/kb/recordings/${PHONE_ID}`);
+    await renderDetail("recordings", PHONE_ID);
+
+    const delBtn = host.querySelector<HTMLButtonElement>('[data-testid="recording-delete"]');
+    expect(delBtn).toBeTruthy();
+    await act(async () => delBtn!.click());
+    await act(async () => dialogButton(t("knowledge-kblist.delete"))!.click());
+    await flushMicrotasks();
+
+    await act(async () => {
+      vi.advanceTimersByTime(RECORDING_DELETE_UNDO_MS);
+    });
+    await flushMicrotasks();
+
+    expect(deleteCalls()).toHaveLength(1);
+    expect(deleteCalls()[0]!.headers.get(MANAGER_HEADER)).toBeNull();
+  });
+
+  it("invalidates only the original default's cache when the roster default changes during Undo", async () => {
+    vi.useFakeTimers();
+    const recA = recordings[0]!;
+    const recB = recEntry({ id: PHONE_ID, name: "Work sprint planning", extra: "phone" });
+
+    // Seed original default ("assistant") cache and delete from KBDetail.
+    remember([recA]);
+    lists.set(listKey("meetings"), { items: [recA] });
+    lists.set(listKey("recordings"), { items: [recA] });
+    searches.set(searchKey("sprint"), [{ entry: recA, count: 1 }]);
+    window.history.replaceState({}, "", `/kb/recordings/${PHONE_ID}`);
+    await renderDetail("recordings", PHONE_ID);
+
+    const delBtn = host.querySelector<HTMLButtonElement>('[data-testid="recording-delete"]');
+    expect(delBtn).toBeTruthy();
+    await act(async () => delBtn!.click());
+    await act(async () => dialogButton(t("knowledge-kblist.delete"))!.click());
+    await flushMicrotasks();
+
+    // Roster default moves to "work-assistant" while A's delete is in its Undo window, and B's lists load.
+    await act(async () => {
+      setRosterDefault("work-assistant");
+    });
+    remember([recB]);
+    lists.set(listKey("meetings"), { items: [recB] });
+    lists.set(listKey("recordings"), { items: [recB] });
+    searches.set(searchKey("sprint"), [{ entry: recB, count: 1 }]);
+    recordings = [recB];
+    meetings = [];
+    await renderMeetingsList();
+    expect(row("Work sprint planning")).toBeTruthy();
+
+    await act(async () => {
+      vi.advanceTimersByTime(RECORDING_DELETE_UNDO_MS);
+    });
+    await flushMicrotasks();
+
+    expect(deleteCalls()).toHaveLength(1);
+    expect(deleteCalls()[0]!.headers.get(MANAGER_HEADER)).toBe("assistant");
+    // B's cache and live list remain intact.
+    expect(known("recordings", PHONE_ID)).toEqual(recB);
+    expect(lists.get(listKey("meetings"))?.items).toEqual([recB]);
+    expect(lists.get(listKey("recordings"))?.items).toEqual([recB]);
+    expect(searches.get(searchKey("sprint"))).toEqual([{ entry: recB, count: 1 }]);
+    expect(row("Work sprint planning")).toBeTruthy();
+
+    // Original default A's deleted recording and searches were purged.
+    chooseManager("assistant");
+    expect(known("recordings", PHONE_ID)).toBeUndefined();
+    expect(lists.get(listKey("meetings"))?.items).toEqual([]);
+    expect(lists.get(listKey("recordings"))?.items).toEqual([]);
+    expect(searches.get(searchKey("sprint"))).toBeUndefined();
   });
 });

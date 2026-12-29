@@ -125,11 +125,15 @@ const clickUndo = async (name: string) => {
   await flush();
 };
 
-async function show(manager: string | null = null, kind: "projects" | "docs" | "meetings" = "projects") {
+async function show(
+  manager: string | null = null,
+  kind: "projects" | "docs" | "meetings" = "projects",
+  selected?: { kind: string; id: string },
+) {
   await act(async () => {
     chooseManager(manager);
     root.render(<>
-      <ListPane key={shownManager()} kind={kind} detailOpen={false} reloadKey={0} onToggleSidebar={() => {}} onOpen={() => {}} />
+      <ListPane key={shownManager()} kind={kind} selected={selected} detailOpen={false} reloadKey={0} onToggleSidebar={() => {}} onOpen={() => {}} />
       <Toasts />
     </>);
   });
@@ -539,5 +543,60 @@ describe("deleting a project from the knowledge list", () => {
     }
     expect(taken.every((count) => count >= 3)).toBe(true);
     expect(expected.filter(({ method }) => method === "POST").length).toBeGreaterThan(0);
+  });
+
+  it("navigates away from the open deleted project even if Cancel closed the dialog while DELETE was pending", async () => {
+    enableRoster();
+    deleteGate = deferred();
+    window.history.replaceState({}, "", "/kb/projects/alpha");
+    await show(B, "projects", { kind: "projects", id: "alpha" });
+    await deleteAlpha(other.name);
+    await act(async () => dialogButton(t("common.cancel")).click());
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    expect(window.location.pathname).toBe("/kb/projects/alpha");
+    await act(async () => deleteGate!.resolve());
+    await flush();
+    expect(window.location.pathname).toBe("/kb/projects");
+  });
+
+  it("does not navigate when another project or assistant is selected before a cancelled-dialog DELETE settles", async () => {
+    enableRoster();
+    projects[B].push(project("beta", "Beta"));
+    deleteGate = deferred();
+    window.history.replaceState({}, "", "/kb/projects/alpha");
+    await show(B, "projects", { kind: "projects", id: "alpha" });
+    await deleteAlpha(other.name);
+    await act(async () => dialogButton(t("common.cancel")).click());
+    window.history.replaceState({}, "", "/kb/projects/beta");
+    await show(B, "projects", { kind: "projects", id: "beta" });
+    await act(async () => deleteGate!.resolve());
+    await flush();
+    expect(window.location.pathname).toBe("/kb/projects/beta");
+
+    // Switching to another assistant that also has an open project with the same slug must not navigate away.
+    projects[B] = [other];
+    deleteGate = deferred();
+    window.history.replaceState({}, "", "/kb/projects/alpha");
+    await act(async () => {
+      chooseManager(B);
+      root.render(<>
+        <ListPane kind="projects" selected={{ kind: "projects", id: "alpha" }} detailOpen={false} reloadKey={0} onToggleSidebar={() => {}} onOpen={() => {}} />
+        <Toasts />
+      </>);
+    });
+    await flush();
+    await deleteAlpha(other.name);
+    await act(async () => dialogButton(t("common.cancel")).click());
+    await act(async () => {
+      chooseManager(null);
+      root.render(<>
+        <ListPane kind="projects" selected={{ kind: "projects", id: "alpha" }} detailOpen={false} reloadKey={0} onToggleSidebar={() => {}} onOpen={() => {}} />
+        <Toasts />
+      </>);
+    });
+    await flush();
+    await act(async () => deleteGate!.resolve());
+    await flush();
+    expect(window.location.pathname).toBe("/kb/projects/alpha");
   });
 });

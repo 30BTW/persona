@@ -116,25 +116,25 @@ describe("a page that stays while another assistant becomes current", () => {
   it("reads the knowledge base again as the new assistant, never painting the last one's cached list", async () => {
     setRoster(ROSTER);
     await render({ name: "kb", kind: "docs" });
-    expect(reads("/api/v1/kb/docs")).toEqual(["default"]);
-    expect(host.textContent).toContain("Doc of default");
+    expect(reads("/api/v1/kb/docs")).toEqual(["assistant"]);
+    expect(host.textContent).toContain("Doc of assistant");
 
     // the new assistant's answer is slow: until it comes the list is loading, not the default's list from the cache
     hold = "m-2";
     await switchTo("m-2");
-    expect(reads("/api/v1/kb/docs")).toEqual(["default", "m-2"]);
-    expect(host.textContent).not.toContain("Doc of default");
+    expect(reads("/api/v1/kb/docs")).toEqual(["assistant", "m-2"]);
+    expect(host.textContent).not.toContain("Doc of assistant");
     expect(host.textContent).toContain("加载中");
     await act(async () => held.get("m-2")!.forEach((go) => go()));
     await flush();
     expect(host.textContent).toContain("Doc of m-2");
 
-    // back to the default: its cached list paints at once (it is its own) and is read again
+    // back to the default: its cached list paints at once (it is its own) and is read again with the confirmed default named
     hold = "";
     await switchTo(null);
-    expect(host.textContent).toContain("Doc of default");
+    expect(host.textContent).toContain("Doc of assistant");
     expect(host.textContent).not.toContain("Doc of m-2");
-    expect(reads("/api/v1/kb/docs").at(-1)).toBe("default");
+    expect(reads("/api/v1/kb/docs").at(-1)).toBe("assistant");
   });
 
   it("reads again as the default when the kept pick's manager left the roster", async () => {
@@ -159,7 +159,7 @@ describe("a page that stays while another assistant becomes current", () => {
     expect(reads("/api/v1/kb/docs")).toEqual(["m-gone"]);
     await act(async () => setRoster(ROSTER));
     await flush();
-    expect(reads("/api/v1/kb/docs")).toEqual(["m-gone", "default"]);
-    expect(host.textContent).toContain("Doc of default");
+    expect(reads("/api/v1/kb/docs")).toEqual(["m-gone", "assistant"]);
+    expect(host.textContent).toContain("Doc of assistant");
   });
 });

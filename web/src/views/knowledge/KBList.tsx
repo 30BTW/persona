@@ -222,7 +222,7 @@ export function ListPane({ kind, selected, detailOpen, reloadKey, onToggleSideba
   }, [hasNonDayRecording, reloadKey, retry, scope]);
 
   useEffect(() => subscribeRecordingDeleteCommitted((event) => {
-    if (event.scope !== scope) return;
+    if (event.cacheScope !== cacheScope) return;
     const lower = event.id.toLowerCase();
     setList((prev) => {
       if (!prev?.items) return prev;
@@ -250,16 +250,16 @@ export function ListPane({ kind, selected, detailOpen, reloadKey, onToggleSideba
       return next.length === prev.results.length ? prev : { ...prev, results: next };
     });
     if (kind === "meetings" && event.hadImported) setRetry((x) => x + 1);
-  }), [scope, kind]);
+  }), [cacheScope, kind]);
 
   const visibleItems = useMemo(
     () => (list?.items ? list.items.filter((e) => !(e.kind === "recordings" && isRecordingHidden(e.id, scope))) : undefined),
     // deleteVersion updates whenever a recording enters/leaves the local undo window or in-flight delete set.
-    [list, scope, deleteVersion],
+    [list, scope, cacheScope, deleteVersion],
   );
   const visibleFound = useMemo(
     () => (found ? { ...found, results: found.results.filter((r) => !(r.entry.kind === "recordings" && isRecordingHidden(r.entry.id, scope))) } : null),
-    [found, scope, deleteVersion],
+    [found, scope, cacheScope, deleteVersion],
   );
   const sections = useMemo(() => (visibleItems ? groupEntries(kind, visibleItems, tag) : []), [visibleItems, kind, tag]);
   const first = sections[0]?.items[0];
@@ -356,7 +356,7 @@ export function ListPane({ kind, selected, detailOpen, reloadKey, onToggleSideba
     if (viewCurrent()) {
       setConfirm((dialog) => dialog?.id === id ? null : dialog);
       const active = view.current;
-      if (active?.confirmationId === id && active.selected?.kind === e.kind && active.selected.id === e.id) {
+      if (active?.selected?.kind === e.kind && active.selected.id === e.id) {
         navigate({ name: "kb", kind: "projects" });
       }
     }
@@ -388,12 +388,17 @@ export function ListPane({ kind, selected, detailOpen, reloadKey, onToggleSideba
   };
   const deleteRecording = (e: KBEntry) => {
     setConfirm(null);
-    if (!scheduleRecordingDelete({ entry: e, scope })) return;
+    const token = getToken();
+    const headers = stampedHeaders(cacheScope || undefined);
+    const auth = token || headers
+      ? { ...(token ? { token, tokenOwner: owner } : {}), ...(headers ? { headers } : {}) }
+      : undefined;
+    if (!scheduleRecordingDelete({ entry: e, scope, cacheScope, auth })) return;
     if (isSel(e)) navigate({ name: "kb", kind: "meetings" }, true);
   };
   const onRowMenu = (e: KBEntry) => {
     if (e.kind === "projects") return (at: MenuAt) => setRowMenu({ e, at });
-    if (canDeleteRecordingEntry(e, activeRecordingIds, scope)) return (at: MenuAt) => setRowMenu({ e, at });
+    if (canDeleteRecordingEntry(e, activeRecordingIds, scope, cacheScope)) return (at: MenuAt) => setRowMenu({ e, at });
     return undefined;
   };
 
