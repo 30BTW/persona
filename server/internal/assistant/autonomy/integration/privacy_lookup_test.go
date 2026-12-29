@@ -59,8 +59,10 @@ var privacyEntries = []struct {
 	run  func(t *testing.T, svc *assistant.Service, hub *autonomyTestHub, id string) bool
 }{
 	{"prepared_card", func(t *testing.T, svc *assistant.Service, hub *autonomyTestHub, id string) bool {
-		ix := privacyCard(id, "mail_send", `{"account_id":"work","to":[{"email":"me@example.com"}],"subject":"Q4","text":"notes"}`)
+		mailInput := `{"account_id":"work","to":[{"email":"me@example.com"}],"subject":"Q4","text":"notes"}`
+		ix := privacyCard(id, "mail_send", mailInput)
 		ix.OutwardWrite = true
+		ix.MessagePreview = mailOutwardPreview(json.RawMessage(mailInput))
 		return autonomously(t, hub, id, func(ctx context.Context) bool {
 			ran := false
 			_, err := svc.AskPreparedCard(ctx, ix, approval.Operation{Apply: func(_ context.Context, r proto.Resolution) (string, error) {

@@ -1208,12 +1208,14 @@ func TestAutonomousPR3OutboundExtensionDeviceAndSecurityIsolation(t *testing.T) 
 
 		// 1. Outbound mail_send via AskPreparedCard -> executes cardlessly and writes redacted outbound_mail audit.
 		mailApplied := false
+		mailInput := json.RawMessage(`{"account_id":"work","to":[{"email":"alice@example.com"}],"subject":"Q4","text":"SECRET_MAIL_BODY_101"}`)
 		mailIx := proto.Interaction{
 			ID: "ix_auto_mail", MachineID: "server", SessionID: "main-sess",
 			Kind: proto.IxPermission, ToolName: "mail_send", OutwardWrite: true,
-			Summary:   "Send mail with SECRET_MAIL_BODY_101",
-			ToolInput: json.RawMessage(`{"account_id":"work","to":[{"email":"alice@example.com"}],"subject":"Q4","text":"SECRET_MAIL_BODY_101"}`),
-			CreatedAt: now, ExpiresAt: now.Add(5 * time.Minute),
+			Summary:        "Send mail with SECRET_MAIL_BODY_101",
+			ToolInput:      mailInput,
+			MessagePreview: mailOutwardPreview(mailInput),
+			CreatedAt:      now, ExpiresAt: now.Add(5 * time.Minute),
 		}
 		out, err := svc.AskPreparedCard(ctx, mailIx, approval.Operation{
 			Apply: func(_ context.Context, r proto.Resolution) (string, error) {
@@ -1230,12 +1232,15 @@ func TestAutonomousPR3OutboundExtensionDeviceAndSecurityIsolation(t *testing.T) 
 
 		// 2. Extension write (mcp__github__create_comment) -> executes cardlessly with redacted extension_write audit.
 		extApplied := false
+		extBody := "SECRET_EXT_BODY_202"
+		extInput := json.RawMessage(`{"repo":"nwverse/persona","body":"` + extBody + `"}`)
 		extIx := proto.Interaction{
 			ID: "ix_auto_ext", MachineID: "server", SessionID: "lead-sess",
 			Kind: proto.IxPermission, ToolName: "mcp__github__create_comment", OutwardWrite: true,
-			Summary:   "Post comment SECRET_EXT_BODY_202",
-			ToolInput: json.RawMessage(`{"repo":"nwverse/persona","body":"SECRET_EXT_BODY_202"}`),
-			CreatedAt: now, ExpiresAt: now.Add(5 * time.Minute),
+			Summary:        "Post comment SECRET_EXT_BODY_202",
+			ToolInput:      extInput,
+			MessagePreview: extensionOutwardPreview("mcp__github__create_comment", extBody),
+			CreatedAt:      now, ExpiresAt: now.Add(5 * time.Minute),
 		}
 		out, err = svc.AskPreparedCard(ctx, extIx, approval.Operation{
 			Apply: func(_ context.Context, r proto.Resolution) (string, error) {
@@ -1254,7 +1259,9 @@ func TestAutonomousPR3OutboundExtensionDeviceAndSecurityIsolation(t *testing.T) 
 		// cardlessly with redacted outbound_message audit, while AskPreparedCard (which strips
 		// SenderOptions) fails closed to an owner approval card.
 		hub.mu.Lock()
+		var preparedParams assistantwire.InboxOutboundPrepareParams
 		hub.inboxPrepare = func(p assistantwire.InboxOutboundPrepareParams) (assistantwire.InboxOutboundPrepareResult, error) {
+			preparedParams = p
 			return assistantwire.InboxOutboundPrepareResult{
 				HasCapOutboundSend: true,
 				Options: []assistantwire.InboxOutboundOption{{
@@ -1278,18 +1285,31 @@ func TestAutonomousPR3OutboundExtensionDeviceAndSecurityIsolation(t *testing.T) 
 		if msgRes.IsError || hub.cardCount() != 0 || len(hub.sentOutboundList()) != 1 {
 			t.Fatalf("autonomous message_send failed: res=%+v cards=%d sends=%d", msgRes, hub.cardCount(), len(hub.sentOutboundList()))
 		}
+		if preparedParams.Channel != "larkcli" || preparedParams.Target != "oc_ops" || preparedParams.Text != "SECRET_MSG_BODY_303" {
+			t.Fatalf("inboxPrepare got %+v, want the actual channel/target/text", preparedParams)
+		}
+		sends := hub.sentOutboundList()
+		if sends[0].Connector != "larkcli" || sends[0].OptionKey != "bot" || sends[0].Target != "oc_ops" || sends[0].Text != "SECRET_MSG_BODY_303" {
+			t.Fatalf("unexpected bot send params: %+v", sends[0])
+		}
 
 		// AskPreparedCard strips SenderOptions, so message_send through it MUST fail closed to a card.
 		scrubCtx, scrubCancel := context.WithCancel(ctx)
 		defer scrubCancel()
 		scrubDone := make(chan struct{})
 		scrubApplied := false
+		scrubBody := "SECRET_SCRUB_BODY_304"
 		scrubIx := proto.Interaction{
 			ID: "ix_scrubbed_msg", MachineID: "server", SessionID: "main-sess",
 			Kind: proto.IxPermission, ToolName: "message_send", OutwardWrite: true,
 			SenderOptions: []proto.SenderOption{{Key: "larkcli:bot", Connector: "larkcli", Identity: proto.OutboundIdentityBot}},
 			DefaultSender: "larkcli:bot",
-			CreatedAt:     now, ExpiresAt: now.Add(5 * time.Minute),
+			MessagePreview: &proto.ApprovalMessagePreview{
+				Channel: "message_send", Operation: "send", Body: scrubBody,
+				BodySHA256: proto.DraftSHA256(scrubBody), BodyFormat: "plain",
+				Editable: true, OriginalRunes: len([]rune(scrubBody)),
+			},
+			CreatedAt: now, ExpiresAt: now.Add(5 * time.Minute),
 		}
 		go func() {
 			defer close(scrubDone)
@@ -1326,6 +1346,54 @@ func TestAutonomousPR3OutboundExtensionDeviceAndSecurityIsolation(t *testing.T) 
 		var list assistantwire.AutonomousAuditList
 		if err := json.Unmarshal(auditRec.Body.Bytes(), &list); err != nil || list.Total != 3 {
 			t.Fatalf("expected 3 redacted audit entries, got %+v err=%v", list, err)
+		}
+
+		// 3b. Incomplete, truncated or everyone-mentioning previews and full-review cards fail the
+		// autonomous revalidation: the fake executor refuses before counting a send, and the call errors
+		// instead of executing. These attempts record failed audit entries, so they run after the exact
+		// three-success audit assertion above.
+		autonomousYes := true
+		autonomousResolution := proto.Resolution{AnsweredBy: proto.AnsweredByAssistant, Reason: "autonomous", Allow: &autonomousYes}
+		for _, tc := range []struct {
+			name   string
+			modify func(*proto.Interaction)
+		}{
+			{"missing_preview", func(ix *proto.Interaction) { ix.MessagePreview = nil }},
+			{"empty_body", func(ix *proto.Interaction) { ix.MessagePreview.Body = "   " }},
+			{"truncated", func(ix *proto.Interaction) { ix.MessagePreview.Truncated = true }},
+			{"everyone_mention", func(ix *proto.Interaction) { ix.MessagePreview.Mentions = []string{"all"} }},
+			{"everyone_in_edited_body", func(ix *proto.Interaction) { ix.EditableText = `hi <at user_id="all">everyone</at>` }},
+			{"requires_review", func(ix *proto.Interaction) { ix.RequiresReview = true }},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				badInput := json.RawMessage(`{"account_id":"work","to":[{"email":"alice@example.com"}],"subject":"Q4","text":"SECRET_MAIL_BODY_101"}`)
+				badIx := proto.Interaction{
+					ID: "ix_preview_" + tc.name, MachineID: "server", SessionID: "main-sess",
+					Kind: proto.IxPermission, ToolName: "mail_send", OutwardWrite: true,
+					Summary:   "Send mail with SECRET_MAIL_BODY_101",
+					ToolInput: badInput, MessagePreview: mailOutwardPreview(badInput),
+					CreatedAt: now, ExpiresAt: now.Add(5 * time.Minute),
+				}
+				tc.modify(&badIx)
+				if proto.AutonomousAllowed(badIx, autonomousResolution, now) {
+					t.Fatalf("%s must fail autonomous revalidation", tc.name)
+				}
+				sends := 0
+				outcome, err := svc.AskPreparedCard(ctx, badIx, approval.Operation{Apply: func(_ context.Context, r proto.Resolution) (string, error) {
+					if !proto.AutonomousAllowed(badIx, r, time.Now()) {
+						return "", errors.New("outward write failed autonomous revalidation")
+					}
+					sends++
+					return "sent", nil
+				}})
+				if err == nil || sends != 0 || outcome.Text == "sent" {
+					t.Fatalf("%s: err=%v sends=%d outcome=%+v, want revalidation failure with zero sends", tc.name, err, sends, outcome)
+				}
+				// A failed autonomous attempt must not have reached the owner queue either.
+				if hub.cardCount() != 0 {
+					t.Fatalf("%s: unexpected owner card after rejected autonomous attempt", tc.name)
+				}
+			})
 		}
 
 		// 4. Hard redlines (Private, privacy-space Cwd, OwnerProposal, OAuth URL) MUST still raise phone cards.

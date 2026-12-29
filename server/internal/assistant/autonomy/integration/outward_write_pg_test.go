@@ -3,6 +3,7 @@ package integration_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -134,22 +135,102 @@ func (e *outwardExt) OutwardWrite(name string, args json.RawMessage) (bool, stri
 	return false, ""
 }
 
+// mailOutwardPreview builds the same canonical preview the mail extension carries from its draft: the
+// actual body and recipients, never a summary that hides the content. The test mail tool accepts either a
+// single "to" string or a list of address objects.
+func mailOutwardPreview(input json.RawMessage) *proto.ApprovalMessagePreview {
+	var raw struct {
+		AccountID string          `json:"account_id"`
+		To        json.RawMessage `json:"to"`
+		Subject   string          `json:"subject"`
+		Text      string          `json:"text"`
+	}
+	_ = json.Unmarshal(input, &raw)
+	recipients := mailPreviewRecipients(raw.To)
+	return &proto.ApprovalMessagePreview{
+		Channel:        "mail_send",
+		Operation:      "send",
+		TargetName:     strings.Join(recipients, ", "),
+		TargetID:       proto.ApprovalMessageTargetID(raw.AccountID),
+		Subject:        raw.Subject,
+		SenderIdentity: "user",
+		BodyFormat:     "plain",
+		Body:           raw.Text,
+		BodySHA256:     proto.DraftSHA256(raw.Text),
+		OriginalRunes:  len([]rune(raw.Text)),
+	}
+}
+
+func mailPreviewRecipients(raw json.RawMessage) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	var single string
+	if json.Unmarshal(raw, &single) == nil {
+		if strings.TrimSpace(single) != "" {
+			return []string{single}
+		}
+		return nil
+	}
+	var addresses []struct {
+		Name  string `json:"name"`
+		Email string `json:"email"`
+	}
+	if json.Unmarshal(raw, &addresses) != nil {
+		return nil
+	}
+	recipients := make([]string, 0, len(addresses))
+	for _, address := range addresses {
+		if address.Name != "" {
+			recipients = append(recipients, address.Name+" <"+address.Email+">")
+		} else {
+			recipients = append(recipients, address.Email)
+		}
+	}
+	return recipients
+}
+
+// extensionOutwardPreview builds the canonical mcp_outward preview for a simulated extension write,
+// with the exact comment body its call sends.
+func extensionOutwardPreview(tool string, body string) *proto.ApprovalMessagePreview {
+	return &proto.ApprovalMessagePreview{
+		Channel:        "mcp_outward",
+		Operation:      "write",
+		TargetName:     tool,
+		TargetID:       proto.ApprovalMessageTargetID(tool),
+		SenderIdentity: "user",
+		BodyFormat:     "plain",
+		Body:           body,
+		BodySHA256:     proto.DraftSHA256(body),
+		Editable:       true,
+		OriginalRunes:  len([]rune(body)),
+	}
+}
+
 // askOutward puts write id up in session through the prepared-card bridge and reports whether it raised a card for
-// the owner (true) or ran without one (false).
+// the owner (true) or ran without one (false). The fake executor verifies the same autonomous authorization the
+// real sender re-checks before recording a send.
 func askOutward(t *testing.T, ctx context.Context, svc *assistant.Service, hub *autonomyTestHub, session, id string) bool {
 	t.Helper()
 	wctx, wcancel := context.WithCancel(ctx)
 	defer wcancel()
 	now := time.Now().UTC()
+	ix := proto.Interaction{
+		ID: id, MachineID: "server", SessionID: session,
+		Kind: proto.IxPermission, ToolName: "mail_send", OutwardWrite: true,
+		ToolInput: json.RawMessage(`{"to":"team@example.com","text":"hello"}`),
+		CreatedAt: now, ExpiresAt: now.Add(5 * time.Minute),
+	}
+	ix.MessagePreview = mailOutwardPreview(ix.ToolInput)
 	done := make(chan bool, 1)
 	go func() {
 		applied := false
-		_, _ = svc.AskPreparedCard(wctx, proto.Interaction{
-			ID: id, MachineID: "server", SessionID: session,
-			Kind: proto.IxPermission, ToolName: "mail_send", OutwardWrite: true,
-			ToolInput: json.RawMessage(`{"to":"team@example.com","text":"hello"}`),
-			CreatedAt: now, ExpiresAt: now.Add(5 * time.Minute),
-		}, approval.Operation{Apply: func(context.Context, proto.Resolution) (string, error) {
+		_, _ = svc.AskPreparedCard(wctx, ix, approval.Operation{Apply: func(_ context.Context, r proto.Resolution) (string, error) {
+			if !proto.AutonomousAllowed(ix, r, time.Now()) {
+				// A real executor refuses the write when the card no longer carries valid autonomous approval;
+				// never count the call as sent.
+				return "", errors.New("outward write failed autonomous revalidation")
+			}
 			applied = true
 			return "sent", nil
 		}})
