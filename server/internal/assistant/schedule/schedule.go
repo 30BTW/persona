@@ -494,7 +494,8 @@ type ScheduleRun struct {
 	// WatchExtendedUntil bounds late notification correlation. The outcome write clips it to settlement time.
 	WatchExtendedUntil time.Time `json:"watch_extended_until,omitzero"`
 	// QuestionChecks names only the IDs in the task input, never the private source material.
-	QuestionChecks checkBatch `json:"question_checks,omitzero"`
+	QuestionChecks checkBatch   `json:"question_checks,omitzero"`
+	ToolRecovery   toolRecovery `json:"tool_recovery,omitzero"`
 	// StateClaim is the saved state a recurring run may still replace once no watcher owns it (schedule_state.go).
 	StateClaim runStateClaim `json:"state_claim,omitzero"`
 	// Of is when the scheduler started this run (the task's LastRun then; "Run now"'s tap): a run that finishes after a
@@ -3527,7 +3528,6 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 		ctx           context.Context
 		cancelVerify  context.CancelFunc
 		replayed      bool
-		missingChecks bool
 	)
 	for {
 		ended, _ := c.waitRunTurn(window.ctx, m.ID, run.SessionID, nil, watch.rebuilt || replayed, watch.baseline, working, func() context.Context {
@@ -3673,6 +3673,9 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 					return
 				}
 			}
+			if t.StateNote.Rev() != 0 && run.Conversation == "resumed" {
+				run.ToolRecovery.ShellOnly = shellOnlyTurn(run, verifiedItems)
+			}
 			var checksKnown bool
 			if text, checksKnown = c.questionCheckFailure(ctx, run); !checksKnown {
 				saveStagedState = true
@@ -3681,7 +3684,7 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 				return
 			}
 			if text != "" {
-				missingChecks = true
+				run.ToolRecovery.ChecksMissing = true
 				break
 			}
 			if t.PageID != "" && c.pageRoutineRunEvidenceStatus(ctx, t, run, &lastPageAcceptanceLog) != "current" {
@@ -3769,7 +3772,7 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 	hasPendingWake := c.hasPendingTransientWake(m.ID, run.SessionID)
 	// A completed turn missing source checks may already have acted. Keep
 	// outstanding checks due, but never replay the entire task to collect them.
-	runtimeStopped := missingChecks || sessionCode == proto.TurnErrorRuntimeRetryStopped
+	runtimeStopped := run.ToolRecovery.ChecksMissing || sessionCode == proto.TurnErrorRuntimeRetryStopped
 	rec := scheduledRecovery{}
 	if !runtimeStopped && !run.Retried && !hasPendingWake && backoffCode == "" {
 		rec = c.runRecovery(ctx, m.ID, run.SessionID, failedSession, hasSession, full, now)

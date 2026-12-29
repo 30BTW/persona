@@ -86,6 +86,8 @@ func (current *ScheduleRun) settle(r ScheduleRun, status, errText string) bool {
 	current.Phase = phase
 	current.WaitingAtExit = phase == assistantwire.ScheduleUnconfirmed && r.WaitingAtExit
 	current.Status, current.Error = status, errText
+	current.ToolRecovery.ChecksMissing = r.ToolRecovery.ChecksMissing
+	current.ToolRecovery.ShellOnly = r.ToolRecovery.ShellOnly
 	if r.DeliveryUnknown {
 		current.DeliveryUnknown = true
 	} else if current.DeliveryUnknown && wasUnconfirmed && !phase.Unresolved() && r.SessionID != "" {

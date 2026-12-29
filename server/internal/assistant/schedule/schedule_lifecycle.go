@@ -25,6 +25,7 @@ func historyResponse(runs []ScheduleRun) map[string]any {
 		runs[i].ProgressSaved = runs[i].StateClaim.Saved != 0
 		runs[i].StateClaim = runStateClaim{}
 		runs[i].QuestionChecks = checkBatch{}
+		runs[i].ToolRecovery = toolRecovery{}
 		if !runs[i].Phase.Unresolved() && !runs[i].DeliveryUnknown {
 			final = append(final, runs[i])
 		}
@@ -327,6 +328,7 @@ func (c *Component) ReconcileRun(ctx context.Context, machine, sid string) {
 			if text, known = c.questionCheckFailure(ctx, r); !known {
 				return
 			}
+			r.ToolRecovery.ChecksMissing = text != ""
 		}
 		r.DeliveryUnknown = false // the exact injected prompt and its end prove delivery
 		switch {

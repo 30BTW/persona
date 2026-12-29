@@ -91,7 +91,7 @@ func TestScheduledQuestionReceipts(t *testing.T) {
 				}
 				synctest.Wait()
 				got := c.sched.Runs[0]
-				if got.Phase != assistantwire.ScheduleFailed || got.Status != RunFailed || got.Error == "" || c.sched.Tasks[0].StateNote != nil {
+				if got.Phase != assistantwire.ScheduleFailed || got.Status != RunFailed || got.Error == "" || !got.ToolRecovery.ChecksMissing || c.sched.Tasks[0].StateNote != nil {
 					t.Fatalf("missing receipt accepted: %s / %s (%s)", got.Phase, got.Status, got.Error)
 				}
 				if sends, _ := h.sendRecords(); len(sends) != 0 {

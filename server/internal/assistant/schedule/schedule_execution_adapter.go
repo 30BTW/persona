@@ -414,6 +414,8 @@ func (c *Component) runTaskOnce(t Task, due, now time.Time, manual, retried bool
 			return taskAttemptResult{sess: sess, err: err, handled: true}
 		case fresh || clean:
 			// Keep the prior session for busy detection, then start a new one below.
+		case c.replaceStalledConversation(ctx, t, run):
+			run.ToolRecovery.Replaced = true
 		default:
 			resumed := ex
 			// Older snapshots without provenance may have started with explicit choices.
