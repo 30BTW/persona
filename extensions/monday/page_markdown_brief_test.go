@@ -19,7 +19,7 @@ func TestMarkdownBriefToggleAndExportAcrossUIVersionsAndLocales(t *testing.T) {
 	a := f.app(now)
 	for _, locale := range []string{"en", "zh-Hans", "ja"} {
 		tx := textsFor(locale)
-		for _, version := range []int{1, 2, 3, 6} {
+		for _, version := range []int{1, 2, 3, 4, 5, 6} {
 			r := &ext.UIRequest{UIParams: wire.UIParams{Locale: locale, UIVersion: version}}
 			detail, err := a.page(t.Context(), r, pageState{Mode: "detail", BoardID: 7, BoardName: "Reading", ItemID: 1})
 			if err != nil {
@@ -408,5 +408,55 @@ func TestMarkdownTitleAndLineTruncationNoticesAreTrilingualAndPassCheckView(t *t
 				t.Fatalf("%s title-and-lines section items = %d, want 3", locale, len(sec.Items))
 			}
 		}
+	}
+}
+
+func TestDetailMarkdownBoundaryKeepsStateAndRenderingConsistent(t *testing.T) {
+	clearProxyEnv(t)
+	now := focusPageNow()
+	items := focusPageItems(now)
+	f := newFocusPageFake(t, now, map[string]itemsPage{"": {Items: items}}, items, sampleBoard())
+	a := f.app(now)
+	tx := textsFor("en")
+
+	// A near-limit state with a huge BoardName still keeps ShowMarkdown by
+	// dropping the presentation-only BoardName first; state and rendering agree.
+	keep, err := a.page(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6}}, pageState{Mode: "detail", BoardID: 7, BoardName: strings.Repeat("N", wire.StateMost), ItemID: 1, ShowMarkdown: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wire.CheckView(keep); err != nil {
+		t.Fatal(err)
+	}
+	if len(keep.State) > wire.StateMost {
+		t.Fatalf("keep state exceeds StateMost: %d", len(keep.State))
+	}
+	if st := decodePageState(t, keep.State); !st.ShowMarkdown {
+		t.Fatalf("state dropped ShowMarkdown while brief was kept: %+v", st)
+	}
+	if focusPageSection(keep, tx.markdownTitle) == nil {
+		t.Fatal("markdown section missing while state kept ShowMarkdown")
+	}
+	if toggle := focusPageFind(keep.Sections[0].Items, func(c wire.Component) bool { return c.Action != nil && c.Action.ID == "markdown" }); toggle == nil || toggle.Title != tx.hideMarkdown {
+		t.Fatalf("toggle = %+v, want %q", toggle, tx.hideMarkdown)
+	}
+
+	// When even the bounded state has to cut ShowMarkdown, no brief section is
+	// rendered and the toggle says Show, matching the md=false state.
+	cut := detailViewWithToken(&ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6}}, pageState{Mode: "detail", BoardID: 7, ItemID: 1, FocusFilter: strings.Repeat("x", wire.StateMost), ShowMarkdown: true}, sampleBoard(), sampleItem(), "")
+	if err := wire.CheckView(cut); err != nil {
+		t.Fatal(err)
+	}
+	if len(cut.State) > wire.StateMost {
+		t.Fatalf("cut state exceeds StateMost: %d", len(cut.State))
+	}
+	if st := decodePageState(t, cut.State); st.ShowMarkdown {
+		t.Fatalf("cut state kept ShowMarkdown: %+v", st)
+	}
+	if focusPageSection(cut, tx.markdownTitle) != nil {
+		t.Fatal("markdown section rendered while state cut ShowMarkdown")
+	}
+	if toggle := focusPageFind(cut.Sections[0].Items, func(c wire.Component) bool { return c.Action != nil && c.Action.ID == "markdown" }); toggle == nil || toggle.Title != tx.showMarkdown {
+		t.Fatalf("toggle = %+v, want %q", toggle, tx.showMarkdown)
 	}
 }

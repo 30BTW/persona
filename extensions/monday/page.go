@@ -29,7 +29,7 @@ const (
 	// minSegmentedUIVersion and minCodeUIVersion are the first UI versions that
 	// know the segmented and code components.
 	minSegmentedUIVersion  = 2
-	minCodeUIVersion       = 2
+	minCodeUIVersion       = 4
 	maxSegmentedTitleRunes = 12
 	maxActionIDRunes       = 128
 	// maxMarkdownRunes and maxMarkdownBytes bound the Markdown work item brief
@@ -130,7 +130,7 @@ func stateCandidates(st pageState) []pageState {
 		minimal := pageState{Mode: st.Mode, BoardID: st.BoardID}
 		return []pageState{st, clean, noName, noNext, noCursor, noFilter, minimal}
 	case "detail":
-		noName := clean
+		noName := st
 		noName.BoardName = ""
 		noCursor := noName
 		noCursor.Cursor, noCursor.Next = "", ""
@@ -626,6 +626,9 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		}
 		seenBoards[entry.ID] = true
 		cleanName := redactedInline(entry.Name, token)
+		if cleanName == "" {
+			cleanName = fmt.Sprintf("#%d", entry.ID)
+		}
 		section.Items = append(section.Items, wire.Component{Type: wire.ComponentRow, Key: boundedKey("board-", fmt.Sprint(entry.ID)), Title: clipText(cleanName, 1800), Subtitle: fmt.Sprint(entry.ID), Action: &wire.Action{ID: "board", Values: map[string]string{"id": fmt.Sprint(entry.ID), "name": clipText(cleanName, maxBoardNameChars)}}})
 		if len(section.Items) >= maxViewItems {
 			break
@@ -786,11 +789,13 @@ func detailViewWithToken(r *ext.UIRequest, st pageState, boardInfo board, it ite
 	if !hasContent {
 		st.ShowMarkdown = false
 	}
+	st, encodedState := boundStateForView(st)
 	var md markdownBrief
 	if st.ShowMarkdown && hasContent {
 		md = buildMarkdownBrief(it, boardInfo, t, token)
 		if md.Text == "" {
 			st.ShowMarkdown = false
+			st, encodedState = boundStateForView(st)
 		}
 	}
 	var items []wire.Component
@@ -865,11 +870,11 @@ func detailViewWithToken(r *ext.UIRequest, st pageState, boardInfo board, it ite
 		}
 		sections = append(sections, wire.Section{Title: t.markdownTitle, Items: mdItems})
 	}
-	return &wire.View{Title: title, State: encodeStateForView(st), Sections: sections}
+	return &wire.View{Title: title, State: encodedState, Sections: sections}
 }
 
 // markdownComponent draws the Markdown work item brief with ComponentCode on
-// UI version 2 and newer, and as code-styled text on older apps.
+// UI version 4 and newer, and as code-styled text on older apps.
 func markdownComponent(r *ext.UIRequest, text string) wire.Component {
 	if r != nil && r.UIVersion >= minCodeUIVersion {
 		return wire.Component{Type: wire.ComponentCode, Language: "markdown", Text: text}

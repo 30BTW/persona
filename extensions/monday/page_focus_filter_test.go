@@ -699,3 +699,32 @@ func TestListItemEmptyRedactedTitleFallsBackToID(t *testing.T) {
 		t.Fatalf("empty redacted title rows = %+v", rows)
 	}
 }
+
+func TestBoardsEmptyRedactedNameFallsBackToID(t *testing.T) {
+	clearProxyEnv(t)
+	now := focusPageNow()
+	boardInfo := board{ID: 7, Name: "\u200b", URL: "https://example.monday.com/boards/7", Columns: []column{{ID: "status", Title: "Status", Type: "status", SettingsStr: `{"labels":{"0":"To Do"}}`}}}
+	f := newFocusPageFake(t, now, map[string]itemsPage{"": {}}, nil, boardInfo)
+	a := f.app(now)
+	v, err := a.page(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6}}, pageState{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wire.CheckView(v); err != nil {
+		t.Fatal(err)
+	}
+	rows := v.Sections[0].Items
+	if len(rows) != 1 || rows[0].Title != "#7" || rows[0].Action == nil || rows[0].Action.Values["name"] != "#7" {
+		t.Fatalf("empty redacted board name row = %+v", rows)
+	}
+	res, err := a.action(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6, Action: rows[0].Action.ID, State: v.State, Values: rows[0].Action.Values}})
+	if err != nil || res.View == nil {
+		t.Fatalf("opening fallback-named board failed: %v %+v", err, res)
+	}
+	if err := wire.CheckView(res.View); err != nil {
+		t.Fatal(err)
+	}
+	if st := decodePageState(t, res.View.State); st.Mode != "items" || st.BoardName != "#7" {
+		t.Fatalf("board state = %+v", st)
+	}
+}

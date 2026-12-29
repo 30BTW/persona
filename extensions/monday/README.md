@@ -35,7 +35,7 @@ Timestamps parse RFC3339 with offsets and arbitrary-precision fractional seconds
 
 The board items page offers an All / Recent / Stale focus filter with a dedicated `clear-focus-filter` action. On UI version 2 and newer it uses one segmented control when every option title fits 12 characters, and buttons otherwise; older apps use colon-suffixed `focus-filter:<value>` and `detail:<id>` action ids. The status line reports how many matching items among loaded items exist. Entering detail, create or edit and returning preserves the active focus filter; switching boards or returning to the board list resets it.
 
-The item detail page offers a Show / Hide Markdown work item brief toggle. The brief contains the item title, board, item ID, created and updated timestamps and column values, redacted through the shared pipeline. The title is shortened at the 1800-character and 1800-byte limit and the whole brief stops at the 2000-character and 2000-byte limit; line truncation and title shortening are reported separately. UI version 2 and newer renders it as a code component, older apps as code-styled text.
+The item detail page offers a Show / Hide Markdown work item brief toggle. The brief contains the item title, board, item ID, created and updated timestamps and column values, redacted through the shared pipeline. The title is shortened at the 1800-character and 1800-byte limit and the whole brief stops at the 2000-character and 2000-byte limit; line truncation and title shortening are reported separately. UI version 4 and newer renders it as a code component, older apps as code-styled text.
 
 ### Redaction
 
