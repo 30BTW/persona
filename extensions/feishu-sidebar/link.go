@@ -47,7 +47,30 @@ func hasControlChar(s string) bool {
 
 // sanitizeBreak splits tokens and strips characters that can hide or reorder text in an error message.
 func sanitizeBreak(r rune) bool {
-	return r <= 0x20 || isUnsafeURLRune(r)
+	return r <= 0x20 || unicode.IsSpace(r) || isUnsafeURLRune(r)
+}
+
+// compactView drops every rune sanitizeBreak marks, returning the remaining text and, for each byte of it, the
+// start and end byte offsets of that byte's rune in s. Offsets keep redaction boundaries aligned with s even when
+// whitespace, controls, BiDi or invisible format characters are inserted inside a scheme or delimiter.
+func compactView(s string) (view string, starts, ends []int) {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		r, w := utf8.DecodeRuneInString(s[i:])
+		if sanitizeBreak(r) {
+			i += w
+			continue
+		}
+		start, end := i, i+w
+		b.WriteString(s[start:end])
+		for k := 0; k < w; k++ {
+			starts = append(starts, start)
+			ends = append(ends, end)
+		}
+		i = end
+	}
+	return b.String(), starts, ends
 }
 
 func isSchemeStart(c byte) bool {
@@ -80,32 +103,34 @@ func schemePrefixLen(s string) int {
 
 // redactSecrets removes credentials and query/fragment payloads from an invalid address before it is shown.
 // Passwords may contain '@', '%40', spaces, slashes, backslashes, '?' or '#'; splitting first, stopping at the
-// first scheme delimiter, or redacting the query before the userinfo would leak parts of them.
+// first scheme delimiter, or redacting the query before the userinfo would leak parts of them. Delimiter and
+// scheme scans run on the compact view, so break characters inserted inside them cannot hide a delimiter.
 func redactSecrets(s string) string {
-	q := strings.IndexAny(s, "?#")
+	view, starts, ends := compactView(s)
+	q := strings.IndexAny(view, "?#")
 	uEnd := 0
-	if at := strings.LastIndexByte(s, '@'); at >= 0 {
+	if at := strings.LastIndexByte(view, '@'); at >= 0 {
 		uEnd = at + 1
 	}
-	if idx := strings.LastIndex(s, "%40"); idx >= 0 && idx+3 > uEnd {
+	if idx := strings.LastIndex(view, "%40"); idx >= 0 && idx+3 > uEnd {
 		uEnd = idx + 3
 	}
 	if uEnd > 0 {
 		prefix := ""
-		if n := schemePrefixLen(s); n > 0 && n <= uEnd {
-			prefix = s[:n]
+		if n := schemePrefixLen(view); n > 0 && n <= uEnd {
+			prefix = s[:ends[n-1]]
 		}
 		if q >= 0 && q < uEnd {
 			return prefix + "[REDACTED]"
 		}
-		rest := s[uEnd:]
+		rest := s[ends[uEnd-1]:]
 		if rq := strings.IndexAny(rest, "?#"); rq >= 0 {
 			rest = rest[:rq] + string(rest[rq]) + "[REDACTED]"
 		}
 		return prefix + "[REDACTED]@" + rest
 	}
 	if q >= 0 {
-		return s[:q] + string(s[q]) + "[REDACTED]"
+		return s[:starts[q]] + string(view[q]) + "[REDACTED]"
 	}
 	return s
 }

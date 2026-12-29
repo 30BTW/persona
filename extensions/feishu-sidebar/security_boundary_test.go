@@ -224,3 +224,75 @@ func TestRapidBadBaseRedactionAcrossPunctuationAndWhitespace(t *testing.T) {
 		}
 	})
 }
+
+func TestSanitizeBadBaseRedactsObfuscatedDelimiters(t *testing.T) {
+	cases := []struct {
+		raw     string
+		secrets []string
+	}{
+		{"https://alice:Pass77%4\u202e0hub.example.com", []string{"alice", "Pass77"}},
+		{"https://alice:Pass77%\u200b40hub.example.com", []string{"alice", "Pass77"}},
+		{"https://alice:Pass77%4 0hub.example.com", []string{"alice", "Pass77"}},
+		{"https://alice:Pass77%4\t0hub.example.com", []string{"alice", "Pass77"}},
+		{"https://alice:Pass77%4\u00a00hub.example.com", []string{"alice", "Pass77"}},
+		{"User77:Pass88\u202e@host.example.com", []string{"User77", "Pass88"}},
+		{"https://hub.example.com/?tok\u202e=Secret77", []string{"Secret77"}},
+		{"https://alice:Pq77?Ss88%4\u202e0host.example.com", []string{"alice", "Pq77", "Ss88"}},
+		{"https\u202e://alice:Pass77%4\u202e0hub.example.com", []string{"alice", "Pass77"}},
+		{"https\u202e://alice:Pass77@hub.example.com", []string{"alice", "Pass77"}},
+	}
+	for _, tc := range cases {
+		got := sanitizeBadBase(tc.raw)
+		if !utf8.ValidString(got) || hasControlChar(got) {
+			t.Errorf("sanitizeBadBase(%q) = %q has unsafe runes", tc.raw, got)
+		}
+		for _, secret := range tc.secrets {
+			if strings.Contains(got, secret) {
+				t.Errorf("sanitizeBadBase(%q) = %q leaked %q", tc.raw, got, secret)
+			}
+		}
+	}
+	for _, raw := range []string{"ftp://example.com/a", "notaurl", "https://persona.example.com:0"} {
+		if got := sanitizeBadBase(raw); got != raw {
+			t.Errorf("sanitizeBadBase(%q) = %q, want unchanged", raw, got)
+		}
+	}
+}
+
+func TestRapidBadBaseRedactionIgnoresObfuscationBreaks(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		scheme := rapid.SampledFrom([]string{"http", "https", "ftp", ""}).Draw(rt, "scheme")
+		user := "U" + rapid.StringMatching(`[A-Za-z0-9]{8,12}`).Draw(rt, "user")
+		pass := "P" + rapid.StringMatching(`[A-Za-z0-9]{8,12}`).Draw(rt, "pass")
+		br := rapid.SampledFrom([]string{"", " ", "\t", "\u202e", "\u200b", "\u00a0", "\u2028", "\ufeff"}).Draw(rt, "break")
+		prefix := ""
+		if scheme != "" {
+			prefix = scheme + "://"
+		}
+		raws := []string{
+			prefix + user + ":" + pass + "%" + br + "4" + br + "0hub.example.com",
+			"https" + br + "://" + user + ":" + pass + "@hub.example.com",
+			"https" + br + "://" + user + ":" + pass + "%" + br + "40hub.example.com",
+			prefix + user + ":" + pass + "%4" + br + "0hub.example.com?tok" + br + "=QSecret77",
+		}
+		for _, raw := range raws {
+			_, err := normalizeBase(raw)
+			if err == nil {
+				rt.Fatalf("normalizeBase(%q) succeeded", raw)
+			}
+			msg := err.Error()
+			if !utf8.ValidString(msg) || hasControlChar(msg) {
+				rt.Fatalf("bad error text %q from %q", msg, raw)
+			}
+			got := sanitizeBadBase(raw)
+			if !utf8.ValidString(got) || hasControlChar(got) {
+				rt.Fatalf("bad sanitized text %q from %q", got, raw)
+			}
+			for _, secret := range []string{user, pass, "QSecret77"} {
+				if strings.Contains(msg, secret) || strings.Contains(got, secret) {
+					rt.Fatalf("raw %q leaked %q in msg=%q got=%q", raw, secret, msg, got)
+				}
+			}
+		}
+	})
+}
