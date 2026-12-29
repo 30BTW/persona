@@ -226,9 +226,31 @@ var (
 	ChannelGeneric      = Channel{value: "generic"}
 )
 
+const maxOpenLabelRunes = 64
+
+// sanitizeOpenLabel validates open wire telemetry labels (channel, origin) so
+// untrusted values cannot inject whitespace, newlines, control/BiDi runes, log
+// delimiters, or unbounded strings into structured logs or bounded ledgers.
+func sanitizeOpenLabel(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || len(trimmed) > maxOpenLabelRunes {
+		return ""
+	}
+	for i := 0; i < len(trimmed); i++ {
+		c := trimmed[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+			c == '_' || c == '-' || c == '.' || c == ':' {
+			continue
+		}
+		return ""
+	}
+	return trimmed
+}
+
 // ParseChannel wraps the raw wire channel label. The vocabulary is open, so an
-// empty or unknown label is retained verbatim rather than rejected.
-func ParseChannel(raw string) Channel { return Channel{value: strings.TrimSpace(raw)} }
+// unknown valid token is retained while malformed/injected values fail closed
+// to empty.
+func ParseChannel(raw string) Channel { return Channel{value: sanitizeOpenLabel(raw)} }
 
 func (c Channel) String() string { return c.value }
 func (c Channel) Valid() bool    { return strings.TrimSpace(c.value) != "" }
@@ -247,8 +269,9 @@ var (
 	OriginNodeCLI    = Origin{value: "node_cli"}
 )
 
-// ParseOrigin wraps the raw wire origin label.
-func ParseOrigin(raw string) Origin { return Origin{value: strings.TrimSpace(raw)} }
+// ParseOrigin wraps the raw wire origin label, rejecting control/whitespace
+// injection fail-closed.
+func ParseOrigin(raw string) Origin { return Origin{value: sanitizeOpenLabel(raw)} }
 
 func (o Origin) String() string { return o.value }
 func (o Origin) Valid() bool    { return strings.TrimSpace(o.value) != "" }
@@ -361,6 +384,8 @@ func isASCIIAlnumByte(c byte) bool {
 	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
 }
 
+const maxSlotIDBytes = maxSlotIDRunes * utf8.UTFMax
+
 func stripSlotPlaceholders(s string) string {
 	if !strings.Contains(s, SlotOpenDelim) {
 		return s
@@ -370,11 +395,21 @@ func stripSlotPlaceholders(s string) string {
 	for i := 0; i < len(s); {
 		if strings.HasPrefix(s[i:], SlotOpenDelim) {
 			after := i + len(SlotOpenDelim)
-			if close := strings.Index(s[after:], SlotCloseDelim); close > 0 && close <= 16 {
+			window := s[after:]
+			if limit := maxSlotIDBytes + len(SlotCloseDelim); len(window) > limit {
+				window = window[:limit]
+			}
+			if nextOpen := strings.Index(window, SlotOpenDelim); nextOpen >= 0 {
+				window = window[:nextOpen]
+			}
+			if closeIdx := strings.Index(window, SlotCloseDelim); closeIdx > 0 && isValidSlotID(window[:closeIdx]) {
 				b.WriteByte(' ')
-				i = after + close + len(SlotCloseDelim)
+				i = after + closeIdx + len(SlotCloseDelim)
 				continue
 			}
+			b.WriteString(SlotOpenDelim)
+			i = after
+			continue
 		}
 		b.WriteByte(s[i])
 		i++
@@ -410,27 +445,33 @@ func isASCIILetterByte(c byte) bool {
 	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
 
-// HasDisallowedInvisibleOrControl reports whether candidate introduces a
-// disallowed Unicode Cf/control rune absent from draft. Newline and tab are
-// allowed; other C0 controls and DEL are not.
-func HasDisallowedInvisibleOrControl(draft, candidate string) bool {
-	isBad := func(r rune) bool {
-		if unicode.Is(unicode.Cf, r) {
-			return true
-		}
-		if (r < 0x20 && r != '\n' && r != '\t') || r == 0x7f {
-			return true
-		}
-		return false
+func isDisallowedInvisibleOrControlRune(r rune) bool {
+	if unicode.Is(unicode.Cf, r) {
+		return true
 	}
-	allowed := make(map[rune]struct{})
-	for _, r := range draft {
-		if isBad(r) {
+	if unicode.IsControl(r) && r != '\n' && r != '\t' {
+		return true
+	}
+	return false
+}
+
+// HasDisallowedInvisibleOrControl reports whether candidate introduces a
+// disallowed Unicode Cf or C0/DEL/C1 control rune absent from draft. Newline
+// and tab are allowed; standard CRLF sequences in draft do not whitelist bare
+// carriage returns in candidate.
+func HasDisallowedInvisibleOrControl(draft, candidate string) bool {
+	normDraft := strings.ReplaceAll(draft, "\r\n", "\n")
+	var allowed map[rune]struct{}
+	for _, r := range normDraft {
+		if isDisallowedInvisibleOrControlRune(r) {
+			if allowed == nil {
+				allowed = make(map[rune]struct{}, 4)
+			}
 			allowed[r] = struct{}{}
 		}
 	}
 	for _, r := range candidate {
-		if isBad(r) {
+		if isDisallowedInvisibleOrControlRune(r) {
 			if _, ok := allowed[r]; !ok {
 				return true
 			}

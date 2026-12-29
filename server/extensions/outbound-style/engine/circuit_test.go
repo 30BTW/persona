@@ -161,3 +161,31 @@ func TestCircuitBreakerStaleInFlightCannotHijackHalfOpenAndCancelProbe(t *testin
 		t.Fatalf("expected real probe success to close circuit, got %+v", snap)
 	}
 }
+
+func TestCircuitBreakerStaleProbeAfterCancelCannotHijack(t *testing.T) {
+	now := time.Date(2026, 6, 1, 15, 0, 0, 0, time.UTC)
+	cb := NewCircuitBreaker(
+		WithCircuitClock(func() time.Time { return now }),
+		WithCircuitMinSamples(2),
+		WithCircuitCooldown(60*time.Second),
+	)
+	cb.RecordFallback(false)
+	cb.RecordFallback(false)
+	now = now.Add(61 * time.Second)
+
+	allowed, probe := cb.Allow()
+	if !allowed || !probe {
+		t.Fatalf("Allow after cooldown: allowed=%v probe=%v, want true/true", allowed, probe)
+	}
+	cb.CancelProbe()
+
+	// No probe is currently in flight: stale probe completions must be ignored.
+	cb.RecordSuccess(true)
+	if snap := cb.Snapshot(); !snap.HalfOpen() || snap.Open() {
+		t.Fatalf("stale RecordSuccess(true) after CancelProbe hijacked half-open state: %+v", snap)
+	}
+	cb.RecordFallback(true)
+	if snap := cb.Snapshot(); !snap.HalfOpen() || snap.Open() {
+		t.Fatalf("stale RecordFallback(true) after CancelProbe hijacked half-open state: %+v", snap)
+	}
+}
