@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/sessionauth/sessionprofile"
@@ -17,82 +18,127 @@ import (
 )
 
 func TestReconcileSingleflightLeaderCancelDoesNotDowngradeWaiter(t *testing.T) {
-	ctx := t.Context()
-	same := func(a, b string) bool { return a == b }
-	routerSpec, err := sessionprofile.ValidateStart(assistantwire.SessionProfileRouter, "Route only.", false, false, false, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	// synctest lets the test prove the waiter has actually attached to the in-flight probe before the leader is
+	// canceled: without it, the waiter can start after the probe is removed and launch a second one, which is the
+	// scheduling window the old test accidentally accepted.
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		same := func(a, b string) bool { return a == b }
+		routerSpec, err := sessionprofile.ValidateStart(assistantwire.SessionProfileRouter, "Route only.", false, false, false, "")
+		if err != nil {
+			t.Fatal(err)
+		}
 
-	st := &memProfileStore{}
-	var book sessionprofile.Book
-	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
-	book.SetClock(func() time.Time { return now })
-	book.SetReconcileTimeout(2 * time.Second)
-	book.SetProbeBackoff(5 * time.Second)
+		st := &memProfileStore{}
+		var book sessionprofile.Book
+		now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+		book.SetClock(func() time.Time { return now })
+		book.SetReconcileTimeout(2 * time.Second)
+		book.SetProbeBackoff(5 * time.Second)
 
-	if err := book.Reserve(ctx, st, "box", "pre-1", "op-1", routerSpec); err != nil {
-		t.Fatal(err)
-	}
+		if err := book.Reserve(ctx, st, "box", "pre-1", "op-1", routerSpec); err != nil {
+			t.Fatal(err)
+		}
 
-	probeEntered := make(chan struct{})
-	releaseProbe := make(chan struct{})
-	var enteredOnce sync.Once
-	var releaseOnce sync.Once
-	t.Cleanup(func() { releaseOnce.Do(func() { close(releaseProbe) }) })
-	var probeCalls atomic.Int32
-	var probeCanceled atomic.Bool
+		probeEntered := make(chan struct{})
+		releaseProbe := make(chan struct{})
+		var enteredOnce sync.Once
+		var releaseOnce sync.Once
+		t.Cleanup(func() { releaseOnce.Do(func() { close(releaseProbe) }) })
+		var probeCalls atomic.Int32
+		var probeCanceled atomic.Bool
+		var probeMu sync.Mutex
+		var probeMachine, probeOpID string
 
-	query := func(qctx context.Context, machine, opID string) (proto.StartStatus, bool) {
-		probeCalls.Add(1)
-		enteredOnce.Do(func() { close(probeEntered) })
+		query := func(qctx context.Context, machine, opID string) (proto.StartStatus, bool) {
+			probeCalls.Add(1)
+			probeMu.Lock()
+			probeMachine, probeOpID = machine, opID
+			probeMu.Unlock()
+			enteredOnce.Do(func() { close(probeEntered) })
+			select {
+			case <-releaseProbe:
+				return proto.StartStatus{State: proto.StartStatusStarted, SessionID: wireids.SessionID("rt-final")}, true
+			case <-qctx.Done():
+				probeCanceled.Store(true)
+				return proto.StartStatus{}, false
+			}
+		}
+
+		leaderCtx, cancelLeader := context.WithCancel(ctx)
+		leaderDone := make(chan error, 1)
+		go func() {
+			_, _, lerr := book.Lookup(leaderCtx, st, "box", "ord-unrelated", same, query)
+			leaderDone <- lerr
+		}()
+
+		<-probeEntered
+
+		type waiterResult struct {
+			binding sessionprofile.Binding
+			ok      bool
+			err     error
+		}
+		waiterDone := make(chan waiterResult, 1)
+		go func() {
+			b, ok, werr := book.Lookup(ctx, st, "box", "rt-final", same, query)
+			waiterDone <- waiterResult{binding: b, ok: ok, err: werr}
+		}()
+
+		// Wait until every bubble goroutine is blocked: the waiter has reached the shared flight and is waiting on
+		// its done channel, while the probe itself is still blocked on releaseProbe.
+		synctest.Wait()
+		if got := probeCalls.Load(); got != 1 {
+			t.Fatalf("probeCalls after waiter attached = %d, want 1", got)
+		}
+		probeMu.Lock()
+		gotMachine, gotOpID := probeMachine, probeOpID
+		probeMu.Unlock()
+		if gotMachine != "box" || gotOpID != "op-1" {
+			t.Fatalf("shared probe key = (%q, %q), want (box, op-1) (machine and start op, not target session)", gotMachine, gotOpID)
+		}
+
+		// Cancel the leader while the waiter is attached to the same singleflight probe.
+		cancelLeader()
+		leaderErr := <-leaderDone
+		if !errors.Is(leaderErr, context.Canceled) {
+			t.Fatalf("canceled leader Lookup err = %v, want context.Canceled (fail-closed)", leaderErr)
+		}
 		select {
-		case <-releaseProbe:
-			return proto.StartStatus{State: proto.StartStatusStarted, SessionID: wireids.SessionID("rt-final")}, true
-		case <-qctx.Done():
-			probeCanceled.Store(true)
+		case res := <-waiterDone:
+			t.Fatalf("waiter returned before the shared probe finished: %+v", res)
+		default:
+		}
+
+		releaseOnce.Do(func() { close(releaseProbe) })
+		res := <-waiterDone
+		if res.err != nil || !res.ok || !res.binding.Profile().IsRouter() || res.binding.SystemPrompt() != "Route only." {
+			t.Fatalf("live waiter Lookup = (%+v, ok=%v, err=%v), want router binding", res.binding, res.ok, res.err)
+		}
+		if probeCanceled.Load() {
+			t.Fatal("shared probe context was canceled by leader cancellation")
+		}
+		if got := probeCalls.Load(); got != 1 {
+			t.Fatalf("probeCalls = %d, want 1", got)
+		}
+
+		// The recovered binding is durably committed by the surviving waiter, so a fresh Book reading the same
+		// store resolves rt-final without another probe and without the canceled leader's process state.
+		var reopened sessionprofile.Book
+		reopened.SetClock(func() time.Time { return now })
+		var reopenCalls atomic.Int32
+		reopenQuery := func(context.Context, string, string) (proto.StartStatus, bool) {
+			reopenCalls.Add(1)
 			return proto.StartStatus{}, false
 		}
-	}
-
-	leaderCtx, cancelLeader := context.WithCancel(ctx)
-	leaderDone := make(chan error, 1)
-	go func() {
-		_, _, lerr := book.Lookup(leaderCtx, st, "box", "ord-unrelated", same, query)
-		leaderDone <- lerr
-	}()
-
-	<-probeEntered
-
-	type waiterResult struct {
-		binding sessionprofile.Binding
-		ok      bool
-		err     error
-	}
-	waiterDone := make(chan waiterResult, 1)
-	go func() {
-		b, ok, werr := book.Lookup(ctx, st, "box", "rt-final", same, query)
-		waiterDone <- waiterResult{binding: b, ok: ok, err: werr}
-	}()
-
-	// Cancel the leader while the waiter is attached to the same singleflight probe.
-	cancelLeader()
-	leaderErr := <-leaderDone
-	if !errors.Is(leaderErr, context.Canceled) {
-		t.Errorf("canceled leader Lookup err = %v, want context.Canceled (fail-closed)", leaderErr)
-	}
-
-	releaseOnce.Do(func() { close(releaseProbe) })
-	res := <-waiterDone
-	if res.err != nil || !res.ok || !res.binding.Profile().IsRouter() || res.binding.SystemPrompt() != "Route only." {
-		t.Fatalf("live waiter Lookup = (%+v, ok=%v, err=%v), want router binding", res.binding, res.ok, res.err)
-	}
-	if probeCanceled.Load() {
-		t.Fatal("shared probe context was canceled by leader cancellation")
-	}
-	if got := probeCalls.Load(); got != 1 {
-		t.Fatalf("probeCalls = %d, want 1", got)
-	}
+		reopenedBinding, reopenedOK, err := reopened.Lookup(ctx, st, "box", "rt-final", same, reopenQuery)
+		if err != nil || !reopenedOK || !reopenedBinding.Profile().IsRouter() || reopenedBinding.SystemPrompt() != "Route only." {
+			t.Fatalf("reopened Book Lookup = (%+v, ok=%v, err=%v), want persisted router binding", reopenedBinding, reopenedOK, err)
+		}
+		if got := reopenCalls.Load(); got != 0 {
+			t.Fatalf("reopened Book ran %d probes for a committed binding, want 0", got)
+		}
+	})
 }
 
 func TestReconcileShortDeadlineLeaderDoesNotTriggerBackoffOrDowngrade(t *testing.T) {
