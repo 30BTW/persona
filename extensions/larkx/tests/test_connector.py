@@ -1673,6 +1673,42 @@ class ConnectorTest(unittest.TestCase):
         self.assertNotIn("my_reactions=", refreshed[0])
         self.assertTrue(refreshed[2].startswith("[id=m3 my_reactions=DONE] 小明（"))
 
+    def test_cached_typing_pseudo_reaction_is_filtered_from_owner_reactions(self):
+        self.sign_in()
+        now = time.time()
+        self.c.on_message(message("m1", "c1", 1, text="收到请回复", at=now - 30))
+        # A reactions row cached before this change can still carry Feishu's Typing pseudo-reaction.
+        self.c.store._db.execute("INSERT INTO reactions (id, mine, checked_at) VALUES (?, ?, ?)",
+                                 ("m1", json.dumps(["Typing", "OK", "DONE"]), now))
+        self.c.store._db.commit()
+        self.assertEqual(self.c.store.owner_reactions(["m1"]), {"m1": (["OK", "DONE"], now)})
+        self.c.store.set_owner_reactions("m2", ["Typing", "THUMBSUP"], now)
+        self.assertEqual(self.c.store.owner_reactions(["m2"]), {"m2": (["THUMBSUP"], now)})
+
+        with mock.patch("larkx_persona.connector.time.time", return_value=now):
+            lines = self.c.tools_call({"name": "larkx_messages", "args": {"chat": "c1"}})["text"].splitlines()
+            thing = self.thing("c1")
+        self.assertTrue(lines[0].startswith("[id=m1 my_reactions=OK,DONE] "))
+        self.assertEqual(thing["owner_response"],
+                         {"kind": "reaction", "reaction": "OK", "on": "m1", "position": "reaction:m1:OK"})
+        self.assertEqual(self.backend.reaction_lookups, [])
+
+    def test_cached_typing_only_pseudo_reaction_is_not_reported(self):
+        self.sign_in()
+        now = time.time()
+        self.c.on_message(message("m1", "c1", 1, text="收到请回复", at=now - 30))
+        self.c.store._db.execute("INSERT INTO reactions (id, mine, checked_at) VALUES (?, ?, ?)",
+                                 ("m1", json.dumps(["Typing"]), now))
+        self.c.store._db.commit()
+
+        with mock.patch("larkx_persona.connector.time.time", return_value=now):
+            lines = self.c.tools_call({"name": "larkx_messages", "args": {"chat": "c1"}})["text"].splitlines()
+            thing = self.thing("c1")
+        self.assertTrue(lines[0].startswith("[id=m1] "))
+        self.assertNotIn("my_reactions=", lines[0])
+        self.assertNotIn("owner_response", thing)
+        self.assertEqual(self.backend.reaction_lookups, [])
+
     def test_larkx_messages_degrades_gracefully_offline_and_on_reaction_lookup_errors(self):
         now = time.time()
         self.c.on_message(message("m1", "c1", 1, text="先确认一下", at=now - 60))

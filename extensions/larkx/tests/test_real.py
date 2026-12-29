@@ -270,6 +270,20 @@ class OwnerReactionsTest(unittest.TestCase):
         backend._client.api.assert_called_once_with(
             "reactions.PullReactionsRequest", {"messageIds": ["m1", "m2", "m3"], "fetchUsers": True})
 
+    def test_typing_pseudo_reaction_is_not_a_reaction(self):
+        backend = RealBackend(ROOT, "", "test")
+        backend._auth = mock.Mock(user_id="u")
+        backend._client = mock.Mock()
+        backend._client.api.return_value = {"messageReactions": [
+            {"messageId": "m1", "reactions": [{"type": "Typing", "count": 1, "userIds": ["u"]},
+                                              {"type": "OK", "count": 2, "userIds": ["u"]},
+                                              {"type": "DONE", "userIds": ["u"]}]},
+        ]}
+        mine = {}
+        self.assertEqual(backend.reaction_counts(["m1"], mine), {"m1": {"OK": 2}})
+        self.assertEqual(mine, {"m1": ["OK"]})
+        self.assertEqual(backend.owner_reactions(["m1"]), {"m1": ["OK", "DONE"]})
+
     def test_an_empty_answer_is_no_reactions(self):
         backend = RealBackend(ROOT, "", "test")
         backend._auth = mock.Mock(user_id="7001")

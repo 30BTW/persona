@@ -24,8 +24,8 @@ from .guest_rules import GuestRules
 from .hooks import delivery_id
 from .perspective import PerspectiveConfig, append_perspective_to_prompt, build_perspective_section
 from .real import (
-    HistoryUnreadableError, RateLimitedError, SendPreparationError, SendRejectedError, UploadError,
-    _post_blocks, parse_markdown_rich_text,
+    TYPING_REACTION, HistoryUnreadableError, RateLimitedError, SendPreparationError, SendRejectedError,
+    UploadError, _post_blocks, owner_reaction_keys, parse_markdown_rich_text,
 )
 from .render import HookConfigChanged
 from .routes import DIRECT_KINDS, Route, load_route_config, route_file_signature, routes_path
@@ -3616,7 +3616,8 @@ class Connector:
         if not eligible:
             return {}
         ids = [str(m["id"]) for m in eligible]
-        known = self.store.owner_reactions(ids)
+        known = {i: (owner_reaction_keys(types), checked_at)
+                 for i, (types, checked_at) in self.store.owner_reactions(ids).items()}
         sent = {str(m["id"]): m.get("at") or 0 for m in eligible}
         positions = {str(m["id"]): int(m.get("position") or 0) for m in eligible}
 
@@ -3645,7 +3646,7 @@ class Connector:
                 try:
                     read = lookup(stale) or {}
                     for i in stale:
-                        types = [str(t) for t in read.get(i) or [] if t]
+                        types = owner_reaction_keys(read.get(i))
                         self.store.set_owner_reactions(i, types, now)
                         known[i] = (types, now)
                     suppressed = None
@@ -4964,7 +4965,7 @@ def _message_line(m, owner_reactions=()):
         meta.append("parent=%s" % parent)
     reactions = list(dict.fromkeys(
         k for k in (owner_reactions or ())
-        if isinstance(k, str) and re.fullmatch(r"[a-zA-Z0-9_+-]{1,64}", k)
+        if isinstance(k, str) and k != TYPING_REACTION and re.fullmatch(r"[a-zA-Z0-9_+-]{1,64}", k)
     ))
     if reactions:
         meta.append("my_reactions=%s" % ",".join(reactions))

@@ -5,6 +5,8 @@ import os
 import sqlite3
 import threading
 
+from .real import owner_reaction_keys
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS chats (
   id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT 'group', last_at REAL NOT NULL DEFAULT 0,
@@ -413,12 +415,12 @@ class Store:
         if not ids:
             return {}
         rows = self._all("SELECT * FROM reactions WHERE id IN (%s)" % ",".join("?" * len(ids)), *ids)
-        return {r["id"]: (json.loads(r["mine"] or "[]"), r["checked_at"]) for r in rows}
+        return {r["id"]: (owner_reaction_keys(json.loads(r["mine"] or "[]")), r["checked_at"]) for r in rows}
 
     def set_owner_reactions(self, msg_id, types, checked_at):
         self._do("INSERT INTO reactions (id, mine, checked_at) VALUES (?, ?, ?)"
                  " ON CONFLICT (id) DO UPDATE SET mine = excluded.mine, checked_at = excluded.checked_at",
-                 msg_id, json.dumps(list(types), ensure_ascii=False), checked_at)
+                 msg_id, json.dumps(owner_reaction_keys(types), ensure_ascii=False), checked_at)
 
     def name(self, key):
         row = self._one("SELECT name FROM names WHERE id = ?", key)
