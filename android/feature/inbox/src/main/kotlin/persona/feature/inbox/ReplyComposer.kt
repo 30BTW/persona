@@ -105,7 +105,8 @@ class ReplyComposer(
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
-                mutableState.value = mutableState.value.copy(error = ReplyError.DraftRead)
+                pristine = false
+                mutableState.update { it.copy(loading = false, error = ReplyError.DraftRead) }
             }
         }
     }
@@ -257,6 +258,14 @@ class ReplyComposer(
                     try {
                         writes.withLock { repository.saveDraft(target, fresh) }
                     } catch (cancelled: CancellationException) {
+                        mutableState.update {
+                            it.copy(
+                                draft = fresh,
+                                sending = false,
+                                delivery = ReplyDelivery.Ready,
+                                error = ReplyError.SenderChanged,
+                            )
+                        }
                         throw cancelled
                     } catch (_: Exception) {
                         // Best-effort draft save on sender refresh.
@@ -271,7 +280,10 @@ class ReplyComposer(
                 }
                 val delivery = if (submitted) {
                     try { repository.replyStatus(target, draft.clientId).takeUnless { it == ReplyDelivery.Ready } ?: ReplyDelivery.Unknown }
-                    catch (e: CancellationException) { throw e }
+                    catch (e: CancellationException) {
+                        mutableState.update { it.copy(sending = false, delivery = ReplyDelivery.Unknown, error = ReplyError.UnconfirmedShort) }
+                        throw e
+                    }
                     catch (_: Exception) { ReplyDelivery.Unknown }
                 } else ReplyDelivery.Ready
                 mutableState.value = state.value.copy(sending = false, delivery = delivery,
