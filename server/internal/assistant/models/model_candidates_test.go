@@ -3,14 +3,19 @@ package models
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"pgregory.net/rapid"
+
+	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -503,4 +508,306 @@ func TestModelCandidatesTheBoundModelOnAListedProvider(t *testing.T) {
 	if got := ownAsked(); !slices.Equal(got, []string{"bound-m"}) {
 		t.Fatalf("asked %v: an unlisted model went to a provider with a list", got)
 	}
+}
+
+func TestRunCandidatesRunsDegradedPrimaryWhenBackupUnavailable(t *testing.T) {
+	openPrimaryCircuit := func(s *Component) {
+		primaryKey := PurposeHealthKey{
+			Purpose:  "extension.kb-curator",
+			Provider: "launcher.gw-m-primary",
+			Model:    "m-primary",
+		}
+		for range PurposeCircuitMinSamples {
+			s.purposeHealth.Record(primaryKey, errors.New("upstream failure"), false, 0, false, nil)
+		}
+	}
+
+	t.Run("backup_in_terminal_cooldown", func(t *testing.T) {
+		s, _, _ := extensionModelService(t, "unused")
+		asked := candidateGateways(t, s, map[string]string{"m-primary": "primary ok", "m-backup": "backup ok"})
+		openPrimaryCircuit(s)
+		s.terminalCooldown.Trip(terminalCooldownKey{Provider: "launcher.gw-m-backup", Model: "m-backup"})
+
+		res, err := completeAs(s, "kb-curator", `{"messages":[{"role":"user","content":"hi"}],"models":["m-primary","m-backup"]}`)
+		if err != nil {
+			t.Fatalf("expected degraded primary to serve when backup is in terminal cooldown, got err: %v", err)
+		}
+		if res.Candidate != "m-primary" || res.Text != "primary ok" {
+			t.Fatalf("result = %+v, want degraded m-primary", res)
+		}
+		if got := asked(); !slices.Equal(got, []string{"m-primary"}) {
+			t.Fatalf("asked = %v, want [m-primary]", got)
+		}
+	})
+
+	t.Run("backup_via_machine_offline", func(t *testing.T) {
+		s, _, _ := extensionModelService(t, "unused")
+		asked := candidateGateways(t, s, map[string]string{"m-primary": "primary ok", "m-backup": "backup ok"})
+		stored := s.StoredLaunchers(t.Context())
+		for i := range stored {
+			if stored[i].Name == "gw-m-backup" {
+				stored[i].ViaMachine = "offline-machine"
+			}
+		}
+		putLaunchers(t, s, stored...)
+		openPrimaryCircuit(s)
+
+		res, err := completeAs(s, "kb-curator", `{"messages":[{"role":"user","content":"hi"}],"models":["m-primary","m-backup"]}`)
+		if err != nil {
+			t.Fatalf("expected degraded primary to serve when backup ViaMachine is offline, got err: %v", err)
+		}
+		if res.Candidate != "m-primary" || res.Text != "primary ok" {
+			t.Fatalf("result = %+v, want degraded m-primary", res)
+		}
+		if got := asked(); !slices.Equal(got, []string{"m-primary"}) {
+			t.Fatalf("asked = %v, want [m-primary]", got)
+		}
+	})
+
+	t.Run("healthy_backup_still_takes_failover", func(t *testing.T) {
+		s, _, _ := extensionModelService(t, "unused")
+		asked := candidateGateways(t, s, map[string]string{"m-primary": "primary ok", "m-backup": "backup ok"})
+		openPrimaryCircuit(s)
+
+		res, err := completeAs(s, "kb-curator", `{"messages":[{"role":"user","content":"hi"}],"models":["m-primary","m-backup"]}`)
+		if err != nil {
+			t.Fatalf("expected failover to healthy backup, got err: %v", err)
+		}
+		if res.Candidate != "m-backup" || res.Text != "backup ok" {
+			t.Fatalf("result = %+v, want failover m-backup", res)
+		}
+		if got := asked(); !slices.Equal(got, []string{"m-backup"}) {
+			t.Fatalf("asked = %v, want [m-backup]", got)
+		}
+	})
+
+	t.Run("all_multi_backups_unavailable_runs_degraded_primary", func(t *testing.T) {
+		s, _, _ := extensionModelService(t, "unused")
+		asked := candidateGateways(t, s, map[string]string{
+			"m-primary": "primary ok",
+			"m-cool":    "cool ok",
+			"m-offline": "offline ok",
+			"m-open":    "open ok",
+		})
+		stored := s.StoredLaunchers(t.Context())
+		for i := range stored {
+			if stored[i].Name == "gw-m-offline" {
+				stored[i].ViaMachine = "offline-machine"
+			}
+		}
+		putLaunchers(t, s, stored...)
+		openPrimaryCircuit(s)
+		s.terminalCooldown.Trip(terminalCooldownKey{Provider: "launcher.gw-m-cool", Model: "m-cool"})
+		openKey := PurposeHealthKey{Purpose: "extension.kb-curator", Provider: "launcher.gw-m-open", Model: "m-open"}
+		for range PurposeCircuitMinSamples {
+			s.purposeHealth.Record(openKey, errors.New("upstream failure"), false, 0, false, nil)
+		}
+
+		res, err := completeAs(s, "kb-curator", `{"messages":[{"role":"user","content":"hi"}],"models":["m-primary","m-cool","m-offline","m-open"]}`)
+		if err != nil {
+			t.Fatalf("expected degraded primary when all backups are unavailable, got err: %v", err)
+		}
+		if res.Candidate != "m-primary" || res.Text != "primary ok" {
+			t.Fatalf("result = %+v, want degraded m-primary", res)
+		}
+		if got := asked(); !slices.Equal(got, []string{"m-primary"}) {
+			t.Fatalf("asked = %v, want [m-primary]", got)
+		}
+	})
+
+	t.Run("skips_unavailable_backups_to_later_runnable_backup", func(t *testing.T) {
+		s, _, _ := extensionModelService(t, "unused")
+		asked := candidateGateways(t, s, map[string]string{
+			"m-primary": "primary ok",
+			"m-cool":    "cool ok",
+			"m-offline": "offline ok",
+			"m-open":    "open ok",
+			"m-ready":   "ready ok",
+		})
+		stored := s.StoredLaunchers(t.Context())
+		for i := range stored {
+			if stored[i].Name == "gw-m-offline" {
+				stored[i].ViaMachine = "offline-machine"
+			}
+		}
+		putLaunchers(t, s, stored...)
+		openPrimaryCircuit(s)
+		s.terminalCooldown.Trip(terminalCooldownKey{Provider: "launcher.gw-m-cool", Model: "m-cool"})
+		openKey := PurposeHealthKey{Purpose: "extension.kb-curator", Provider: "launcher.gw-m-open", Model: "m-open"}
+		for range PurposeCircuitMinSamples {
+			s.purposeHealth.Record(openKey, errors.New("upstream failure"), false, 0, false, nil)
+		}
+
+		res, err := completeAs(s, "kb-curator", `{"messages":[{"role":"user","content":"hi"}],"models":["m-primary","m-cool","m-offline","m-open","m-ready"]}`)
+		if err != nil {
+			t.Fatalf("expected failover to m-ready, got err: %v", err)
+		}
+		if res.Candidate != "m-ready" || res.Text != "ready ok" {
+			t.Fatalf("result = %+v, want failover m-ready", res)
+		}
+		if got := asked(); !slices.Equal(got, []string{"m-ready"}) {
+			t.Fatalf("asked = %v, want [m-ready]", got)
+		}
+	})
+}
+
+func TestRapidHasRunnableCandidateAfterGate(t *testing.T) {
+	s, f, _ := modelService(t)
+	f.mu.Lock()
+	f.devices = []assistantwire.Device{
+		{ID: "online-mac", Name: "online-mac", Online: true, Reachable: true},
+		{ID: "offline-mac", Name: "offline-mac", Online: false},
+	}
+	f.mu.Unlock()
+
+	base := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	var clockUnix atomic.Int64
+	clockUnix.Store(base.UnixNano())
+	clock := func() time.Time { return time.Unix(0, clockUnix.Load()).UTC() }
+	s.terminalCooldown.Now = clock
+	s.terminalCooldown.Cooldown = 15 * time.Minute
+	s.purposeHealth.Now = clock
+	s.purposeHealth.Cooldown = 5 * time.Minute
+
+	const purpose = "extension.kb-curator"
+	ctx := t.Context()
+	iter := 0
+
+	rapid.Check(t, func(rt *rapid.T) {
+		iter++
+		termEnabled := rapid.Bool().Draw(rt, "termEnabled")
+		hasImages := rapid.Bool().Draw(rt, "hasImages")
+		numCandidates := rapid.IntRange(0, 6).Draw(rt, "numCandidates")
+
+		// Seed terminal-cooldown entries with the gate enabled, then apply the drawn enabled setting
+		// via terminalCfg so hasRunnableCandidateAfter refreshes it through terminalCooldownDuration.
+		s.terminalCooldown.Configure(15*time.Minute, true)
+		rest := make([]modelCandidate, 0, numCandidates)
+		wantAny := false
+
+		for i := range numCandidates {
+			provider := fmt.Sprintf("launcher.prop-%d-%d", iter, i)
+			model := fmt.Sprintf("m-%d-%d", iter, i)
+
+			hasProblem := rapid.Bool().Draw(rt, fmt.Sprintf("problem_%d", i))
+			configured := rapid.Bool().Draw(rt, fmt.Sprintf("configured_%d", i))
+			runLauncher := rapid.Bool().Draw(rt, fmt.Sprintf("runLauncher_%d", i))
+			noImageInput := rapid.Bool().Draw(rt, fmt.Sprintf("noImage_%d", i))
+			viaState := rapid.SampledFrom([]string{"local", "online", "offline", "missing"}).Draw(rt, fmt.Sprintf("via_%d", i))
+			termState := rapid.SampledFrom([]string{"closed", "open_active", "open_expired", "half_open_probing", "canary_active"}).Draw(rt, fmt.Sprintf("term_%d", i))
+			circuitState := rapid.SampledFrom([]string{"closed", "open_active", "open_expired", "half_open_probing"}).Draw(rt, fmt.Sprintf("circuit_%d", i))
+
+			var viaMachine string
+			switch viaState {
+			case "online":
+				viaMachine = "online-mac"
+			case "offline":
+				viaMachine = "offline-mac"
+			case "missing":
+				viaMachine = "missing-mac"
+			}
+
+			var cfg ai.Config
+			if runLauncher {
+				cfg = ai.Config{
+					RunLauncher:       "claude",
+					ViaMachine:        viaMachine,
+					ModelNoImageInput: noImageInput,
+				}
+			} else if configured {
+				cfg = ai.Config{
+					BaseURL:           "https://example.invalid",
+					APIKey:            "synthetic-key",
+					Model:             model,
+					ViaMachine:        viaMachine,
+					ModelNoImageInput: noImageInput,
+				}
+			} else {
+				cfg = ai.Config{
+					ViaMachine:        viaMachine,
+					ModelNoImageInput: noImageInput,
+				}
+			}
+
+			cand := modelCandidate{
+				id:     provider,
+				model:  model,
+				config: cfg,
+			}
+			if hasProblem {
+				cand.problem = "provider unavailable"
+			}
+
+			tk := terminalCooldownKey{Provider: provider, Model: model}
+			switch termState {
+			case "open_active":
+				clockUnix.Store(base.UnixNano())
+				s.terminalCooldown.Trip(tk)
+			case "open_expired":
+				clockUnix.Store(base.Add(-20 * time.Minute).UnixNano())
+				s.terminalCooldown.Trip(tk)
+				clockUnix.Store(base.UnixNano())
+			case "half_open_probing":
+				clockUnix.Store(base.Add(-20 * time.Minute).UnixNano())
+				s.terminalCooldown.Trip(tk)
+				clockUnix.Store(base.UnixNano())
+				s.terminalCooldown.Acquire(tk)
+			case "canary_active":
+				clockUnix.Store(base.UnixNano())
+				s.terminalCooldown.TripCanary(tk, "empty_response")
+			}
+
+			pk := PurposeHealthKey{Purpose: purpose, Provider: provider, Model: model}
+			switch circuitState {
+			case "open_active":
+				clockUnix.Store(base.UnixNano())
+				for range PurposeCircuitMinSamples {
+					s.purposeHealth.Record(pk, errors.New("upstream failure"), false, 0, false, nil)
+				}
+			case "open_expired":
+				clockUnix.Store(base.Add(-20 * time.Minute).UnixNano())
+				for range PurposeCircuitMinSamples {
+					s.purposeHealth.Record(pk, errors.New("upstream failure"), false, 0, false, nil)
+				}
+				clockUnix.Store(base.UnixNano())
+			case "half_open_probing":
+				clockUnix.Store(base.Add(-20 * time.Minute).UnixNano())
+				for range PurposeCircuitMinSamples {
+					s.purposeHealth.Record(pk, errors.New("upstream failure"), false, 0, false, nil)
+				}
+				clockUnix.Store(base.UnixNano())
+				s.purposeHealth.Acquire(pk)
+			}
+
+			rest = append(rest, cand)
+
+			cfgOK := configured
+			if runLauncher {
+				cfgOK = viaMachine != ""
+			}
+			imageOK := !hasImages || (!runLauncher && !noImageInput)
+			machineOK := viaState == "local" || viaState == "online"
+			termBlocked := termState == "canary_active" || (termEnabled && (termState == "open_active" || termState == "half_open_probing"))
+			circuitBlocked := circuitState == "open_active" || circuitState == "half_open_probing"
+			if !hasProblem && cfgOK && imageOK && machineOK && !termBlocked && !circuitBlocked {
+				wantAny = true
+			}
+		}
+
+		clockUnix.Store(base.UnixNano())
+		s.terminalCfgMu.Lock()
+		s.terminalCfg = terminalCooldownConfig{
+			Duration: 15 * time.Minute,
+			Enabled:  termEnabled,
+			Match:    terminalCooldownMatchStrict,
+		}
+		s.terminalCfgAt = time.Now()
+		s.terminalCfgMu.Unlock()
+
+		got := s.hasRunnableCandidateAfter(ctx, purpose, rest, hasImages)
+		if got != wantAny {
+			rt.Fatalf("hasRunnableCandidateAfter(termEnabled=%v, hasImages=%v, n=%d) = %v, want %v",
+				termEnabled, hasImages, numCandidates, got, wantAny)
+		}
+	})
 }

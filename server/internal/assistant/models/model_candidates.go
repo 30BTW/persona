@@ -299,7 +299,8 @@ func (c *Component) pickedCandidate(ctx context.Context, b assistantwire.ModelBi
 	return modelCandidate{model: cmp.Or(b.Model, name), id: b.Provider, problem: Mc(lang.Or(i18n.En), "candidate_provider_gone", i18n.Args{"provider": name})}
 }
 
-func (c *Component) hasRunnableCandidateAfter(purpose string, rest []modelCandidate, hasImages bool) bool {
+func (c *Component) hasRunnableCandidateAfter(ctx context.Context, purpose string, rest []modelCandidate, hasImages bool) bool {
+	c.terminalCooldownDuration(ctx)
 	for _, next := range rest {
 		if next.problem != "" || !next.config.Configured() || ai.Held(next.config) != nil {
 			continue
@@ -307,7 +308,14 @@ func (c *Component) hasRunnableCandidateAfter(purpose string, rest []modelCandid
 		if hasImages && (next.config.RunLauncher != "" || next.config.ModelNoImageInput) {
 			continue
 		}
-		nextKey := PurposeHealthKey{Purpose: purpose, Provider: next.id, Model: cmp.Or(next.config.Model, next.model)}
+		if c.viaMachineUnavailable(ctx, next.config.ViaMachine) {
+			continue
+		}
+		nextModel := cmp.Or(next.config.Model, next.model)
+		if c.terminalCooldown.CoolingDown(terminalCooldownKey{Provider: next.id, Model: nextModel}) {
+			continue
+		}
+		nextKey := PurposeHealthKey{Purpose: purpose, Provider: next.id, Model: nextModel}
 		if !c.purposeHealth.isCoolingDown(nextKey) {
 			return true
 		}
@@ -398,7 +406,7 @@ func (s *Component) runCandidates(ctx context.Context, purpose, who string, c Ch
 						decision, probeToken = purposeRouteFallback, 0
 					}
 				}
-				if decision == purposeRouteFallback && s.hasRunnableCandidateAfter(purpose, chain[i+1:], c.hasImages) {
+				if decision == purposeRouteFallback && s.hasRunnableCandidateAfter(ctx, purpose, chain[i+1:], c.hasImages) {
 					if skippedPrimary.Provider == "" {
 						skippedPrimary = candKey
 					}
