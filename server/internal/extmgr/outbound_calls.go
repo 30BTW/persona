@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -176,8 +177,7 @@ func (h *Manager) outboundPrepare(ctx context.Context, p assistantwire.InboxOutb
 	}
 	wg.Wait()
 
-	canonicalTargets := collectCanonicalTargets(results)
-	canonicalTarget, conflict := resolveCanonicalTarget(results)
+	canonicalTargets, canonicalTarget, conflict := collectCanonicalTargets(results)
 	if conflict && h != nil && h.opts.Logf != nil {
 		h.logf("extmgr: outbound prepare received conflicting canonical targets; skipping phase 2")
 	}
@@ -250,18 +250,23 @@ func (h *Manager) outboundPrepare(ctx context.Context, p assistantwire.InboxOutb
 	}, nil
 }
 
-func collectCanonicalTargets(results []preparedOutboundConnector) []string {
-	seen := map[string]bool{}
-	var out []string
+func collectCanonicalTargets(results []preparedOutboundConnector) (all []string, canonical string, conflict bool) {
 	for _, r := range results {
-		if !r.supported || r.canonicalTarget == "" || seen[r.canonicalTarget] {
+		t := r.canonicalTarget
+		if !r.supported || t == "" {
 			continue
 		}
-		seen[r.canonicalTarget] = true
-		out = append(out, r.canonicalTarget)
+		all = append(all, t)
+		if hasEnabledOrResolvedOption(r.options) {
+			conflict = conflict || canonical != "" && canonical != t
+			canonical = t
+		}
 	}
-	sort.Strings(out)
-	return out
+	slices.Sort(all)
+	if conflict {
+		canonical = ""
+	}
+	return slices.Compact(all), canonical, conflict
 }
 
 func invokeOutboundPrepare(ctx context.Context, cand outboundCandidate, req connectorwire.OutboundPrepare, dispatchTarget string, allowPreview bool) preparedOutboundConnector {
@@ -294,21 +299,6 @@ func hasEnabledOrResolvedOption(opts []assistantwire.InboxOutboundOption) bool {
 		}
 	}
 	return false
-}
-
-func resolveCanonicalTarget(results []preparedOutboundConnector) (string, bool) {
-	canonical := ""
-	for _, r := range results {
-		if !r.supported || r.canonicalTarget == "" || !hasEnabledOrResolvedOption(r.options) {
-			continue
-		}
-		if canonical == "" {
-			canonical = r.canonicalTarget
-		} else if canonical != r.canonicalTarget {
-			return "", true
-		}
-	}
-	return canonical, false
 }
 
 // outboundMessageChat performs a bounded, strictly fail-closed read-only lookup
@@ -414,6 +404,10 @@ func (h *Manager) outboundSend(ctx context.Context, p assistantwire.InboxOutboun
 		}, nil
 	}
 
+	if !outboundvoice.AllowsDispatch(ctx, connID, optKey, c.Manifest().Proxy) {
+		return assistantwire.InboxOutboundSendResult{Outcome: connectorwire.OutboundOutcomeUnavailable}, nil
+	}
+
 	sendCtx, cancel := context.WithTimeout(ctx, outboundSendTimeout)
 	defer cancel()
 
@@ -467,10 +461,7 @@ func connectorExplicitAccounts(opts []assistantwire.InboxOutboundOption) []strin
 func hasMultipleUserIdentityOptions(opts []assistantwire.InboxOutboundOption) bool {
 	seen := map[string]bool{}
 	for _, opt := range opts {
-		if opt.Disabled && opt.ResolvedTarget == "" {
-			continue
-		}
-		if opt.Identity != connectorwire.OutboundIdentityUser {
+		if opt.Identity != connectorwire.OutboundIdentityUser || opt.Disabled && opt.ResolvedTarget == "" {
 			continue
 		}
 		key := strings.TrimSpace(opt.OptionKey)

@@ -9,3 +9,13 @@ type ReviewCheck struct {
 	Met       bool                `json:"met"`
 	Evidence  string              `json:"evidence,omitempty"`
 }
+
+// CompositeBotMessage is the follow_up_message carried by a review option
+// and saved with the corresponding decision. It has no authority on its own.
+type CompositeBotMessage struct {
+	Channel           string   `json:"channel"`
+	Identity          string   `json:"identity"`
+	Target            string   `json:"target"`
+	Text              string   `json:"text"`
+	PlainTextMentions []string `json:"plain_text_mentions,omitempty"`
+}

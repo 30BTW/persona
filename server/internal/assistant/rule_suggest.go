@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
+	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -112,14 +113,9 @@ func ruleStandingScope(machineID, directory, action string) string {
 	return machineID + "\x00" + directory + "\x00" + action
 }
 
-// ruleMessageSendEligible strictly limits automatic send-rule learning to verified larkcli bot sends
-// targeting one exact internal group (oc_...). Personal identity ("user" / send-as-user), wildcards,
-// and non-larkcli channels are always rejected.
+// Learn only from confirmed assistant sends to the authorized group route.
 func ruleMessageSendEligible(channel, target, scenario, identity string) bool {
-	return channel == "larkcli" &&
-		identity == "bot" &&
-		scenario == "assistant_message" &&
-		validMessageChat(target)
+	return scenario == "assistant_message" && outboundvoice.AuthorizedBotGroup(channel, target, identity)
 }
 
 func ruleMessageStandingScope(channel, target, scenario, identity string) string {

@@ -12,6 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
+	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
+	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -962,13 +965,17 @@ func TestMessageSendM5SecurityRedLinesNeverAutoSendOrLearnRules(t *testing.T) {
 			ID: "td_1", Title: "Release follow-up", Origin: "s1",
 		}
 		h.Service.todos.mu.Unlock()
-		now := h.Service.oneShotNow()
-		h.Service.oneShot.SeedGrant(compositeOneShotGrant{
-			ID: "os_m5_guard", TodoID: "td_1", DecisionID: "dec_1", HubMachine: "server", OriginSession: "s1",
-			Channel: "larkcli", Identity: "bot", Target: targetGroup,
-			NormalizedText: normalizeCompositeMessageText(exactText), IssuedAt: now,
-			ExpiresAt: now.Add(compositeOneShotTTL),
-		})
+		msg, err := outboundtext.Prepare(exactText, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		approved := outboundvoice.CompositePayloadHash("larkcli", targetGroup, "bot", msg)
+		owner := approvaldurable.OutboundApproval{ID: "os_m5_guard", Todo: "td_1", Decision: "dec_1", Machine: "server", Session: "s1"}
+		if err := h.Service.oneShot.Issue(owner, "", assistantwire.CompositeBotMessage{
+			Channel: "larkcli", Identity: "bot", Target: targetGroup, Text: exactText,
+		}); err != nil {
+			t.Fatal(err)
+		}
 
 		blockedPayloads := []map[string]any{
 			{"channel": "larkcli", "target": targetGroup, "text": exactText, "reply_to": "om_example_parent_1", "idempotency_key": "os-rep-1"},
@@ -995,7 +1002,7 @@ func TestMessageSendM5SecurityRedLinesNeverAutoSendOrLearnRules(t *testing.T) {
 			<-done
 		}
 		// Grant MUST still be intact and unconsumed!
-		if _, ok := h.Service.hasCompositeOneShot("server", "s1", "larkcli", "bot", targetGroup, exactText); !ok {
+		if !h.Service.matchCompositeOneShot("server", "s1", "larkcli", "bot", targetGroup, approved, nil) {
 			t.Fatal("composite one-shot was prematurely consumed by non-plain-group request")
 		}
 		if len(botConn.sentList()) != 0 || len(extPlug.sentList()) != 0 {

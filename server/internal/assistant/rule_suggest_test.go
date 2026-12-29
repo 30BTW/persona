@@ -690,7 +690,7 @@ func TestOwnerDecidedIsKeptWithTheDecision(t *testing.T) {
 		return ruleOwnerDecisions(filtered)
 	}
 	a := acceptance.Ask{Conclusion: true, Outcome: acceptance.OutcomeDecide, Reason: "The PR is green. What next?", Recommend: "Merge", WhyOwner: whyPriority}
-	if _, err := s.takeRecommendation(ctx, todo.ID, a); err != nil {
+	if _, _, err := s.takeRecommendation(ctx, todo.ID, a); err != nil {
 		t.Fatal(err)
 	}
 	list, err := database.ListTodoDecisions(ctx, todo.ID, true)
@@ -702,7 +702,7 @@ func TestOwnerDecidedIsKeptWithTheDecision(t *testing.T) {
 		t.Fatalf("owner_decided = %v, want %s for %s", got, whyPriority, decisionID)
 	}
 	a.ByDefault, a.Deadline = true, time.Now()
-	if _, err := s.takeRecommendation(ctx, todo.ID, a); err != nil {
+	if _, _, err := s.takeRecommendation(ctx, todo.ID, a); err != nil {
 		t.Fatal(err)
 	}
 	list, err = database.ListTodoDecisions(ctx, todo.ID, true)

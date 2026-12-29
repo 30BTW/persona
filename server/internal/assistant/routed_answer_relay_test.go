@@ -91,7 +91,7 @@ func TestRelayedRecommendationWritesStructuredAnswer(t *testing.T) {
 			if tc.byDefault {
 				ask := *askOf(s, todo.ID)
 				ask.ByDefault = true
-				if res, err := s.takeRecommendation(ctx, todo.ID, ask); err != nil || !res.taken {
+				if res, _, err := s.takeRecommendation(ctx, todo.ID, ask); err != nil || !res.taken {
 					t.Fatalf("takeRecommendation(default): %+v, %v", res, err)
 				}
 			} else {

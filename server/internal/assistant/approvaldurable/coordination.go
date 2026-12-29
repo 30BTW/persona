@@ -641,21 +641,6 @@ func BuildRepositoryAddDurable(
 	return &d
 }
 
-// MessageSendDeclineTargets returns the deduplicated bot-group targets whose standing-rule
-// counters should be reset when the owner declines a plain bot-group message_send card.
-func MessageSendDeclineTargets(plainBotGroup, needsPrivacy bool, target string, opts []assistantwire.InboxOutboundOption, validTarget func(string) bool) []string {
-	if !plainBotGroup || needsPrivacy {
-		return nil
-	}
-	out := []string{target}
-	for _, opt := range opts {
-		if opt.Connector == "larkcli" && validTarget(opt.DispatchTarget) && opt.DispatchTarget == target && !slices.Contains(out, opt.DispatchTarget) {
-			out = append(out, opt.DispatchTarget)
-		}
-	}
-	return out
-}
-
 // MapInboxOutboundSendResult maps an InboxOutboundSendResult into an AuditedSendSettlement plus
 // an optional refusal/unavailable error message (empty when delivered or uncertain).
 func MapInboxOutboundSendResult(out assistantwire.InboxOutboundSendResult) (settlement AuditedSendSettlement, failedMsg string, uncertain bool) {

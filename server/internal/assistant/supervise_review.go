@@ -98,7 +98,7 @@ func (s *Service) canReviewLedger(ctx context.Context, self string, t Todo, v *S
 
 type taskReviewOption struct {
 	DecisionOption
-	FollowUpMessage *compositeBotMessage `json:"follow_up_message,omitempty"`
+	FollowUpMessage *assistantwire.CompositeBotMessage `json:"follow_up_message,omitempty"`
 }
 
 type taskReviewArgs struct {
@@ -258,7 +258,7 @@ func readTaskReviewArgs(ctx context.Context, args json.RawMessage, modelLed bool
 	decided := false
 	if a.Verdict == reviewNeedsUser || a.Verdict == reviewRework && (a.WhyOwner != "" || len(a.Options) > 0) {
 		options := make([]DecisionOption, len(a.Options))
-		followUps := make([]*compositeBotMessage, len(a.Options))
+		followUps := make([]*assistantwire.CompositeBotMessage, len(a.Options))
 		for i, opt := range a.Options {
 			if opt.DropsFindings != nil && (a.Verdict != reviewNeedsUser || len(opt.DropsFindings) == 0 || strings.TrimSpace(opt.Label) == "") {
 				return taskReviewCall{}, errors.New("drops_findings requires a labeled needs_user option with non-empty IDs")
@@ -1451,7 +1451,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		s.clearPlaceholderState(ctx, t.ID, true)
 		backlogHint := s.supervisorBacklogHint(ctx, self, t.ID)
 		if verdict == reviewCancelled {
-			s.revokeCompositeOneShotsForTodo(t.ID)
+			s.oneShot.RevokeTodo(t.ID)
 			settleCancelledTask(ctx, s, t, self, note)
 			return fmt.Sprintf("Task %s is cancelled and closed; its Agent conversations stay usable. They will be stopped and "+
 				"archived only when idle and the user has been inactive for 10 minutes (their terminals stay). "+

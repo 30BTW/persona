@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/acceptfeedback"
 	"github.com/nwverse/persona/server/internal/assistant/acceptlanding"
 	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
+	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
@@ -143,7 +144,7 @@ func (s *Service) acceptReply(ctx context.Context, messageID, text string, media
 		}
 		// Free-text pass words ("ok"/"好的"/thumbs-up) do not inspect a button's
 		// outbound preview; fail closed and never mint a composite one-shot grant.
-		if result, err := s.acceptTry(ownerPassContext(s, withoutCompositeOneShot(ctx), id, ids[card], ""), id, ids[card]); errors.Is(err, acceptance.ErrStore) {
+		if result, err := s.acceptTry(ownerPassContext(s, approvaldurable.WithoutCompositeOneShot(ctx), id, ids[card], ""), id, ids[card]); errors.Is(err, acceptance.ErrStore) {
 			s.chat().Note(ctx, larkhost.Target{}, messageID, i18n.T(l, "http-status.unavailable"))
 		} else if errors.Is(err, errAcceptDeliveryHost) || errors.Is(err, errAcceptDeliveryQuery) {
 			s.chat().Note(ctx, larkhost.Target{}, messageID, i18n.Localize(err, l))
@@ -164,7 +165,7 @@ func (s *Service) acceptReply(ctx context.Context, messageID, text string, media
 	if ask.IsDecision() && ask.Check != "" {
 		if option := exactDecisionOption(text, ask.Options); option != "" {
 			// Chat-text option replies do not inspect a card's outbound preview; fail closed.
-			result, err := s.chooseOption(withoutCompositeOneShot(ctx), id, ask.AskedAt.UTC().Format(timeKeyLayout), option)
+			result, err := s.chooseOption(approvaldurable.WithoutCompositeOneShot(ctx), id, ask.AskedAt.UTC().Format(timeKeyLayout), option)
 			switch {
 			case errors.Is(err, acceptance.ErrStore):
 				s.chat().Note(ctx, larkhost.Target{}, messageID, i18n.T(l, "http-status.unavailable"))
@@ -281,7 +282,7 @@ func (s *Service) acceptReply(ctx context.Context, messageID, text string, media
 	if ask.IsDecision() && !rerouted {
 		// Preserve the chat message as the source and the wrapped relay as the
 		// only payload. Reuse the card's durable handoff before acknowledging it.
-		result, _, err := s.takeRecordedDecisionAnswer(withOwnerDecisionAnswer(withoutCompositeOneShot(ctx)), id, t, &ask, row, msg, row.Choice)
+		result, _, err := s.takeRecordedDecisionAnswer(withOwnerDecisionAnswer(approvaldurable.WithoutCompositeOneShot(ctx)), id, t, &ask, row, msg, row.Choice)
 		switch {
 		case errors.Is(err, acceptance.ErrStore):
 			note = i18n.T(l, "http-status.unavailable")
@@ -590,7 +591,7 @@ func (s *Service) takeDecision(ctx context.Context, id string, t Todo, a accepta
 	if err != nil || !ok {
 		return acceptResult{}, err
 	}
-	result, err := s.takeRecommendation(ctx, id, a)
+	result, decisionID, err := s.takeRecommendation(ctx, id, a)
 	if err != nil {
 		// Not taken after all: the ask stays open for the owner to retry, without a default if it may be with the Agent.
 		if byDefault || writeDelivered(err) != "none" && s.accept.AnsweredElsewhere(ctx, id, asked) {
@@ -598,7 +599,20 @@ func (s *Service) takeDecision(ctx context.Context, id string, t Todo, a accepta
 		}
 		return acceptResult{}, err
 	}
-	if taken, ok := s.accept.Taken(ctx, id, asked, byDefault); ok {
+	// Ordinary decisions already have a saved answer receipt. A recurring
+	// check needs its answer saved here before it can authorize a follow-up.
+	idx := slices.IndexFunc(a.Options, func(o DecisionOption) bool { return o.Label == a.Recommend })
+	var taken acceptance.Ask
+	if a.Check != "" && !a.ByDefault && optionFollowUpMessage(&a, idx) != nil {
+		taken, err = s.accept.EndAnswered(ctx, id, asked, "", "", "", nil)
+		if err != nil {
+			return acceptResult{}, err
+		}
+	} else {
+		taken, ok = s.accept.Taken(ctx, id, asked, byDefault)
+	}
+	if ok {
+		s.issueCompositeOneShot(ctx, t, &a, idx, decisionID)
 		a = taken
 	}
 	s.askChanged(ctx)

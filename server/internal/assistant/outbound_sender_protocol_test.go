@@ -1243,17 +1243,17 @@ func TestMessageSendNumericUserIDDualConnectorParityAndReplay(t *testing.T) {
 		no := false
 		_ = h.Service.resolve(card.ID, proto.Resolution{Allow: &no, Reason: "test cleanup"})
 		<-done
-		validated, err := validateCompositeBotMessage(&compositeBotMessage{
+		validated, err := approvaldurable.ValidateCompositeBotMessage(&assistantwire.CompositeBotMessage{
 			Channel: "larkcli", Identity: "bot", Target: "oc_synthetic_group",
 			Text: `<at user_id="7000000000000000001">Alice Chen</at> <at user_id="ou_synthetic_bob">Bob</at> please check`,
 		})
-		if err != nil || strings.Contains(validated.Text, "7000000000000000001") || len(validated.PlainTextMentions) != 1 || validated.PlainTextMentions[0] != "@Alice Chen" {
-			t.Fatalf("validateCompositeBotMessage = %+v, err=%v", validated, err)
+		if err != nil || !strings.Contains(validated.Text, "7000000000000000001") || len(validated.PlainTextMentions) != 1 || validated.PlainTextMentions[0] != "@Alice Chen" {
+			t.Fatalf("approvaldurable.ValidateCompositeBotMessage = %+v, err=%v", validated, err)
 		}
-		cloned := cloneCompositeBotMessages([]*compositeBotMessage{validated})
+		cloned := approvaldurable.CloneCompositeBotMessages([]*assistantwire.CompositeBotMessage{validated})
 		validated.PlainTextMentions[0] = "@Mutated"
 		preview := approvaldurable.FormatCompositeFollowUpPreview(i18n.En, 0, "Confirm", cloned[0], "Synthetic Release Group (oc_synthetic_group)", false)
-		if !strings.Contains(preview, "Mentions: @Bob") || !strings.Contains(preview, "Plain-text @ (no real mention): @Alice Chen") {
+		if strings.Contains(preview, "7000000000000000001") || !strings.Contains(preview, "Mentions: @Bob") || !strings.Contains(preview, "Plain-text @ (no real mention): @Alice Chen") {
 			t.Fatalf("composite preview = %q", preview)
 		}
 	})

@@ -273,7 +273,7 @@ func (s *Service) setOutboundIdentity(ctx context.Context, raw json.RawMessage) 
 }
 
 func (s *Service) messageGrant(ctx context.Context, channel, target, scenario, identity string) (*StandingAuthorization, error) {
-	if channel != "larkcli" || identity != "bot" || !validMessageChat(target) {
+	if !outboundvoice.AuthorizedBotGroup(channel, target, identity) {
 		return nil, nil
 	}
 	list, err := s.standingAuthorizations(ctx)
@@ -284,7 +284,7 @@ func (s *Service) messageGrant(ctx context.Context, channel, target, scenario, i
 	for _, g := range list.Authorizations {
 		m := g.Messages
 		if m != nil && m.Delegation == nil && g.ID != "" && !g.GrantedAt.IsZero() && checkStandingGrant(g) == nil && m.Channel == channel && m.Scenario == scenario &&
-			m.Identity == "bot" && m.Identity == identity {
+			m.Identity == identity {
 			if m.Target == target {
 				return &g, nil
 			}
@@ -411,7 +411,7 @@ func (s *Service) autoSendSuggestion(ctx context.Context, id string, version int
 	it, ok := s.inboxItemCopy(id)
 	var target, machine, session, text string
 	var hasHardBlocks bool
-	if ok && it.Open() && it.Source == "larkcli" && it.Connector != nil && it.Connector.CanReply {
+	if ok && it.Open() && it.Connector != nil && it.Connector.CanReply {
 		g := record.CurrentSuggestion(&it)
 		if g != nil && g.Version == version && g.Kind == SuggestReply && g.Conversation == nil && !g.Handback && len(g.Changes) == 0 {
 			target = messageTarget(it.Connector.Thread)
@@ -433,7 +433,7 @@ func (s *Service) autoSendSuggestion(ctx context.Context, id string, version int
 	if err != nil {
 		return false, err
 	}
-	grant, err := s.messageGrant(ctx, "larkcli", target, "inbox_reply", identity)
+	grant, err := s.messageGrant(ctx, it.Source, target, "inbox_reply", identity)
 	if err != nil || grant == nil {
 		return false, err
 	}
@@ -570,7 +570,7 @@ func (s *Service) sendPreparedOutbound(ctx context.Context, chosen *assistantwir
 		}
 		var out assistantwire.InboxOutboundSendResult
 		params := outboundvoice.PreparedSendParams(*chosen, sendID, channel, dispatchTarget, sendText, mentions, replyTo, replyInThread, sendApproval.AccountScope)
-		if callErr := s.appCall(ctx, AppInbox, assistantwire.InboxOutboundSend, params, &out); callErr != nil {
+		if callErr := s.appCall(outboundvoice.WithApprovalKind(ctx, sendApproval.Kind), AppInbox, assistantwire.InboxOutboundSend, params, &out); callErr != nil {
 			return outboundSendSettlement{}, callErr
 		}
 		if out.Outcome == connectorwire.OutboundOutcomeUnavailable && outboundvoice.IsGroupBotKey(chosen.Key) {
@@ -767,11 +767,12 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 	prepHasCapOutbound, prepLoaded, prepErr, replyPreview := false, false, error(nil), ""
 
 	if plainBotGroupRequest && grant == nil && identity == "bot" {
-		if _, matched := s.hasCompositeOneShot(machine, session, in.Channel, identity, in.Target, prepared.WireText); matched {
+		payloadHash := outboundvoice.CompositePayloadHash(in.Channel, in.Target, identity, prepared)
+		if s.matchCompositeOneShot(machine, session, in.Channel, identity, in.Target, payloadHash, nil) {
 			prepRes, err := s.prepareOutboundRequest(ctx, prepParams(identity))
 			prepOptions, prepCanonicalTargets, prepHasCapOutbound, replyPreview, prepErr, prepLoaded = prepRes.Options, prepRes.CanonicalTargets, prepRes.HasCapOutboundSend, prepRes.ReplyPreview, err, true
-			chosenBot, scopeOK := compositeBotOption(prepOptions, in.Target)
-			if err == nil && len(prepOptions) > 0 && chosenBot != nil && scopeOK {
+			chosenBot, scopeOK := outboundvoice.CompositeBotOption(prepOptions, in.Target)
+			if err == nil && scopeOK {
 				visCfg, vErr := loadFreshCfg(ctx)
 				if vErr != nil {
 					return "", i18n.Err("assistant-outbound.prepare_failed")
@@ -783,7 +784,7 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 					needsPrivacyReview, privacyScreenedText = s.outboundPrivacyNeedsOwner(ctx, outboundcomposeadapt.JoinPrivacyText(prepared.WireText, msgIntent)), prepared.WireText
 				}
 				if !needsPrivacyReview && !hasVoiceHardBlocks {
-					var consumed compositeOneShotGrant
+					sendApproval := a
 					var hasConsumed bool
 					s.standingMu.Lock()
 					if s.outboundSendBlocked(ctx, machine, session) {
@@ -796,7 +797,7 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 						return "", idErr
 					}
 					if curIdentity == "bot" {
-						consumed, hasConsumed = s.consumeCompositeOneShot(machine, session, in.Channel, curIdentity, in.Target, prepared.WireText)
+						hasConsumed = s.matchCompositeOneShot(machine, session, in.Channel, curIdentity, in.Target, payloadHash, &sendApproval)
 					} else {
 						identity = curIdentity
 						a.Identity = curIdentity
@@ -804,11 +805,6 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 					}
 					s.standingMu.Unlock()
 					if hasConsumed {
-						sendApproval := a
-						sendApproval.ID = consumed.ID
-						sendApproval.Kind = outboundvoice.KindCompositeOneShot
-						sendApproval.Decision = consumed.DecisionID
-						sendApproval.Todo = consumed.TodoID
 						sendApproval.Identity = "bot"
 						sendApproval.SelectedSender = string(chosenBot.Key)
 						dispatchTarget := cmp.Or(chosenBot.DispatchTarget, in.Target)

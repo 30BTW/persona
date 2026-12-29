@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
+	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/permconfirm"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
@@ -89,7 +90,7 @@ func (s *Service) postTodoAskAnswer(w http.ResponseWriter, r *http.Request) {
 		ctx = context.WithValue(withOwnerFindingDrop(ctx), ownerDecisionCardKey{}, true)
 	}
 	if strings.TrimSpace(r.Header.Get(ExtensionHeader)) != "" {
-		ctx = withoutCompositeOneShot(ctx)
+		ctx = approvaldurable.WithoutCompositeOneShot(ctx)
 	}
 	var in assistantwire.TodoAskAnswer
 	var ok bool

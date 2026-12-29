@@ -197,15 +197,6 @@ func (s *Service) takeRecordedDecisionAnswer(ctx context.Context, id string, t T
 	}
 	return result, row.ID, err
 }
-func (s *Service) takeRecordedRecommendation(ctx context.Context, id string, t Todo, a *acceptance.Ask, row db.TodoDecisionRow, msg string) (acceptResult, error) {
-	result, decisionID, err := s.takeRecordedDecisionAnswer(ctx, id, t, a, row, msg, a.Recommend)
-	if err == nil {
-		if idx := slices.IndexFunc(a.Options, func(o DecisionOption) bool { return o.Label == a.Recommend }); idx >= 0 {
-			s.issueCompositeOneShot(ctx, t, a, idx, decisionID)
-		}
-	}
-	return result, err
-}
 
 // deliverDecisionAnswerOnce performs the request's first attempt and translates every outcome into a recorded
 // receipt. Only supervision/check state errors return an error; transport failures never undo the answer.

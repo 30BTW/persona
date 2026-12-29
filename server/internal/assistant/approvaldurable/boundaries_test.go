@@ -408,16 +408,16 @@ func TestCompositeOneShotMatchScopedRechecksInScopeAndIssueRejectsExpired(t *tes
 
 	t.Run("MatchScoped rejects when inScope becomes false after consume", func(t *testing.T) {
 		var book CompositeOneShotBook
-		book.SeedGrant(testGrant("cos_scope_toctou", "exact text", now))
+		book.issue(testGrant("cos_scope_toctou", "exact text", now), now)
 		calls := 0
-		scope := func(_ string, _ *CompositeOneShotGrant) (active, inScope bool) {
+		scope := func(_, _, _, _ string) (active, inScope bool) {
 			calls++
 			if calls == 1 {
 				return true, true
 			}
 			return true, false
 		}
-		if _, ok := book.MatchScoped(now, "m1", "s1", "larkcli", "bot", testChatTarget, "exact text", "td_1", scope, func(string) {}, true); ok {
+		if _, ok := book.MatchScoped(now, "larkcli", "bot", testChatTarget, "exact text", scope, true); ok {
 			t.Fatal("MatchScoped authorized send after inScope turned false post-consume")
 		}
 	})
@@ -428,12 +428,12 @@ func TestCompositeOneShotMatchScopedRechecksInScopeAndIssueRejectsExpired(t *tes
 			g := testGrant(fmt.Sprintf("cos_valid_%03d", i), "valid", now)
 			g.TodoID = fmt.Sprintf("td_%03d", i)
 			g.ExpiresAt = now.Add(time.Duration(i+1) * time.Minute)
-			book.Issue(g, now)
+			book.issue(g, now)
 		}
 		expired := testGrant("cos_expired_new", "expired", now.Add(-time.Hour))
 		expired.TodoID = "td_expired"
 		expired.ExpiresAt = now.Add(-time.Second)
-		book.Issue(expired, now)
+		book.issue(expired, now)
 
 		if got := len(book.Candidates(now, "larkcli", "bot", testChatTarget, "valid")); got != CompositeOneShotMaxGrants {
 			t.Fatalf("valid grants after expired Issue = %d, want %d (expired grant must not evict valid grants)", got, CompositeOneShotMaxGrants)

@@ -11,7 +11,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/acceptexpiry"
 	"github.com/nwverse/persona/server/internal/assistant/acceptfeedback"
 	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
-	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
 	"github.com/nwverse/persona/server/internal/assistant/task/workspace"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -38,7 +37,6 @@ func CardKey(id string, asked time.Time) string {
 type (
 	visualLink            = proto.TodoCardLink
 	decisionOption        = assistantwire.TodoDecisionOption
-	compositeBotMessage   = approvaldurable.CompositeBotMessage
 	sessionRef            = assistantwire.SessionRef
 	askFrom               = assistantwire.TodoDecisionOrigin
 	outsideAnswer         = assistantwire.OutsideDecisionAnswer
@@ -106,18 +104,18 @@ type Ask struct {
 	// where the task came from and where it stood when the decision was asked. RecheckAt: when it went back to its
 	// supervisor for having waited long; RaisedAt: when it came back to the owner because the supervisor let it lie;
 	// Response: the fixed answer the owner gave instead of an option (ownerResponses).
-	WhyOwner          string                 `json:"why_owner,omitempty"`
-	Options           []decisionOption       `json:"options,omitempty"`
-	OptionLeadsFull   []string               `json:"option_leads_full,omitempty"`
-	OptionFollowUps   []*compositeBotMessage `json:"option_follow_ups,omitempty"`
-	VisualEvidence    *VisualEvidence        `json:"visual_evidence,omitempty"`
-	CostOfWaiting     string                 `json:"cost_of_waiting,omitempty"`
-	CostOfWaitingFull string                 `json:"cost_of_waiting_full,omitempty"`
-	From              *askFrom               `json:"from,omitempty"`
-	Stands            string                 `json:"stands,omitempty"`
-	RecheckAt         time.Time              `json:"recheck_at,omitzero"`
-	RaisedAt          time.Time              `json:"raised_at,omitzero"`
-	Response          string                 `json:"response,omitempty"`
+	WhyOwner          string                               `json:"why_owner,omitempty"`
+	Options           []decisionOption                     `json:"options,omitempty"`
+	OptionLeadsFull   []string                             `json:"option_leads_full,omitempty"`
+	OptionFollowUps   []*assistantwire.CompositeBotMessage `json:"option_follow_ups,omitempty"`
+	VisualEvidence    *VisualEvidence                      `json:"visual_evidence,omitempty"`
+	CostOfWaiting     string                               `json:"cost_of_waiting,omitempty"`
+	CostOfWaitingFull string                               `json:"cost_of_waiting_full,omitempty"`
+	From              *askFrom                             `json:"from,omitempty"`
+	Stands            string                               `json:"stands,omitempty"`
+	RecheckAt         time.Time                            `json:"recheck_at,omitzero"`
+	RaisedAt          time.Time                            `json:"raised_at,omitzero"`
+	Response          string                               `json:"response,omitempty"`
 	// Chosen: the option the owner chose when it was not the recommended one, or their own words (answerDecisionText).
 	// A recurring check's decision answered where its Agent works keeps even the recommended one (decisionTold): its
 	// card then does not say the Agent was not told.

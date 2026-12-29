@@ -3,6 +3,7 @@
 package assistant
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
+	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connectorwire"
@@ -97,6 +99,41 @@ func TestOutboundPromptsFitExistingBudget(t *testing.T) {
 	t.Logf("prompt footprint: %d bytes; existing budget: %d bytes", total, limit)
 	if total > limit {
 		t.Fatalf("outbound prompts exceed the unchanged budget by %d bytes", total-limit)
+	}
+}
+
+// The fixture was written by the previous standing-authorization encoder.
+// Load it as stored JSON so a change to today's writer cannot mask a read regression.
+func TestOutboundStandingStoredMessageScopesPostgres(t *testing.T) {
+	ctx, database := t.Context(), taskRecoveryDatabase(t)
+	raw, err := os.ReadFile("testdata/outbound_standing_grants.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := database.PutSetting(ctx, standingAuthorizationsKey, json.RawMessage(raw)); err != nil {
+		t.Fatal(err)
+	}
+	s := newServiceOn(t, newFakeHub().withMachine(), database)
+	list, err := s.standingAuthorizations(ctx)
+	if err != nil || list.Revision != 7 || len(list.Authorizations) != 3 {
+		t.Fatalf("read stored scopes: %+v, %v", list, err)
+	}
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, raw); err != nil || !bytes.Equal(compact.Bytes(), standingJSON(t, list)) {
+		t.Fatalf("stored scope changed: %+v, %v", list, err)
+	}
+	for _, tc := range []struct{ source, target, scenario, identity, want string }{
+		{"larkcli", "oc_team", "assistant_message", "bot", "sa_group"},
+		{"larkcli", "oc_another", "assistant_message", "bot", "sa_all"},
+		{"other", "oc_team", "assistant_message", "bot", ""},
+		{"larkcli", "ou_someone", "assistant_message", "bot", ""},
+		{"larkcli", "oc_team", "inbox_reply", "bot", ""},
+		{"larkcli", "oc_team", "inbox_reply", "user", ""},
+	} {
+		g, err := s.messageGrant(ctx, tc.source, tc.target, tc.scenario, tc.identity)
+		if err != nil || (g != nil) != (tc.want != "") || g != nil && g.ID != tc.want {
+			t.Fatalf("scope %+v matched %+v, %v", tc, g, err)
+		}
 	}
 }
 
@@ -1283,6 +1320,13 @@ func TestOutboundStandingBotGroupReplyVerificationAndFailClosed(t *testing.T) {
 			}
 			return "", false, nil
 		})
+		send := botConn.sendFn
+		botConn.sendFn = func(ctx context.Context, req connector.OutboundSend) (connector.OutboundSendResult, error) {
+			if outboundvoice.AllowsDispatch(ctx, botConn.ID(), req.OptionKey, true) {
+				t.Error("standing grant lost its host-only restriction before dispatch")
+			}
+			return send(ctx, req)
+		}
 		extPlug := &stubSenderConnector{
 			id: "extim", name: "External IM",
 			prepareFn: func(_ context.Context, req connector.OutboundPrepare) (connector.OutboundPrepareResult, error) {

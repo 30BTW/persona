@@ -115,6 +115,8 @@ func answerOutboundPrepare(f *fakeHub, scopes map[string]assistantwire.InboxOutb
 		if !ok {
 			return assistantwire.InboxOutboundPrepareResult{}, nil
 		}
+		opt.OptionKey = "bot"
+		opt.Key = proto.SenderKey(opt.Connector + ":bot")
 		return assistantwire.InboxOutboundPrepareResult{
 			Options: []assistantwire.InboxOutboundOption{opt},
 		}, nil

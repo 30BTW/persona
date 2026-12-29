@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
 	"github.com/nwverse/persona/server/internal/assistant/secondopinionadapt"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/permconfirm"
@@ -42,7 +43,7 @@ func (s *Service) todoAcceptRoute() {
 			ctx = context.WithValue(withOwnerFindingDrop(ctx), ownerDecisionCardKey{}, true)
 		}
 		if strings.TrimSpace(r.Header.Get(ExtensionHeader)) != "" {
-			ctx = withoutCompositeOneShot(ctx)
+			ctx = approvaldurable.WithoutCompositeOneShot(ctx)
 		}
 		var in struct {
 			AskedAt           string            `json:"asked_at"`
@@ -103,7 +104,7 @@ func (s *Service) todoAcceptRoute() {
 			default:
 				// Brief / 1-click accept omits an explicit option and does not display the
 				// follow_up_message preview; fail closed on composite one-shot grants.
-				result, err = s.acceptTryFromApp(withoutCompositeOneShot(ctx), r.PathValue("id"), in.AskedAt)
+				result, err = s.acceptTryFromApp(approvaldurable.WithoutCompositeOneShot(ctx), r.PathValue("id"), in.AskedAt)
 			}
 		}
 		if errors.Is(err, permconfirm.ErrExecutionPermissionChanged) {
@@ -258,7 +259,7 @@ const timeKeyLayout = time.RFC3339Nano
 // decision whose recommendation did not reach the agent, or acceptance.ErrStore (the asks cannot be read or the acceptance
 // saved), which is not "another round".
 func (s *Service) acceptReviewRound(ctx context.Context, id, askedAt string) (acceptResult, error) {
-	ctx = withoutCompositeOneShot(ctx)
+	ctx = approvaldurable.WithoutCompositeOneShot(ctx)
 	at, err := time.Parse(timeKeyLayout, askedAt)
 	if err != nil {
 		return acceptResult{}, nil

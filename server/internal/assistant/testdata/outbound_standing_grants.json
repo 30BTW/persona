@@ -1,0 +1,62 @@
+{
+  "revision": 7,
+  "authorizations": [
+    {
+      "id": "sa_all",
+      "machine_id": "",
+      "directory": "",
+      "actions": [
+        "send"
+      ],
+      "conditions": [],
+      "quote": "Send updates in the example group.",
+      "source": "settings",
+      "granted_at": "2026-01-01T00:00:00Z",
+      "reversible": true,
+      "messages": {
+        "channel": "larkcli",
+        "target": "",
+        "scenario": "assistant_message",
+        "identity": "bot"
+      }
+    },
+    {
+      "id": "sa_group",
+      "machine_id": "",
+      "directory": "",
+      "actions": [
+        "send"
+      ],
+      "conditions": [],
+      "quote": "Send updates in the example group.",
+      "source": "settings",
+      "granted_at": "2026-01-02T00:00:00Z",
+      "reversible": true,
+      "messages": {
+        "channel": "larkcli",
+        "target": "oc_team",
+        "scenario": "assistant_message",
+        "identity": "bot"
+      }
+    },
+    {
+      "id": "sa_personal",
+      "machine_id": "",
+      "directory": "",
+      "actions": [
+        "send"
+      ],
+      "conditions": [],
+      "quote": "Send updates in the example group.",
+      "source": "settings",
+      "granted_at": "2026-01-03T00:00:00Z",
+      "reversible": true,
+      "messages": {
+        "channel": "larkcli",
+        "target": "oc_team",
+        "scenario": "inbox_reply",
+        "identity": "user"
+      }
+    }
+  ]
+}

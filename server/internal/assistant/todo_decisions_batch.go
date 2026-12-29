@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
 	"github.com/nwverse/persona/server/internal/assistant/decisionformat"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -200,7 +201,7 @@ func (s *Service) answerBatchDecision(ctx context.Context, item batchDecisionIte
 	var result acceptResult
 	if item.Option != "" {
 		// Batch approval does not individually inspect each follow-up message preview; fail closed.
-		result, err = s.chooseOptionLocked(withoutCompositeOneShot(ctx), id, round, item.Option)
+		result, err = s.chooseOptionLocked(approvaldurable.WithoutCompositeOneShot(ctx), id, round, item.Option)
 	} else {
 		result, err = s.answerDecisionTextFromAppLocked(ctx, id, round, item.Reply)
 	}

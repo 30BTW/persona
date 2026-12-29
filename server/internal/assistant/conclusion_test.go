@@ -416,7 +416,7 @@ func TestRecommendationIsRecordedOnlyOnceItReachedTheAgent(t *testing.T) {
 	f.mu.Lock()
 	f.failSend = errors.New("node down")
 	f.mu.Unlock()
-	if _, err := s.takeRecommendation(ctx, todo.ID, a); err == nil {
+	if _, _, err := s.takeRecommendation(ctx, todo.ID, a); err == nil {
 		t.Fatal("no error while the agent cannot be reached")
 	}
 	if list := decisions(); len(list) != 0 {
@@ -425,7 +425,7 @@ func TestRecommendationIsRecordedOnlyOnceItReachedTheAgent(t *testing.T) {
 	f.mu.Lock()
 	f.failSend = nil
 	f.mu.Unlock()
-	if _, err := s.takeRecommendation(ctx, todo.ID, a); err != nil {
+	if _, _, err := s.takeRecommendation(ctx, todo.ID, a); err != nil {
 		t.Fatal(err)
 	}
 	if list := decisions(); len(list) != 1 || list[0].Choice != "先灰度 10%" {

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
+	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
 	"github.com/nwverse/persona/server/internal/assistant/cardburst"
 	"github.com/nwverse/persona/server/internal/assistant/decisionformat"
 	"github.com/nwverse/persona/server/internal/assistant/directionwake"
@@ -106,7 +107,7 @@ type reviewDecision struct {
 	WhyOwner, Headline, Reason, EvidenceDetail, Recommend, CostOfWaiting, CostOfWaitingFull string
 	Options                                                                                 []DecisionOption
 	OptionLeadsFull                                                                         []string
-	OptionFollowUps                                                                         []*compositeBotMessage
+	OptionFollowUps                                                                         []*assistantwire.CompositeBotMessage
 	VisualEvidence                                                                          *acceptance.VisualEvidence
 }
 
@@ -115,7 +116,7 @@ type decisionSpec struct {
 	WhyOwner, Headline, Reason, EvidenceDetail, Recommend, CostOfWaiting string
 	BriefMissing                                                         []string
 	Options                                                              []DecisionOption
-	OptionFollowUps                                                      []*compositeBotMessage
+	OptionFollowUps                                                      []*assistantwire.CompositeBotMessage
 	VisualEvidence                                                       *acceptance.VisualEvidence
 }
 
@@ -171,7 +172,7 @@ func readDecisionSpec(in decisionSpec, modelLed bool) (reviewDecision, error) {
 	}
 	opts, leadsFull, followUps, err := permconfirm.NormalizeDecisionOptions(
 		in.Options, in.OptionFollowUps, modelLed, decisionOptionLeadsToMaxRunes, decisionOptionFullMaxRunes,
-		validateCompositeBotMessage, oneLine, clipWordSafe, splitDecisionText,
+		approvaldurable.ValidateCompositeBotMessage, oneLine, clipWordSafe, splitDecisionText,
 	)
 	if err != nil {
 		return reviewDecision{}, err
@@ -318,7 +319,7 @@ func decisionLines(l i18n.Lang, loc *time.Location, a *acceptance.Ask) []string 
 			return decisionformat.FindingDropNotice(l, i, o)
 		}
 		if fu := optionFollowUpMessage(a, i); fu != nil {
-			return formatCompositeFollowUpPlainLine(l, fu)
+			return approvaldurable.FormatCompositeFollowUpPlainLine(l, fu)
 		}
 		return ""
 	}, visual)
@@ -551,10 +552,10 @@ func (s *Service) chooseOptionLocked(ctx context.Context, id, asked, label strin
 	if err := s.checkDecided(ctx, t, a, label, false); err != nil {
 		return acceptResult{}, err
 	}
-	s.issueCompositeOneShot(ctx, t, a, i, decisionID)
 	if err := s.endAsk(ctx, id, a.AskedAt, "", label, "", nil); err != nil {
 		return acceptResult{}, err
 	}
+	s.issueCompositeOneShot(ctx, t, a, i, decisionID)
 	completeDismissal()
 	return acceptSucceeded(), nil
 }

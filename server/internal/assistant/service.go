@@ -412,9 +412,9 @@ type Service struct {
 	// through while routesThrough runs them.
 	kernel             *seam.Registry
 	routing            *seam.Kernel
-	standingJudgeModel jsonModel            // nil: the configured agent.delegate model; tests can supply a deterministic model.
-	standingMu         sync.Mutex           // standing_authorizations.go: revocation and automatic answers serialize
-	oneShot            compositeOneShotBook // composite one-shot bot group send approvals (approvaldurable)
+	standingJudgeModel jsonModel                            // nil: the configured agent.delegate model; tests can supply a deterministic model.
+	standingMu         sync.Mutex                           // standing_authorizations.go: revocation and automatic answers serialize
+	oneShot            approvaldurable.CompositeOneShotBook // composite one-shot bot group send approvals (approvaldurable)
 	// rules: the answers to suggested rules, and the last count of what earns one (rule_suggest.go).
 	rules ruleSuggestState
 	// setupMu serializes the reads and the one write of the weekly setup block's book (setup_suggest.go).

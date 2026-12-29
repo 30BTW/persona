@@ -553,7 +553,7 @@ func afterTodoRemoved(ctx context.Context, s *Service, cur Todo) {
 	s.todoPushOver(cur.ID)
 	s.clearDriftCheck(cur.ID)
 	s.clearPlaceholderState(ctx, cur.ID, true)
-	s.revokeCompositeOneShotsForTodo(cur.ID)
+	s.oneShot.RevokeTodo(cur.ID)
 	s.askTodoClosed(context.WithoutCancel(ctx), cur.ID, cur.Title) // a question's to-do deleted unanswered (ask_todo.go)
 	s.onTodoWorkspaceReleased(ctx, cur, false)
 }

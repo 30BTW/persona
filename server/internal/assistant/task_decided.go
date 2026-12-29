@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
 	"github.com/nwverse/persona/server/internal/assistant/decisionformat"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/db"
@@ -110,7 +111,7 @@ func (s *Service) toolTaskDecided(ctx context.Context, machine, self string, arg
 	var result acceptResult
 	var err error
 	// AI tool settlement never mints a composite one-shot outbound send grant.
-	relayed := context.WithValue(withoutCompositeOneShot(ctx), relayedDecisionContextKey{}, SessionRef{MachineID: machine, SessionID: self})
+	relayed := context.WithValue(approvaldurable.WithoutCompositeOneShot(ctx), relayedDecisionContextKey{}, SessionRef{MachineID: machine, SessionID: self})
 	switch {
 	case a.ToldAgent:
 		result, err = s.decisionToldResult(ctx, t.ID, a.Option, machine, self, a.Said)

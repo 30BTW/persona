@@ -398,10 +398,10 @@ func FormatMessageScopeText(l i18n.Lang, channel, target, scenario, identity str
 // CheckBasicMessageAuthorization validates a non-delegation standing message grant.
 func CheckBasicMessageAuthorization(channel, target, scenario, identity, machineID, directory string, actions, conditions []string, reversible bool) error {
 	validID := identity == "bot" || identity == "user"
-	if channel != "larkcli" || !validID ||
+	if channel != hostGroupBot.Connector || !validID ||
 		!slices.Contains([]string{"inbox_reply", "assistant_message"}, scenario) ||
 		(target != "" && !ValidMessageChat(target)) {
-		return errors.New("message scope needs channel larkcli, an exact oc_ chat (or empty for all chats), scenario inbox_reply or assistant_message, and identity bot or user")
+		return fmt.Errorf("message scope needs channel %s, an exact oc_ chat (or empty for all chats), scenario inbox_reply or assistant_message, and identity bot or user", hostGroupBot.Connector)
 	}
 	if machineID != "" || directory != "" || len(actions) != 1 || actions[0] != "send" ||
 		len(conditions) != 0 || !reversible {
@@ -614,8 +614,8 @@ func PrepareMessageSendValidated(
 		err = errors.New("a valid channel, target, text (1–16000 bytes), and stable idempotency_key are required")
 		return
 	}
-	plainBotGroup = channel == "larkcli" && ValidMessageChat(target) && replyTo == "" && !replyInThread && sourceAccount == ""
-	standingBotGroup = channel == "larkcli" && GroupBotRequest(channel, target, sourceAccount, replyTo, replyInThread)
+	standingBotGroup = channel == hostGroupBot.Connector && validGroupRequest(target, sourceAccount, replyTo, replyInThread)
+	plainBotGroup = standingBotGroup && replyTo == ""
 	return
 }
 
@@ -1016,41 +1016,40 @@ func messageSendSenderOption(options []proto.SenderOption, key proto.SenderKey) 
 	return nil
 }
 
-// NormalizeCompositeMessageText normalizes line endings and surrounding whitespace for composite
-// one-shot message matching.
-func NormalizeCompositeMessageText(s string) string {
-	s = strings.ReplaceAll(s, "\r\n", "\n")
-	s = strings.ReplaceAll(s, "\r", "\n")
-	return strings.TrimSpace(s)
+// CompositePayloadHash preserves the original whitespace normalization and
+// binds the reviewed references even when rendering leaves only a name.
+func CompositePayloadHash(channel, target, identity string, msg outboundtext.Message) string {
+	text := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(msg.WireText, "\r\n", "\n"), "\r", "\n"))
+	return ComputeMessageSendPayloadHash(channel, target, "", false, identity, "", text, outboundtext.PreparedMentions(msg.Bindings), nil, nil)
 }
 
-// ValidateCompositeBotMessageFields enforces the P0 composite one-shot boundary: strictly
-// channel="larkcli", identity="bot", exact oc_ group chat target, and valid non-empty UTF-8 text.
-func ValidateCompositeBotMessageFields(channel, identity, target, text string) (normTarget, wireText string, plainLabels []string, err error) {
+// ValidateCompositeBotMessageFields requires the declared host sender, an
+// exact group address and a valid message before presenting a follow-up.
+func ValidateCompositeBotMessageFields(channel, identity, target, text string) (normTarget string, prepared outboundtext.Message, plainLabels []string, err error) {
 	ch := strings.TrimSpace(channel)
 	id := strings.TrimSpace(identity)
 	tgt := strings.TrimSpace(target)
-	if ch != "larkcli" {
-		return "", "", nil, errors.New("follow_up_message only supports channel \"larkcli\"")
+	if ch != hostGroupBot.Connector {
+		return "", prepared, nil, fmt.Errorf("follow_up_message only supports channel %q", hostGroupBot.Connector)
 	}
-	if id != "bot" {
-		return "", "", nil, errors.New("follow_up_message only supports identity \"bot\" (never \"user\" or send-as-user)")
+	if id != string(hostGroupBot.Identity) {
+		return "", prepared, nil, errors.New("follow_up_message only supports identity \"bot\" (never \"user\" or send-as-user)")
 	}
 	if !ValidMessageChat(tgt) {
-		return "", "", nil, errors.New("follow_up_message requires an exact oc_ group chat target (never empty, wildcard, or DM)")
+		return "", prepared, nil, errors.New("follow_up_message requires an exact oc_ group chat target (never empty, wildcard, or DM)")
 	}
 	if !utf8.ValidString(text) || strings.TrimSpace(text) == "" || len(text) > outboundtext.MaxMessageBytes {
-		return "", "", nil, errors.New("follow_up_message requires valid UTF-8 text (1–16000 bytes)")
+		return "", prepared, nil, errors.New("follow_up_message requires valid UTF-8 text (1–16000 bytes)")
 	}
-	prepared, err := outboundtext.Prepare(text, nil)
+	prepared, err = outboundtext.Prepare(text, nil)
 	if err != nil {
-		return "", "", nil, fmt.Errorf("follow_up_message: %w", err)
+		return "", prepared, nil, fmt.Errorf("follow_up_message: %w", err)
 	}
 	if strings.TrimSpace(prepared.WireText) == "" || len(prepared.WireText) > outboundtext.MaxMessageBytes {
-		return "", "", nil, errors.New("follow_up_message requires valid UTF-8 text (1–16000 bytes)")
+		return "", prepared, nil, errors.New("follow_up_message requires valid UTF-8 text (1–16000 bytes)")
 	}
 	_, plainLabels = outboundtext.PreviewLabels(prepared.Bindings, true)
-	return tgt, prepared.WireText, plainLabels, nil
+	return tgt, prepared, plainLabels, nil
 }
 
 // MergeUniqueMentionLabels deduplicates non-empty trimmed mention preview labels in order.
@@ -1080,28 +1079,6 @@ func CompositePreviewMessage(wireText string, storedPlain []string) (editable st
 		return prepared.EditableText, bound, MergeUniqueMentionLabels(storedPlain, plain)
 	}
 	return wireText, nil, MergeUniqueMentionLabels(storedPlain)
-}
-
-// CompositeBotOption selects the exact larkcli bot sender option from prepared outbound options
-// and strictly requires an enabled bot option targeting target with verified group ChatScope.
-func CompositeBotOption(options []assistantwire.InboxOutboundOption, target string) (*assistantwire.InboxOutboundOption, bool) {
-	for i := range options {
-		opt := &options[i]
-		if opt.Connector != "larkcli" || opt.OptionKey != "bot" || opt.Identity != connectorwire.OutboundIdentityBot {
-			continue
-		}
-		if opt.Disabled {
-			return nil, false
-		}
-		if opt.DispatchTarget != "" && opt.DispatchTarget != target {
-			return nil, false
-		}
-		if opt.ChatScope != connectorwire.OutboundChatScopeGroup {
-			return nil, false
-		}
-		return opt, true
-	}
-	return nil, false
 }
 
 // FormatCompositeFollowUpPreview renders the previewed downstream bot message for a decision card.

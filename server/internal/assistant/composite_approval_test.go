@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
+	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -184,6 +186,35 @@ func (e *compositeTestEnv) ownerMessageSendEventCount() int {
 		}
 	}
 	return n
+}
+
+func (e *compositeTestEnv) offerGroupMessage(t *testing.T, target, text, recommend string) {
+	t.Helper()
+	reviewTask(t, e.s, e.todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
+		"verdict":         "needs_user",
+		"why_owner":       "visible_to_others",
+		"headline":        "Post group update?",
+		"recommend":       recommend,
+		"cost_of_waiting": "Update waits.",
+		"options": []map[string]any{
+			{
+				"label":    "Send notice",
+				"leads_to": "Bot posts update.",
+				"follow_up_message": map[string]any{
+					"channel": "larkcli", "identity": "bot", "target": target, "text": text,
+				},
+			},
+			{"label": "Skip", "leads_to": "Do not post."},
+		},
+	})
+}
+
+func (e *compositeTestEnv) approveGroupMessage(t *testing.T, target, text string) {
+	t.Helper()
+	e.offerGroupMessage(t, target, text, "Send notice")
+	if res, err := e.s.chooseOption(context.Background(), e.todo.ID, "", "Send notice"); err != nil || !res.taken {
+		t.Fatalf("chooseOption = %+v, %v", res, err)
+	}
 }
 
 func (e *compositeTestEnv) assertMessageSendPopsCard(t *testing.T, machine, session string, payload map[string]any) proto.Interaction {
@@ -371,8 +402,8 @@ func TestCompositeOneShotHappyPathCardPreviewAndSingleUse(t *testing.T) {
 		if err := json.Unmarshal(audits[0].LetThrough, &letThrough); err != nil {
 			t.Fatalf("unmarshal LetThrough: %v", err)
 		}
-		if letThrough["kind"] != outboundApprovalCompositeOneShot {
-			t.Errorf("LetThrough.kind = %q, want %q", letThrough["kind"], outboundApprovalCompositeOneShot)
+		if letThrough["kind"] != outboundvoice.KindCompositeOneShot {
+			t.Errorf("LetThrough.kind = %q, want %q", letThrough["kind"], outboundvoice.KindCompositeOneShot)
 		}
 		if letThrough["decision_id"] != wantDecisionID {
 			t.Errorf("LetThrough.decision_id = %q, want %q", letThrough["decision_id"], wantDecisionID)
@@ -405,6 +436,23 @@ func TestCompositeOneShotHappyPathCardPreviewAndSingleUse(t *testing.T) {
 			t.Fatalf("second send should not have bypassed confirmation; sent=%d", len(e.sentOutbound()))
 		}
 	})
+
+	for _, recommend := range []string{"Send notice", "Skip"} {
+		t.Run("saved check recommending "+recommend, func(t *testing.T) {
+			e := newCompositeTestEnv(t, i18n.En)
+			e.offerGroupMessage(t, targetGroup, approvedMsg, recommend)
+			acceptancetest.Edit(e.s.accept, e.todo.ID, func(a *acceptance.Ask) { a.Check = "sched_check_1" })
+			if res, err := e.s.chooseOption(t.Context(), e.todo.ID, "", "Send notice"); err != nil || !res.taken {
+				t.Fatalf("check choice = %+v, %v", res, err)
+			}
+			request := map[string]any{"channel": "larkcli", "target": targetGroup, "text": approvedMsg, "idempotency_key": "saved-check"}
+			if _, err := e.s.toolMessageSend(t.Context(), e.worker.MachineID, e.worker.SessionID, standingJSON(t, request)); err != nil || len(e.sentOutbound()) != 1 {
+				t.Fatalf("saved follow-up: %v, %v", e.sentOutbound(), err)
+			}
+			request["idempotency_key"] = "second-check"
+			e.assertMessageSendPopsCard(t, e.worker.MachineID, e.worker.SessionID, request)
+		})
+	}
 
 	t.Run("non-recommended option approval issues grant only when that option is chosen", func(t *testing.T) {
 		e := newCompositeTestEnv(t, i18n.ZhHans)
@@ -519,6 +567,13 @@ func TestCompositeOneShotPreparedOutboundGroupAndDMGuard(t *testing.T) {
 				}, nil
 			},
 			wantAuto: true,
+		},
+		{
+			name: "different resolved group requires approval",
+			prepareFn: func(ctx context.Context, req connector.OutboundPrepare) (connector.OutboundPrepareResult, error) {
+				req.Target = "oc_other_group"
+				return (&compositeTestConnector{}).PrepareOutbound(ctx, req)
+			},
 		},
 		{
 			name: "empty ChatScope fails closed to confirmation card",
@@ -636,7 +691,10 @@ func TestCompositeOneShotPreparedOutboundGroupAndDMGuard(t *testing.T) {
 				stub = &stubSenderConnector{
 					id: "larkcli", name: "Lark via lark-cli",
 					prepareFn: tc.prepareFn,
-					sendFn: func(context.Context, connector.OutboundSend) (connector.OutboundSendResult, error) {
+					sendFn: func(ctx context.Context, req connector.OutboundSend) (connector.OutboundSendResult, error) {
+						if outboundvoice.AllowsDispatch(ctx, "larkcli", req.OptionKey, true) {
+							t.Error("one-shot grant lost its host-only restriction before dispatch")
+						}
 						return connector.OutboundSendResult{
 							Outcome:    connector.OutboundOutcomeSent,
 							MessageRef: "om_prepared_1",
@@ -646,29 +704,7 @@ func TestCompositeOneShotPreparedOutboundGroupAndDMGuard(t *testing.T) {
 				e.f.inbox.conns = []connector.Connector{stub}
 			}
 
-			reviewTask(t, e.s, e.todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
-				"verdict":         "needs_user",
-				"why_owner":       "visible_to_others",
-				"headline":        "Post canary status?",
-				"recommend":       "Post status",
-				"cost_of_waiting": "Status update is delayed.",
-				"options": []map[string]any{
-					{
-						"label":    "Post status",
-						"leads_to": "Send bot status update to the group.",
-						"follow_up_message": map[string]any{
-							"channel":  "larkcli",
-							"identity": "bot",
-							"target":   targetGroup,
-							"text":     msgText,
-						},
-					},
-					{"label": "Skip", "leads_to": "Do not notify."},
-				},
-			})
-			if res, err := e.s.chooseOption(context.Background(), e.todo.ID, "", "Post status"); err != nil || !res.taken {
-				t.Fatalf("chooseOption = %+v, %v", res, err)
-			}
+			e.approveGroupMessage(t, targetGroup, msgText)
 
 			payload := map[string]any{
 				"channel":         "larkcli",
@@ -713,7 +749,7 @@ func TestCompositeOneShotPreparedOutboundGroupAndDMGuard(t *testing.T) {
 		e.f.inbox.conns = []connector.Connector{legacyConn}
 		ctx := context.WithValue(context.Background(), outboundApprovalKey{}, outboundApproval{
 			ID:       "cos_forged",
-			Kind:     outboundApprovalCompositeOneShot,
+			Kind:     outboundvoice.KindCompositeOneShot,
 			Scenario: "assistant_message",
 			Identity: "bot",
 		})
@@ -816,7 +852,7 @@ func TestCompositeOneShotP0SecurityRejections(t *testing.T) {
 
 	t.Run("direct grant issuance rejects forged non-bot or non-group messages", func(t *testing.T) {
 		e := newCompositeTestEnv(t, i18n.En)
-		forged := []*compositeBotMessage{
+		forged := []*assistantwire.CompositeBotMessage{
 			{Channel: "larkcli", Identity: "user", Target: "oc_example_group", Text: "Forged user send"},
 			{Channel: "larkcli", Identity: "", Target: "oc_example_group", Text: "Forged empty identity"},
 			{Channel: "other", Identity: "bot", Target: "oc_example_group", Text: "Forged channel"},
@@ -830,10 +866,10 @@ func TestCompositeOneShotP0SecurityRejections(t *testing.T) {
 				Outcome:         acceptance.OutcomeDecide,
 				AskedAt:         time.Now().UTC(),
 				Options:         []DecisionOption{{Label: "Send", LeadsTo: "Send"}},
-				OptionFollowUps: []*compositeBotMessage{m},
+				OptionFollowUps: []*assistantwire.CompositeBotMessage{m},
 			}
-			if g := e.s.issueCompositeOneShot(context.Background(), e.todo, ask, 0, "dec_forged"); g != nil {
-				t.Fatalf("forged message %+v unexpectedly minted grant %+v", m, g)
+			if e.s.issueCompositeOneShot(context.Background(), e.todo, ask, 0, "dec_forged") {
+				t.Fatalf("forged message %+v unexpectedly minted a grant", m)
 			}
 		}
 	})
@@ -841,26 +877,7 @@ func TestCompositeOneShotP0SecurityRejections(t *testing.T) {
 	t.Run("outbound_identity=user never consumes bot composite grant", func(t *testing.T) {
 		e := newCompositeTestEnv(t, i18n.En)
 		const msgText = "Bot-only approved status."
-		reviewTask(t, e.s, e.todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
-			"verdict":         "needs_user",
-			"why_owner":       "visible_to_others",
-			"headline":        "Post status?",
-			"recommend":       "Post",
-			"cost_of_waiting": "Status waits.",
-			"options": []map[string]any{
-				{
-					"label":    "Post",
-					"leads_to": "Bot posts to group.",
-					"follow_up_message": map[string]any{
-						"channel": "larkcli", "identity": "bot", "target": "oc_example_group", "text": msgText,
-					},
-				},
-				{"label": "Hold", "leads_to": "Do not post."},
-			},
-		})
-		if res, err := e.s.chooseOption(context.Background(), e.todo.ID, "", "Post"); err != nil || !res.taken {
-			t.Fatalf("chooseOption = %+v, %v", res, err)
-		}
+		e.approveGroupMessage(t, "oc_example_group", msgText)
 		if err := e.st.PutSetting(context.Background(), outboundIdentityKey, "user"); err != nil {
 			t.Fatal(err)
 		}
@@ -885,78 +902,32 @@ func TestCompositeOneShotParameterAndScopeMismatch(t *testing.T) {
 	)
 
 	e := newCompositeTestEnv(t, i18n.En)
-	reviewTask(t, e.s, e.todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
-		"verdict":         "needs_user",
-		"why_owner":       "visible_to_others",
-		"headline":        "Post stage-1 update?",
-		"recommend":       "Post update",
-		"cost_of_waiting": "Team waits.",
-		"options": []map[string]any{
-			{
-				"label":    "Post update",
-				"leads_to": "Bot posts stage-1 result.",
-				"follow_up_message": map[string]any{
-					"channel": "larkcli", "identity": "bot", "target": targetGroup, "text": approvedMsg,
-				},
-			},
-			{"label": "Skip", "leads_to": "Do not post."},
-		},
-	})
-	if res, err := e.s.chooseOption(context.Background(), e.todo.ID, "", "Post update"); err != nil || !res.taken {
-		t.Fatalf("chooseOption = %+v, %v", res, err)
+	e.approveGroupMessage(t, targetGroup, approvedMsg)
+
+	// Each mismatch must ask the owner without spending the approved send.
+	request := func(key string) map[string]any {
+		return map[string]any{"channel": "larkcli", "target": targetGroup, "text": approvedMsg, "idempotency_key": key}
+	}
+	for field, changed := range map[string]any{
+		"text":           "Stage-1 verification passed (plus extra unauthorized text).",
+		"target":         "oc_other_group",
+		"mentions":       []map[string]string{{"user_id": "all", "name": "All"}},
+		"source_account": "2",
+		"channel":        "other",
+	} {
+		payload := request("mismatch-" + field)
+		payload[field] = changed
+		e.assertMessageSendPopsCard(t, e.worker.MachineID, e.worker.SessionID, payload)
+	}
+	e.assertMessageSendPopsCard(t, "box", "unrelated-session", request("mismatch-session"))
+	e.assertMessageSendPopsCard(t, "", "", request("mismatch-sessionless"))
+	e.assertMessageSendPopsCard(t, "", "conv1", request("mismatch-empty-machine"))
+	if sent := e.sentOutbound(); len(sent) != 0 {
+		t.Fatalf("out-of-scope request sent %+v", sent)
 	}
 
-	// 1. Text mismatch -> pops confirmation card and does NOT consume the grant.
-	e.assertMessageSendPopsCard(t, e.worker.MachineID, e.worker.SessionID, map[string]any{
-		"channel":         "larkcli",
-		"target":          targetGroup,
-		"text":            "Stage-1 verification passed (plus extra unauthorized text).",
-		"idempotency_key": "mismatch-text",
-	})
-	// 2. Target mismatch -> pops confirmation card and does NOT consume the grant.
-	e.assertMessageSendPopsCard(t, e.worker.MachineID, e.worker.SessionID, map[string]any{
-		"channel":         "larkcli",
-		"target":          "oc_other_group",
-		"text":            approvedMsg,
-		"idempotency_key": "mismatch-target",
-	})
-	// 3. Smuggled extra mention -> wire text differs -> pops confirmation card.
-	e.assertMessageSendPopsCard(t, e.worker.MachineID, e.worker.SessionID, map[string]any{
-		"channel":         "larkcli",
-		"target":          targetGroup,
-		"text":            approvedMsg,
-		"mentions":        []map[string]string{{"user_id": "all", "name": "All"}},
-		"idempotency_key": "mismatch-mentions",
-	})
-	// 4. Unrelated worker session -> pops confirmation card and does NOT consume the grant.
-	e.assertMessageSendPopsCard(t, "box", "unrelated-session", map[string]any{
-		"channel":         "larkcli",
-		"target":          targetGroup,
-		"text":            approvedMsg,
-		"idempotency_key": "mismatch-session",
-	})
-	// 5. Sessionless caller -> pops confirmation card and does NOT consume the grant.
-	e.assertMessageSendPopsCard(t, "", "", map[string]any{
-		"channel":         "larkcli",
-		"target":          targetGroup,
-		"text":            approvedMsg,
-		"idempotency_key": "mismatch-sessionless",
-	})
-	// 6. Empty machine for supervisor session when HubMachine ("server") is non-empty -> REJECTED!
-	e.assertMessageSendPopsCard(t, "", "conv1", map[string]any{
-		"channel":         "larkcli",
-		"target":          targetGroup,
-		"text":            approvedMsg,
-		"idempotency_key": "mismatch-empty-machine",
-	})
-
 	// The unconsumed genuine grant still honors the exact approved parameters once.
-	out, err := e.s.toolMessageSend(context.Background(), e.worker.MachineID, e.worker.SessionID, standingJSON(t, map[string]any{
-		"channel":         "larkcli",
-		"target":          targetGroup,
-		"text":            approvedMsg,
-		"idempotency_key": "exact-match-after-mismatches",
-	}))
+	out, err := e.s.toolMessageSend(context.Background(), e.worker.MachineID, e.worker.SessionID, standingJSON(t, request("exact-match-after-mismatches")))
 	if err != nil || out != `{"sent":true}` {
 		t.Fatalf("exact match after mismatches failed: %q, %v", out, err)
 	}
@@ -976,26 +947,7 @@ func TestCompositeOneShotPrivacyReviewBlocksAutoSend(t *testing.T) {
 	if err := e.st.PutSetting(context.Background(), outboundPrivacyKey, privacyRules); err != nil {
 		t.Fatal(err)
 	}
-	reviewTask(t, e.s, e.todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
-		"verdict":         "needs_user",
-		"why_owner":       "visible_to_others",
-		"headline":        "Post summary to group?",
-		"recommend":       "Post summary",
-		"cost_of_waiting": "Summary waits.",
-		"options": []map[string]any{
-			{
-				"label":    "Post summary",
-				"leads_to": "Post the prepared summary.",
-				"follow_up_message": map[string]any{
-					"channel": "larkcli", "identity": "bot", "target": targetGroup, "text": sensitiveMsg,
-				},
-			},
-			{"label": "Hold", "leads_to": "Do not post."},
-		},
-	})
-	if res, err := e.s.chooseOption(context.Background(), e.todo.ID, "", "Post summary"); err != nil || !res.taken {
-		t.Fatalf("chooseOption = %+v, %v", res, err)
-	}
+	e.approveGroupMessage(t, targetGroup, sensitiveMsg)
 
 	card := e.assertMessageSendPopsCard(t, e.worker.MachineID, e.worker.SessionID, map[string]any{
 		"channel":         "larkcli",
@@ -1014,6 +966,19 @@ func TestCompositeOneShotPrivacyReviewBlocksAutoSend(t *testing.T) {
 	}
 }
 
+type rejectAnsweredRound struct{ Store }
+
+func (st rejectAnsweredRound) PutSetting(ctx context.Context, key string, value any) error {
+	if key == acceptancetest.Key {
+		for _, a := range value.(map[string]*acceptance.Ask) {
+			if !a.AcceptedAt.IsZero() {
+				return errors.New("answer not saved")
+			}
+		}
+	}
+	return st.Store.PutSetting(ctx, key, value)
+}
+
 // TestCompositeOneShotNonHumanPathsNeverIssueGrant ensures timeout auto-take defaults, AI task_decided calls, chat-text acceptReply (pass words & option text), Web/App Brief 1-click accept (without explicit option), batch decisions, briefing buttons, and extension requests (including whitespace-padded header) never mint composite grants.
 func TestCompositeOneShotNonHumanPathsNeverIssueGrant(t *testing.T) {
 	needsLarkLayer(t)
@@ -1022,47 +987,62 @@ func TestCompositeOneShotNonHumanPathsNeverIssueGrant(t *testing.T) {
 		msgText     = "Automated or non-preview path must never mint a grant."
 	)
 
-	seedDecision := func(t *testing.T, e *compositeTestEnv) {
+	assertNeedsCard := func(t *testing.T, e *compositeTestEnv, key string) {
 		t.Helper()
-		reviewTask(t, e.s, e.todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
-			"verdict":         "needs_user",
-			"why_owner":       "visible_to_others",
-			"headline":        "Send group notification?",
-			"recommend":       "Send notice",
-			"cost_of_waiting": "Notice waits.",
-			"options": []map[string]any{
-				{
-					"label":    "Send notice",
-					"leads_to": "Bot posts notice to group.",
-					"follow_up_message": map[string]any{
-						"channel": "larkcli", "identity": "bot", "target": targetGroup, "text": msgText,
-					},
-				},
-				{"label": "Skip", "leads_to": "Do not notify."},
-			},
+		e.assertMessageSendPopsCard(t, e.worker.MachineID, e.worker.SessionID, map[string]any{
+			"channel": "larkcli", "target": targetGroup, "text": msgText, "idempotency_key": key,
+		})
+		if sent := e.sentOutbound(); len(sent) != 0 {
+			t.Fatalf("unexpected outbound send: %+v", sent)
+		}
+	}
+	for _, tc := range []struct{ name, check, recommend string }{
+		{"decision", "", "Send notice"},
+		{"other option", "", "Skip"},
+		{"recurring check", "sched_check_1", "Send notice"},
+		{"other check option", "sched_check_1", "Skip"},
+	} {
+		t.Run("unsaved "+tc.name, func(t *testing.T) {
+			e := newCompositeTestEnv(t, i18n.En)
+			e.offerGroupMessage(t, targetGroup, msgText, tc.recommend)
+			acceptancetest.Edit(e.s.accept, e.todo.ID, func(a *acceptance.Ask) { a.Check = tc.check })
+			e.s.setStore(func() Store { return rejectAnsweredRound{e.st} })
+			result, err := e.s.chooseOption(t.Context(), e.todo.ID, "", "Send notice")
+			ask, ok := e.s.accept.Ask(e.todo.ID)
+			if !errors.Is(err, acceptance.ErrStore) || result.taken || !ok || !ask.AcceptedAt.IsZero() || ask.Answer != nil {
+				t.Errorf("unsaved choice = %+v, %v, accepted at %v", result, err, ask.AcceptedAt)
+			}
+			assertNeedsCard(t, e, "unsaved-choice")
 		})
 	}
 
+	t.Run("outside decision", func(t *testing.T) {
+		e := newCompositeTestEnv(t, i18n.En)
+		e.offerGroupMessage(t, targetGroup, msgText, "Send notice")
+		ask, _ := e.s.accept.Ask(e.todo.ID)
+		ask.OutsideID = "outside"
+		if e.s.issueCompositeOneShot(t.Context(), e.todo, &ask, 0, "decision") {
+			t.Fatal("outside decision issued a grant")
+		}
+		assertNeedsCard(t, e, "outside")
+	})
+
 	t.Run("auto-taken timeout default (ByDefault=true) never issues grant", func(t *testing.T) {
 		e := newCompositeTestEnv(t, i18n.En)
-		seedDecision(t, e)
-		ask, ok := e.s.accept.Ask(e.todo.ID)
-		if !ok {
-			t.Fatal("missing decision ask")
-		}
-		ask.ByDefault = true
-		ask.Deadline = time.Now().UTC().Add(-time.Minute)
-		if _, err := e.s.takeRecommendation(context.Background(), e.todo.ID, ask); err != nil {
-			t.Fatalf("takeRecommendation(ByDefault=true): %v", err)
-		}
-		e.assertMessageSendPopsCard(t, e.worker.MachineID, e.worker.SessionID, map[string]any{
-			"channel": "larkcli", "target": targetGroup, "text": msgText, "idempotency_key": "default-no-grant",
+		e.offerGroupMessage(t, targetGroup, msgText, "Send notice")
+		acceptancetest.Edit(e.s.accept, e.todo.ID, func(a *acceptance.Ask) {
+			a.Reversible = true
+			a.Deadline = time.Now().UTC().Add(-time.Minute)
 		})
+		if res, err := e.s.acceptTryAs(t.Context(), e.todo.ID, "", true); err != nil || !res.taken {
+			t.Fatalf("automatic decision = %+v, %v", res, err)
+		}
+		assertNeedsCard(t, e, "default-no-grant")
 	})
 
 	t.Run("AI task_decided tool call never issues grant", func(t *testing.T) {
 		e := newCompositeTestEnv(t, i18n.En)
-		seedDecision(t, e)
+		e.offerGroupMessage(t, targetGroup, msgText, "Send notice")
 		args, _ := json.Marshal(map[string]any{
 			"todo_id": e.todo.ID,
 			"option":  "Send notice",
@@ -1071,16 +1051,14 @@ func TestCompositeOneShotNonHumanPathsNeverIssueGrant(t *testing.T) {
 		if _, err := e.s.runTool(context.Background(), "server", "conv1", "task_decided", args); err != nil {
 			t.Fatalf("task_decided: %v", err)
 		}
-		e.assertMessageSendPopsCard(t, e.worker.MachineID, e.worker.SessionID, map[string]any{
-			"channel": "larkcli", "target": targetGroup, "text": msgText, "idempotency_key": "task-decided-no-grant",
-		})
+		assertNeedsCard(t, e, "task-decided-no-grant")
 	})
 
 	t.Run("acceptReply passWord (ok/好的) never issues grant", func(t *testing.T) {
 		for _, word := range []string{"ok", "好的"} {
 			t.Run(word, func(t *testing.T) {
 				e := newCompositeTestEnv(t, i18n.En)
-				seedDecision(t, e)
+				e.offerGroupMessage(t, targetGroup, msgText, "Send notice")
 				ask, ok := e.s.accept.Ask(e.todo.ID)
 				if !ok || ask.MessageID == "" {
 					t.Fatalf("missing card message ID on ask: %+v", ask)
@@ -1088,29 +1066,25 @@ func TestCompositeOneShotNonHumanPathsNeverIssueGrant(t *testing.T) {
 				if !e.s.acceptReply(context.Background(), "om_reply_"+word, word, false, ask.MessageID) {
 					t.Fatal("expected acceptReply to handle card reply")
 				}
-				e.assertMessageSendPopsCard(t, e.worker.MachineID, e.worker.SessionID, map[string]any{
-					"channel": "larkcli", "target": targetGroup, "text": msgText, "idempotency_key": "accept-reply-" + word,
-				})
+				assertNeedsCard(t, e, "accept-reply-"+word)
 			})
 		}
 	})
 
 	t.Run("acceptReply option-text on recurring check never issues grant", func(t *testing.T) {
 		e := newCompositeTestEnv(t, i18n.En)
-		seedDecision(t, e)
+		e.offerGroupMessage(t, targetGroup, msgText, "Send notice")
 		acceptancetest.Edit(e.s.accept, e.todo.ID, func(a *acceptance.Ask) { a.Check = "sched_check_1" })
 		msgID := askOf(e.s, e.todo.ID).MessageID
 		if !e.s.acceptReply(context.Background(), "om_reply_opt", "Send notice", false, msgID) {
 			t.Fatal("expected acceptReply to handle recurring check option text")
 		}
-		e.assertMessageSendPopsCard(t, e.worker.MachineID, e.worker.SessionID, map[string]any{
-			"channel": "larkcli", "target": targetGroup, "text": msgText, "idempotency_key": "accept-reply-check-opt",
-		})
+		assertNeedsCard(t, e, "accept-reply-check-opt")
 	})
 
 	t.Run("POST /api/v1/todos/{id}/accept without explicit option (Brief 1-click) never issues grant", func(t *testing.T) {
 		e := newCompositeTestEnv(t, i18n.En)
-		seedDecision(t, e)
+		e.offerGroupMessage(t, targetGroup, msgText, "Send notice")
 		ask, ok := e.s.accept.Ask(e.todo.ID)
 		if !ok {
 			t.Fatal("missing ask")
@@ -1123,14 +1097,12 @@ func TestCompositeOneShotNonHumanPathsNeverIssueGrant(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("brief 1-click accept = %d: %s", rec.Code, rec.Body.String())
 		}
-		e.assertMessageSendPopsCard(t, e.worker.MachineID, e.worker.SessionID, map[string]any{
-			"channel": "larkcli", "target": targetGroup, "text": msgText, "idempotency_key": "brief-1click-no-grant",
-		})
+		assertNeedsCard(t, e, "brief-1click-no-grant")
 	})
 
 	t.Run("POST /api/v1/todos/{id}/accept WITH explicit option issues grant", func(t *testing.T) {
 		e := newCompositeTestEnv(t, i18n.En)
-		seedDecision(t, e)
+		e.offerGroupMessage(t, targetGroup, msgText, "Send notice")
 		ask, ok := e.s.accept.Ask(e.todo.ID)
 		if !ok {
 			t.Fatal("missing ask")
@@ -1154,7 +1126,7 @@ func TestCompositeOneShotNonHumanPathsNeverIssueGrant(t *testing.T) {
 
 	t.Run("batch confirm endpoint never issues grant", func(t *testing.T) {
 		e := newCompositeTestEnv(t, i18n.En)
-		seedDecision(t, e)
+		e.offerGroupMessage(t, targetGroup, msgText, "Send notice")
 		body, _ := json.Marshal(map[string]any{
 			"items": []map[string]any{{
 				"todo_id": e.todo.ID,
@@ -1166,14 +1138,12 @@ func TestCompositeOneShotNonHumanPathsNeverIssueGrant(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("batch confirm = %d: %s", rec.Code, rec.Body.String())
 		}
-		e.assertMessageSendPopsCard(t, e.worker.MachineID, e.worker.SessionID, map[string]any{
-			"channel": "larkcli", "target": targetGroup, "text": msgText, "idempotency_key": "batch-no-grant",
-		})
+		assertNeedsCard(t, e, "batch-no-grant")
 	})
 
 	t.Run("briefing card button never issues grant", func(t *testing.T) {
 		e := newCompositeTestEnv(t, i18n.En)
-		seedDecision(t, e)
+		e.offerGroupMessage(t, targetGroup, msgText, "Send notice")
 		ask, ok := e.s.accept.Ask(e.todo.ID)
 		if !ok {
 			t.Fatal("missing ask")
@@ -1189,14 +1159,12 @@ func TestCompositeOneShotNonHumanPathsNeverIssueGrant(t *testing.T) {
 		if kind != "success" {
 			t.Fatalf("briefing AcceptAction kind = %q, want success", kind)
 		}
-		e.assertMessageSendPopsCard(t, e.worker.MachineID, e.worker.SessionID, map[string]any{
-			"channel": "larkcli", "target": targetGroup, "text": msgText, "idempotency_key": "briefing-no-grant",
-		})
+		assertNeedsCard(t, e, "briefing-no-grant")
 	})
 
 	t.Run("HTTP accept with trimmed extension header never issues grant", func(t *testing.T) {
 		e := newCompositeTestEnv(t, i18n.En)
-		seedDecision(t, e)
+		e.offerGroupMessage(t, targetGroup, msgText, "Send notice")
 		ask, ok := e.s.accept.Ask(e.todo.ID)
 		if !ok {
 			t.Fatal("missing ask")
@@ -1212,9 +1180,7 @@ func TestCompositeOneShotNonHumanPathsNeverIssueGrant(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("accept = %d: %s", rec.Code, rec.Body.String())
 		}
-		e.assertMessageSendPopsCard(t, e.worker.MachineID, e.worker.SessionID, map[string]any{
-			"channel": "larkcli", "target": targetGroup, "text": msgText, "idempotency_key": "ext-no-grant",
-		})
+		assertNeedsCard(t, e, "ext-no-grant")
 	})
 }
 
@@ -1226,30 +1192,6 @@ func TestCompositeOneShotRevocationLifecycleAndConcurrentRace(t *testing.T) {
 		msgText     = "Atomic single-use group update."
 	)
 
-	seedApproved := func(t *testing.T, e *compositeTestEnv) {
-		t.Helper()
-		reviewTask(t, e.s, e.todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
-			"verdict":         "needs_user",
-			"why_owner":       "visible_to_others",
-			"headline":        "Post group update?",
-			"recommend":       "Post",
-			"cost_of_waiting": "Update waits.",
-			"options": []map[string]any{
-				{
-					"label":    "Post",
-					"leads_to": "Bot posts update.",
-					"follow_up_message": map[string]any{
-						"channel": "larkcli", "identity": "bot", "target": targetGroup, "text": msgText,
-					},
-				},
-				{"label": "Hold", "leads_to": "Do not post."},
-			},
-		})
-		if res, err := e.s.chooseOption(context.Background(), e.todo.ID, "", "Post"); err != nil || !res.taken {
-			t.Fatalf("chooseOption = %+v, %v", res, err)
-		}
-	}
-
 	t.Run("expired TTL grant is rejected", func(t *testing.T) {
 		e := newCompositeTestEnv(t, i18n.En)
 		now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
@@ -1259,9 +1201,9 @@ func TestCompositeOneShotRevocationLifecycleAndConcurrentRace(t *testing.T) {
 			defer clockMu.Unlock()
 			return now
 		})
-		seedApproved(t, e)
+		e.approveGroupMessage(t, targetGroup, msgText)
 		clockMu.Lock()
-		now = now.Add(compositeOneShotTTL + time.Second)
+		now = now.Add(approvaldurable.CompositeOneShotTTL + time.Second)
 		clockMu.Unlock()
 
 		e.assertMessageSendPopsCard(t, e.worker.MachineID, e.worker.SessionID, map[string]any{
@@ -1274,7 +1216,7 @@ func TestCompositeOneShotRevocationLifecycleAndConcurrentRace(t *testing.T) {
 
 	t.Run("Round 2 askConclusion revokes unused Round 1 grant", func(t *testing.T) {
 		e := newCompositeTestEnv(t, i18n.En)
-		seedApproved(t, e)
+		e.approveGroupMessage(t, targetGroup, msgText)
 		// Round 2 raises a new decision ask for the same task without consuming Round 1's grant.
 		e.s.askConclusion(context.Background(), todoNow(e.s, e.todo.ID), conclusionInput{
 			Outcome:   acceptance.OutcomeDecide,
@@ -1298,7 +1240,7 @@ func TestCompositeOneShotRevocationLifecycleAndConcurrentRace(t *testing.T) {
 
 	t.Run("task_review cancelled revokes unused grant", func(t *testing.T) {
 		e := newCompositeTestEnv(t, i18n.En)
-		seedApproved(t, e)
+		e.approveGroupMessage(t, targetGroup, msgText)
 		reviewTask(t, e.s, e.todo.ID, map[string]any{
 			"verdict": "cancelled",
 			"note":    "Superseded by another plan.",
@@ -1310,7 +1252,7 @@ func TestCompositeOneShotRevocationLifecycleAndConcurrentRace(t *testing.T) {
 
 	t.Run("manual Todo.Cancelled() rejects and revokes unused grant", func(t *testing.T) {
 		e := newCompositeTestEnv(t, i18n.En)
-		seedApproved(t, e)
+		e.approveGroupMessage(t, targetGroup, msgText)
 		now := time.Now().UTC()
 		e.s.todos.mu.Lock()
 		if cur := e.s.todos.todos[e.todo.ID]; cur != nil {
@@ -1326,7 +1268,7 @@ func TestCompositeOneShotRevocationLifecycleAndConcurrentRace(t *testing.T) {
 
 	t.Run("deleteTodo revokes unused grant and missing todo fails closed", func(t *testing.T) {
 		e := newCompositeTestEnv(t, i18n.En)
-		seedApproved(t, e)
+		e.approveGroupMessage(t, targetGroup, msgText)
 		if err := e.s.deleteTodo(context.Background(), e.todo.ID); err != nil {
 			t.Fatalf("deleteTodo: %v", err)
 		}
@@ -1337,7 +1279,7 @@ func TestCompositeOneShotRevocationLifecycleAndConcurrentRace(t *testing.T) {
 
 	t.Run("released/detached worker cannot consume grant from previous todo", func(t *testing.T) {
 		e := newCompositeTestEnv(t, i18n.En)
-		seedApproved(t, e)
+		e.approveGroupMessage(t, targetGroup, msgText)
 		now := time.Now().UTC()
 		e.s.todos.mu.Lock()
 		delete(e.s.todos.activeBySession, [2]string{e.worker.MachineID, e.worker.SessionID})
@@ -1356,7 +1298,7 @@ func TestCompositeOneShotRevocationLifecycleAndConcurrentRace(t *testing.T) {
 
 	t.Run("concurrent matching sends consume single-use grant atomically", func(t *testing.T) {
 		e := newCompositeTestEnv(t, i18n.En)
-		seedApproved(t, e)
+		e.approveGroupMessage(t, targetGroup, msgText)
 
 		const workers = 6
 		start := make(chan struct{})

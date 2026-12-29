@@ -2,6 +2,7 @@ package outboundvoice
 
 import (
 	"cmp"
+	"context"
 	"encoding/hex"
 	"strings"
 	"unicode"
@@ -14,12 +15,40 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+// Only this host-owned sender participates in group grants. Dispatch also
+// verifies the installed implementation. A manifest cannot extend this policy.
+var hostGroupBot = assistantwire.InboxOutboundOption{
+	Connector: cliwire.ConnectorID, OptionKey: "bot", Identity: connectorwire.OutboundIdentityBot, ChatScope: connectorwire.OutboundChatScopeGroup,
+}
+
+// AuthorizedBotGroup checks the exact route for a standing or composite send.
+func AuthorizedBotGroup(channel, target, identity string) bool {
+	return channel == hostGroupBot.Connector && identity == string(hostGroupBot.Identity) && ValidMessageChat(target)
+}
+
+type approvalKindKey struct{}
+
+// WithApprovalKind carries just the approval kind to the local dispatch check.
+func WithApprovalKind(ctx context.Context, kind string) context.Context {
+	return context.WithValue(ctx, approvalKindKey{}, kind)
+}
+
+// AllowsDispatch checks the current registration after a grant's read-only
+// probe. Installed programs cannot inherit a host sender by replacing it.
+func AllowsDispatch(ctx context.Context, source, option string, proxy bool) bool {
+	kind, _ := ctx.Value(approvalKindKey{}).(string)
+	if kind != "standing_authorization" && kind != KindCompositeOneShot {
+		return true
+	}
+	return !proxy && source == hostGroupBot.Connector && option == hostGroupBot.OptionKey
+}
+
 // GroupBotPrefix keeps the existing grant channel, but binds the prepared sender
 // separately from the CLI's "bot". Never route a stale choice to the other bot.
 const GroupBotPrefix = "bot:builtin:"
 
 func IsGroupBotKey(key proto.SenderKey) bool {
-	binding, ok := strings.CutPrefix(string(key), "larkcli:"+GroupBotPrefix)
+	binding, ok := strings.CutPrefix(string(key), cliwire.ConnectorID+":"+GroupBotPrefix)
 	if !ok || len(binding) != 32 {
 		return false
 	}
@@ -29,27 +58,50 @@ func IsGroupBotKey(key proto.SenderKey) bool {
 
 // GroupBotRequest is limited to a native group address without an account override.
 func GroupBotRequest(channel, target, account, reply string, thread bool) bool {
-	return ChannelFamily(channel) == "lark" && ValidMessageChat(target) && account == "" &&
+	return ChannelFamily(channel) == "lark" && validGroupRequest(target, account, reply, thread)
+}
+
+func validGroupRequest(target, account, reply string, thread bool) bool {
+	return ValidMessageChat(target) && account == "" &&
 		(reply == "" && !thread || ValidLarkReplyMessageID(reply))
 }
 
-// StandingBotOption admits only the trusted, filtered prepare result. The paired
-// bot requires an exact grant and confirms the reply's chat on prepare and send.
-// The CLI still uses its own separate message lookup.
-func StandingBotOption(opts []assistantwire.InboxOutboundOption, target, grantTarget string) *assistantwire.InboxOutboundOption {
-	if len(opts) == 1 && IsGroupBotKey(opts[0].Key) {
-		o := &opts[0]
-		if !o.Disabled && o.Connector == "larkcli" && string(o.Key) == o.Connector+":"+o.OptionKey &&
-			o.Identity == connectorwire.OutboundIdentityBot && o.ChatScope == connectorwire.OutboundChatScopeGroup &&
-			ValidMessageChat(target) && grantTarget == target && o.DispatchTarget == target && o.ResolvedTarget == target {
+// A reply can omit a redundant destination. An explicit mismatch is
+// never an alias for the group the owner authorized.
+func verifiedGroupRoute(o assistantwire.InboxOutboundOption, target string) bool {
+	return !o.Disabled && AuthorizedBotGroup(o.Connector, target, string(o.Identity)) &&
+		o.ChatScope == hostGroupBot.ChatScope && string(o.Key) == o.Connector+":"+o.OptionKey &&
+		(o.DispatchTarget == "" || o.DispatchTarget == target) && (o.ResolvedTarget == "" || o.ResolvedTarget == target)
+}
+
+// CompositeBotOption admits only the host's verified ordinary group bot.
+func CompositeBotOption(options []assistantwire.InboxOutboundOption, target string) (*assistantwire.InboxOutboundOption, bool) {
+	for i := range options {
+		o := &options[i]
+		if o.Connector == hostGroupBot.Connector && o.OptionKey == hostGroupBot.OptionKey {
+			if !verifiedGroupRoute(*o, target) {
+				return nil, false
+			}
+			return o, true
+		}
+	}
+	return nil, false
+}
+
+// StandingBotOption additionally accepts a single host-prepared paired
+// sender only for an exact grant and two matching destinations.
+func StandingBotOption(options []assistantwire.InboxOutboundOption, target, grantTarget string) *assistantwire.InboxOutboundOption {
+	if grantTarget != "" && grantTarget != target {
+		return nil
+	}
+	if len(options) == 1 && IsGroupBotKey(options[0].Key) {
+		o := &options[0]
+		if grantTarget == target && o.DispatchTarget == target && o.ResolvedTarget == target && verifiedGroupRoute(*o, target) {
 			return o
 		}
 		return nil
 	}
-	o, scopeOK := CompositeBotOption(opts, target)
-	if !scopeOK {
-		return nil
-	}
+	o, _ := CompositeBotOption(options, target)
 	return o
 }
 

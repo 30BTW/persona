@@ -43,12 +43,12 @@ func TestRapidCompositeOneShotBookStateMachine(t *testing.T) {
 				if rapid.IntRange(0, 7).Draw(t, "emptyID") == 0 {
 					id = ""
 				}
-				g := CompositeOneShotGrant{
+				g := oneShotGrant{
 					ID: id, TodoID: todo, Channel: "larkcli", Identity: "bot",
-					Target: target, NormalizedText: text,
+					Target: target, PayloadHash: text,
 					IssuedAt: now, ExpiresAt: now.Add(time.Duration(ttlMin) * time.Minute),
 				}
-				stored := book.Issue(g, now)
+				stored := book.issue(g, now)
 				if (id == "" || ttlMin <= 0) && stored.ID != "" {
 					t.Fatalf("step %d: invalid/expired grant stored: %+v", step, stored)
 				}
@@ -61,16 +61,25 @@ func TestRapidCompositeOneShotBookStateMachine(t *testing.T) {
 				postActive := rapid.Bool().Draw(t, "postActive")
 				postInScope := rapid.Bool().Draw(t, "postInScope")
 
-				callNum := 0
-				scope := func(_ string, _ *CompositeOneShotGrant) (bool, bool) {
-					callNum++
-					if callNum%2 == 1 {
+				// Distinct tasks can authorize the same destination and body.
+				// Each candidate gets its own first check before consumption.
+				checks := map[string]int{}
+				scope := func(todo, _, _, _ string) (bool, bool) {
+					checks[todo]++
+					if checks[todo] == 1 {
 						return preActive, preInScope
 					}
 					return postActive, postInScope
 				}
-				got, ok := book.MatchScoped(now, "m1", "s1", "larkcli", "bot", target, text, "td_1", scope, book.RevokeTodo, consume)
+				got, ok := book.MatchScoped(now, "larkcli", "bot", target, text, scope, consume)
 				if ok {
+					want := 1
+					if consume {
+						want++
+					}
+					if checks[got.TodoID] != want {
+						t.Fatalf("step %d: task %q checked %d times, want %d", step, got.TodoID, checks[got.TodoID], want)
+					}
 					if !preActive || !preInScope {
 						t.Fatalf("step %d: authorized despite pre-scope (%v, %v)", step, preActive, preInScope)
 					}
@@ -401,6 +410,32 @@ func TestRapidDetachedGrantBookExpiryAndSingleConsume(t *testing.T) {
 		}
 		if nBlocked == 0 && ok {
 			t.Fatalf("with no remaining unexpired grants, expected ok=false, got res=%+v", res)
+		}
+	})
+}
+
+func TestRapidGrantCannotRetryRefusalOrUnknown(t *testing.T) {
+	ctx := t.Context()
+	rapid.Check(t, func(rt *rapid.T) {
+		kind := rapid.SampledFrom([]string{"standing_authorization", "composite_one_shot"}).Draw(rt, "grant")
+		source := rapid.StringMatching(`[a-z][a-z0-9]{1,15}`).Draw(rt, "source")
+		sendID := rapid.StringMatching(`[a-z0-9]{4,20}`).Draw(rt, "request")
+		outcome := rapid.SampledFrom([]connectorwire.SendFactOutcome{connectorwire.SendFactOutcomeOutcomeUnknown, connectorwire.SendFactOutcomeRefused}).Draw(rt, "outcome")
+		h := newFakeHost(t)
+		h.SetStore(newSendFactMemStore())
+		c := New(h)
+		attempts := 0
+		for _, route := range []string{source, "peer", source} {
+			req := NewAuditedSendRequest(route, "oc_group", "body", "body", sendID, 4000, nil).
+				WithApproval("", "approval", kind, "", "assistant_message", "bot", "box", "session", "", "", route+":bot", "", "", "", "", "", false).
+				WithHooks(nil, nil, errors.New("unrecorded"), ErrAlreadyAttempted, nil)
+			_, err := c.ExecuteAuditedSend(ctx, req, func(string) (AuditedSendSettlement, error) {
+				attempts++
+				return NewAuditedSendSettlement(false, "", "", nil, string(outcome), false), errors.New("transport stopped")
+			})
+			if err == nil || attempts != 1 {
+				rt.Fatalf("%s: attempts %d, error %v", route, attempts, err)
+			}
 		}
 	})
 }

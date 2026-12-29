@@ -238,17 +238,6 @@ type outboundApprovalKey struct{}
 // OutboundApprovalKey is the context key the root's send path and tests use.
 type OutboundApprovalKey = outboundApprovalKey
 
-// WithOutboundApproval attaches the approved send's audit identity to a transport ctx.
-func WithOutboundApproval(ctx context.Context, a OutboundApproval) context.Context {
-	return context.WithValue(ctx, outboundApprovalKey{}, a)
-}
-
-// OutboundApprovalFromContext returns the approved send audit identity on ctx.
-func OutboundApprovalFromContext(ctx context.Context) (OutboundApproval, bool) {
-	a, ok := ctx.Value(outboundApprovalKey{}).(OutboundApproval)
-	return a, ok
-}
-
 // MessageSendPort is what the approved message-send execution takes from the root:
 // fresh configuration, the transport and the audit sender, and the conversation
 // policy/rule side effects. It is a local seam, not the capped Host interface.
@@ -488,8 +477,8 @@ func (f messageSendFlow) Apply(p MessageSendPort,
 		return "", fmt.Errorf("%w: %w", approvalops.ErrNotApplied, dupErr)
 	}
 	if res.UserAllowed() && meta.PlainBotGroupRequest && !meta.PrepErr && !meta.NeedsPrivacyReview && !edited && res.EditedText == "" &&
-		actualChannel == "larkcli" && actualIdentity == "bot" && actualTarget == in.Target &&
-		((!meta.PrepHasCapOutbound && chosen == nil) || (chosen != nil && !outboundvoice.IsBotInviteOption(*chosen) && chosen.ChatScope == connectorwire.OutboundChatScopeGroup)) {
+		outboundvoice.AuthorizedBotGroup(actualChannel, actualTarget, actualIdentity) && actualTarget == in.Target &&
+		((!meta.PrepHasCapOutbound && chosen == nil) || (chosen != nil && outboundvoice.StandingBotOption([]assistantwire.InboxOutboundOption{*chosen}, actualTarget, actualTarget) != nil)) {
 		p.OwnerMessageSendDecided(applyCtx, machine, session, actualChannel, actualTarget, meta.Scenario, actualIdentity, true, cardID)
 	}
 	if edited {
@@ -569,7 +558,7 @@ func DiscardDurableMessageSend(p MessageSendPort, ctx context.Context, d approva
 // denied; invalid descriptors simply record nothing.
 func RecordMessageSendDecline(p MessageSendPort, ctx context.Context, machine, session, cardID string,
 	in MessageSendInput, meta MessageSendDurableMeta) {
-	for _, target := range MessageSendDeclineTargets(meta.PlainBotGroupRequest, meta.NeedsPrivacyReview, in.Target, meta.PrepOptions, outboundvoice.ValidMessageChat) {
-		p.OwnerMessageSendDecided(ctx, machine, session, "larkcli", target, meta.Scenario, "bot", false, cardID)
+	if meta.PlainBotGroupRequest && !meta.NeedsPrivacyReview && outboundvoice.AuthorizedBotGroup(in.Channel, in.Target, "bot") {
+		p.OwnerMessageSendDecided(ctx, machine, session, in.Channel, in.Target, meta.Scenario, "bot", false, cardID)
 	}
 }

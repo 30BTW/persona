@@ -10,9 +10,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
 	"github.com/nwverse/persona/server/internal/assistant/askround"
 	"github.com/nwverse/persona/server/internal/assistant/cardreport"
-
 	"github.com/nwverse/persona/server/internal/assistant/decisionformat"
 	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistant/visualevidence"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -340,7 +341,7 @@ func (s *Service) decisionConclusionCard(ctx context.Context, t Todo, a acceptan
 	hasFollowUpSection := false
 	if hasOptionFollowUps(&a) {
 		targetDisplayCache := map[string]string{}
-		targetDisplay := func(m *compositeBotMessage) string {
+		targetDisplay := func(m *assistantwire.CompositeBotMessage) string {
 			if m == nil {
 				return ""
 			}
@@ -526,7 +527,7 @@ func (s *Service) askConclusion(ctx context.Context, t Todo, in conclusionInput)
 		return false
 	}
 	if in.Outcome == acceptance.OutcomeDecide {
-		s.revokeCompositeOneShotsForTodo(t.ID)
+		s.oneShot.RevokeTodo(t.ID)
 	}
 	l := s.botLang(ctx)
 	note, _, _ := strings.Cut(strings.TrimSpace(in.Note), "\n")
@@ -583,7 +584,7 @@ func (s *Service) askConclusion(ctx context.Context, t Todo, in conclusionInput)
 				}
 			}
 		}
-		a.OptionFollowUps = cloneCompositeBotMessages(in.Decision.OptionFollowUps)
+		a.OptionFollowUps = approvaldurable.CloneCompositeBotMessages(in.Decision.OptionFollowUps)
 		a.VisualEvidence = in.VisualEvidence.Clone()
 		if a.VisualEvidence == nil {
 			a.VisualEvidence = in.Decision.VisualEvidence.Clone()
@@ -699,7 +700,7 @@ func (s *Service) supersedeDecision(ctx context.Context, id, reason string) {
 	}
 	s.askChanged(ctx)
 	s.todoPushOver(id) // a later decision of the task rings again
-	s.revokeCompositeOneShotsForTodo(id)
+	s.oneShot.RevokeTodo(id)
 	if len(ended.Messages) > 0 {
 		s.updateAskCards(ctx, id, ended)
 	}
@@ -712,10 +713,10 @@ func (s *Service) supersedeDecision(ctx context.Context, id, reason string) {
 // failed automatic default keeps the old rollback and owner-reminder behavior. A decision a recurring check raised
 // (a.Check) is about the supervisor's approach, not the Agent's work: it is recorded and goes to the supervisor with
 // what the option leads to, and the Agent hears only what the supervisor then tells it (checkDecided, #11587).
-func (s *Service) takeRecommendation(ctx context.Context, id string, a acceptance.Ask) (acceptResult, error) {
+func (s *Service) takeRecommendation(ctx context.Context, id string, a acceptance.Ask) (acceptResult, string, error) {
 	t, ok := s.todoNow(id)
 	if !ok {
-		return acceptResult{}, db.ErrTodoNotFound
+		return acceptResult{}, "", db.ErrTodoNotFound
 	}
 	l := s.botLang(ctx)
 	msg := decisionformat.RelayRecommended(l, cmp.Or(a.Headline, a.Reason), a.Recommend, a.WhyOwner, a.Options, a.OptionLeadsFull, a.ByDefault)
@@ -727,12 +728,12 @@ func (s *Service) takeRecommendation(ctx context.Context, id string, a acceptanc
 	}
 	var sendErr error
 	if a.Check == "" && a.OutsideID == "" && !a.ByDefault && !a.AskedAt.IsZero() {
-		return s.takeRecordedRecommendation(ctx, id, t, &a, row, msg)
+		return s.takeRecordedDecisionAnswer(ctx, id, t, &a, row, msg, a.Recommend)
 	}
 	if a.Check == "" && a.OutsideID == "" {
 		if !a.AskedAt.IsZero() {
 			if err := s.requireUnrecordedDecision(ctx, id, a.AskedAt); err != nil {
-				return acceptResult{}, err
+				return acceptResult{}, "", err
 			}
 		}
 		sendCtx := withTaskDecisionSend(ctx, a.AskedAt)
@@ -741,7 +742,7 @@ func (s *Service) takeRecommendation(ctx context.Context, id string, a acceptanc
 		}); err != nil {
 			s.logf("task %s: conclusion to agent: %v", id, err)
 			if a.ByDefault || !decisionWaitsForSupervisor(err) {
-				return acceptResult{}, err // a retryable failure or an automatic default takes nothing
+				return acceptResult{}, "", err // a retryable failure or an automatic default takes nothing
 			}
 			sendErr = err
 		}
@@ -770,25 +771,20 @@ func (s *Service) takeRecommendation(ctx context.Context, id string, a acceptanc
 		// An outside caller polls the answer; there is no Agent or supervisor to relay to.
 	case a.Check != "":
 		if err := s.checkDecided(ctx, t, &a, a.Recommend, false); err != nil {
-			return acceptResult{}, err
+			return acceptResult{}, "", err
 		}
 	case sendErr != nil:
 		var err error
 		result, err = s.decisionNotDelivered(ctx, id, a.AskedAt, a.Recommend, sendErr)
 		if err != nil {
-			return acceptResult{}, err
+			return acceptResult{}, "", err
 		}
 	default:
 		if err := s.userDecided(ctx, id, a.AskedAt); err != nil {
-			return acceptResult{}, wordsSent{err}
+			return acceptResult{}, "", wordsSent{err}
 		}
 	}
-	if !a.ByDefault && a.OutsideID == "" {
-		if idx := slices.IndexFunc(a.Options, func(o DecisionOption) bool { return o.Label == a.Recommend }); idx >= 0 {
-			s.issueCompositeOneShot(ctx, t, &a, idx, decisionID)
-		}
-	}
-	return result, nil
+	return result, decisionID, nil
 }
 
 // userDecided: the owner answered supervised task id's decision, and the answer went to its agent or its supervisor for

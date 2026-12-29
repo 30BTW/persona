@@ -738,42 +738,7 @@ func (p replayPort) OriginalOutcomeStatus(ctx context.Context, id string) (strin
 	return status, err
 }
 
-// Composite one-shot bot-group grants and the sessionless wait path.
-const (
-	outboundApprovalCompositeOneShot = outboundvoice.KindCompositeOneShot
-	compositeOneShotTTL              = approvaldurable.CompositeOneShotTTL
-)
-
-// The previewed message, its rendering and the single-use grant book live in
-// approvaldurable/composite_one_shot.go (#34788). These names keep the decision
-// card and outbound call sites in the root unchanged; the task/session scope and
-// the owner-decision gates stay here because they read the root's to-do book.
-
-type compositeBotMessage = approvaldurable.CompositeBotMessage
-type compositeOneShotGrant = approvaldurable.CompositeOneShotGrant
-type compositeOneShotBook = approvaldurable.CompositeOneShotBook
-
-func withoutCompositeOneShot(ctx context.Context) context.Context {
-	return approvaldurable.WithoutCompositeOneShot(ctx)
-}
-
-func compositeOneShotSuppressed(ctx context.Context) bool {
-	return approvaldurable.CompositeOneShotSuppressed(ctx)
-}
-
-func normalizeCompositeMessageText(s string) string {
-	return approvaldurable.NormalizeCompositeMessageText(s)
-}
-
-func validateCompositeBotMessage(m *compositeBotMessage) (*compositeBotMessage, error) {
-	return approvaldurable.ValidateCompositeBotMessage(m)
-}
-
-func cloneCompositeBotMessages(in []*compositeBotMessage) []*compositeBotMessage {
-	return approvaldurable.CloneCompositeBotMessages(in)
-}
-
-func optionFollowUpMessage(a *acceptance.Ask, idx int) *compositeBotMessage {
+func optionFollowUpMessage(a *acceptance.Ask, idx int) *assistantwire.CompositeBotMessage {
 	if a == nil {
 		return nil
 	}
@@ -784,18 +749,14 @@ func hasOptionFollowUps(a *acceptance.Ask) bool {
 	return a != nil && approvaldurable.HasOptionFollowUps(a.OptionFollowUps)
 }
 
-func formatCompositeFollowUpCardNotice(l i18n.Lang, a *acceptance.Ask, targetDisplay func(*compositeBotMessage) string) string {
+func formatCompositeFollowUpCardNotice(l i18n.Lang, a *acceptance.Ask, targetDisplay func(*assistantwire.CompositeBotMessage) string) string {
 	if a == nil {
 		return ""
 	}
 	return approvaldurable.FormatCompositeFollowUpCardNotice(l, len(a.Options), a.OptionFollowUps, targetDisplay)
 }
 
-func formatCompositeFollowUpPlainLine(l i18n.Lang, m *compositeBotMessage) string {
-	return approvaldurable.FormatCompositeFollowUpPlainLine(l, m)
-}
-
-func formatCompositeFollowUpsSection(l i18n.Lang, a *acceptance.Ask, targetDisplay func(*compositeBotMessage) string, markdown bool) string {
+func formatCompositeFollowUpsSection(l i18n.Lang, a *acceptance.Ask, targetDisplay func(*assistantwire.CompositeBotMessage) string, markdown bool) string {
 	if a == nil {
 		return ""
 	}
@@ -803,132 +764,63 @@ func formatCompositeFollowUpsSection(l i18n.Lang, a *acceptance.Ask, targetDispl
 		func(i int) string { return a.Options[i].Label }, a.OptionFollowUps, targetDisplay, markdown)
 }
 
-func (s *Service) oneShotNow() time.Time { return s.oneShot.Now() }
-
-// issueCompositeOneShot mints a single-use, short-TTL, exact-parameter grant for an
-// option's previewed bot group message. Never issues on auto-take defaults, outside
-// decisions, suppressed non-card paths, or anything outside larkcli/bot/oc_ group.
-func (s *Service) issueCompositeOneShot(ctx context.Context, t Todo, a *acceptance.Ask, optionIdx int, decisionID string) *compositeOneShotGrant {
-	if compositeOneShotSuppressed(ctx) || a == nil || a.ByDefault || a.OutsideID != "" || t.ID == "" {
-		return nil
+// issueCompositeOneShot accepts a human decision only. Automatic answers and
+// outside decisions cannot mint grants.
+func (s *Service) issueCompositeOneShot(ctx context.Context, t Todo, a *acceptance.Ask, optionIdx int, decisionID string) bool {
+	if approvaldurable.CompositeOneShotSuppressed(ctx) || a == nil || a.ByDefault || a.OutsideID != "" || t.ID == "" {
+		return false
 	}
 	raw := optionFollowUpMessage(a, optionIdx)
 	if raw == nil {
-		return nil
-	}
-	valid, err := validateCompositeBotMessage(raw)
-	if err != nil || valid == nil {
-		if err != nil {
-			s.logf("task %s: composite one-shot skipped: %v", t.ID, err)
-		}
-		return nil
-	}
-	normText := normalizeCompositeMessageText(valid.Text)
-	if normText == "" {
-		return nil
-	}
-	hubMachine := strings.TrimSpace(s.settings(ctx).MachineID)
-	originSession := strings.TrimSpace(t.Origin)
-	supervisorSession := ""
-	if t.Supervision != nil {
-		supervisorSession = strings.TrimSpace(t.Supervision.Supervisor)
-	}
-	now := s.oneShotNow()
-	grant := compositeOneShotGrant{
-		ID:                "cos_" + randomHex(8),
-		TodoID:            t.ID,
-		DecisionID:        decisionID,
-		AskedAt:           a.AskedAt,
-		HubMachine:        hubMachine,
-		OriginSession:     originSession,
-		SupervisorSession: supervisorSession,
-		Channel:           "larkcli",
-		Identity:          "bot",
-		Target:            valid.Target,
-		NormalizedText:    normText,
-		IssuedAt:          now,
-		ExpiresAt:         now.Add(compositeOneShotTTL),
-	}
-	stored := s.oneShot.Issue(grant, now)
-	return &stored
-}
-
-// revokeCompositeOneShotsForTodo drops any unused composite one-shot grants bound to todoID.
-func (s *Service) revokeCompositeOneShotsForTodo(todoID string) {
-	s.oneShot.RevokeTodo(todoID)
-}
-
-func (s *Service) compositeOneShotScopeMatches(machine, session, activeTodo string, g *compositeOneShotGrant, cur Todo) bool {
-	if session == "" || g == nil || g.TodoID == "" {
 		return false
 	}
-	if activeTodo != "" {
-		if activeTodo != g.TodoID {
-			return false
+	var supervisor string
+	if t.Supervision != nil {
+		supervisor = strings.TrimSpace(t.Supervision.Supervisor)
+	}
+	owner := approvaldurable.OutboundApproval{
+		ID: "cos_" + randomHex(8), Todo: t.ID, Decision: decisionID,
+		Machine: strings.TrimSpace(s.settings(ctx).MachineID), Session: strings.TrimSpace(t.Origin),
+	}
+	if err := s.oneShot.Issue(owner, supervisor, *raw); err != nil {
+		s.logf("task %s: composite one-shot skipped: %v", t.ID, err)
+		return false
+	}
+	return true
+}
+
+// Check the task and session on a single snapshot, including after consumption.
+// A probe never writes approval details or spends the grant.
+func (s *Service) matchCompositeOneShot(machine, session, channel, identity, target, payloadHash string, send *outboundApproval) bool {
+	if session == "" {
+		return false
+	}
+	activeTodo := s.activeTodoOf(machine, session)
+	scope := func(todoID, hubMachine, origin, supervisor string) (active, inScope bool) {
+		cur, ok := s.todoNow(todoID)
+		if !ok || cur.Cancelled() || cur.Supervision.state(cur) == reviewCancelled {
+			return false, false
+		}
+		if activeTodo == "" {
+			owner := session == supervisor || session == origin
+			return true, owner && (hubMachine == "" || machine != "" && s.sameMachine(machine, hubMachine))
+		}
+		if activeTodo != todoID {
+			return true, false
 		}
 		for _, ag := range cur.Agents {
 			if ag.SessionID == session && (ag.MachineID == machine || s.sameMachine(machine, ag.MachineID)) {
-				return ag.active()
+				return true, ag.active()
 			}
 		}
-		return true
+		return true, true
 	}
-	isSupervisor := g.SupervisorSession != "" && session == g.SupervisorSession ||
-		g.OriginSession != "" && session == g.OriginSession
-	if isSupervisor {
-		if g.HubMachine != "" {
-			return machine != "" && s.sameMachine(machine, g.HubMachine)
-		}
-		return true
+	g, ok := s.oneShot.MatchScoped(s.oneShot.Now(), channel, identity, target, payloadHash, scope, send != nil)
+	if ok && send != nil {
+		send.ID, send.Decision, send.Todo = g.ID, g.DecisionID, g.TodoID
+		send.Kind = outboundvoice.KindCompositeOneShot
 	}
-	return false
-}
-
-func compositeOneShotTodoActive(cur Todo, ok bool) bool {
-	return ok && !cur.Cancelled() && cur.Supervision.state(cur) != reviewCancelled
-}
-
-// compositeOneShotScope loads one task snapshot for the book's scan. active is
-// false for a cancelled/gone task; inScope applies the session and supervisor
-// binding to that snapshot.
-func (s *Service) compositeOneShotScope(machine, session, activeTodo, todoID string, g *compositeOneShotGrant) (active, inScope bool) {
-	cur, ok := s.todoNow(todoID)
-	if !compositeOneShotTodoActive(cur, ok) {
-		return false, false
-	}
-	return true, s.compositeOneShotScopeMatches(machine, session, activeTodo, g, cur)
-}
-
-func (s *Service) matchCompositeOneShot(machine, session, channel, identity, target, wireText string, consume bool) (compositeOneShotGrant, bool) {
-	if session == "" || channel != "larkcli" || identity != "bot" || !validMessageChat(target) {
-		return compositeOneShotGrant{}, false
-	}
-	normText := normalizeCompositeMessageText(wireText)
-	if normText == "" {
-		return compositeOneShotGrant{}, false
-	}
-	activeTodo := s.activeTodoOf(machine, session)
-	return s.oneShot.MatchScoped(s.oneShotNow(), machine, session, channel, identity, target, normText, activeTodo,
-		func(todoID string, g *compositeOneShotGrant) (bool, bool) {
-			return s.compositeOneShotScope(machine, session, activeTodo, todoID, g)
-		}, s.revokeCompositeOneShotsForTodo, consume)
-}
-
-// hasCompositeOneShot reports whether an unexpired, scope- and parameter-matched
-// composite one-shot grant exists without consuming it.
-func (s *Service) hasCompositeOneShot(machine, session, channel, identity, target, wireText string) (string, bool) {
-	g, ok := s.matchCompositeOneShot(machine, session, channel, identity, target, wireText, false)
-	return g.TodoID, ok
-}
-
-// consumeCompositeOneShot atomically matches and deletes a single-use composite
-// one-shot grant so concurrent or repeated sends can never reuse it.
-func (s *Service) consumeCompositeOneShot(machine, session, channel, identity, target, wireText string) (compositeOneShotGrant, bool) {
-	return s.matchCompositeOneShot(machine, session, channel, identity, target, wireText, true)
-}
-
-func compositeBotOption(options []assistantwire.InboxOutboundOption, target string) (*assistantwire.InboxOutboundOption, bool) {
-	return approvaldurable.CompositeBotOption(options, target)
+	return ok
 }
 
 // Prepared-card registration, staleness and the clarify send handle.

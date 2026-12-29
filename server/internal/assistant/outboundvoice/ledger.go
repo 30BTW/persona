@@ -309,7 +309,7 @@ func ParseNodeSentMeta(raw json.RawMessage) (sessionID, interactionID string, is
 // recalled rows, and membership-mutating bot_invite sends are always excluded.
 func SelfCheckBotRuleCandidate(row connectorwire.SentAsUser, since, until time.Time) (chat, scenario string, ok bool) {
 	if row.At.Before(since) || !row.At.Before(until) || row.RecalledAt != nil ||
-		row.Connector != "larkcli" || row.Action != "message_send" {
+		row.Action != "message_send" {
 		return "", "", false
 	}
 	var target struct {
@@ -318,7 +318,7 @@ func SelfCheckBotRuleCandidate(row connectorwire.SentAsUser, since, until time.T
 		ReplyTo       string `json:"reply_to"`
 		ReplyInThread string `json:"reply_in_thread"`
 	}
-	if json.Unmarshal(row.Target, &target) != nil || target.Identity != "bot" || !ValidMessageChat(target.Chat) ||
+	if json.Unmarshal(row.Target, &target) != nil || !AuthorizedBotGroup(row.Connector, target.Chat, target.Identity) ||
 		strings.TrimSpace(target.ReplyTo) != "" ||
 		(strings.TrimSpace(target.ReplyInThread) != "" && strings.TrimSpace(target.ReplyInThread) != "false") {
 		return "", "", false

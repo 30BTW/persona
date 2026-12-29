@@ -8,13 +8,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
-	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
-
 	"github.com/nwverse/persona/server/internal/assistant/channelpace"
 	"github.com/nwverse/persona/server/internal/assistant/devicelist"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/channel"
@@ -359,7 +359,7 @@ func (h larkHost) AcceptAction(ctx context.Context, a *botcard.CardAction) (stri
 			ask.Chosen = "" // the recommended one: taken as OK takes it
 		}
 	} else if at := a.Str("asked_at"); at != "" { // a button of a briefing card: it accepts the round it was asked in (briefing.go)
-		passCtx := ownerPassContext(s, withOwnerDecisionAnswer(withoutCompositeOneShot(ctx)), id, "", at)
+		passCtx := ownerPassContext(s, withOwnerDecisionAnswer(approvaldurable.WithoutCompositeOneShot(ctx)), id, "", at)
 		result, err = s.acceptReviewRound(passCtx, id, at)
 	} else {
 		result, err = s.acceptTry(ownerPassContext(s, answerCtx, id, card, ""), id, card)

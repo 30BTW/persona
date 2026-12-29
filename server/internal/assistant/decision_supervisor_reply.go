@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
@@ -177,7 +178,7 @@ func (s *Service) settleSupervisorChoice(ctx context.Context, key [3]string, p s
 	// Chat-typed settlement does not display the card's outbound preview; fail closed on composite grants. This is an
 	// internal delivery outcome, not a fresh owner press: a failed transport keeps the card waiting as before.
 	ctx = context.WithValue(ctx, supervisorDecisionSettlementKey{}, p)
-	if _, err := s.chooseOptionLocked(withoutCompositeOneShot(ctx), id, p.asked.UTC().Format(timeKeyLayout), label); err != nil {
+	if _, err := s.chooseOptionLocked(approvaldurable.WithoutCompositeOneShot(ctx), id, p.asked.UTC().Format(timeKeyLayout), label); err != nil {
 		s.logf("task %s: decision: deliver supervisor choice: %v", id, err)
 	}
 }

@@ -6,14 +6,18 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
+	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
 const testChatTarget = "oc_example_group"
 
-func testGrant(id, text string, now time.Time) CompositeOneShotGrant {
-	return CompositeOneShotGrant{
+func testGrant(id, text string, now time.Time) oneShotGrant {
+	return oneShotGrant{
 		ID: id, TodoID: "td_1", Channel: "larkcli", Identity: "bot", Target: testChatTarget,
-		NormalizedText: text, IssuedAt: now, ExpiresAt: now.Add(CompositeOneShotTTL),
+		PayloadHash: text, IssuedAt: now, ExpiresAt: now.Add(CompositeOneShotTTL),
 	}
 }
 
@@ -22,7 +26,7 @@ func testGrant(id, text string, now time.Time) CompositeOneShotGrant {
 func TestCompositeOneShotConcurrentConsumeOnlyOneWins(t *testing.T) {
 	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	var book CompositeOneShotBook
-	book.SeedGrant(testGrant("cos_race", "exact text", now))
+	book.issue(testGrant("cos_race", "exact text", now), now)
 
 	const senders = 32
 	var wins atomic.Int32
@@ -51,24 +55,24 @@ func TestCompositeOneShotExpiredAndMismatchedCannotSend(t *testing.T) {
 	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	cases := []struct {
 		name    string
-		mutate  func(*CompositeOneShotGrant)
+		mutate  func(*oneShotGrant)
 		at      time.Time
 		channel string
 		target  string
 		text    string
 	}{
-		{"expired", func(g *CompositeOneShotGrant) {}, now.Add(CompositeOneShotTTL), "larkcli", testChatTarget, "exact text"},
-		{"wrong text", func(g *CompositeOneShotGrant) {}, now, "larkcli", testChatTarget, "other text"},
-		{"wrong target", func(g *CompositeOneShotGrant) {}, now, "larkcli", "oc_other_group", "exact text"},
-		{"wrong channel", func(g *CompositeOneShotGrant) {}, now, "lark", testChatTarget, "exact text"},
-		{"grant target rewritten", func(g *CompositeOneShotGrant) { g.Target = "oc_other_group" }, now, "larkcli", testChatTarget, "exact text"},
+		{"expired", func(g *oneShotGrant) {}, now.Add(CompositeOneShotTTL), "larkcli", testChatTarget, "exact text"},
+		{"wrong text", func(g *oneShotGrant) {}, now, "larkcli", testChatTarget, "other text"},
+		{"wrong target", func(g *oneShotGrant) {}, now, "larkcli", "oc_other_group", "exact text"},
+		{"wrong channel", func(g *oneShotGrant) {}, now, "lark", testChatTarget, "exact text"},
+		{"grant target rewritten", func(g *oneShotGrant) { g.Target = "oc_other_group" }, now, "larkcli", testChatTarget, "exact text"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var book CompositeOneShotBook
 			g := testGrant("cos_1", "exact text", now)
 			tc.mutate(&g)
-			book.SeedGrant(g)
+			book.issue(g, now)
 			if _, ok := book.ConsumeCandidate("cos_1", tc.at, tc.channel, "bot", tc.target, tc.text); ok {
 				t.Fatal("consume allowed a send outside the exact unexpired grant")
 			}
@@ -83,19 +87,19 @@ func TestCompositeOneShotRecheckAfterListing(t *testing.T) {
 	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
 		name   string
-		change func(*oneShotBook) time.Time
+		change func(*CompositeOneShotBook) time.Time
 	}{
-		{"revoked after listing", func(b *oneShotBook) time.Time {
+		{"revoked after listing", func(b *CompositeOneShotBook) time.Time {
 			b.RevokeTodo("td_1")
 			return now
 		}},
-		{"expired after listing", func(b *oneShotBook) time.Time {
+		{"expired after listing", func(b *CompositeOneShotBook) time.Time {
 			return now.Add(CompositeOneShotTTL)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var book CompositeOneShotBook
-			book.SeedGrant(testGrant("cos_1", "exact text", now))
+			book.issue(testGrant("cos_1", "exact text", now), now)
 			candidates := book.Candidates(now, "larkcli", "bot", testChatTarget, "exact text")
 			if len(candidates) != 1 {
 				t.Fatalf("candidates = %d, want 1", len(candidates))
@@ -112,9 +116,9 @@ func TestCompositeOneShotIssueReplacesTodoAndCapsGrants(t *testing.T) {
 	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	var book CompositeOneShotBook
 	first := testGrant("cos_old", "old", now)
-	book.Issue(first, now)
+	book.issue(first, now)
 	replacement := testGrant("cos_new", "new", now)
-	book.Issue(replacement, now)
+	book.issue(replacement, now)
 	if got := len(book.Candidates(now, "larkcli", "bot", testChatTarget, "old")); got != 0 {
 		t.Fatalf("old same-todo grant still present: %d", got)
 	}
@@ -124,12 +128,37 @@ func TestCompositeOneShotIssueReplacesTodoAndCapsGrants(t *testing.T) {
 	for i := 0; i < CompositeOneShotMaxGrants+5; i++ {
 		g := testGrant(fmt.Sprintf("cos_cap_%03d", i), "cap", now.Add(time.Duration(i)*time.Second))
 		g.TodoID = fmt.Sprintf("td_%d", i)
-		book.Issue(g, now)
+		book.issue(g, now)
 	}
 	book.mu.Lock()
 	n := len(book.grants)
 	book.mu.Unlock()
 	if n != CompositeOneShotMaxGrants {
 		t.Fatalf("grant capacity = %d, want %d", n, CompositeOneShotMaxGrants)
+	}
+}
+
+func TestCompositePreservesReviewedReference(t *testing.T) {
+	prepare := func(id string) *assistantwire.CompositeBotMessage {
+		m, err := ValidateCompositeBotMessage(&assistantwire.CompositeBotMessage{Channel: "larkcli", Target: testChatTarget, Identity: "bot", Text: fmt.Sprintf(`Hi <at user_id="%s">Alice</at>`, id)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	first, second := prepare("101"), prepare("102")
+	hash := func(m *assistantwire.CompositeBotMessage) string {
+		msg, err := outboundtext.Prepare(m.Text, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return outboundvoice.CompositePayloadHash(m.Channel, m.Target, m.Identity, msg)
+	}
+	g := testGrant("cos_1", hash(first), time.Now())
+	if OneShotParamMatches(g.Channel, g.Identity, g.Target, hash(second), &g) || !OneShotParamMatches(g.Channel, g.Identity, g.Target, hash(first), &g) {
+		t.Fatal("composite grant lost its reviewed reference")
+	}
+	if first.Text == second.Text {
+		t.Fatal("two people with the same name collapsed into one approved message")
 	}
 }

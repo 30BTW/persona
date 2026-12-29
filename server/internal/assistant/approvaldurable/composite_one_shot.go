@@ -29,41 +29,24 @@ const (
 	CompositeOneShotMaxGrants = 256
 )
 
-// compositeBotMessage declares an exact downstream CLI bot group message previewed
-// on a decision option and pre-approved as a single-use, short-TTL one-shot grant
-// only when the owner manually chooses that option.
-// P0 invariant: strictly channel="larkcli", identity="bot", exact oc_ group target.
-type compositeBotMessage struct {
-	Channel           string   `json:"channel"`
-	Identity          string   `json:"identity"`
-	Target            string   `json:"target"`
-	Text              string   `json:"text"`
-	PlainTextMentions []string `json:"plain_text_mentions,omitempty"`
-}
-
-// CompositeBotMessage names the previewed message for the acceptance.Ask shape.
-type CompositeBotMessage = compositeBotMessage
-
-func NormalizeCompositeMessageText(s string) string {
-	return outboundvoice.NormalizeCompositeMessageText(s)
-}
-
-func ValidateCompositeBotMessage(m *CompositeBotMessage) (*CompositeBotMessage, error) {
+func ValidateCompositeBotMessage(m *assistantwire.CompositeBotMessage) (*assistantwire.CompositeBotMessage, error) {
 	if m == nil {
 		return nil, nil
 	}
-	target, wire, plainLabels, err := outboundvoice.ValidateCompositeBotMessageFields(m.Channel, m.Identity, m.Target, m.Text)
+	target, _, plainLabels, err := outboundvoice.ValidateCompositeBotMessageFields(m.Channel, m.Identity, m.Target, m.Text)
 	if err != nil {
 		return nil, err
 	}
-	return &CompositeBotMessage{Channel: "larkcli", Identity: "bot", Target: target, Text: wire, PlainTextMentions: plainLabels}, nil
+	// Preserve references in the existing text field. Only the prepared
+	// preview and send representation may degrade them to plain labels.
+	return &assistantwire.CompositeBotMessage{Channel: strings.TrimSpace(m.Channel), Identity: strings.TrimSpace(m.Identity), Target: target, Text: m.Text, PlainTextMentions: plainLabels}, nil
 }
 
-func CloneCompositeBotMessages(in []*CompositeBotMessage) []*CompositeBotMessage {
+func CloneCompositeBotMessages(in []*assistantwire.CompositeBotMessage) []*assistantwire.CompositeBotMessage {
 	if len(in) == 0 {
 		return nil
 	}
-	out := make([]*CompositeBotMessage, len(in))
+	out := make([]*assistantwire.CompositeBotMessage, len(in))
 	hasAny := false
 	for i, m := range in {
 		if m != nil {
@@ -79,14 +62,14 @@ func CloneCompositeBotMessages(in []*CompositeBotMessage) []*CompositeBotMessage
 	return out
 }
 
-func OptionFollowUpMessage(messages []*CompositeBotMessage, idx int) *CompositeBotMessage {
+func OptionFollowUpMessage(messages []*assistantwire.CompositeBotMessage, idx int) *assistantwire.CompositeBotMessage {
 	if idx < 0 || idx >= len(messages) {
 		return nil
 	}
 	return messages[idx]
 }
 
-func HasOptionFollowUps(messages []*CompositeBotMessage) bool {
+func HasOptionFollowUps(messages []*assistantwire.CompositeBotMessage) bool {
 	for _, m := range messages {
 		if m != nil {
 			return true
@@ -95,7 +78,7 @@ func HasOptionFollowUps(messages []*CompositeBotMessage) bool {
 	return false
 }
 
-func FormatCompositeFollowUpPreview(l i18n.Lang, idx int, label string, m *CompositeBotMessage, targetDisplay string, markdown bool) string {
+func FormatCompositeFollowUpPreview(l i18n.Lang, idx int, label string, m *assistantwire.CompositeBotMessage, targetDisplay string, markdown bool) string {
 	if m == nil {
 		return ""
 	}
@@ -106,7 +89,7 @@ func FormatCompositeFollowUpPreview(l i18n.Lang, idx int, label string, m *Compo
 	return outboundvoice.FormatCompositeFollowUpPreview(l, idx, label, m.Channel, m.Identity, m.Target, m.Text, m.PlainTextMentions, targetDisplay, escape)
 }
 
-func FormatCompositeFollowUpCardNotice(l i18n.Lang, optionCount int, messages []*CompositeBotMessage, targetDisplay func(*CompositeBotMessage) string) string {
+func FormatCompositeFollowUpCardNotice(l i18n.Lang, optionCount int, messages []*assistantwire.CompositeBotMessage, targetDisplay func(*assistantwire.CompositeBotMessage) string) string {
 	if !HasOptionFollowUps(messages) {
 		return ""
 	}
@@ -134,7 +117,7 @@ func FormatCompositeFollowUpCardNotice(l i18n.Lang, optionCount int, messages []
 	})
 }
 
-func FormatCompositeFollowUpPlainLine(l i18n.Lang, m *CompositeBotMessage) string {
+func FormatCompositeFollowUpPlainLine(l i18n.Lang, m *assistantwire.CompositeBotMessage) string {
 	if m == nil {
 		return ""
 	}
@@ -145,7 +128,7 @@ func FormatCompositeFollowUpPlainLine(l i18n.Lang, m *CompositeBotMessage) strin
 // returns the visible label of option i; optionCount bounds the iteration exactly
 // as the card's option list does.
 func FormatCompositeFollowUpsSection(l i18n.Lang, optionCount int, labelAt func(int) string,
-	messages []*CompositeBotMessage, targetDisplay func(*CompositeBotMessage) string, markdown bool) string {
+	messages []*assistantwire.CompositeBotMessage, targetDisplay func(*assistantwire.CompositeBotMessage) string, markdown bool) string {
 	if !HasOptionFollowUps(messages) {
 		return ""
 	}
@@ -179,37 +162,30 @@ func FormatCompositeFollowUpsSection(l i18n.Lang, optionCount int, labelAt func(
 
 // oneShotGrant is a single-use, short-TTL, exact-parameter authorization issued
 // when the human owner manually selects a decision option carrying a previewed
-// larkcli bot group follow_up_message.
+// bot group follow-up message.
 type oneShotGrant struct {
 	ID                string
 	TodoID            string
 	DecisionID        string
-	AskedAt           time.Time
 	HubMachine        string
 	OriginSession     string
 	SupervisorSession string
 	Channel           string
 	Identity          string
 	Target            string
-	NormalizedText    string
+	PayloadHash       string
 	IssuedAt          time.Time
 	ExpiresAt         time.Time
 }
 
-// CompositeOneShotGrant names the grant at the root's scope checks and tests.
-type CompositeOneShotGrant = oneShotGrant
-
-type oneShotBook struct {
+type CompositeOneShotBook struct {
 	mu     sync.Mutex
 	grants map[string]*oneShotGrant
 	clock  func() time.Time // nil: time.Now().UTC(); tests override for TTL expiry
 }
 
-// CompositeOneShotBook is the Service-owned grant book. Its zero value is ready.
-type CompositeOneShotBook = oneShotBook
-
 // Now is the book's UTC clock.
-func (b *oneShotBook) Now() time.Time {
+func (b *CompositeOneShotBook) Now() time.Time {
 	b.mu.Lock()
 	clock := b.clock
 	b.mu.Unlock()
@@ -220,29 +196,35 @@ func (b *oneShotBook) Now() time.Time {
 }
 
 // SetClock overrides the clock in tests. A nil clock restores wall time.
-func (b *oneShotBook) SetClock(now func() time.Time) {
+func (b *CompositeOneShotBook) SetClock(now func() time.Time) {
 	b.mu.Lock()
 	b.clock = now
 	b.mu.Unlock()
 }
 
-// SeedGrant installs a grant under its ID for an integration test's fixed scenario.
-// Production issuance goes through Issue; this keeps root white-box fixtures from
-// reaching into the map.
-func (b *oneShotBook) SeedGrant(g CompositeOneShotGrant) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.grants == nil {
-		b.grants = map[string]*oneShotGrant{}
+// Issue rechecks the selected follow-up before binding the human decision
+// and its session scope. Only the book creates or replaces a live grant.
+func (b *CompositeOneShotBook) Issue(owner OutboundApproval, supervisor string, m assistantwire.CompositeBotMessage) error {
+	target, prepared, _, err := outboundvoice.ValidateCompositeBotMessageFields(m.Channel, m.Identity, m.Target, m.Text)
+	if err != nil {
+		return err
 	}
-	cp := g
-	b.grants[g.ID] = &cp
+	channel, identity := strings.TrimSpace(m.Channel), strings.TrimSpace(m.Identity)
+	now := b.Now()
+	b.issue(oneShotGrant{
+		ID: owner.ID, TodoID: owner.Todo, DecisionID: owner.Decision,
+		HubMachine: owner.Machine, OriginSession: owner.Session, SupervisorSession: supervisor,
+		Channel: channel, Identity: identity, Target: target,
+		PayloadHash: outboundvoice.CompositePayloadHash(channel, target, identity, prepared),
+		IssuedAt:    now, ExpiresAt: now.Add(CompositeOneShotTTL),
+	}, now)
+	return nil
 }
 
-// Issue stores a newly minted grant, replacing any unused grant for the same task
+// issue stores a newly minted grant, replacing any unused grant for the same task
 // and evicting the earliest-expiring entries at capacity. It returns the stored
 // value copy.
-func (b *oneShotBook) Issue(g CompositeOneShotGrant, now time.Time) CompositeOneShotGrant {
+func (b *CompositeOneShotBook) issue(g oneShotGrant, now time.Time) oneShotGrant {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.grants == nil {
@@ -255,7 +237,7 @@ func (b *oneShotBook) Issue(g CompositeOneShotGrant, now time.Time) CompositeOne
 		}
 	}
 	if g.ID == "" || !now.Before(g.ExpiresAt) {
-		return CompositeOneShotGrant{}
+		return oneShotGrant{}
 	}
 	for len(b.grants) >= CompositeOneShotMaxGrants {
 		var oldestID string
@@ -275,7 +257,7 @@ func (b *oneShotBook) Issue(g CompositeOneShotGrant, now time.Time) CompositeOne
 	return cp
 }
 
-func (b *oneShotBook) pruneLocked(now time.Time) {
+func (b *CompositeOneShotBook) pruneLocked(now time.Time) {
 	for id, g := range b.grants {
 		if g == nil || !now.Before(g.ExpiresAt) {
 			delete(b.grants, id)
@@ -284,7 +266,7 @@ func (b *oneShotBook) pruneLocked(now time.Time) {
 }
 
 // RevokeTodo drops every unused grant bound to todoID.
-func (b *oneShotBook) RevokeTodo(todoID string) {
+func (b *CompositeOneShotBook) RevokeTodo(todoID string) {
 	if todoID == "" {
 		return
 	}
@@ -297,31 +279,25 @@ func (b *oneShotBook) RevokeTodo(todoID string) {
 	b.mu.Unlock()
 }
 
-func OneShotParamMatches(channel, identity, target, normText string, g *CompositeOneShotGrant) bool {
-	if g == nil || channel != "larkcli" || identity != "bot" || !outboundvoice.ValidMessageChat(target) || normText == "" {
-		return false
-	}
-	return g.Channel == "larkcli" &&
-		g.Identity == "bot" &&
-		outboundvoice.ValidMessageChat(g.Target) &&
-		g.Target == target &&
-		g.NormalizedText == normText
+func OneShotParamMatches(channel, identity, target, payloadHash string, g *oneShotGrant) bool {
+	return g != nil && payloadHash != "" && outboundvoice.AuthorizedBotGroup(channel, target, identity) &&
+		g.Channel == channel && g.Identity == identity && g.Target == target && g.PayloadHash == payloadHash
 }
 
 // Candidates returns unexpired grants matching the exact send parameters, oldest
 // first. The returned values are copies; consuming one is a separate atomic step.
-func (b *oneShotBook) Candidates(now time.Time, channel, identity, target, normText string) []CompositeOneShotGrant {
+func (b *CompositeOneShotBook) Candidates(now time.Time, channel, identity, target, payloadHash string) []oneShotGrant {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.pruneLocked(now)
-	var out []CompositeOneShotGrant
+	var out []oneShotGrant
 	for _, g := range b.grants {
-		if !OneShotParamMatches(channel, identity, target, normText, g) {
+		if !OneShotParamMatches(channel, identity, target, payloadHash, g) {
 			continue
 		}
 		out = append(out, *g)
 	}
-	slices.SortFunc(out, func(a, b CompositeOneShotGrant) int {
+	slices.SortFunc(out, func(a, b oneShotGrant) int {
 		if a.IssuedAt.Before(b.IssuedAt) {
 			return -1
 		}
@@ -336,15 +312,15 @@ func (b *oneShotBook) Candidates(now time.Time, channel, identity, target, normT
 // ConsumeCandidate atomically rechecks the candidate's expiry and exact parameter
 // binding, then deletes it. A false result means another sender consumed it, it
 // expired, or its binding changed; the caller must not send.
-func (b *oneShotBook) ConsumeCandidate(candidateID string, now time.Time, channel, identity, target, normText string) (CompositeOneShotGrant, bool) {
+func (b *CompositeOneShotBook) ConsumeCandidate(candidateID string, now time.Time, channel, identity, target, payloadHash string) (oneShotGrant, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	g, exists := b.grants[candidateID]
-	if !exists || g == nil || !now.Before(g.ExpiresAt) || !OneShotParamMatches(channel, identity, target, normText, g) {
+	if !exists || g == nil || !now.Before(g.ExpiresAt) || !OneShotParamMatches(channel, identity, target, payloadHash, g) {
 		if exists && (g == nil || !now.Before(g.ExpiresAt)) {
 			delete(b.grants, candidateID)
 		}
-		return CompositeOneShotGrant{}, false
+		return oneShotGrant{}, false
 	}
 	cp := *g
 	delete(b.grants, candidateID)
@@ -354,23 +330,21 @@ func (b *oneShotBook) ConsumeCandidate(candidateID string, now time.Time, channe
 // TodoScope answers whether the task behind todoID is still active and whether
 // session may spend its grant for the current active todo. The root supplies
 // it from its to-do book; one call performs one consistent task snapshot.
-type TodoScope func(todoID string, g *CompositeOneShotGrant) (active, inScope bool)
+type TodoScope func(todoID, hubMachine, origin, supervisor string) (active, inScope bool)
 
 // MatchScoped walks the exact-parameter candidates, skips or revokes tasks that
 // are no longer active and applies the root's session/todo scope. With consume
 // it atomically rechecks and deletes the winning grant, then rechecks that the
 // task is still active before returning it. A false result never authorizes a send.
-func (b *oneShotBook) MatchScoped(now time.Time, machine, session, channel, identity, target, normText, activeTodo string,
-	scope TodoScope, revokeTodo func(string), consume bool) (CompositeOneShotGrant, bool) {
+func (b *CompositeOneShotBook) MatchScoped(now time.Time, channel, identity, target, payloadHash string,
+	scope TodoScope, consume bool) (oneShotGrant, bool) {
 	if scope == nil {
-		return CompositeOneShotGrant{}, false
+		return oneShotGrant{}, false
 	}
-	for _, cand := range b.Candidates(now, channel, identity, target, normText) {
-		active, inScope := scope(cand.TodoID, &cand)
+	for _, cand := range b.Candidates(now, channel, identity, target, payloadHash) {
+		active, inScope := scope(cand.TodoID, cand.HubMachine, cand.OriginSession, cand.SupervisorSession)
 		if !active {
-			if revokeTodo != nil {
-				revokeTodo(cand.TodoID)
-			}
+			b.RevokeTodo(cand.TodoID)
 			continue
 		}
 		if !inScope {
@@ -379,23 +353,21 @@ func (b *oneShotBook) MatchScoped(now time.Time, machine, session, channel, iden
 		if !consume {
 			return cand, true
 		}
-		cp, ok := b.ConsumeCandidate(cand.ID, now, channel, identity, target, normText)
+		cp, ok := b.ConsumeCandidate(cand.ID, now, channel, identity, target, payloadHash)
 		if !ok {
 			continue
 		}
-		activeNow, inScopeNow := scope(cp.TodoID, &cp)
+		activeNow, inScopeNow := scope(cp.TodoID, cp.HubMachine, cp.OriginSession, cp.SupervisorSession)
 		if !activeNow {
-			if revokeTodo != nil {
-				revokeTodo(cp.TodoID)
-			}
-			return CompositeOneShotGrant{}, false
+			b.RevokeTodo(cp.TodoID)
+			return oneShotGrant{}, false
 		}
 		if !inScopeNow {
-			return CompositeOneShotGrant{}, false
+			return oneShotGrant{}, false
 		}
 		return cp, true
 	}
-	return CompositeOneShotGrant{}, false
+	return oneShotGrant{}, false
 }
 
 // OneShotSuppressed marks non-card / non-human decision settlement paths (such as
@@ -410,9 +382,4 @@ func WithoutCompositeOneShot(ctx context.Context) context.Context {
 func CompositeOneShotSuppressed(ctx context.Context) bool {
 	suppressed, _ := ctx.Value(noCompositeOneShotKey{}).(bool)
 	return suppressed
-}
-
-// CompositeBotOption selects the option whose dispatch target is target.
-func CompositeBotOption(options []assistantwire.InboxOutboundOption, target string) (*assistantwire.InboxOutboundOption, bool) {
-	return outboundvoice.CompositeBotOption(options, target)
 }
