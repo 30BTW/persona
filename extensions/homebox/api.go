@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/nwverse/persona/sdk/go/ext"
 )
 
 var (
@@ -47,7 +49,10 @@ func newClient(base, token string) *client {
 // (other than a single null) was read, so write callers can tell a genuinely
 // empty success response from an object that is missing required fields.
 func (c *client) do(ctx context.Context, method, path string, query url.Values, in, out any) (bool, error) {
-	if c.token == "" {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if c == nil || c.token == "" {
 		return false, errNotConfigured
 	}
 	var body io.Reader
@@ -60,7 +65,7 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.base+path, body)
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("%w: %s", errUnavailable, redactSecrets(err.Error(), c.token))
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Accept", "application/json")
@@ -70,7 +75,13 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 	if query != nil {
 		req.URL.RawQuery = query.Encode()
 	}
-	res, err := c.http.Do(req)
+	httpClient := c.http
+	if httpClient == nil {
+		httpClient = ext.NewSafeHTTPClient(20 * time.Second)
+	} else {
+		httpClient = ext.CloneNoRedirectClient(httpClient)
+	}
+	res, err := httpClient.Do(req)
 	if err != nil {
 		// net/http may return a non-nil response alongside a redirect/transport
 		// error; close its body so the connection is not leaked.

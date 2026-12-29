@@ -65,6 +65,52 @@ func (a *app) install(next *client, hub hubNotifier, store *writeStore) {
 	}
 }
 
+func (a *app) installWithStore(dir string, next *client, hub hubNotifier) error {
+	targetPath, err := resolveWriteStorePath(dir)
+	if err != nil {
+		a.install(newClient("", ""), hub, nil)
+		return err
+	}
+	a.mu.RLock()
+	existing := a.receipts
+	a.mu.RUnlock()
+
+	var opened *writeStore
+	if existing == nil || existing.path != targetPath {
+		opened, err = openWriteStore(dir)
+		if err != nil {
+			a.install(newClient("", ""), hub, nil)
+			return err
+		}
+	}
+
+	a.mu.Lock()
+	old := a.client
+	if a.receipts == nil || a.receipts.path != targetPath {
+		if opened == nil {
+			a.mu.Unlock()
+			opened, err = openWriteStore(dir)
+			if err != nil {
+				a.install(newClient("", ""), hub, nil)
+				return err
+			}
+			a.mu.Lock()
+			old = a.client
+		}
+		if a.receipts == nil || a.receipts.path != targetPath {
+			a.receipts = opened
+		}
+	}
+	a.client = next
+	a.hub = hub
+	a.lastOK, a.lastErr = time.Time{}, nil
+	a.mu.Unlock()
+	if old != nil && old.http != nil {
+		old.http.CloseIdleConnections()
+	}
+	return nil
+}
+
 func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]any, error) {
 	if a == nil || in == nil {
 		return nil, errors.New("missing Homebox initialization parameters")
@@ -73,7 +119,7 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 		InstanceURL string `json:"instance_url"`
 	}
 	if err := in.Config(&cfg); err != nil {
-		a.install(newClient("", ""), hubNotifierFrom(hub), newWriteStore(""))
+		a.install(newClient("", ""), hubNotifierFrom(hub), nil)
 		return nil, err
 	}
 	token := ""
@@ -86,30 +132,27 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 	// Both empty means disabled: drop the previous client so a removed token or
 	// URL cannot keep serving reads or writes.
 	if !urlProvided && token == "" {
-		a.install(newClient("", ""), hubNotifierFrom(hub), newWriteStore(""))
+		a.install(newClient("", ""), hubNotifierFrom(hub), nil)
 		return nil, nil
 	}
 	// Half configuration (an instance URL but no token) must be a visible error,
 	// not a silent disabled state: clear the previous credentials first.
 	if token == "" {
-		a.install(newClient("", ""), hubNotifierFrom(hub), newWriteStore(""))
+		a.install(newClient("", ""), hubNotifierFrom(hub), nil)
 		return nil, errTokenMissing
 	}
 	if err := validateToken(token); err != nil {
-		a.install(newClient("", ""), hubNotifierFrom(hub), newWriteStore(""))
+		a.install(newClient("", ""), hubNotifierFrom(hub), nil)
 		return nil, err
 	}
 	base, err := instanceURL(cfg.InstanceURL)
 	if err != nil {
-		a.install(newClient("", ""), hubNotifierFrom(hub), newWriteStore(""))
+		a.install(newClient("", ""), hubNotifierFrom(hub), nil)
 		return nil, err
 	}
-	store, err := openWriteStore(in.Info().DataDir)
-	if err != nil {
-		a.install(newClient("", ""), hubNotifierFrom(hub), newWriteStore(""))
+	if err := a.installWithStore(in.Info().DataDir, newClient(base, token), hubNotifierFrom(hub)); err != nil {
 		return nil, err
 	}
-	a.install(newClient(base, token), hubNotifierFrom(hub), store)
 	return nil, nil
 }
 
