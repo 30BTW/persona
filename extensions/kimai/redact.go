@@ -3,6 +3,7 @@ package main
 import (
 	"net/url"
 	"os"
+	"sort"
 	"strings"
 )
 
@@ -83,10 +84,10 @@ func isSecretStop(b byte) bool {
 }
 
 // redactHeaderValue removes the whole credential following an authorization
-// keyword, preserving an optional scheme such as "Bearer". The scan works on
-// the original bytes, so a Unicode fold that changes UTF-8 length cannot
-// shift offsets.
-func redactHeaderValue(text, keyword string) string {
+// header or auth scheme keyword, preserving an optional scheme such as
+// "Bearer" and covering quoted values. The scan works on the original bytes,
+// so a Unicode fold that changes UTF-8 length cannot shift offsets.
+func redactHeaderValue(text, keyword string, header bool) string {
 	var b strings.Builder
 	for i := 0; i < len(text); {
 		prevWord := i > 0 && isWordByte(text[i-1])
@@ -96,34 +97,55 @@ func redactHeaderValue(text, keyword string) string {
 			for k < len(text) && (text[k] == ' ' || text[k] == '\t') {
 				k++
 			}
+			sawColon := false
 			if k < len(text) && text[k] == ':' {
+				sawColon = true
 				k++
 				for k < len(text) && (text[k] == ' ' || text[k] == '\t') {
 					k++
 				}
+			}
+			if k > j && (!header || sawColon) {
 				secretStart := k
-				// Preserve a single auth scheme token (Bearer/Basic/Token/...).
-				schemeEnd := k
-				for schemeEnd < len(text) && isASCIILetter(text[schemeEnd]) {
-					schemeEnd++
-				}
-				if schemeEnd > k && schemeEnd < len(text) && (text[schemeEnd] == ' ' || text[schemeEnd] == '\t') {
-					secretStart = schemeEnd + 1
-					for secretStart < len(text) && (text[secretStart] == ' ' || text[secretStart] == '\t') {
-						secretStart++
+				if header && (keyword == "authorization" || keyword == "proxy-authorization") {
+					// Preserve a single auth scheme token (Bearer/Basic/Token/...) followed by whitespace.
+					schemeEnd := k
+					for schemeEnd < len(text) && isASCIILetter(text[schemeEnd]) {
+						schemeEnd++
+					}
+					if schemeEnd > k && schemeEnd < len(text) && (text[schemeEnd] == ' ' || text[schemeEnd] == '\t') {
+						afterWS := schemeEnd + 1
+						for afterWS < len(text) && (text[afterWS] == ' ' || text[afterWS] == '\t') {
+							afterWS++
+						}
+						if afterWS < len(text) && text[afterWS] != '\r' && text[afterWS] != '\n' && text[afterWS] != ';' && text[afterWS] != ',' {
+							secretStart = afterWS
+						}
 					}
 				}
-				if secretStart > k || schemeEnd > k {
-					end := secretStart
-					for end < len(text) && !isSecretStop(text[end]) {
+				if secretStart < len(text) && (text[secretStart] == '"' || text[secretStart] == '\'') {
+					quote := text[secretStart]
+					end := secretStart + 1
+					for end < len(text) && text[end] != quote && text[end] != '\r' && text[end] != '\n' {
 						end++
 					}
-					if end > secretStart {
-						b.WriteString(text[i:secretStart])
-						b.WriteString("[REDACTED]")
-						i = end
-						continue
+					if end < len(text) && text[end] == quote {
+						end++
 					}
+					b.WriteString(text[i:secretStart])
+					b.WriteString("[REDACTED]")
+					i = end
+					continue
+				}
+				end := secretStart
+				for end < len(text) && !isSecretStop(text[end]) {
+					end++
+				}
+				if end > secretStart {
+					b.WriteString(text[i:secretStart])
+					b.WriteString("[REDACTED]")
+					i = end
+					continue
 				}
 			}
 		}
@@ -137,37 +159,95 @@ func isASCIILetter(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
 }
 
-// redactSecrets removes the configured API token, proxy credentials and
-// common authorization header values before an error is shown.
-func redactSecrets(text, token string) string {
-	if token != "" {
-		text = strings.ReplaceAll(text, token, "[REDACTED]")
-		if escaped := url.QueryEscape(token); escaped != token {
-			text = strings.ReplaceAll(text, escaped, "[REDACTED]")
-		}
-		if escaped := url.PathEscape(token); escaped != token {
-			text = strings.ReplaceAll(text, escaped, "[REDACTED]")
-		}
+func addSecretVariants(dst map[string]struct{}, s string) {
+	if s == "" {
+		return
 	}
-	// Userinfo is redacted first so inserted brackets cannot truncate the
-	// authority scan.
-	text = redactURLUserInfo(text)
-	for _, keyword := range []string{"proxy-authorization", "authorization", "bearer", "basic"} {
-		text = redactHeaderValue(text, keyword)
+	dst[s] = struct{}{}
+	if q := url.QueryEscape(s); q != "" {
+		dst[q] = struct{}{}
 	}
-	for _, envKey := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"} {
-		raw := strings.TrimSpace(os.Getenv(envKey))
-		if raw == "" {
-			continue
+	if p := url.PathEscape(s); p != "" {
+		dst[p] = struct{}{}
+	}
+}
+
+func collectProxyURLSecrets(dst map[string]struct{}, raw string) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u == nil || u.User == nil {
+		return
+	}
+	if idx := strings.Index(raw, "://"); idx >= 0 {
+		rest := raw[idx+3:]
+		if end := strings.IndexAny(rest, "/?#"); end >= 0 {
+			rest = rest[:end]
 		}
-		if u, err := url.Parse(raw); err == nil && u != nil && u.User != nil {
-			if pass, ok := u.User.Password(); ok && pass != "" {
-				text = strings.ReplaceAll(text, pass, "[REDACTED]")
-				if escaped := url.QueryEscape(pass); escaped != pass {
-					text = strings.ReplaceAll(text, escaped, "[REDACTED]")
+		if at := strings.LastIndexByte(rest, '@'); at >= 0 {
+			if rawAuthUI := rest[:at]; rawAuthUI != "" {
+				dst[rawAuthUI] = struct{}{}
+				if uPart, pPart, ok := strings.Cut(rawAuthUI, ":"); ok {
+					if uPart != "" {
+						dst[uPart] = struct{}{}
+					}
+					if pPart != "" {
+						dst[pPart] = struct{}{}
+					}
 				}
 			}
 		}
+	}
+	if rawUI := u.User.String(); rawUI != "" {
+		dst[rawUI] = struct{}{}
+		if uPart, pPart, ok := strings.Cut(rawUI, ":"); ok {
+			if uPart != "" {
+				dst[uPart] = struct{}{}
+			}
+			if pPart != "" {
+				dst[pPart] = struct{}{}
+			}
+		}
+	}
+	addSecretVariants(dst, u.User.Username())
+	if pass, ok := u.User.Password(); ok {
+		addSecretVariants(dst, pass)
+	}
+}
+
+// redactSecrets removes the configured API token, proxy credentials and
+// common authorization header values before an error is shown.
+func redactSecrets(text, token string) string {
+	// Userinfo is redacted first so inserted brackets cannot truncate the
+	// authority scan.
+	text = redactURLUserInfo(text)
+	secretSet := map[string]struct{}{}
+	addSecretVariants(secretSet, token)
+	for _, envKey := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"} {
+		collectProxyURLSecrets(secretSet, os.Getenv(envKey))
+	}
+	if len(secretSet) > 0 {
+		secrets := make([]string, 0, len(secretSet))
+		for s := range secretSet {
+			secrets = append(secrets, s)
+		}
+		sort.Slice(secrets, func(i, j int) bool {
+			if len(secrets[i]) != len(secrets[j]) {
+				return len(secrets[i]) > len(secrets[j])
+			}
+			return secrets[i] < secrets[j]
+		})
+		for _, s := range secrets {
+			text = strings.ReplaceAll(text, s, "[REDACTED]")
+		}
+	}
+	for _, keyword := range []string{"proxy-authorization", "authorization", "x-api-key"} {
+		text = redactHeaderValue(text, keyword, true)
+	}
+	for _, keyword := range []string{"bearer", "basic"} {
+		text = redactHeaderValue(text, keyword, false)
 	}
 	return text
 }

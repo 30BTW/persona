@@ -52,6 +52,52 @@ func (a *app) install(next *client, hub *ext.Hub, store *writeStore) {
 	}
 }
 
+func (a *app) installWithStore(dir string, next *client, hub *ext.Hub) error {
+	targetPath, err := resolveWriteStorePath(dir)
+	if err != nil {
+		a.install(newClient("", ""), hub, nil)
+		return err
+	}
+	a.mu.RLock()
+	existing := a.receipts
+	a.mu.RUnlock()
+
+	var opened *writeStore
+	if existing == nil || existing.path != targetPath {
+		opened, err = openWriteStore(dir)
+		if err != nil {
+			a.install(newClient("", ""), hub, nil)
+			return err
+		}
+	}
+
+	a.mu.Lock()
+	old := a.client
+	if a.receipts == nil || a.receipts.path != targetPath {
+		if opened == nil {
+			a.mu.Unlock()
+			opened, err = openWriteStore(dir)
+			if err != nil {
+				a.install(newClient("", ""), hub, nil)
+				return err
+			}
+			a.mu.Lock()
+			old = a.client
+		}
+		if a.receipts == nil || a.receipts.path != targetPath {
+			a.receipts = opened
+		}
+	}
+	a.client = next
+	a.hub = toHubNotifier(hub)
+	a.lastOK, a.lastErr = time.Time{}, nil
+	a.mu.Unlock()
+	if old != nil && old.http != nil {
+		old.http.CloseIdleConnections()
+	}
+	return nil
+}
+
 func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]any, error) {
 	if a == nil || in == nil {
 		return nil, errors.New("Kimai initialization parameters are missing")
@@ -62,45 +108,42 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 	if err := in.Config(&cfg); err != nil {
 		// A failed config read must still drop the previous client and its
 		// connections instead of leaving credentials reachable.
-		a.install(newClient("", ""), hub, newWriteStore(""))
+		a.install(newClient("", ""), hub, nil)
 		return nil, err
 	}
 	rawURL := strings.TrimSpace(cfg.InstanceURL)
 	token := strings.TrimSpace(in.Secrets["api_token"])
 	if err := validToken(token); err != nil {
 		// A malformed secret must not leave the previous client reachable.
-		a.install(newClient("", ""), hub, newWriteStore(""))
+		a.install(newClient("", ""), hub, nil)
 		return nil, err
 	}
 	if rawURL == "" && token == "" {
 		// Neither half is configured: the extension is disabled; drop any client.
-		a.install(newClient("", ""), hub, newWriteStore(""))
+		a.install(newClient("", ""), hub, nil)
 		return nil, nil
 	}
 	if rawURL == "" {
 		// A token without an instance URL is an incomplete configuration, not a
 		// disabled extension. Clear stale credentials and report it.
-		a.install(newClient("", ""), hub, newWriteStore(""))
+		a.install(newClient("", ""), hub, nil)
 		return nil, errors.New("Kimai instance URL is required when an API token is set")
 	}
 	if token == "" {
 		// An instance URL without a token is likewise incomplete; never install
 		// a tokenless client that reports a successful configuration.
-		a.install(newClient("", ""), hub, newWriteStore(""))
+		a.install(newClient("", ""), hub, nil)
 		return nil, errors.New("Kimai API token is required for the configured instance URL")
 	}
 	base, err := instanceURL(rawURL)
 	if err != nil {
 		// A rejected half-configuration must not keep old credentials usable.
-		a.install(newClient("", ""), hub, newWriteStore(""))
+		a.install(newClient("", ""), hub, nil)
 		return nil, err
 	}
-	store, err := openWriteStore(in.Info().DataDir)
-	if err != nil {
-		a.install(newClient("", ""), hub, newWriteStore(""))
+	if err := a.installWithStore(in.Info().DataDir, newClient(base, token), hub); err != nil {
 		return nil, err
 	}
-	a.install(newClient(base, token), hub, store)
 	return nil, nil
 }
 
