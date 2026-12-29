@@ -27,8 +27,45 @@ var gapLimitsMs = [...]int64{
 	time.Hour.Milliseconds(),
 }
 
+type u128 struct {
+	hi, lo uint64
+}
+
+func u128FromInt64(v int64) u128 {
+	if v <= 0 {
+		return u128{}
+	}
+	return u128{lo: uint64(v)}
+}
+
+func (a u128) isZero() bool { return a.hi == 0 && a.lo == 0 }
+
+func (a u128) addInt64(v int64) u128 {
+	if v <= 0 {
+		return a
+	}
+	lo, carry := bits.Add64(a.lo, uint64(v), 0)
+	hi, overflow := bits.Add64(a.hi, 0, carry)
+	if overflow != 0 {
+		return u128{hi: math.MaxUint64, lo: math.MaxUint64}
+	}
+	return u128{hi: hi, lo: lo}
+}
+
+func (a u128) cmp(b u128) int {
+	if byHi := cmp.Compare(a.hi, b.hi); byHi != 0 {
+		return byHi
+	}
+	return cmp.Compare(a.lo, b.lo)
+}
+
+func (a u128) float64() float64 {
+	return math.Ldexp(float64(a.hi), 64) + float64(a.lo)
+}
+
 type metrics struct {
-	steps, input, write, read, cold, coldInput int64
+	steps, cold                   int64
+	input, write, read, coldInput u128
 }
 
 func addCount(a, b int64) int64 {
@@ -46,43 +83,59 @@ func addCount(a, b int64) int64 {
 
 func (m *metrics) add(entry wire.MachineUsageEntry, cold bool) {
 	m.steps = addCount(m.steps, 1)
-	m.input = addCount(m.input, entry.Input)
-	m.write = addCount(m.write, entry.CacheWrite)
-	m.read = addCount(m.read, entry.CacheRead)
+	m.input = m.input.addInt64(entry.Input)
+	m.write = m.write.addInt64(entry.CacheWrite)
+	m.read = m.read.addInt64(entry.CacheRead)
 	if cold {
 		m.cold = addCount(m.cold, 1)
-		m.coldInput = addCount(m.coldInput, entry.Input)
+		m.coldInput = m.coldInput.addInt64(entry.Input)
 	}
 }
 
 func (m metrics) hit() (float64, bool) {
-	if m.input < 0 || m.write < 0 || m.read < 0 {
+	if m.input.isZero() && m.write.isZero() && m.read.isZero() {
 		return 0, false
 	}
-	total := float64(m.input) + float64(m.write) + float64(m.read)
-	if total <= 0 {
+	total := m.input.float64() + m.write.float64() + m.read.float64()
+	if total <= 0 || math.IsInf(total, 0) || math.IsNaN(total) {
 		return 0, false
 	}
-	return float64(m.read) / total, true
+	ratio := m.read.float64() / total
+	if ratio > 1 {
+		ratio = 1
+	}
+	return ratio, true
 }
 
 // atTarget reports whether the cache hit rate reaches the 90% target. It compares
-// read/(input+write+read) with 9/10 using exact integer arithmetic so large token
-// totals cannot round across the threshold.
+// read/(input+write+read) with 9/10 using exact 192-bit integer arithmetic so large
+// 128-bit token totals cannot saturate or round across the threshold.
 func (m metrics) atTarget() bool {
-	if m.input < 0 || m.write < 0 || m.read < 0 {
+	t0, c1 := bits.Add64(m.input.lo, m.write.lo, 0)
+	t1, c2 := bits.Add64(m.input.hi, m.write.hi, c1)
+	t0, c3 := bits.Add64(t0, m.read.lo, 0)
+	t1, c4 := bits.Add64(t1, m.read.hi, c3)
+	t2 := c2 + c4
+	if t0 == 0 && t1 == 0 && t2 == 0 {
 		return false
 	}
-	totalLo, carry := bits.Add64(uint64(m.input), uint64(m.write), 0)
-	totalLo, carry2 := bits.Add64(totalLo, uint64(m.read), carry)
-	totalHi := carry + carry2
-	if totalHi == 0 && totalLo == 0 {
-		return false
+	l1, l0 := bits.Mul64(m.read.lo, 10)
+	l2, l1b := bits.Mul64(m.read.hi, 10)
+	l1, lc := bits.Add64(l1, l1b, 0)
+	l2 += lc
+
+	r1, r0 := bits.Mul64(t0, 9)
+	r2, r1b := bits.Mul64(t1, 9)
+	r1, rc := bits.Add64(r1, r1b, 0)
+	r2 += rc + t2*9
+
+	if l2 != r2 {
+		return l2 > r2
 	}
-	readHi, readLo := bits.Mul64(uint64(m.read), 10)
-	scaledHi, scaledLo := bits.Mul64(totalLo, 9)
-	scaledHi += totalHi * 9
-	return readHi > scaledHi || (readHi == scaledHi && readLo >= scaledLo)
+	if l1 != r1 {
+		return l1 > r1
+	}
+	return l0 >= r0
 }
 
 type group struct{ engine, model string }
@@ -171,6 +224,29 @@ func sortedGroups(s sample) []group {
 		}
 		if bySteps := cmp.Compare(s.groups[b].steps, s.groups[a].steps); bySteps != 0 {
 			return bySteps
+		}
+		return cmp.Compare(a.model, b.model)
+	})
+	return groups
+}
+
+func sortedColdGroups(s sample) []group {
+	var groups []group
+	for g, m := range s.groups {
+		if m.cold > 0 {
+			groups = append(groups, g)
+		}
+	}
+	slices.SortFunc(groups, func(a, b group) int {
+		ma, mb := s.groups[a], s.groups[b]
+		if byCold := cmp.Compare(mb.cold, ma.cold); byCold != 0 {
+			return byCold
+		}
+		if byInput := mb.coldInput.cmp(ma.coldInput); byInput != 0 {
+			return byInput
+		}
+		if byEngine := cmp.Compare(a.engine, b.engine); byEngine != 0 {
+			return byEngine
 		}
 		return cmp.Compare(a.model, b.model)
 	})

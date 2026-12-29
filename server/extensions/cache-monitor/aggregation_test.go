@@ -91,7 +91,7 @@ func TestColdWakeBoundaries(t *testing.T) {
 		{Engine: "agy", Model: "gemini-2.5-pro", AgeMs: 6, GapMs: &valid, Input: coldInput + 10, CacheRead: 0},
 	}
 	s := aggregate(entries, time.Hour)
-	if s.total.steps != 6 || s.total.cold != 3 || s.total.coldInput != 3*coldInput+10 {
+	if s.total.steps != 6 || s.total.cold != 3 || s.total.coldInput != u128FromInt64(3*coldInput+10) {
 		t.Fatalf("cold totals = %+v, want 3 cold wakes", s.total)
 	}
 	if s.gaps[0].cold != 0 || s.gaps[1].cold != 3 || s.gaps[1].steps != 5 {
@@ -132,7 +132,7 @@ func TestAggregateRejectsMalformedRecords(t *testing.T) {
 	}
 	all := append(slices.Clone(valid), bad...)
 	s := aggregate(all, time.Hour)
-	if s.total.steps != 2 || s.total.input != 15 || s.total.write != 30 || s.total.read != 40 {
+	if s.total.steps != 2 || s.total.input != u128FromInt64(15) || s.total.write != u128FromInt64(30) || s.total.read != u128FromInt64(40) {
 		t.Fatalf("valid entries mixed with malformed records: %+v", s.total)
 	}
 }
@@ -165,11 +165,17 @@ func TestAddCountSaturationAndHitExtremes(t *testing.T) {
 		{Engine: "codex", Model: "gpt-5", AgeMs: 2, GapMs: &bigGap, Input: math.MaxInt64, CacheWrite: math.MaxInt64, CacheRead: math.MaxInt64},
 		{Engine: "codex", Model: "gpt-5", AgeMs: 3, GapMs: &bigGap, Input: math.MaxInt64},
 	}, time.Hour)
-	if s.total.input != math.MaxInt64 || s.total.write != math.MaxInt64 || s.total.read != math.MaxInt64 {
-		t.Fatalf("saturating accumulation = %+v", s.total)
+	wantInput := u128FromInt64(math.MaxInt64).addInt64(math.MaxInt64).addInt64(math.MaxInt64)
+	wantWriteRead := u128FromInt64(math.MaxInt64).addInt64(math.MaxInt64)
+	if s.total.input != wantInput || s.total.write != wantWriteRead || s.total.read != wantWriteRead {
+		t.Fatalf("exact 128-bit accumulation = %+v, want input=%+v write/read=%+v", s.total, wantInput, wantWriteRead)
 	}
-	if s.total.steps != 3 || s.total.cold != 1 || s.total.coldInput != math.MaxInt64 {
-		t.Fatalf("saturating counts = %+v", s.total)
+	if s.total.steps != 3 || s.total.cold != 1 || s.total.coldInput != u128FromInt64(math.MaxInt64) {
+		t.Fatalf("exact 128-bit counts = %+v", s.total)
+	}
+	// Exact ratio is 2 / (3 + 2 + 2) = 2/7 ≈ 28.6%, not the saturated 1/3 = 33.3%.
+	if got := percent(s.total); got != "28.6%" {
+		t.Fatalf("percent(3*MaxInt64 input, 2*MaxInt64 write, 2*MaxInt64 read) = %q, want 28.6%%", got)
 	}
 
 	hitCases := []struct {
@@ -180,16 +186,18 @@ func TestAddCountSaturationAndHitExtremes(t *testing.T) {
 		wantPct string
 	}{
 		{metrics{}, false, 0, 0, "\u2014"},
-		{metrics{input: -1, read: 100}, false, 0, 0, "\u2014"},
-		{metrics{write: math.MinInt64, read: 100}, false, 0, 0, "\u2014"},
-		{metrics{read: -1}, false, 0, 0, "\u2014"},
-		{metrics{input: 10}, true, 0, 0, "0.0%"},
-		{metrics{read: 10}, true, 1, 1, "100.0%"},
-		{metrics{input: 2, read: 1}, true, 0.33, 0.34, "33.3%"},
-		{metrics{input: 1, read: 2}, true, 0.66, 0.67, "66.7%"},
-		{metrics{input: math.MaxInt64}, true, 0, 0, "0.0%"},
-		{metrics{read: math.MaxInt64}, true, 1, 1, "100.0%"},
-		{metrics{input: math.MaxInt64, write: math.MaxInt64, read: math.MaxInt64}, true, 0.33, 0.34, "33.3%"},
+		{metrics{input: u128FromInt64(-1)}, false, 0, 0, "\u2014"},
+		{metrics{write: u128FromInt64(math.MinInt64)}, false, 0, 0, "\u2014"},
+		{metrics{read: u128FromInt64(-1)}, false, 0, 0, "\u2014"},
+		{metrics{input: u128FromInt64(10)}, true, 0, 0, "0.0%"},
+		{metrics{read: u128FromInt64(10)}, true, 1, 1, "100.0%"},
+		{metrics{input: u128FromInt64(2), read: u128FromInt64(1)}, true, 0.33, 0.34, "33.3%"},
+		{metrics{input: u128FromInt64(1), read: u128FromInt64(2)}, true, 0.66, 0.67, "66.7%"},
+		{metrics{input: u128FromInt64(math.MaxInt64)}, true, 0, 0, "0.0%"},
+		{metrics{read: u128FromInt64(math.MaxInt64)}, true, 1, 1, "100.0%"},
+		{metrics{input: u128FromInt64(math.MaxInt64), write: u128FromInt64(math.MaxInt64), read: u128FromInt64(math.MaxInt64)}, true, 0.33, 0.34, "33.3%"},
+		{metrics{input: u128{hi: 1}, read: u128{hi: 9}}, true, 0.899, 0.901, "90.0%"},
+		{metrics{input: u128{hi: math.MaxUint64, lo: math.MaxUint64}, write: u128{hi: math.MaxUint64, lo: math.MaxUint64}, read: u128{hi: math.MaxUint64, lo: math.MaxUint64}}, true, 0.33, 0.34, "33.3%"},
 	}
 	for _, tc := range hitCases {
 		ratio, ok := tc.m.hit()
@@ -206,37 +214,56 @@ func TestAddCountSaturationAndHitExtremes(t *testing.T) {
 	}
 }
 
+func u128ToBig(v u128) *big.Int {
+	hi := new(big.Int).SetUint64(v.hi)
+	hi.Lsh(hi, 64)
+	return hi.Add(hi, new(big.Int).SetUint64(v.lo))
+}
+
+func bigToU128(v *big.Int) u128 {
+	if v.Sign() <= 0 {
+		return u128{}
+	}
+	mask := new(big.Int).SetUint64(math.MaxUint64)
+	lo := new(big.Int).And(v, mask).Uint64()
+	hiBig := new(big.Int).Rsh(v, 64)
+	if hiBig.BitLen() > 64 {
+		return u128{hi: math.MaxUint64, lo: math.MaxUint64}
+	}
+	return u128{hi: hiBig.Uint64(), lo: lo}
+}
+
 func TestAtTargetExactComparison(t *testing.T) {
 	cases := []metrics{
 		{},
 		{steps: 1},
-		{steps: 1, input: -1, read: 100},
-		{steps: 1, write: -1, read: 100},
-		{steps: 1, read: -1},
-		{steps: 1, input: math.MinInt64},
-		{steps: 1, input: 10},
-		{steps: 1, read: 10},
-		{steps: 1, input: 1, read: 9},
-		{steps: 1, input: 1, read: 8},
-		{steps: 1, input: 50, write: 50, read: 900},
-		{steps: 1, input: 50, write: 51, read: 900},
-		{steps: 2, input: 1_000_812_740_194_979, read: 9_007_314_661_754_811},
-		{steps: 2, input: 1_000_894_700_678_521, read: 9_008_052_306_106_679},
-		{steps: 1, input: math.MaxInt64},
-		{steps: 1, read: math.MaxInt64},
-		{steps: 3, input: math.MaxInt64, write: math.MaxInt64, read: math.MaxInt64},
-		{steps: 2, input: math.MaxInt64 - 1, read: 1},
+		{steps: 1, input: u128FromInt64(10)},
+		{steps: 1, read: u128FromInt64(10)},
+		{steps: 1, input: u128FromInt64(1), read: u128FromInt64(9)},
+		{steps: 1, input: u128FromInt64(1), read: u128FromInt64(8)},
+		{steps: 1, input: u128FromInt64(50), write: u128FromInt64(50), read: u128FromInt64(900)},
+		{steps: 1, input: u128FromInt64(50), write: u128FromInt64(51), read: u128FromInt64(900)},
+		{steps: 2, input: u128FromInt64(1_000_812_740_194_979), read: u128FromInt64(9_007_314_661_754_811)},
+		{steps: 2, input: u128FromInt64(1_000_894_700_678_521), read: u128FromInt64(9_008_052_306_106_679)},
+		{steps: 1, input: u128FromInt64(math.MaxInt64)},
+		{steps: 1, read: u128FromInt64(math.MaxInt64)},
+		{steps: 3, input: u128FromInt64(math.MaxInt64), write: u128FromInt64(math.MaxInt64), read: u128FromInt64(math.MaxInt64)},
+		{steps: 2, input: u128FromInt64(math.MaxInt64 - 1), read: u128FromInt64(1)},
+		{steps: 2000, input: u128{hi: 1}, read: u128{hi: 9}},
+		{steps: 2000, input: u128{hi: 1, lo: 1}, read: u128{hi: 9}},
+		{steps: 2000, input: u128{hi: 1}, write: u128{lo: 1}, read: u128{hi: 9}},
+		{steps: 2000, input: u128{hi: 1}, read: u128{hi: 9, lo: 1}},
+		{steps: 1, read: u128{hi: math.MaxUint64, lo: math.MaxUint64}},
+		{steps: 3, input: u128{hi: math.MaxUint64, lo: math.MaxUint64}, write: u128{hi: math.MaxUint64, lo: math.MaxUint64}, read: u128{hi: math.MaxUint64, lo: math.MaxUint64}},
 	}
 	for _, m := range cases {
 		want := false
-		if m.input >= 0 && m.write >= 0 && m.read >= 0 {
-			total := new(big.Int).Add(big.NewInt(m.input), big.NewInt(m.write))
-			total.Add(total, big.NewInt(m.read))
-			if total.Sign() > 0 {
-				lhs := new(big.Int).Mul(big.NewInt(m.read), big.NewInt(10))
-				rhs := new(big.Int).Mul(total, big.NewInt(9))
-				want = lhs.Cmp(rhs) >= 0
-			}
+		total := new(big.Int).Add(u128ToBig(m.input), u128ToBig(m.write))
+		total.Add(total, u128ToBig(m.read))
+		if total.Sign() > 0 {
+			lhs := new(big.Int).Mul(u128ToBig(m.read), big.NewInt(10))
+			rhs := new(big.Int).Mul(total, big.NewInt(9))
+			want = lhs.Cmp(rhs) >= 0
 		}
 		if got := m.atTarget(); got != want {
 			t.Errorf("atTarget(%+v) = %v, want %v", m, got, want)
@@ -339,8 +366,12 @@ func clampBig(v *big.Int) int64 {
 
 func (o *oracleMetrics) metrics() metrics {
 	return metrics{
-		steps: clampBig(o.steps), input: clampBig(o.input), write: clampBig(o.write),
-		read: clampBig(o.read), cold: clampBig(o.cold), coldInput: clampBig(o.coldInput),
+		steps:     clampBig(o.steps),
+		cold:      clampBig(o.cold),
+		input:     bigToU128(o.input),
+		write:     bigToU128(o.write),
+		read:      bigToU128(o.read),
+		coldInput: bigToU128(o.coldInput),
 	}
 }
 

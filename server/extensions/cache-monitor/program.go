@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/nwverse/persona/sdk/go/ext"
@@ -26,12 +27,31 @@ type monitorConfig struct {
 	granted bool
 }
 
+type snapshotKey struct {
+	hub     *ext.Hub
+	machine wire.UsageMachineID
+}
+
+type snapshotFlight struct {
+	done     chan struct{}
+	cancel   context.CancelFunc
+	waiters  int
+	snapshot wire.MachineUsageSnapshot
+	err      error
+}
+
 type monitor struct {
-	config atomic.Pointer[monitorConfig]
+	config  atomic.Pointer[monitorConfig]
+	mu      sync.Mutex
+	flights map[snapshotKey]*snapshotFlight
+	fetch   func(context.Context, *ext.Hub, wire.UsageMachineID) (wire.MachineUsageSnapshot, error)
 }
 
 func Program() ext.Program {
-	service := &monitor{}
+	return (&monitor{}).program()
+}
+
+func (service *monitor) program() ext.Program {
 	return ext.Program{ID: "cache-monitor", Version: "1.0.0", Manifest: Manifest,
 		Init: func(_ context.Context, init *ext.Init, _ *ext.Hub) (map[string]any, error) {
 			if init == nil {
@@ -78,6 +98,97 @@ func (service *monitor) currentConfig() monitorConfig {
 	return monitorConfig{}
 }
 
+func (service *monitor) fetchSnapshot(ctx context.Context, hub *ext.Hub, machine wire.UsageMachineID) (wire.MachineUsageSnapshot, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return wire.MachineUsageSnapshot{}, err
+	}
+	key := snapshotKey{hub: hub, machine: machine}
+	service.mu.Lock()
+	if service.flights == nil {
+		service.flights = make(map[snapshotKey]*snapshotFlight)
+	}
+	flight := service.flights[key]
+	if flight == nil {
+		fetcher := service.fetch
+		flightCtx, cancel := context.WithCancel(context.Background())
+		flight = &snapshotFlight{
+			done:   make(chan struct{}),
+			cancel: cancel,
+		}
+		service.flights[key] = flight
+		go func() {
+			var (
+				snapshot wire.MachineUsageSnapshot
+				err      error
+				finished bool
+			)
+			defer func() {
+				recovered := recover()
+				cancel()
+				service.mu.Lock()
+				if recovered == nil && finished {
+					flight.snapshot = snapshot
+					flight.err = err
+				} else {
+					flight.err = errors.New("cache-monitor: usage snapshot fetch aborted")
+				}
+				if service.flights[key] == flight {
+					delete(service.flights, key)
+				}
+				service.mu.Unlock()
+				close(flight.done)
+			}()
+			if fetcher != nil {
+				snapshot, err = fetcher(flightCtx, hub, machine)
+			} else {
+				snapshot, err = hub.MachineUsageSnapshot(flightCtx, wire.MachineUsageParams{MachineID: machine})
+			}
+			finished = true
+		}()
+	}
+	flight.waiters++
+	service.mu.Unlock()
+
+	select {
+	case <-flight.done:
+		service.mu.Lock()
+		flight.waiters--
+		service.mu.Unlock()
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return wire.MachineUsageSnapshot{}, ctxErr
+		}
+		return flight.snapshot, flight.err
+	case <-ctx.Done():
+		service.mu.Lock()
+		flight.waiters--
+		last := flight.waiters == 0
+		if last && service.flights[key] == flight {
+			delete(service.flights, key)
+		}
+		service.mu.Unlock()
+		if last {
+			flight.cancel()
+		}
+		return wire.MachineUsageSnapshot{}, ctx.Err()
+	}
+}
+
+func isPermissionDenied(err error) bool {
+	var rpcErr *ext.Error
+	if errors.As(err, &rpcErr) && rpcErr.Code == wire.ErrorCodePermissionDenied {
+		return true
+	}
+	var coded ext.Coded
+	if errors.As(err, &coded) {
+		code, _ := coded.WireError()
+		return code == wire.ErrorCodePermissionDenied
+	}
+	return false
+}
+
 func (service *monitor) render(ctx context.Context, request *ext.UIRequest) (*wire.View, error) {
 	if request == nil {
 		return nil, errors.New("cache-monitor: nil UI request")
@@ -98,13 +209,16 @@ func (service *monitor) render(ctx context.Context, request *ext.UIRequest) (*wi
 	if request.Hub == nil {
 		return view(request.UIParams, nil, "unavailable"), nil
 	}
-	snapshot, err := request.Hub.MachineUsageSnapshot(ctx, wire.MachineUsageParams{MachineID: cfg.machine})
+	snapshot, err := service.fetchSnapshot(ctx, request.Hub, cfg.machine)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, ctxErr
 		}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ext.ErrClosed) {
 			return nil, err
+		}
+		if isPermissionDenied(err) {
+			return view(request.UIParams, nil, "review_access"), nil
 		}
 		return view(request.UIParams, nil, "unavailable"), nil
 	}

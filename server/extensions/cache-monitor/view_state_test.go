@@ -354,15 +354,17 @@ func TestViewPercentAndRatioFormatting(t *testing.T) {
 		want string
 	}{
 		{metrics{}, "\u2014"},
-		{metrics{input: -1, read: 10}, "\u2014"},
-		{metrics{write: math.MinInt64, read: 10}, "\u2014"},
-		{metrics{input: 10}, "0.0%"},
-		{metrics{read: 10}, "100.0%"},
-		{metrics{input: 2, read: 1}, "33.3%"},
-		{metrics{input: 1, read: 2}, "66.7%"},
-		{metrics{input: math.MaxInt64}, "0.0%"},
-		{metrics{read: math.MaxInt64}, "100.0%"},
-		{metrics{input: math.MaxInt64, write: math.MaxInt64, read: math.MaxInt64}, "33.3%"},
+		{metrics{input: u128FromInt64(-1)}, "\u2014"},
+		{metrics{write: u128FromInt64(math.MinInt64)}, "\u2014"},
+		{metrics{input: u128FromInt64(10)}, "0.0%"},
+		{metrics{read: u128FromInt64(10)}, "100.0%"},
+		{metrics{input: u128FromInt64(2), read: u128FromInt64(1)}, "33.3%"},
+		{metrics{input: u128FromInt64(1), read: u128FromInt64(2)}, "66.7%"},
+		{metrics{input: u128FromInt64(math.MaxInt64)}, "0.0%"},
+		{metrics{read: u128FromInt64(math.MaxInt64)}, "100.0%"},
+		{metrics{input: u128FromInt64(math.MaxInt64), write: u128FromInt64(math.MaxInt64), read: u128FromInt64(math.MaxInt64)}, "33.3%"},
+		{metrics{input: u128{hi: 1}, read: u128{hi: 9}}, "90.0%"},
+		{metrics{input: u128{hi: math.MaxUint64, lo: math.MaxUint64}, write: u128{hi: math.MaxUint64, lo: math.MaxUint64}, read: u128{hi: math.MaxUint64, lo: math.MaxUint64}}, "33.3%"},
 	}
 	for _, tc := range cases {
 		if got := percent(tc.m); got != tc.want {
@@ -875,4 +877,92 @@ func TestViewConcurrentRender(t *testing.T) {
 	for msg := range errCh {
 		t.Fatal(msg)
 	}
+}
+
+func TestColdWakeTableRanksByImpactAndPreservesTopOffendersWhenClipped(t *testing.T) {
+	gap := int64(60_000)
+
+	t.Run("unclipped table sorts by cold wakes desc then uncached input desc then engine and model", func(t *testing.T) {
+		entries := []wire.MachineUsageEntry{
+			// Alphabetically first engine, 1 cold wake (50K) + many warm steps.
+			{Engine: "agy", Model: "gemini-2.5-pro", AgeMs: 1000, GapMs: &gap, Input: coldInput},
+			// Tie on 3 cold wakes, smaller uncached input (150K).
+			{Engine: "agy", Model: "gemini-3-flash-preview", AgeMs: 1100, GapMs: &gap, Input: 50_000},
+			{Engine: "agy", Model: "gemini-3-flash-preview", AgeMs: 1200, GapMs: &gap, Input: 50_000},
+			{Engine: "agy", Model: "gemini-3-flash-preview", AgeMs: 1300, GapMs: &gap, Input: 50_000},
+			// Tie on 3 cold wakes, larger uncached input (300K) -> must rank above agy/gemini-3-flash-preview.
+			{Engine: "codex", Model: "gpt-5", AgeMs: 1400, GapMs: &gap, Input: 100_000},
+			{Engine: "codex", Model: "gpt-5", AgeMs: 1500, GapMs: &gap, Input: 100_000},
+			{Engine: "codex", Model: "gpt-5", AgeMs: 1600, GapMs: &gap, Input: 100_000},
+			// Worst offender (5 cold wakes) on alphabetically last engine -> must be row 0.
+			{Engine: "traex", Model: "gpt-5.3-codex", AgeMs: 1700, GapMs: &gap, Input: 60_000},
+			{Engine: "traex", Model: "gpt-5.3-codex", AgeMs: 1800, GapMs: &gap, Input: 60_000},
+			{Engine: "traex", Model: "gpt-5.3-codex", AgeMs: 1900, GapMs: &gap, Input: 60_000},
+			{Engine: "traex", Model: "gpt-5.3-codex", AgeMs: 2000, GapMs: &gap, Input: 60_000},
+			{Engine: "traex", Model: "gpt-5.3-codex", AgeMs: 2100, GapMs: &gap, Input: 60_000},
+			// Exact tie with agy/gemini-2.5-pro (1 cold wake, 50K) -> alphabetical tiebreak places agy before claude.
+			{Engine: "claude", Model: "claude-opus-4-7", AgeMs: 2200, GapMs: &gap, Input: coldInput},
+		}
+		// Add 50 warm steps to agy/gemini-2.5-pro so total steps would invert ranking under sortedGroups.
+		for i := 0; i < 50; i++ {
+			entries = append(entries, wire.MachineUsageEntry{
+				Engine: "agy", Model: "gemini-2.5-pro", AgeMs: int64(3000 + i), GapMs: &gap, Input: 100, CacheRead: 900,
+			})
+		}
+
+		detail := view(wire.UIParams{Contribution: PageID, Locale: "en", State: "24h:detail"}, &wire.MachineUsageSnapshot{Entries: entries}, "")
+		mustCheckView(t, detail)
+		rows := detail.Sections[1].Items[0].Rows
+		want := [][]string{
+			{"traex", "gpt-5.3-codex", "5", "300K"},
+			{"codex", "gpt-5", "3", "300K"},
+			{"agy", "gemini-3-flash-preview", "3", "150K"},
+			{"agy", "gemini-2.5-pro", "1", "50K"},
+			{"claude", "claude-opus-4-7", "1", "50K"},
+		}
+		if len(rows) != len(want) {
+			t.Fatalf("cold rows count = %d, want %d: %v", len(rows), len(want), rows)
+		}
+		for i := range want {
+			if !slices.Equal(rows[i], want[i]) {
+				t.Fatalf("cold row %d = %v, want %v", i, rows[i], want[i])
+			}
+		}
+	})
+
+	t.Run("clipped detail view preserves worst late-alphabet cold-wake offenders", func(t *testing.T) {
+		entries := make([]wire.MachineUsageEntry, 0, 30_010)
+		for i := 0; i < 30_000; i++ {
+			entries = append(entries, wire.MachineUsageEntry{
+				Engine: "aaa-engine",
+				Model:  wire.MachineUsageModel(fmt.Sprintf("m-%05d", i)),
+				AgeMs:  1000,
+				GapMs:  &gap,
+				Input:  coldInput,
+			})
+		}
+		for i := 0; i < 4; i++ {
+			entries = append(entries, wire.MachineUsageEntry{
+				Engine: "zzz-engine", Model: "worst-a", AgeMs: 1000, GapMs: &gap, Input: coldInput,
+			})
+		}
+		for i := 0; i < 2; i++ {
+			entries = append(entries, wire.MachineUsageEntry{
+				Engine: "zzz-engine", Model: "worst-b", AgeMs: 1000, GapMs: &gap, Input: 250_000,
+			})
+		}
+
+		detail := view(wire.UIParams{Contribution: PageID, Locale: "en", State: "24h:detail"}, &wire.MachineUsageSnapshot{Entries: entries}, "")
+		mustCheckView(t, detail)
+		if detail.Sections[0].Footer != messages["en"]["truncated"] {
+			t.Fatalf("clipped detail footer = %q, want truncated", detail.Sections[0].Footer)
+		}
+		topRows := detail.Sections[1].Items[0].Rows
+		if !slices.Equal(topRows[0], []string{"zzz-engine", "worst-a", "4", "200K"}) {
+			t.Fatalf("top cold row 0 = %v, want zzz-engine/worst-a", topRows[0])
+		}
+		if !slices.Equal(topRows[1], []string{"zzz-engine", "worst-b", "2", "500K"}) {
+			t.Fatalf("top cold row 1 = %v, want zzz-engine/worst-b", topRows[1])
+		}
+	})
 }

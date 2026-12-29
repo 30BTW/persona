@@ -16,7 +16,17 @@ func tokenCount(n int64) string {
 	if n < 0 {
 		sign = "-"
 	}
-	v := math.Abs(float64(n))
+	return formatTokenMagnitude(sign, math.Abs(float64(n)))
+}
+
+func tokenCountU128(n u128) string {
+	if n.hi == 0 && n.lo < 1000 {
+		return strconv.FormatUint(n.lo, 10)
+	}
+	return formatTokenMagnitude("", n.float64())
+}
+
+func formatTokenMagnitude(sign string, v float64) string {
 	if v < 1000 {
 		return sign + strconv.FormatFloat(v, 'f', 0, 64)
 	}
