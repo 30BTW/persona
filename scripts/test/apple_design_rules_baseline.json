@@ -1,7 +1,4 @@
 {
- "apple/Modules/Health/HealthView.swift": {
-  "app-style-read": 1
- },
  "apple/Modules/ScreenShare/VNCPage.swift": {
   "secure-field": 1
  },
@@ -21,10 +18,10 @@
   "app-style-read": 4
  },
  "apple/Persona/Views/Assistant/AssistantSidebar.swift": {
-  "app-style-read": 4
+  "app-style-read": 3
  },
  "apple/Persona/Views/Assistant/AssistantView.swift": {
-  "app-style-read": 5
+  "app-style-read": 3
  },
  "apple/Persona/Views/Chat/APIErrorCard.swift": {
   "app-style-read": 1
@@ -33,7 +30,7 @@
   "app-style-read": 3
  },
  "apple/Persona/Views/Chat/ChatView.swift": {
-  "app-style-read": 11
+  "app-style-read": 4
  },
  "apple/Persona/Views/Chat/MessageViews.swift": {
   "app-style-read": 3
@@ -117,9 +114,6 @@
   "app-style-read": 2
  },
  "apple/Persona/Views/Shell/ShellStatus.swift": {
-  "app-style-read": 1
- },
- "apple/Persona/Views/Spaces/SpaceHomeView.swift": {
   "app-style-read": 1
  },
  "apple/Persona/Views/SplitNavigation.swift": {
