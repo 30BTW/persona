@@ -157,8 +157,8 @@ enum class SecondaryAction(
     FilePreviewShare(SecondaryPlacementRegion.FilePreview, "preview-share", Hidden),
     LinkOpenApp(SecondaryPlacementRegion.LinkPreview, "open-app", Hidden),
     LinkShare(SecondaryPlacementRegion.LinkPreview, "share", Hidden),
-    // Previously shipped conversation header / spaces actions (#45619). Hidden in the catalog with an
-    // Android pre_adoption mount; nativeVisibility keeps their existing position until the binding is accepted.
+    // Previously shipped conversation header and spaces actions (#45619). The catalog releases them hidden with an
+    // Android pre_adoption mount. Until the binding is accepted nativeVisibility keeps their existing position.
     OverflowTodo(SecondaryPlacementRegion.HeaderOverflow, "todo-detail", Hidden),
     TakeOver(SecondaryPlacementRegion.HeaderOverflow, "take-over", Hidden),
     ContinueTakeover(SecondaryPlacementRegion.HeaderOverflow, "continue-takeover", Hidden),

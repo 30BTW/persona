@@ -28,8 +28,8 @@ enum class ConversationHeaderAction(
     Rename("rename", R.string.chat_chrome_rename, PersonaIcons.compose),
     Topics("topics", R.string.chat_topics_entry_available, PersonaIcons.conversation, UIPlacementVisibility.Pinned),
     Terminal("terminal", R.string.chat_chrome_terminal, PersonaIcons.terminal),
-    // Shipped in the More sheet before they were governed (#45619); catalog releases them hidden with an
-    // Android pre_adoption mount, and the native fallback keeps the menu entry until the binding is accepted.
+    // Shipped in the More sheet before they were governed (#45619). The catalog releases them hidden with an
+    // Android pre_adoption mount. Until the binding is accepted the native fallback keeps the menu entry.
     Git("git", R.string.chat_chrome_git, PersonaIcons.folder, UIPlacementVisibility.Hidden),
     BackgroundTasks("background-activity", R.string.chat_background_title, PersonaIcons.backgroundTasks, UIPlacementVisibility.Hidden);
 

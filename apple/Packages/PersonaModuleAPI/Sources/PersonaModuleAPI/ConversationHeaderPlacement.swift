@@ -30,10 +30,10 @@ public enum ConversationHeaderPlacement: String, CaseIterable, Sendable {
     public static let regularWidthOnlyIDs: Set<UIPlacementID> = [find.id, contextDetails.id]
 
     public func isHosted(on scope: AppleUIPlacementScope) -> Bool {
+        // Find in Chat and Context Details are hosted on iPhone Duo's regular window as well
+        // as iPad; the settings list hides them on a compact window (#45619 follow-up).
         switch scope {
         case .iPhone:
-            // Find in Chat and Context Details are hosted on iPhone Duo's regular window as well
-            // as iPad; the settings list hides them on a compact window (#45619 follow-up).
             self == .overview || self == .files || self == .newChat || self == .share
                 || self == .knowledge || self == .rename || self == .terminal
                 || self == .find || self == .contextDetails

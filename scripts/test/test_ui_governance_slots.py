@@ -433,7 +433,7 @@ class MigrationTests(CommandCase):
         self.write(NEW, SOURCE)
         self.write(slots.PATH, catalog(NEW, [MOVE]))
         for path, old, new in (
-                (registry.PROJECTIONS, "core/navigation.theme=pinned", "core/navigation.theme=hidden"),):
+                (registry.PROJECTIONS, "core/navigation.search-chats=pinned", "core/navigation.search-chats=hidden"),):
             text = (ROOT / path).read_text(encoding="utf-8")
             self.assertIn(old, text)
             self.write(path, text.replace(old, new))
@@ -441,7 +441,7 @@ class MigrationTests(CommandCase):
         catalog_data = json.loads((ROOT / catalog_path).read_text(encoding="utf-8"))
         for region in catalog_data["regions"]:
             for entry in region["entries"]:
-                if entry["id"] == "core/navigation.theme":
+                if entry["id"] == "core/navigation.search-chats":
                     for state in entry["scopes"].values():
                         state["recommended"]["visibility"] = "hidden"
                     break
@@ -449,12 +449,12 @@ class MigrationTests(CommandCase):
                 continue
             break
         else:
-            self.fail("core/navigation.theme is absent from the generated catalog")
+            self.fail("core/navigation.search-chats is absent from the generated catalog")
         self.write(catalog_path, json.dumps(catalog_data, indent=2) + "\n")
         self.commit("Lower the default while moving a host")
         code, _, error = self.ui()
         self.assertEqual(code, 1, error)
-        self.assertIn("core/navigation.theme: migration changes placement", error)
+        self.assertIn("core/navigation.search-chats: migration changes placement", error)
 
         web = placement.parity.WEB
         surface = 'protectedSurface("core/composer.input-and-delivery")'
