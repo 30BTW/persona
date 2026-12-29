@@ -1,3 +1,5 @@
+import { posix } from "node:path";
+
 export interface HubAddress {
   readonly url: URL;
   /** Path prefix, including a trailing slash; empty at the root. */
@@ -30,13 +32,73 @@ export function parseHubAddress(input: string): HubAddress {
   return { url, prefix: url.pathname === "/" ? "" : url.pathname };
 }
 
+const MAX_PATH_DECODE_PASSES = 8;
+const PERCENT_ESCAPE_RUN = /(?:%[0-9a-fA-F]{2})+/g;
+
+function normalizeHubPath(pathname: string): string {
+  const slashed = pathname.replace(/\\/g, "/");
+  const normalized = posix.normalize(slashed.startsWith("/") ? slashed : `/${slashed}`);
+  return normalized.startsWith("/") ? normalized : `/${normalized}`;
+}
+
+function normalizeHubPrefix(prefix: string): string | undefined {
+  const normalized = normalizeHubPath(prefix);
+  const withTrailingSlash = normalized.endsWith("/") ? normalized : `${normalized}/`;
+  return withTrailingSlash === "/" ? undefined : withTrailingSlash;
+}
+
+function matchesHubPrefix(pathname: string, prefix: string): boolean {
+  if (!prefix.endsWith("/") || prefix === "/") return false;
+  return pathname.startsWith(prefix) || pathname === prefix.slice(0, -1);
+}
+
+function decodePathStep(value: string, strict: boolean): string | undefined {
+  if (!value.includes("%")) return value;
+  if (strict) {
+    try { return decodeURIComponent(value); } catch { return undefined; }
+  }
+  try {
+    return value.replace(PERCENT_ESCAPE_RUN, match => decodeURIComponent(match));
+  } catch {
+    return undefined;
+  }
+}
+
 /** A page of the configured hub, including when a reverse proxy mounts it below the origin root. */
 export function inHub(hub: HubAddress, candidate: string | URL): boolean {
   let url: URL;
   try { url = typeof candidate === "string" ? new URL(candidate) : candidate; } catch { return false; }
   if (url.username || url.password || url.origin !== hub.url.origin) return false;
-  return url.pathname.startsWith(hub.url.pathname)
-    || (hub.prefix !== "" && url.pathname === hub.prefix.slice(0, -1));
+  if (hub.prefix === "") return url.pathname.startsWith(hub.url.pathname);
+
+  let current = url.pathname;
+  let prefix = hub.prefix;
+  if (current.includes("\0") || prefix.includes("\0")) return false;
+  if (!matchesHubPrefix(current, prefix)) return false;
+
+  const rawPrefix = normalizeHubPrefix(prefix);
+  if (!rawPrefix || !matchesHubPrefix(normalizeHubPath(current), rawPrefix)) return false;
+
+  let stabilized = false;
+  for (let pass = 0; pass < MAX_PATH_DECODE_PASSES; pass++) {
+    const strict = pass === 0;
+    const next = decodePathStep(current, strict);
+    const nextPrefix = decodePathStep(prefix, strict);
+    if (next === undefined || nextPrefix === undefined || next.includes("\0") || nextPrefix.includes("\0")) {
+      return false;
+    }
+    if (next === current && nextPrefix === prefix) {
+      stabilized = true;
+      break;
+    }
+    current = next;
+    prefix = nextPrefix;
+    const normalizedPrefix = normalizeHubPrefix(prefix);
+    if (!normalizedPrefix || !matchesHubPrefix(normalizeHubPath(current), normalizedPrefix)) {
+      return false;
+    }
+  }
+  return stabilized || (decodePathStep(current, false) === current && decodePathStep(prefix, false) === prefix);
 }
 
 // display-capture: the page's screen share (display-capture.ts, #21411), the hub's top document only
