@@ -33,6 +33,15 @@ var kbSearchBudget = kb.ForegroundSearchBudget
 
 // ---- kb_* (prompts/mcp/kb) ----
 
+// CanReadProjectWorkspaces limits shared publications to verified owner calls in the main space.
+func CanReadProjectWorkspaces(ctx context.Context) bool {
+	personal, _ := ctx.Value(memoryPersonalKey{}).(bool)
+	caller := kbrel.CallerFromContext(ctx)
+	_, scoped := ScopeOf(ctx)
+	return personal && !scoped && !requestrole.NotOwner(ctx) && !requestrole.Outward(ctx) && !meetingtools.IsRoomScope(ctx) &&
+		caller != nil && caller.Known && !caller.Guest && (caller.Space == "" || caller.Space == "main")
+}
+
 // Tool runs the kb tool name (kb_search, kb_list, kb_get or kb_update) with args, and is what the model reads of it.
 func (c *Component) Tool(ctx context.Context, name string, args json.RawMessage) (string, error) {
 	e, err := c.host.Knowledge(ctx)
@@ -301,9 +310,7 @@ func (c *Component) Tool(ctx context.Context, name string, args json.RawMessage)
 		allowEntity := meetingtools.KBEntityAllow(ctx, e, a.Kind, outward, knowledge.DocSensitive)
 		keyPeople, selfPeople := relationGetPeople(ctx, e, a.Kind, a.ID, outward, allowEntity)
 		var workspaces knowledge.WorkspaceProvider
-		personal, _ := ctx.Value(memoryPersonalKey{}).(bool)
-		if caller := kbrel.CallerFromContext(ctx); personal && !outward && !requestrole.NotOwner(ctx) &&
-			caller != nil && caller.Known && !caller.Guest && (caller.Space == "" || caller.Space == "main") {
+		if !outward && CanReadProjectWorkspaces(ctx) {
 			workspaces, _ = c.memorySource.(knowledge.WorkspaceProvider)
 		}
 		return knowledge.RenderKBGetTool(
