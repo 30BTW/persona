@@ -15,6 +15,8 @@ class AssistantSidebarHost {
     val opened = mutableStateOf(false)
     var personaState by mutableStateOf(persona.core.designsystem.PersonaState.Idle)
     var active by mutableStateOf<persona.core.contracts.SessionKey?>(null)
+    /** True while the embedded Assistant home is showing the blank/new-chat Starter rather than a live session. */
+    var starterInFront by mutableStateOf(false)
     var healthInFront by mutableStateOf(false)
     /** The domain space whose chat or home is in front (#13500), shading its Spaces row; null: none. */
     var spaceInFront by mutableStateOf<String?>(null)

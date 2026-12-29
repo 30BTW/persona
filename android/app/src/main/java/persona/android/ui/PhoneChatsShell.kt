@@ -94,9 +94,11 @@ import persona.core.navigation.KnowledgeRoute
 import persona.android.navigation.ShellPosition
 import persona.android.navigation.SidebarPageRoots
 import persona.android.navigation.SidebarRootHosts
+import persona.android.navigation.assistantHomeTarget
 import persona.android.navigation.replaceBackStack
 import persona.core.contracts.SessionKey
 import persona.core.navigation.ChatRoute
+import persona.core.navigation.ConversationKind
 import persona.core.navigation.InteractionRoute
 import persona.core.navigation.LarkMessagesRoute
 import persona.core.navigation.OverviewRoute
@@ -128,9 +130,22 @@ import persona.feature.assistant.PhoneChatResumeStore
 import persona.feature.assistant.PhoneChatsResumeHost
 
 /**
+ * Explicit target for restoring the embedded Assistant home when exiting **Chats first** (#49228):
+ * distinguishes keeping the existing saveable conversation untouched from reopening Starter or a specific session.
+ */
+internal sealed interface RegularAssistantRestoreTarget {
+    /** Leave the embedded Assistant home's current saveable conversation untouched. */
+    data object KeepCurrent : RegularAssistantRestoreTarget
+    /** Restore the blank/new-chat Starter screen. */
+    data object Starter : RegularAssistantRestoreTarget
+    /** Restore a specific embedded Assistant conversation key. */
+    data class Conversation(val key: SessionKey) : RegularAssistantRestoreTarget
+}
+
+/**
  * Snapshot of the regular-layout navigation state captured before entering the **Chats first** trial so turning
  * the trial off restores the user's previous tab, per-tab stacks, Persona root host, and embedded assistant
- * conversation losslessly before resuming `ShellPosition` persistence (#49172).
+ * state losslessly before resuming `ShellPosition` persistence (#49172, #49228).
  */
 internal data class RegularShellNavigationSnapshot(
     val selectedTab: AppTab,
@@ -138,8 +153,17 @@ internal data class RegularShellNavigationSnapshot(
     val personaStack: List<NavKey>,
     val assistantStack: List<NavKey>,
     val agentsStack: List<NavKey>,
-    val activeAssistantSession: SessionKey?,
+    val assistantTarget: RegularAssistantRestoreTarget,
 )
+
+internal fun regularAssistantSnapshotTarget(
+    active: SessionKey?,
+    starterInFront: Boolean,
+): RegularAssistantRestoreTarget = when {
+    active != null -> RegularAssistantRestoreTarget.Conversation(active)
+    starterInFront -> RegularAssistantRestoreTarget.Starter
+    else -> RegularAssistantRestoreTarget.KeepCurrent
+}
 
 /**
  * Pure transition action computed when compact-phone **Chats first** [enabled] changes.
@@ -162,14 +186,38 @@ internal fun resolvePhoneChatsModeTransition(
 }
 
 /**
+ * Returns true only when the shell is stably in regular mode (not on the `true -> false` exit frame and not while
+ * rollback restoration is in flight) so pre-trial snapshots are never overwritten with trial-mode state (#49228).
+ */
+internal fun shouldCaptureRegularNavigationSnapshot(
+    seenEnabled: Boolean?,
+    enabled: Boolean,
+    persistencePaused: Boolean,
+): Boolean = !enabled && !persistencePaused && seenEnabled != true
+
+internal fun applyRegularAssistantRestore(
+    target: RegularAssistantRestoreTarget,
+    sidebar: AssistantSidebarHost,
+    onSelectConversation: (SessionKey) -> Unit,
+) {
+    when (target) {
+        RegularAssistantRestoreTarget.KeepCurrent -> Unit
+        RegularAssistantRestoreTarget.Starter -> sidebar.action = AssistantSidebarAction.NewConversation
+        is RegularAssistantRestoreTarget.Conversation -> onSelectConversation(target.key)
+    }
+}
+
+/**
  * Restores a regular-layout navigation state when exiting the **Chats first** trial:
  * prefers the in-session [snapshot] captured before entering the trial, and falls back to persisted [savedPosition]
- * when the app was cold-started inside the trial.
+ * when the app was cold-started inside the trial. Non-home Persona routes (Agent drill-downs, Inbox-sourced chats,
+ * or non-embedded assistant builds) are restored as navigation entries rather than forced into the embedded home.
  */
 internal fun restoreRegularNavigationState(
     snapshot: RegularShellNavigationSnapshot?,
     savedPosition: ShellPosition,
     embeddedAssistant: Boolean,
+    conversationKind: (SessionKey) -> ConversationKind?,
     hosts: SidebarRootHosts,
     pageRoots: SidebarPageRoots,
     assistantStack: MutableList<NavKey>,
@@ -177,7 +225,7 @@ internal fun restoreRegularNavigationState(
     stacks: MutableMap<AppTab, MutableList<NavKey>>,
     onShowHost: (NavKey, List<NavKey>) -> Unit,
     onSelectTab: (AppTab) -> Unit,
-    onRestoreAssistantSession: (SessionKey?) -> Unit,
+    onRestoreAssistant: (RegularAssistantRestoreTarget) -> Unit,
 ) {
     if (snapshot != null) {
         val restoredAssistant = snapshot.assistantStack.ifEmpty { listOf(AssistantRoute) }
@@ -193,14 +241,18 @@ internal fun restoreRegularNavigationState(
             onShowHost(snapshot.personaRoot, hostEntries)
             pageRoots.adoptVisible(snapshot.personaRoot)
         }
-        onRestoreAssistantSession(snapshot.activeAssistantSession)
+        onRestoreAssistant(snapshot.assistantTarget)
         onSelectTab(snapshot.selectedTab)
         return
     }
-    // Cold-started in trial and then switched off: reconstruct regular stacks from persisted ShellPosition.
+    // Cold-started in trial and then switched off: reconstruct regular stacks from persisted ShellPosition,
+    // classifying any saved Persona ChatRoute with assistantHomeTarget so Inbox-sourced or Agent drill-down
+    // routes remain navigation entries instead of hijacking the embedded Assistant home (#49228).
+    val savedPersonaChat = savedPosition.chats[AppTab.Persona]
+    val embeddedHomeKey = savedPersonaChat?.let { assistantHomeTarget(it, embeddedAssistant, conversationKind) }
     val personaRoutes = buildList<NavKey> {
         add(AssistantRoute)
-        savedPosition.chats[AppTab.Persona]?.takeIf { !embeddedAssistant }?.let(::add)
+        if (savedPersonaChat != null && embeddedHomeKey == null) add(savedPersonaChat)
     }
     replaceBackStack(assistantStack, personaRoutes)
     val agentsRoutes = buildList<NavKey> {
@@ -211,8 +263,9 @@ internal fun restoreRegularNavigationState(
     hosts.showConversation()
     stacks[AppTab.Persona] = assistantStack
     pageRoots.adoptVisible(AssistantRoute)
-    val savedAssistantKey = savedPosition.chats[AppTab.Persona]?.let { SessionKey(it.machineId, it.sessionId) }
-    onRestoreAssistantSession(savedAssistantKey)
+    val assistantTarget = embeddedHomeKey?.let(RegularAssistantRestoreTarget::Conversation)
+        ?: RegularAssistantRestoreTarget.KeepCurrent
+    onRestoreAssistant(assistantTarget)
     onSelectTab(savedPosition.tab)
 }
 
@@ -225,9 +278,11 @@ internal class PhoneChatsShellRuntime(
     val moreShown: MutableState<Boolean>,
     val persistencePaused: MutableState<Boolean>,
     val regularSnapshot: MutableState<RegularShellNavigationSnapshot?>,
+    val seenEnabled: MutableState<Boolean?>,
 ) {
     val enabled: Boolean get() = active.value
-    val suppressesShellPositionWrites: Boolean get() = active.value || persistencePaused.value
+    val suppressesShellPositionWrites: Boolean
+        get() = active.value || persistencePaused.value || seenEnabled.value == true
 }
 
 @Composable
@@ -241,8 +296,55 @@ internal fun rememberPhoneChatsShellRuntime(regular: Boolean, agentConsole: Bool
     val moreShown = rememberSaveable { mutableStateOf(false) }
     val persistencePaused = remember { mutableStateOf(false) }
     val regularSnapshot = remember { mutableStateOf<RegularShellNavigationSnapshot?>(null) }
-    return remember(active, resume, editor, moreShown, persistencePaused, regularSnapshot) {
-        PhoneChatsShellRuntime(active, resume, editor, moreShown, persistencePaused, regularSnapshot)
+    val seenEnabled = remember { mutableStateOf<Boolean?>(null) }
+    return remember(active, resume, editor, moreShown, persistencePaused, regularSnapshot, seenEnabled) {
+        PhoneChatsShellRuntime(active, resume, editor, moreShown, persistencePaused, regularSnapshot, seenEnabled)
+    }
+}
+
+@Composable
+internal fun PhoneChatsModeController(
+    runtime: PhoneChatsShellRuntime,
+    enabled: Boolean,
+    automation: Boolean,
+    demo: Boolean,
+    sidebar: AssistantSidebarHost,
+    captureRegularNavigation: () -> RegularShellNavigationSnapshot,
+    restoreRegularNavigation: (RegularShellNavigationSnapshot?) -> Unit,
+    onSelectTab: (AppTab) -> Unit,
+) {
+    // Keep the regular-layout navigation snapshot fresh only when stably in regular mode. On the true -> false
+    // exit composition frame, seenEnabled is still true so the pre-trial snapshot is preserved intact for rollback.
+    if (shouldCaptureRegularNavigationSnapshot(runtime.seenEnabled.value, enabled, runtime.persistencePaused.value)) {
+        runtime.regularSnapshot.value = captureRegularNavigation()
+    }
+    LaunchedEffect(enabled) {
+        val transition = resolvePhoneChatsModeTransition(runtime.seenEnabled.value, enabled)
+        when (transition) {
+            PhoneChatsModeTransition.None -> {
+                runtime.seenEnabled.value = enabled
+            }
+            PhoneChatsModeTransition.EnteredTrial -> {
+                runtime.seenEnabled.value = true
+                runtime.moreShown.value = false
+                if (sidebar.opened.value) sidebar.opened.value = false
+                onSelectTab(AppTab.Persona)
+            }
+            PhoneChatsModeTransition.ExitedTrial -> {
+                runtime.persistencePaused.value = true
+                try {
+                    runtime.moreShown.value = false
+                    runtime.editor.cancel()
+                    if (sidebar.opened.value) sidebar.opened.value = false
+                    if (!automation && !demo) {
+                        restoreRegularNavigation(runtime.regularSnapshot.value)
+                    }
+                    runtime.seenEnabled.value = false
+                } finally {
+                    runtime.persistencePaused.value = false
+                }
+            }
+        }
     }
 }
 
@@ -288,37 +390,16 @@ internal fun PhoneChatsShellHost(
     content: @Composable () -> Unit,
 ) {
     val enabled = runtime.enabled
-    var seenEnabled by remember { mutableStateOf<Boolean?>(null) }
-    // Keep the regular-layout navigation snapshot fresh whenever outside the trial so toggling on captures
-    // the exact pre-trial tab, per-tab stacks, Persona root host, and active embedded assistant chat.
-    if (!enabled && !runtime.persistencePaused.value) {
-        runtime.regularSnapshot.value = captureRegularNavigation()
-    }
-    LaunchedEffect(enabled) {
-        val transition = resolvePhoneChatsModeTransition(seenEnabled, enabled)
-        seenEnabled = enabled
-        when (transition) {
-            PhoneChatsModeTransition.None -> Unit
-            PhoneChatsModeTransition.EnteredTrial -> {
-                runtime.moreShown.value = false
-                if (sidebar.opened.value) sidebar.opened.value = false
-                onSelectTab(AppTab.Persona)
-            }
-            PhoneChatsModeTransition.ExitedTrial -> {
-                runtime.persistencePaused.value = true
-                try {
-                    runtime.moreShown.value = false
-                    runtime.editor.cancel()
-                    if (sidebar.opened.value) sidebar.opened.value = false
-                    if (!automation && session.demo == null) {
-                        restoreRegularNavigation(runtime.regularSnapshot.value)
-                    }
-                } finally {
-                    runtime.persistencePaused.value = false
-                }
-            }
-        }
-    }
+    PhoneChatsModeController(
+        runtime = runtime,
+        enabled = enabled,
+        automation = automation,
+        demo = session.demo != null,
+        sidebar = sidebar,
+        captureRegularNavigation = captureRegularNavigation,
+        restoreRegularNavigation = restoreRegularNavigation,
+        onSelectTab = onSelectTab,
+    )
     val scope = remember(session.identity, currentAssistant.id) {
         PhoneChatScope(session.identity, currentAssistant.id)
     }

@@ -1088,6 +1088,7 @@ private fun AssistantScreenContent(inputs: AssistantScreenInputs) {
     SideEffect {
         sharedSidebar?.personaState = faceState
         sharedSidebar?.active = ctx.active
+        sharedSidebar?.starterInFront = ctx.active == null && !view.viewingMainQueue.value && !ctx.healthPage && !ctx.spacePage && !inputs.demo
         sharedSidebar?.healthInFront = ctx.onHealthChat || ctx.healthPage
         sharedSidebar?.spaceInFront = if (view.newSpaceOpen.value) SpacesModel.NEW else ctx.frontSpace
     }

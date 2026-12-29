@@ -1374,8 +1374,8 @@ internal fun PersonaShell(session: ShellSession, openNavigation: MutableState<((
               homeTerminalEnabled, publishedPagesEnabled, showLarkMessages, todosSupported, badges, agentNeeds,
               inboxUnread, uncompletedTodosCount, othersWaiting, topPages, selected, visible, visibleRoot,
               personaStack.size, agentsStack.size, assistantStack.size, regular, merged, settingsOpened, shell.automation,
-              { RegularShellNavigationSnapshot(selected, personaRoot, personaStack.toList(), assistantStack.toList(), agentsStack.toList(), sidebar.active) },
-              { snap -> restoreRegularNavigationState(snap, store.load(), embeddedAssistant, hosts, pageRoots, assistantStack, agentsStack, stacks, ::showHost, { selected = it }) { key -> (key ?: assistant.mainSession)?.let { assistantPending = it } } },
+              { RegularShellNavigationSnapshot(selected, personaRoot, personaStack.toList(), assistantStack.toList(), agentsStack.toList(), regularAssistantSnapshotTarget(sidebar.active, sidebar.starterInFront)) },
+              { snap -> restoreRegularNavigationState(snap, store.load(), embeddedAssistant, currentKind, hosts, pageRoots, assistantStack, agentsStack, stacks, ::showHost, { selected = it }) { applyRegularAssistantRestore(it, sidebar) { key -> assistantPending = key } } },
               { selected = it }, sidebar, ::dismissSidebar, ::showAssistantHome, { navigator.selectTab(AppTab.Agents) }, ::sidebarDestination,
               { dismissSidebar(); settingsSheetStack.clear(); settingsSheetStack.add(SettingsRoute); settingsOpened = true }, sharedSidebar, mergedSidebarKey) {
             // One background for the window. Pages paint the same light at the same place (PageBackdrop), so in wide
