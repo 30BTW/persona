@@ -185,6 +185,7 @@ func commitNotWritten(err error) bool {
 		errors.Is(err, ErrInvalid) ||
 		errors.Is(err, store.ErrVersionConflict) ||
 		errors.Is(err, store.ErrLocked) ||
+		errors.Is(err, store.ErrVaultTooLarge) ||
 		errors.Is(err, store.ErrCorruptedVault) ||
 		errors.Is(err, store.ErrKeyMode) ||
 		errors.Is(err, store.ErrMissingKey) ||

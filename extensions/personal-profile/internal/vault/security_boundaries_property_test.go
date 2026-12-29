@@ -183,9 +183,194 @@ func TestCustomTemplateRejectsKeyMaterialInAllFields(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := svc.Save(ActorOwnerUI, version, Change{Record: &tc.record}); !errors.Is(err, ErrForbidden) {
-				t.Fatalf("custom record %s accepted: %v, want ErrForbidden", tc.name, err)
+				t.Fatalf("custom record %s accepted by Save: %v, want ErrForbidden", tc.name, err)
+			}
+			if _, err := svc.SaveRecord(ActorOwnerUI, version, tc.record, "Myself"); !errors.Is(err, ErrForbidden) {
+				t.Fatalf("custom record %s accepted by SaveRecord: %v, want ErrForbidden", tc.name, err)
 			}
 		})
+	}
+	// EditRecord must also reject creating or updating custom records with keyMaterial.
+	badTitle := "My API key"
+	if _, _, err := svc.EditRecord(ActorOwnerUI, version, RecordEdit{
+		TemplateID: "custom",
+		SubjectID:  "self",
+		Title:      &badTitle,
+		Fields:     map[string]string{"category": "Notes", "value_1": "ok"},
+	}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("EditRecord custom create with keyMaterial = %v, want ErrForbidden", err)
+	}
+	if _, err := svc.PrepareDraft(Record{
+		TemplateID: "custom",
+		Title:      "Notes",
+		Fields:     map[string]string{"label_1": "API key", "value_1": "value"},
+	}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("PrepareDraft custom create with keyMaterial = %v, want ErrForbidden", err)
+	}
+}
+
+func TestLegacyCustomRecordWithKeyMaterialRemainsReadableWhileNewWritesRejected(t *testing.T) {
+	st := &memoryStore{}
+	legacySnapshot := `{
+		"schema": 1,
+		"subjects": {"subj_self": {"id": "subj_self", "kind": "person", "title": "Myself"}},
+		"records": {
+			"rec_legacy": {
+				"id": "rec_legacy",
+				"template_id": "custom",
+				"subject_id": "subj_self",
+				"title": "Legacy Notes",
+				"fields": {"label_1": "API key", "value_1": "docs reference"}
+			},
+			"rec_contact": {
+				"id": "rec_contact",
+				"template_id": "contact",
+				"subject_id": "subj_self",
+				"title": "Primary Contact",
+				"fields": {"phone": "13800138000"}
+			}
+		},
+		"profiles": {}
+	}`
+	version, err := st.Save(0, []byte(legacySnapshot))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(st)
+
+	// Legacy vault must load cleanly for inspection, projection, and unrelated mutations.
+	owner, err := svc.InspectOwner(ActorOwnerUI, View{Channel: ChannelOwnerUI})
+	if err != nil {
+		t.Fatalf("InspectOwner on legacy vault with custom keyMaterial label failed: %v", err)
+	}
+	if len(owner.Records) != 2 {
+		t.Fatalf("InspectOwner records = %d, want 2", len(owner.Records))
+	}
+	if proj, err := svc.Project(Selection{RecordID: "rec_legacy", Fields: []string{"label_1"}}, View{Channel: ChannelOwnerUI, Reveal: true, ViewerDeviceID: "dev_0123456789ab"}); err != nil || proj.Text != "API key" {
+		t.Fatalf("Project legacy custom record = (%+v, %v), want readable", proj, err)
+	}
+	// Unrelated writes (updating another record, sensitivity, pin) continue working.
+	_, version, err = svc.EditRecord(ActorOwnerUI, version, RecordEdit{
+		ID:     "rec_contact",
+		Fields: map[string]string{"phone": "13900139000"},
+	})
+	if err != nil {
+		t.Fatalf("EditRecord on unrelated record in legacy vault failed: %v", err)
+	}
+	version, _, err = svc.TogglePin(ActorOwnerUI, version, PinTarget{RecordID: "rec_legacy"})
+	if err != nil {
+		t.Fatalf("TogglePin on legacy custom record failed: %v", err)
+	}
+	version, err = svc.SetSensitivity(ActorOwnerUI, version, SensitivityChange{
+		RecordID: "rec_legacy", FieldKey: "value_1", Level: L3,
+	})
+	if err != nil {
+		t.Fatalf("SetSensitivity on legacy custom record failed: %v", err)
+	}
+
+	// Attempting to write new or retained keyMaterial into custom records is rejected.
+	if _, _, err := svc.EditRecord(ActorOwnerUI, version, RecordEdit{
+		ID:     "rec_legacy",
+		Fields: map[string]string{"value_1": "still references api_key"},
+	}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("EditRecord retaining/adding keyMaterial on custom record = %v, want ErrForbidden", err)
+	}
+	if _, err := svc.Save(ActorOwnerUI, version, Change{Record: &Record{
+		ID: "rec_new_bad", SubjectID: "subj_self", TemplateID: "custom", Title: "New",
+		Fields: map[string]string{"label_1": "API key", "value_1": "abc"},
+	}}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("Save new custom record with keyMaterial = %v, want ErrForbidden", err)
+	}
+
+	// Cleaning the legacy custom record removes the keyMaterial and succeeds.
+	_, version, err = svc.EditRecord(ActorOwnerUI, version, RecordEdit{
+		ID:     "rec_legacy",
+		Fields: map[string]string{"label_1": "Docs tag", "value_1": "clean note"},
+	})
+	if err != nil {
+		t.Fatalf("EditRecord cleaning legacy custom record failed: %v", err)
+	}
+	if _, err := svc.Delete(ActorOwnerUI, version, DeleteTarget{RecordID: "rec_legacy"}); err != nil {
+		t.Fatalf("Delete legacy custom record failed: %v", err)
+	}
+}
+
+func TestBeginOneTimeRevealAbortRollsBackAndConcurrentWaitersRespectOutcome(t *testing.T) {
+	svc, _, _ := populated(t)
+	sel := Selection{RecordID: "phone", Fields: []string{"phone"}}
+
+	// Aborting before commit must not consume requestID.
+	reveal, err := svc.BeginOneTimeReveal(sel, "req_abortable")
+	if err != nil || reveal.Projection.Text != "00012345678" {
+		t.Fatalf("BeginOneTimeReveal = (%+v, %v), want plaintext", reveal, err)
+	}
+	waiterDone := make(chan struct {
+		text string
+		err  error
+	}, 1)
+	go func() {
+		r, err := svc.BeginOneTimeReveal(sel, "req_abortable")
+		if err != nil {
+			waiterDone <- struct {
+				text string
+				err  error
+			}{"", err}
+			return
+		}
+		r.Commit()
+		r.Abort() // idempotent no-op after Commit
+		waiterDone <- struct {
+			text string
+			err  error
+		}{r.Projection.Text, nil}
+	}()
+
+	// Let the concurrent waiter block on plaintextInFlight, then abort the first attempt.
+	time.Sleep(5 * time.Millisecond)
+	select {
+	case res := <-waiterDone:
+		t.Fatalf("waiter returned before first reveal aborted: %+v", res)
+	default:
+	}
+	reveal.Abort()
+	reveal.Abort()  // idempotent
+	reveal.Commit() // idempotent no-op after Abort
+
+	res := <-waiterDone
+	if res.err != nil || res.text != "00012345678" {
+		t.Fatalf("waiter after Abort = (%q, %v), want plaintext success", res.text, res.err)
+	}
+	// Once committed by the waiter, subsequent replay must fail with ErrReplay.
+	if _, err := svc.BeginOneTimeReveal(sel, "req_abortable"); !errors.Is(err, ErrReplay) {
+		t.Fatalf("replay after waiter Commit = %v, want ErrReplay", err)
+	}
+
+	// Verify a concurrent waiter blocked on an in-flight reveal receives ErrReplay when committed.
+	first, err := svc.BeginOneTimeReveal(sel, "req_commit_waiter")
+	if err != nil {
+		t.Fatalf("BeginOneTimeReveal req_commit_waiter: %v", err)
+	}
+	commitWaiterErr := make(chan error, 1)
+	go func() {
+		_, err := svc.BeginOneTimeReveal(sel, "req_commit_waiter")
+		commitWaiterErr <- err
+	}()
+	time.Sleep(5 * time.Millisecond)
+	select {
+	case err := <-commitWaiterErr:
+		t.Fatalf("waiter returned before Commit: %v", err)
+	default:
+	}
+	first.Commit()
+	if err := <-commitWaiterErr; !errors.Is(err, ErrReplay) {
+		t.Fatalf("waiter after Commit = %v, want ErrReplay", err)
+	}
+
+	svc.draftMu.Lock()
+	inFlight := len(svc.plaintextInFlight)
+	svc.draftMu.Unlock()
+	if inFlight != 0 {
+		t.Fatalf("plaintextInFlight leaked %d entries", inFlight)
 	}
 }
 
@@ -246,7 +431,7 @@ func TestDraftAndPlaintextReplayStateMachineProperty(t *testing.T) {
 
 		steps := rapid.IntRange(25, 45).Draw(rt, "steps")
 		for range steps {
-			op := rapid.IntRange(0, 5).Draw(rt, "op")
+			op := rapid.IntRange(0, 6).Draw(rt, "op")
 			switch op {
 			case 0: // PrepareDraft
 				seq++
@@ -376,18 +561,48 @@ func TestDraftAndPlaintextReplayStateMachineProperty(t *testing.T) {
 			case 5: // Advance clock
 				delta := time.Duration(rapid.IntRange(1, 20).Draw(rt, "mins")) * time.Minute
 				now = now.Add(delta)
+
+			case 6: // BeginOneTimeReveal + Abort (must never consume requestID)
+				var reqID string
+				if len(knownReqIDs) > 0 && rapid.Bool().Draw(rt, "abortExisting") {
+					reqID = knownReqIDs[rapid.IntRange(0, len(knownReqIDs)-1).Draw(rt, "abortIdx")]
+				} else {
+					seq++
+					reqID = fmt.Sprintf("pt_abort_%d", seq)
+					knownReqIDs = append(knownReqIDs, reqID)
+				}
+				reveal, err := svc.BeginOneTimeReveal(Selection{RecordID: "phone", Fields: []string{"phone"}}, reqID)
+				switch {
+				case consumedPlaintext[reqID]:
+					if !errors.Is(err, ErrReplay) || reveal != nil {
+						rt.Fatalf("BeginOneTimeReveal replay %q = (%+v, %v), want ErrReplay", reqID, reveal, err)
+					}
+				case phoneLevel == L3:
+					if !errors.Is(err, ErrForbidden) || reveal != nil {
+						rt.Fatalf("BeginOneTimeReveal on L3 = (%+v, %v), want ErrForbidden", reveal, err)
+					}
+				default:
+					if err != nil || reveal == nil || reveal.Projection.Text != phoneValue {
+						rt.Fatalf("BeginOneTimeReveal valid = (%+v, %v), want %q", reveal, err, phoneValue)
+					}
+					reveal.Abort()
+				}
 			}
 
 			// Structural invariants after every step.
 			svc.draftMu.Lock()
 			draftCount := len(svc.drafts)
 			ptCount := len(svc.plaintextReqs)
+			inFlightCount := len(svc.plaintextInFlight)
 			svc.draftMu.Unlock()
 			if draftCount > maxPendingDrafts {
 				rt.Fatalf("draft queue exceeded bound: %d > %d", draftCount, maxPendingDrafts)
 			}
 			if ptCount > maxPlaintextRequests {
 				rt.Fatalf("plaintext replay table exceeded bound: %d > %d", ptCount, maxPlaintextRequests)
+			}
+			if inFlightCount != 0 {
+				rt.Fatalf("plaintext in-flight table leaked %d entries", inFlightCount)
 			}
 		}
 	})

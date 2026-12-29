@@ -23,6 +23,7 @@ func TestCommitDraftPreWriteStoreRefusalsAreNotUncertain(t *testing.T) {
 		{"vault_exists", store.ErrVaultExists},
 		{"vault_conflict_sentinel", ErrConflict},
 		{"vault_locked", store.ErrLocked},
+		{"vault_too_large", store.ErrVaultTooLarge},
 		{"corrupted_vault", store.ErrCorruptedVault},
 		{"key_mode", store.ErrKeyMode},
 	}
@@ -105,6 +106,7 @@ func TestCommitDraftCertaintyPartitionProperty(t *testing.T) {
 		store.ErrVaultExists,
 		ErrConflict,
 		store.ErrLocked,
+		store.ErrVaultTooLarge,
 		store.ErrCorruptedVault,
 		store.ErrKeyMode,
 		store.ErrMissingKey,

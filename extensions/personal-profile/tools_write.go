@@ -266,17 +266,19 @@ func (app *vaultApp) commitDraft(ctx context.Context, raw json.RawMessage) (any,
 		if err != nil {
 			return nil, err
 		}
-		projection, err := open.service.ProjectOneTime(selection, string(params.RequestID))
+		reveal, err := open.service.BeginOneTimeReveal(selection, string(params.RequestID))
 		if err != nil {
 			if errors.Is(err, vault.ErrReplay) {
 				return nil, draftError(err)
 			}
 			return nil, projectionError(err)
 		}
+		defer reveal.Abort()
 		if !app.touchActivity(open) {
 			return nil, lockedToolError()
 		}
-		return wire.MCPToolCallResult{Text: projection.Text}, nil
+		reveal.Commit()
+		return wire.MCPToolCallResult{Text: reveal.Projection.Text}, nil
 	}
 	args, err := commitTarget(params.Contribution, params.Args)
 	if err != nil {

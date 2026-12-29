@@ -884,3 +884,161 @@ func TestVaultAppSessionStateMachineProperty(t *testing.T) {
 		})
 	}
 }
+
+type hookSnapshotStore struct {
+	base   vault.SnapshotStore
+	onLoad func()
+}
+
+func (h *hookSnapshotStore) Load() ([]byte, uint64, bool, error) {
+	if h.onLoad != nil {
+		h.onLoad()
+	}
+	return h.base.Load()
+}
+
+func (h *hookSnapshotStore) Save(expectedVersion uint64, payload []byte) (uint64, error) {
+	return h.base.Save(expectedVersion, payload)
+}
+
+func TestPlaintextRevealRollsBackRequestIDWhenFinalSessionCheckFails(t *testing.T) {
+	t.Run("idle_timeout_between_snapshot_and_touch_does_not_burn_request_id", func(t *testing.T) {
+		base := time.Date(2027, 4, 1, 10, 0, 0, 0, time.UTC)
+		var clockMu sync.Mutex
+		now := base
+		advanceOnSecondCall := false
+		calls := 0
+		clock := func() time.Time {
+			clockMu.Lock()
+			defer clockMu.Unlock()
+			if advanceOnSecondCall {
+				calls++
+				if calls >= 2 {
+					now = base.Add(20 * time.Minute)
+				}
+			}
+			return now
+		}
+
+		host := &blockingKeyHost{}
+		app := host.start(t, t.TempDir(), clock)
+		open, _ := app.snapshot()
+		if _, err := open.service.Save(vault.ActorOwnerUI, 1, vault.Change{Record: &vault.Record{
+			ID: "rec_phone", SubjectID: "self", TemplateID: "contact",
+			Fields: map[string]string{"phone": "13812345678"},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := app.enablePassphrase("roll-back-pass-1"); err != nil {
+			t.Fatalf("enablePassphrase: %v", err)
+		}
+		if !app.lockNow() {
+			t.Fatal("lockNow failed")
+		}
+		if _, err := app.unlock("roll-back-pass-1"); err != nil {
+			t.Fatalf("unlock: %v", err)
+		}
+		unlocked, _ := app.snapshot()
+		origSvc := unlocked.service
+
+		// First clock read (toolSnapshot) is within idle timeout; second read
+		// (touchActivity after BeginOneTimeReveal) exceeds the timeout and auto-locks.
+		clockMu.Lock()
+		advanceOnSecondCall = true
+		calls = 0
+		clockMu.Unlock()
+
+		raw, err := json.Marshal(wire.MCPToolDoParams{
+			Contribution: plaintextTool,
+			RequestID:    "req_idle_rollback",
+			Args:         wire.MCPToolArguments(`{"record_id":"rec_phone","fields":["phone"]}`),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := app.commitDraft(t.Context(), raw)
+		if res != nil {
+			t.Fatalf("commitDraft returned plaintext after idle timeout: %+v", res)
+		}
+		var rpc *ext.Error
+		if !errors.As(err, &rpc) || rpc.Code != "locked" {
+			t.Fatalf("commitDraft err = %v, want locked", err)
+		}
+		if !app.wasAutoLocked() {
+			t.Fatal("expected vault to auto-lock on expired touchActivity")
+		}
+		// Verify origSvc did not mark req_idle_rollback as replayed; because the
+		// store is now locked, BeginOneTimeReveal must report store.ErrLocked,
+		// not vault.ErrReplay.
+		if _, err := origSvc.BeginOneTimeReveal(vault.Selection{RecordID: "rec_phone", Fields: []string{"phone"}}, "req_idle_rollback"); !errors.Is(err, store.ErrLocked) {
+			t.Fatalf("origSvc.BeginOneTimeReveal after rolled-back auto-lock = %v, want store.ErrLocked (not ErrReplay)", err)
+		}
+	})
+
+	t.Run("final_touch_failure_rolls_back_same_service_request_id", func(t *testing.T) {
+		host := &blockingKeyHost{}
+		app := host.start(t, t.TempDir(), nil)
+		open, _ := app.snapshot()
+		if _, err := open.service.Save(vault.ActorOwnerUI, 1, vault.Change{Record: &vault.Record{
+			ID: "rec_phone", SubjectID: "self", TemplateID: "contact",
+			Fields: map[string]string{"phone": "13812345678"},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Wrap the store so that on the first projection load (after toolSnapshot
+		// succeeded), app.state transitions away from vaultReady, causing the final
+		// touchActivity(open) check to fail deterministically.
+		failOnce := true
+		hooked := &hookSnapshotStore{
+			base: open.store,
+			onLoad: func() {
+				app.mu.Lock()
+				if failOnce {
+					failOnce = false
+					app.state.status = vaultLockedPassphrase
+				}
+				app.mu.Unlock()
+			},
+		}
+		svc := vault.NewService(hooked)
+		app.mu.Lock()
+		app.state.service = svc
+		app.mu.Unlock()
+
+		raw, err := json.Marshal(wire.MCPToolDoParams{
+			Contribution: plaintextTool,
+			RequestID:    "req_same_svc_retry",
+			Args:         wire.MCPToolArguments(`{"record_id":"rec_phone","fields":["phone"]}`),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := app.commitDraft(t.Context(), raw)
+		if res != nil {
+			t.Fatalf("commitDraft returned plaintext when touchActivity failed: %+v", res)
+		}
+		var rpc *ext.Error
+		if !errors.As(err, &rpc) || rpc.Code != "locked" {
+			t.Fatalf("commitDraft err = %v, want locked", err)
+		}
+
+		// Restore vaultReady on the exact same service instance and retry the
+		// approved request_id: it must succeed once, then fail with replay.
+		app.mu.Lock()
+		app.state.status = vaultReady
+		app.mu.Unlock()
+
+		res, err = app.commitDraft(t.Context(), raw)
+		if err != nil {
+			t.Fatalf("retry of rolled-back request_id failed: %v", err)
+		}
+		got, ok := res.(wire.MCPToolCallResult)
+		if !ok || got.Text != "13812345678" {
+			t.Fatalf("retry result = %#v, want plaintext 13812345678", res)
+		}
+		if res2, err := app.commitDraft(t.Context(), raw); res2 != nil || !errors.As(err, &rpc) || rpc.Code != "replay" {
+			t.Fatalf("replay after successful commit = (%#v, %v), want replay", res2, err)
+		}
+	})
+}
