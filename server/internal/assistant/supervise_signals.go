@@ -509,7 +509,6 @@ type superviseBook struct {
 	sent                map[string]string            // todo|kind → the key last told
 	taken               map[string]string            // todo|kind → the key a running digest took and has not marked sent yet (#17838)
 	heldBack            supervisequeue.HeldBack      // the to-dos signalAgain held a signal back for in this pass
-	unattended          truth.DryRun                 // how many of them sweepMatters would find unattended; only the watch uses it
 	asks                map[string]string            // todo → what its agent last asked (InteractionRaised)
 	last                time.Time                    // when the last supervision message went out
 	queued              map[string][]superviseSignal // conversation → the signals of the message still waiting in its queue
@@ -2094,7 +2093,7 @@ func (s *Service) sweepMatters(ctx context.Context, now time.Time, lists machine
 	if err != nil {
 		waits.Missing("schedule")
 	}
-	sweep := truth.NewSweep(waits, now, satisfiedDependencies).WithMatterRoots(truth.MatterRoots(parents)).WithHeldBack(s.supervise.heldBack.Take())
+	sweep := truth.NewSweep(waits, now, satisfiedDependencies).WithMatterRoots(truth.MatterRoots(parents))
 	for _, f := range scheduled {
 		if f.Repeat == schedule.RepeatOnce && f.Enabled && f.LastRun.IsZero() {
 			sweep.Follow(f.TodoID, f.At)
@@ -2103,7 +2102,7 @@ func (s *Service) sweepMatters(ctx context.Context, now time.Time, lists machine
 	s.supervise.mu.Lock()
 	pending := slices.Collect(maps.Values(s.supervise.pending))
 	s.supervise.mu.Unlock()
-	pendingWake := map[string]bool{}
+	pendingWake := s.supervise.heldBack.Take() // a signal held back counts as one that waits
 	for _, g := range pending {
 		if g.Todo != "" && !g.matterWake() && g.level() != supervisionInfo && supervisionSignalAllowed(supervisionModeOf(cfg), g) && !s.routineSignalSuppressedByWait(g) {
 			pendingWake[g.Todo] = true
@@ -2149,11 +2148,6 @@ taskLoop:
 	}); err != nil {
 		s.logf("matter watch: %v", err)
 	}
-	s.supervise.unattended.Log(ctx, sweep, st, s.logf, func(id string) (state string, waits, gone bool) {
-		t, _ := s.todoNow(id)
-		_, gone = s.orphans.Snapshot(id)
-		return t.Supervision.state(t), t.Supervision != nil && t.Supervision.Waits != nil, gone
-	})
 }
 func (s *Service) matterReviewActive(t Todo, now time.Time) bool {
 	v := t.Supervision

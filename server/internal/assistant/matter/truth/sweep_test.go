@@ -135,7 +135,7 @@ func TestParkDueActive(t *testing.T) {
 	}
 }
 
-func TestSweepTreatsLaunchingAsLiveAndBusy(t *testing.T) {
+func TestSweepTreatsLaunchingAsLive(t *testing.T) {
 	now := time.Now()
 	p := Read(t.Context(), scan(func(p *Projection) {
 		p.Launching("launching")
@@ -149,8 +149,5 @@ func TestSweepTreatsLaunchingAsLiveAndBusy(t *testing.T) {
 	}
 	if !got.complete || !slices.Equal(got.live, []string{"launching"}) {
 		t.Fatalf("ReconcileMatters got complete=%v live=%v, want complete=true live=[launching]", got.complete, got.live)
-	}
-	if !slices.Equal(s.busy, []string{"launching"}) {
-		t.Fatalf("sweep busy=%v, want [launching]", s.busy)
 	}
 }

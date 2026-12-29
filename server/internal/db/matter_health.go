@@ -82,17 +82,6 @@ func (d *DB) ReconcileMatters(ctx context.Context, seen, live []string, complete
 	return out, nil
 }
 
-// UnattendedMatters are the roots of the trees that ReconcileMatters would newly find unattended with these seen and live
-// to-dos. It only reads.
-func (d *DB) UnattendedMatters(ctx context.Context, seen, live []string) ([]string, error) {
-	rows, err := d.pool.Query(ctx, matterFacts+` SELECT f.root FROM facts f JOIN matter_contracts m ON m.todo_id=f.root
- WHERE f.known AND f.live IS NOT TRUE AND m.invariant_state='ok' ORDER BY f.root`, seen, live)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowTo[string])
-}
-
 // MatterWakeCount rechecks the episode and its recipient. Escalation is a
 // single aggregate for the tick, with no task or conversation data in the relay.
 func (d *DB) MatterWakeCount(ctx context.Context, id, owner string, at time.Time) (int, error) {
