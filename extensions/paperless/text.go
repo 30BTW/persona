@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net/url"
 	"regexp"
 	"sort"
 	"strings"
@@ -15,9 +16,9 @@ const (
 )
 
 var (
-	droppedElements  = map[string]bool{"script": true, "style": true, "iframe": true, "object": true, "embed": true, "form": true, "template": true, "svg": true, "math": true, "noscript": true}
-	authHeaderRe     = regexp.MustCompile(`(?i)\b((?:token|bearer)\s+)([^\s"'` + "`" + `,;)]+)`)
-	urlCredentialsRe = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s@]+)@`)
+	droppedElements = map[string]bool{"script": true, "style": true, "iframe": true, "object": true, "embed": true, "form": true, "template": true, "svg": true, "math": true, "noscript": true}
+	authHeaderRe    = regexp.MustCompile(`(?i)\b((?:token|bearer|basic)\s+)([^\s"'` + "`" + `,;)]+)`)
+	namedHeaderRe   = regexp.MustCompile(`(?i)\b((?:proxy-)?authorization|x-api-key)(\s*[:=]\s*)(?:(?:bearer|basic|token)\s+)?([^\s"'` + "`" + `,;)\r\n]+)`)
 )
 
 func isBiDiControl(r rune) bool {
@@ -106,31 +107,75 @@ func sanitizeMultiline(s string) string {
 	return b.String()
 }
 
-// redactText removes configured secrets, Token/Bearer credentials, embedded URL
-// credentials (such as proxy userinfo), and unsafe control/BiDi characters.
+func isURLAuthorityEnd(b byte) bool {
+	switch b {
+	case '/', '?', '#', ' ', '\t', '\r', '\n', '\v', '\f':
+		return true
+	default:
+		return false
+	}
+}
+
+// redactURLUserInfo strips embedded userinfo from URL authorities using the
+// last '@' before the authority terminator so passwords containing '@' do not
+// leak their suffix.
+func redactURLUserInfo(text string) string {
+	var b strings.Builder
+	for i := 0; i < len(text); {
+		if i+3 <= len(text) && text[i:i+3] == "://" {
+			start := i + 3
+			stop := start
+			for stop < len(text) && !isURLAuthorityEnd(text[stop]) {
+				stop++
+			}
+			if at := strings.LastIndexByte(text[start:stop], '@'); at >= 0 {
+				b.WriteString("://")
+				b.WriteString(redactedSecret)
+				b.WriteByte('@')
+				i = start + at + 1
+				continue
+			}
+		}
+		b.WriteByte(text[i])
+		i++
+	}
+	return b.String()
+}
+
+// redactText removes configured secrets (raw and URL-escaped), auth headers
+// (Authorization, Proxy-Authorization, X-API-Key, Token/Bearer/Basic),
+// embedded URL credentials (including passwords with '@'), and unsafe
+// control/BiDi characters.
 func redactText(text string, secrets ...string) string {
 	if text == "" {
 		return ""
 	}
 	var values []string
-	seen := make(map[string]struct{}, len(secrets))
+	seen := make(map[string]struct{}, len(secrets)*2)
+	addSecret := func(s string) {
+		if len(s) < 4 {
+			return
+		}
+		if _, ok := seen[s]; ok {
+			return
+		}
+		seen[s] = struct{}{}
+		values = append(values, s)
+	}
 	for _, secret := range secrets {
 		secret = strings.TrimSpace(secret)
-		if len(secret) < 6 {
-			continue
+		addSecret(secret)
+		if escaped := url.QueryEscape(secret); escaped != secret {
+			addSecret(escaped)
 		}
-		if _, ok := seen[secret]; ok {
-			continue
-		}
-		seen[secret] = struct{}{}
-		values = append(values, secret)
 	}
 	sort.Slice(values, func(i, j int) bool { return len(values[i]) > len(values[j]) })
 	for _, v := range values {
 		text = strings.ReplaceAll(text, v, redactedSecret)
 	}
+	text = redactURLUserInfo(text)
+	text = namedHeaderRe.ReplaceAllString(text, "${1}${2}"+redactedSecret)
 	text = authHeaderRe.ReplaceAllString(text, "${1}"+redactedSecret)
-	text = urlCredentialsRe.ReplaceAllString(text, "${1}"+redactedSecret+"@")
 	return sanitizeSingleLine(text)
 }
 
