@@ -23,6 +23,35 @@ func TestApprovalMessagePreviewLegacyJSONDecodes(t *testing.T) {
 	}
 }
 
+func TestApprovalMessagePreviewTargetKindUnknownAndEmptyDecode(t *testing.T) {
+	for _, raw := range []string{
+		`{"target_id":"oc_ops","target_kind":""}`,
+		`{"target_id":"oc_ops","target_kind":"future_kind"}`,
+	} {
+		var p ApprovalMessagePreview
+		if err := json.Unmarshal([]byte(raw), &p); err != nil {
+			t.Fatalf("preview with unknown/empty target_kind must decode: %v", err)
+		}
+		if p.TargetID != ApprovalMessageTargetID("oc_ops") {
+			t.Fatalf("target id = %q", p.TargetID)
+		}
+	}
+	var empty ApprovalMessagePreview
+	if err := json.Unmarshal([]byte(`{"target_kind":""}`), &empty); err != nil {
+		t.Fatal(err)
+	}
+	if empty.TargetKind != "" {
+		t.Fatalf("empty target kind = %q", empty.TargetKind)
+	}
+	var unknown ApprovalMessagePreview
+	if err := json.Unmarshal([]byte(`{"target_kind":"future_kind"}`), &unknown); err != nil {
+		t.Fatal(err)
+	}
+	if unknown.TargetKind != ApprovalMessageTargetKind("future_kind") {
+		t.Fatalf("unknown target kind must be kept as raw string, got %q", unknown.TargetKind)
+	}
+}
+
 func TestApprovalMessagePreviewAdditiveFieldsRoundTrip(t *testing.T) {
 	want := ApprovalMessagePreview{
 		Channel:          "message_send",

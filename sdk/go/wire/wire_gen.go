@@ -7104,13 +7104,13 @@ type ApprovalMessagePreview struct {
 	Channel   string `json:"channel,omitempty"`
 	Operation string `json:"operation,omitempty"`
 	// Resolved chat, group or DM name when available.
-	TargetName   string   `json:"target_name,omitempty"`
-	TargetID     string   `json:"target_id,omitempty"`
-	TargetKind   string   `json:"target_kind,omitempty"`
-	Subject      string   `json:"subject,omitempty"`
-	ReplyTo      string   `json:"reply_to,omitempty"`
-	ReplyPreview string   `json:"reply_preview,omitempty"`
-	Mentions     []string `json:"mentions,omitempty"`
+	TargetName   string                    `json:"target_name,omitempty"`
+	TargetID     ApprovalMessageTargetID   `json:"target_id,omitempty"`
+	TargetKind   ApprovalMessageTargetKind `json:"target_kind,omitempty"`
+	Subject      string                    `json:"subject,omitempty"`
+	ReplyTo      string                    `json:"reply_to,omitempty"`
+	ReplyPreview string                    `json:"reply_preview,omitempty"`
+	Mentions     []string                  `json:"mentions,omitempty"`
 	// Attachment names when present.
 	Attachments    []string `json:"attachments,omitempty"`
 	SenderKey      string   `json:"sender_key,omitempty"`
@@ -7125,6 +7125,35 @@ type ApprovalMessagePreview struct {
 	Truncated        bool   `json:"truncated,omitempty"`
 	TruncationReason string `json:"truncation_reason,omitempty"`
 	OriginalRunes    int    `json:"original_runes,omitempty"`
+}
+
+// ApprovalMessageTargetID: the chat an outward approval message goes to: a conversation_id or a receive_id.
+type ApprovalMessageTargetID string
+
+// String returns the ID as it is on the wire.
+func (v ApprovalMessageTargetID) String() string { return string(v) }
+
+// ApprovalMessageTargetKind: what kind of chat an outward approval message goes to. Empty or unrecognized values
+// decode as unknown and never reject the whole preview.
+// A value this side does not know keeps its raw string and is not Valid.
+type ApprovalMessageTargetKind string
+
+const (
+	ApprovalMessageTargetKindGroup ApprovalMessageTargetKind = "group"
+	ApprovalMessageTargetKindDm    ApprovalMessageTargetKind = "dm"
+	ApprovalMessageTargetKindTopic ApprovalMessageTargetKind = "topic"
+)
+
+// ApprovalMessageTargetKinds are the values of ApprovalMessageTargetKind, in order.
+var ApprovalMessageTargetKinds = []ApprovalMessageTargetKind{ApprovalMessageTargetKindGroup, ApprovalMessageTargetKindDm, ApprovalMessageTargetKindTopic}
+
+// Valid reports whether v is one of ApprovalMessageTargetKinds.
+func (v ApprovalMessageTargetKind) Valid() bool {
+	switch v {
+	case ApprovalMessageTargetKindGroup, ApprovalMessageTargetKindDm, ApprovalMessageTargetKindTopic:
+		return true
+	}
+	return false
 }
 
 // ConnectorDoParams: actions.do, only once the hub's gate let the write through: the very args of the card, and the

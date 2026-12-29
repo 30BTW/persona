@@ -632,8 +632,8 @@
         "channel": {"type": "string"},
         "operation": {"type": "string"},
         "target_name": {"type": "string", "description": "Resolved chat, group or DM name when available."},
-        "target_id": {"type": "string"},
-        "target_kind": {"type": "string"},
+        "target_id": {"type": "string", "x-id": "ApprovalMessageTargetID"},
+        "target_kind": {"$ref": "#/$defs/ApprovalMessageTargetKind"},
         "subject": {"type": "string"},
         "reply_to": {"type": "string"},
         "reply_preview": {"type": "string"},
@@ -650,6 +650,17 @@
         "truncation_reason": {"type": "string"},
         "original_runes": {"type": "integer"}
       }
+    },
+    "ApprovalMessageTargetID": {
+      "type": "string",
+      "x-id": "ApprovalMessageTargetID",
+      "description": "The chat an outward approval message goes to: a conversation_id or a receive_id."
+    },
+    "ApprovalMessageTargetKind": {
+      "description": "What kind of chat an outward approval message goes to. Empty or unrecognized values decode as unknown and never reject the whole preview.",
+      "type": "string",
+      "x-enum": "closed",
+      "enum": ["group", "dm", "topic"]
     },
     "ConnectorDoParams": {
       "description": "actions.do, only once the hub's gate let the write through: the very args of the card, and the hub's id for this run (the same if it is ever sent again: the program runs it once).",
