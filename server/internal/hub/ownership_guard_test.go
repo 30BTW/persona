@@ -399,7 +399,7 @@ func TestConcurrentMovesAllStay(t *testing.T) {
 		}
 		wg.Wait()
 		var kept map[string]string
-		_, _ = store.Setting(context.Background(), machineOwnersKey, &kept)
+		_, _ = store.Setting(context.Background(), "managers.machines", &kept)
 		for _, m := range ms {
 			if h.entryOwner(m.ID) != "m-0b0b0b" || kept[m.ID] != "m-0b0b0b" {
 				t.Fatalf("round %d: %s in memory %s, kept %q", round, m.ID, h.entryOwner(m.ID), kept[m.ID])
@@ -420,7 +420,7 @@ type failingOwners struct {
 }
 
 func (f *failingOwners) Setting(ctx context.Context, key string, out any) (bool, error) {
-	if f.fail && key == machineOwnersKey {
+	if f.fail && key == "managers.machines" {
 		return false, errors.New("database away")
 	}
 	return f.DB.Setting(ctx, key, out)
@@ -433,7 +433,7 @@ func TestNoMoveUntilTheOwnersAreRead(t *testing.T) {
 	h.cfg.Machines = []MachineConfig{{ID: "m1", Name: "m1", Kind: "local"}, {ID: "m2", Name: "m2", Kind: "local"}}
 	connectGuardManager(t, h, srv.URL, assistantwire.AssistantID, answerWho("a"))
 	connectGuardManager(t, h, srv.URL, "m-0b0b0b", answerWho("b"))
-	if err := store.PutSetting(context.Background(), machineOwnersKey, map[string]string{"m2": "m-0b0b0b", "gone": "m-0b0b0b", "m1": "m-ffffff"}); err != nil {
+	if err := store.PutSetting(context.Background(), "managers.machines", map[string]string{"m2": "m-0b0b0b", "gone": "m-0b0b0b", "m1": "m-ffffff"}); err != nil {
 		t.Fatal(err)
 	}
 	f := &failingOwners{DB: store, fail: true}
@@ -449,7 +449,7 @@ func TestNoMoveUntilTheOwnersAreRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	var kept map[string]string
-	_, _ = store.Setting(context.Background(), machineOwnersKey, &kept)
+	_, _ = store.Setting(context.Background(), "managers.machines", &kept)
 	if len(kept) != 2 || kept["m1"] != "m-0b0b0b" || kept["m2"] != "m-0b0b0b" {
 		t.Fatalf("kept %v", kept)
 	}
@@ -777,7 +777,7 @@ func (r *rosterUnsure) BusIdentityByID(ctx context.Context, id string) (*db.BusI
 func TestOwnersKeptWhenTheRosterCannotTell(t *testing.T) {
 	h, _, store := newBusHub(t)
 	h.cfg.Machines = []MachineConfig{{ID: "m1", Name: "m1", Kind: "local"}, {ID: "m2", Name: "m2", Kind: "local"}}
-	if err := store.PutSetting(context.Background(), machineOwnersKey, map[string]string{"m1": "m-0e0e0e", "m2": "m-0f0f0f"}); err != nil {
+	if err := store.PutSetting(context.Background(), "managers.machines", map[string]string{"m1": "m-0e0e0e", "m2": "m-0f0f0f"}); err != nil {
 		t.Fatal(err)
 	}
 	h.bus.idents = &rosterUnsure{DB: store, unsure: "m-0e0e0e"}

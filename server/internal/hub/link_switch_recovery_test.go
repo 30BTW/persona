@@ -208,9 +208,7 @@ func TestLinkSwitchEndFromAnotherManager(t *testing.T) {
 	code, out := redeem(t, h, pairTokenOf(t, got.Link), `{}`)
 	requireThat(t, code == 200, "redeem %d", code)
 	cred := out["token"].(string)
-	h.devices.mu.Lock()
-	h.devices.assign = map[string]string{"lsw-box": "m-0e0e0e"} // moved meanwhile (a race; a move waits for the switch)
-	h.devices.mu.Unlock()
+	_ = h.devices.owners.Transfer(context.Background(), nil, "lsw-box", "m-0e0e0e", "") // moved meanwhile (a race; a move waits for the switch)
 	third := &busConn{ident: db.BusIdentity{ID: "m-0d0d0d"}}
 	for _, c := range []struct {
 		name string

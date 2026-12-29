@@ -293,9 +293,7 @@ func TestSendOwnerChangesDuringPreparation(t *testing.T) {
 		h.bus.current = map[string]*busConn{devicesOwner: {peer: a}, other: {peer: b}}
 		h.devices.upOpen = map[string]bool{devicesOwner: true, other: true}
 		return func(body string) *httptest.ResponseRecorder { return sendAs(h, m, body) }, func() {
-			h.devices.mu.Lock()
-			h.devices.assign = map[string]string{"box": other}
-			h.devices.mu.Unlock()
+			_ = h.devices.owners.Transfer(context.Background(), nil, "box", other, "")
 		}
 	})
 }

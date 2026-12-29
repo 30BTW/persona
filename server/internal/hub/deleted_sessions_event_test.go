@@ -143,9 +143,7 @@ func TestDeletedSessionsScopedPerManagerAndPushed(t *testing.T) {
 	mb := newMachine(h, MachineConfig{ID: "mb", Name: "mb", Kind: "local"})
 	registerMachine(h, ma)
 	registerMachine(h, mb)
-	h.devices.mu.Lock()
-	h.devices.assign = map[string]string{"mb": "m-0b0b0b"}
-	h.devices.mu.Unlock()
+	_ = h.devices.owners.Transfer(context.Background(), nil, "mb", "m-0b0b0b", "")
 	mb.mu.Lock()
 	mb.owner = "m-0b0b0b"
 	mb.mu.Unlock()
@@ -195,9 +193,7 @@ func TestDeletedSessionsScopedPerManagerAndPushed(t *testing.T) {
 	}, "m-0b0b0b staying scoped to mb")
 
 	// Moving machine mb to assistant re-scopes deletion notes for both managers.
-	h.devices.mu.Lock()
-	delete(h.devices.assign, "mb")
-	h.devices.mu.Unlock()
+	_ = h.devices.owners.Transfer(context.Background(), nil, "mb", h.devicesOwner(), h.devicesOwner())
 	h.machineHandedOver("mb", assistantwire.AssistantID)
 	a.wait(t, func(s []assistantwire.DeletedSession) bool {
 		return len(s) == 3 && s[0].MachineID == "ma" && s[1].MachineID == "ma" && s[2].MachineID == "mb" && s[2].SessionID == "sb-1"

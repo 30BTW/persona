@@ -159,8 +159,7 @@ func TestTaskViewerRefreshWaitsForMachineHandover(t *testing.T) {
 					c.presence = busPresence{ID: id, Role: bus.RoleManager}
 					h.reported.clientsSent[id] = c
 				}
-				// moveMachineMoving commits the assignment before handing over the cached machine.
-				h.devices.assign = map[string]string{"box": to}
+				_ = h.devices.owners.Transfer(context.Background(), nil, "box", to, "") // moveMachineMoving commits the assignment before handing over the cached machine.
 				done := make(chan struct{})
 				go func() {
 					h.machineHandedOver("box", to)

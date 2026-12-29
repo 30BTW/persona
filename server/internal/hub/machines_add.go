@@ -72,10 +72,7 @@ func (h *Hub) addMachine(mc *MachineConfig, by string) error {
 	h.devices.moving.Lock()
 	defer h.devices.moving.Unlock()
 	if h.cfgEntry(mc.ID) == nil {
-		h.devices.mu.Lock()
-		owner := h.devices.assign[mc.ID]
-		h.devices.mu.Unlock()
-		if owner != "" {
+		if owner := h.devices.owners.Reservation(mc.ID); owner != "" {
 			return refuseAdd(http.StatusConflict, "ownership_reserved", errors.New("machine ID has a pending manager ownership reservation; retry dedicated local creation or choose another ID"))
 		}
 	}
@@ -109,10 +106,7 @@ func (h *Hub) addMachineMoving(mc *MachineConfig, by string) error {
 			return err
 		}
 	}
-	d := &h.devices
-	d.mu.Lock()
-	target := cmp.Or(d.assign[mc.ID], h.devicesOwner()) // a dedicated machine's reserved owner (machines_owned_local.go)
-	d.mu.Unlock()
+	target := cmp.Or(h.devices.owners.Reservation(mc.ID), h.devicesOwner()) // a dedicated machine's reserved owner (machines_owned_local.go)
 	if !exists && h.keepsList(target) {
 		entry, err := marshalNoEscape(*mc)
 		if err != nil {

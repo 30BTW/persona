@@ -294,7 +294,7 @@ func TestMoveMachineAndSource(t *testing.T) {
 		t.Fatalf("owners: %s %s", h.machineOwner("ma"), h.machineOwner("mc"))
 	}
 	var kept map[string]string
-	if ok, err := store.Setting(context.Background(), machineOwnersKey, &kept); err != nil || !ok || kept["ma"] != "m-0c0c0c" {
+	if ok, err := store.Setting(context.Background(), "managers.machines", &kept); err != nil || !ok || kept["ma"] != "m-0c0c0c" {
 		t.Fatalf("kept: %v %v %v", kept, ok, err)
 	}
 	eventually(t, 5*time.Second, "each manager handed its machines", func() bool {

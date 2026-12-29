@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/hub/machinecards/assignment"
 	"github.com/nwverse/persona/server/internal/hub/sessioncache"
 	"github.com/nwverse/persona/server/internal/hubedge"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -100,7 +101,8 @@ func (h *Hub) newManagedMachine(mc MachineConfig) *Machine {
 func (h *Hub) retryMachineAssignments(ctx context.Context) bool {
 	d := &h.devices
 	d.mu.Lock()
-	ownersRead, keptRead := d.assignRead, d.keptRead
+	ownersRead := h.devices.owners.Ready()
+	keptRead := d.keptRead
 	d.mu.Unlock()
 	if ownersRead && keptRead {
 		return true
@@ -193,7 +195,7 @@ func (d *devicesState) upChanLocked(owner string) chan struct{} {
 
 // Only a known owner awaiting its first inventory gets the ordinary warm-start wait.
 func (h *Hub) waitDevicesFor(ctx context.Context, owner string) error {
-	if owner == unknownMachineOwner {
+	if owner == assignment.Unavailable {
 		return errManagerOffline
 	}
 	d := &h.devices

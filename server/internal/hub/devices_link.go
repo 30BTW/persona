@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/hub/machinecards/assignment"
 	"github.com/nwverse/persona/server/internal/hub/machineremove"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -93,12 +94,10 @@ type devicesState struct {
 	// Node feature pushes take turns and each reads the current default manager before sending.
 	nodeFeaturesMu       sync.Mutex
 	nodeFeaturesDisabled []string
-	// assign: hub.json's machines handed to another manager than the carrier (ownership.go), machine → manager.
-	assign map[string]string
-	// assignRead: assign is what machineOwnersKey holds (read, or nothing to read); a move writes only over a read one.
-	assignRead   bool
-	assignFailed bool // ownership read failed: dedicated local machines must not fall back to the carrier
-	// moving keeps moves one at a time: each writes the whole of assign, from the one before it (moveMachine).
+	// owners keeps which hub.json machine another manager carries and the
+	// dedicated-machine reservations, with its read/failed state (assignment.Book).
+	owners assignment.Book
+	// moving keeps moves one at a time: each writes the whole table, from the one before it (moveMachine).
 	moving        sync.Mutex
 	due           bool
 	nodeUpdateDue bool // an explicit policy write also requests a fresh package check

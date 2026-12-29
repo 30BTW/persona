@@ -132,10 +132,10 @@ func TestStartupOwnershipReadsRetryAndReconcile(t *testing.T) {
 		}
 		st := &startupOwnershipStore{
 			ownersStore: &ownersStore{kept: map[string]json.RawMessage{
-				machineOwnersKey: json.RawMessage(`{"moved":"m-0b0b0b","dedicated":"m-0b0b0b"}`),
-				machinesKeptKey:  json.RawMessage(`{"kept":"m-0b0b0b"}`),
+				"managers.machines": json.RawMessage(`{"moved":"m-0b0b0b","dedicated":"m-0b0b0b"}`),
+				machinesKeptKey:     json.RawMessage(`{"kept":"m-0b0b0b"}`),
 			}},
-			failures: map[string]int{machineOwnersKey: 2, machinesKeptKey: 2},
+			failures: map[string]int{"managers.machines": 2, machinesKeptKey: 2},
 			reads:    map[string][]time.Time{},
 		}
 		h.bus.idents = st
@@ -177,7 +177,7 @@ func TestStartupOwnershipReadsRetryAndReconcile(t *testing.T) {
 			<-done
 		}()
 		synctest.Wait()
-		for _, key := range []string{machineOwnersKey, machinesKeptKey} {
+		for _, key := range []string{"managers.machines", machinesKeptKey} {
 			if got := len(st.readTimes(key)); got != 2 {
 				t.Fatalf("%s was read %d times after the first retry, want 2", key, got)
 			}
@@ -188,7 +188,7 @@ func TestStartupOwnershipReadsRetryAndReconcile(t *testing.T) {
 
 		synctest.Sleep(trustRetryEvery)
 		synctest.Wait()
-		for _, key := range []string{machineOwnersKey, machinesKeptKey} {
+		for _, key := range []string{"managers.machines", machinesKeptKey} {
 			reads := st.readTimes(key)
 			if len(reads) != 3 {
 				t.Fatalf("%s was read %d times after recovery, want 3", key, len(reads))
@@ -221,9 +221,9 @@ func TestMachineListOmitsUnavailableOwner(t *testing.T) {
 	h.cfg.Machines = []MachineConfig{{ID: "dedicated", Name: "Dedicated", Kind: "local", OwnerRequired: true}}
 	st := &startupOwnershipStore{
 		ownersStore: &ownersStore{kept: map[string]json.RawMessage{
-			machineOwnersKey: json.RawMessage(`{"dedicated":"m-0b0b0b"}`),
+			"managers.machines": json.RawMessage(`{"dedicated":"m-0b0b0b"}`),
 		}},
-		failures: map[string]int{machineOwnersKey: 1},
+		failures: map[string]int{"managers.machines": 1},
 		reads:    map[string][]time.Time{},
 	}
 	h.bus.idents = st

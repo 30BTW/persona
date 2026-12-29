@@ -123,7 +123,7 @@ func TestHealthUploadInTheMachinesManagersSpace(t *testing.T) {
 		h, m, mux := uploadHubOf(t, f)
 		h.cfg.Machines = []MachineConfig{{ID: "m1", Name: "box"}}
 		if owner != "" {
-			h.devices.assign = map[string]string{"m1": owner}
+			_ = h.devices.owners.Transfer(context.Background(), nil, "m1", owner, "")
 		}
 		m.info = info
 		rec := httptest.NewRecorder()

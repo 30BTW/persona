@@ -365,14 +365,11 @@ func (h *Hub) dropKept(ctx context.Context, o, mid string) error {
 // dropReservation forgets a removed machine's owner record (a dedicated machine's reservation); one hub.json still
 // lists keeps it. d.moving is held.
 func (h *Hub) dropReservation(ctx context.Context, mid string) {
-	d := &h.devices
-	d.mu.Lock()
-	reserved := d.assign[mid] != ""
-	d.mu.Unlock()
+	reserved := h.devices.owners.Reservation(mid) != ""
 	if !reserved || h.cfgEntry(mid) != nil {
 		return
 	}
-	if err := h.assignOwner(ctx, mid, h.devicesOwner()); err != nil {
+	if err := h.devices.owners.Transfer(ctx, h.managerStore(), mid, h.devicesOwner(), h.devicesOwner()); err != nil {
 		h.logf("machines: [%s] removed, but its owner record: %v", mid, err)
 	}
 }
@@ -485,7 +482,7 @@ func (h *Hub) settleOwnList(o string) {
 	d.mu.Lock()
 	delete(d.settleDue, o)
 	named := d.lastNamed[o]
-	read := d.assignRead && d.keptRead // whose each machine is: unread, every one would look the carrier's
+	read := h.devices.owners.Ready() && d.keptRead // whose each machine is: unread, every one would look the carrier's
 	d.mu.Unlock()
 	if !read || !h.keepsList(o) || h.cfg == nil || h.cfg.dir == "" {
 		return
@@ -697,23 +694,9 @@ func (h *Hub) moveOutOfHubJSON(ctx context.Context, o string, ids []string) erro
 	d := &h.devices
 	d.mu.Lock()
 	d.entries = slices.DeleteFunc(d.entries, func(mc MachineConfig) bool { return slices.Contains(ids, mc.ID) })
-	next := map[string]string{}
-	for k, v := range d.assign {
-		if !slices.Contains(removed, k) {
-			next[k] = v
-		}
-	}
-	changed := len(next) != len(d.assign)
 	d.mu.Unlock()
-	if changed { // their owner is the record's now
-		if s := h.managerStore(); s != nil {
-			if err := s.PutSetting(ctx, machineOwnersKey, next); err != nil {
-				return err
-			}
-		}
-		d.mu.Lock()
-		d.assign = next
-		d.mu.Unlock()
+	if err := h.devices.owners.HandToKeeper(ctx, h.managerStore(), removed); err != nil {
+		return err
 	}
 	if len(moved) > 0 {
 		h.logf("machines: %s keeps %d of hub.json's machines in its own list now: moved out of hub.json (a copy is beside it)", o, len(moved))
@@ -766,19 +749,15 @@ func (h *Hub) moveKept(ctx context.Context, mid, from, to string) error {
 		if err := h.putKept(ctx, to, mid, entry); err != nil {
 			return err
 		}
-		d := &h.devices
-		d.mu.Lock()
-		reserved := d.assign[mid] != ""
-		d.mu.Unlock()
-		if reserved { // a dedicated machine's reservation moves with it (machines_owned_local.go)
-			if err := h.assignOwner(ctx, mid, to); err != nil {
+		if h.devices.owners.Reservation(mid) != "" { // a dedicated machine's reservation moves with it (machines_owned_local.go)
+			if err := h.devices.owners.Transfer(ctx, h.managerStore(), mid, to, h.devicesOwner()); err != nil {
 				h.logf("machines: [%s] moved to %s, but its reservation: %v", mid, to, err)
 			}
 		}
 		// The hub's default machine (hub.json lists no machines) is in hub.json again at every start, where its
 		// owner goes by the owners of hub.json's machines: that one follows the move too.
 		if _, listed, err := hubJSONEntry(h.cfg.dir, mid); err == nil && !listed {
-			if err := h.assignOwner(ctx, mid, to); err != nil { // the move is done: its settle repairs this meanwhile
+			if err := h.devices.owners.Transfer(ctx, h.managerStore(), mid, to, h.devicesOwner()); err != nil { // the move is done: its settle repairs this meanwhile
 				h.logf("machines: [%s] moved to %s, but recording its owner failed: %v (a hub restart gives it back to "+
 					"the one before)", mid, to, err)
 			}
@@ -798,26 +777,9 @@ func (h *Hub) moveKept(ctx context.Context, mid, from, to string) error {
 		}); err != nil {
 			return err
 		}
-		d := &h.devices
-		d.mu.Lock()
-		next := map[string]string{}
-		for k, v := range d.assign {
-			next[k] = v
+		if err := h.devices.owners.Transfer(ctx, h.managerStore(), mid, to, h.devicesOwner()); err != nil {
+			return err
 		}
-		if to == h.devicesOwner() {
-			delete(next, mid)
-		} else {
-			next[mid] = to
-		}
-		d.mu.Unlock()
-		if s := h.managerStore(); s != nil {
-			if err := s.PutSetting(ctx, machineOwnersKey, next); err != nil {
-				return err
-			}
-		}
-		d.mu.Lock()
-		d.assign = next
-		d.mu.Unlock()
 		if err := h.setKept(ctx, mid, ""); err != nil {
 			return err
 		}
@@ -829,31 +791,6 @@ func (h *Hub) moveKept(ctx context.Context, mid, from, to string) error {
 	if _, err := keeperCall(ctx, h, from, devicewire.MachinesRemoveMethod, devicewire.MachineRef{MachineID: mid}); err != nil {
 		h.logf("machines: [%s] moved to %s; %s could not take it out of its own list: %v", mid, to, from, err)
 	}
-	return nil
-}
-
-// assignOwner records to as the owner of hub.json's machine mid (devicesOwner: none recorded). d.moving is held.
-func (h *Hub) assignOwner(ctx context.Context, mid, to string) error {
-	d := &h.devices
-	d.mu.Lock()
-	next := map[string]string{}
-	for k, v := range d.assign {
-		next[k] = v
-	}
-	d.mu.Unlock()
-	if to == h.devicesOwner() {
-		delete(next, mid)
-	} else {
-		next[mid] = to
-	}
-	if s := h.managerStore(); s != nil {
-		if err := s.PutSetting(ctx, machineOwnersKey, next); err != nil {
-			return err
-		}
-	}
-	d.mu.Lock()
-	d.assign = next
-	d.mu.Unlock()
 	return nil
 }
 

@@ -396,7 +396,7 @@ func TestHubBusHistoryKeeperHandover(t *testing.T) {
 				stored[fmt.Sprintf("kept-%d", i)] = owners[rng.IntN(len(owners))]
 			}
 			h.cfg.Machines = []MachineConfig{{ID: "ordinary"}, {ID: "overlap"}}
-			h.devices.assign = map[string]string{"overlap": owners[1]}
+			_ = h.devices.owners.Transfer(context.Background(), nil, "overlap", owners[1], "")
 			eligible := maps.Clone(configured)
 			handover := func() {
 				got := map[string]string{}

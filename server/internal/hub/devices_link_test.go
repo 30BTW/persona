@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/hub/machinecards/assignment"
 	"github.com/nwverse/persona/server/internal/hub/updateprogram"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -623,14 +624,14 @@ func TestAManagersViewIsItsOwnReport(t *testing.T) {
 	}
 }
 
-// A machine nobody is known to carry (the ownership setting could not be read: unknownMachineOwner) is offline at once,
+// A machine nobody is known to carry (the ownership setting could not be read: assignment.Unavailable) is offline at once,
 // hub start or not: there is no manager to wait for (#6795).
 func TestNoWaitForAMachineNobodyIsKnownToCarry(t *testing.T) {
 	h := newTestHub(t)
 	h.cfg.Machines = []MachineConfig{{ID: "own", Name: "Own", Kind: "local", OwnerRequired: true}}
 	h.startDevices(context.Background()) // the start's window is open, nobody has reported
 	m := h.machineByID("own")
-	if o := m.ownerOrCarrier(); o != unknownMachineOwner {
+	if o := m.ownerOrCarrier(); o != assignment.Unavailable {
 		t.Fatalf("own's manager: %q", o)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -639,7 +640,7 @@ func TestNoWaitForAMachineNobodyIsKnownToCarry(t *testing.T) {
 	if err := m.call(ctx, "fs.list", map[string]any{"path": "/"}, nil); !errors.Is(err, errManagerOffline) || time.Since(began) > time.Second {
 		t.Fatalf("a call to a machine nobody carries: %v after %v", err, time.Since(began))
 	}
-	if h.devicesUpFor(unknownMachineOwner) {
+	if h.devicesUpFor(assignment.Unavailable) {
 		t.Fatal("nobody is up")
 	}
 }
@@ -697,7 +698,7 @@ func TestACallToAnotherManagersWarmMachineWaitsForIt(t *testing.T) {
 	ctx := context.Background()
 	h.cfg.Machines = []MachineConfig{{ID: "ma", Name: "ma", Kind: "local"}, {ID: "mb", Name: "mb", Kind: "local"}}
 	bTok := busToken(t, h, "m-0b0b0b", "m-0b0b0b") // in the roster: its machine's move is kept at the start
-	if err := store.PutSetting(ctx, machineOwnersKey, map[string]string{"mb": "m-0b0b0b"}); err != nil {
+	if err := store.PutSetting(ctx, "managers.machines", map[string]string{"mb": "m-0b0b0b"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.PutSetting(ctx, devicesWarmKey, map[string]any{"saved_at": time.Now(), "machines": map[string]any{

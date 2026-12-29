@@ -391,9 +391,7 @@ func TestOwnershipRacesAndLeftovers(t *testing.T) {
 		t.Fatal("A's request_end did not end its request")
 	}
 
-	h.devices.mu.Lock()
-	h.devices.assign["gone"] = "m-0b0b0b"
-	h.devices.mu.Unlock()
+	_ = h.devices.owners.Transfer(context.Background(), nil, "gone", "m-0b0b0b", "")
 	if o := h.machineOwner("gone"); o != devicesOwner {
 		t.Fatalf("a machine hub.json no longer has is %s's", o)
 	}
@@ -469,7 +467,7 @@ func TestEachManagersHelloPlacesItOnItsOwnMachines(t *testing.T) {
 }
 
 // ownsRef and every path gated by it must still reject the built-in manager referencing another manager's
-// kept-machine session or conversation (with an empty machine_id) even when hub.json has no d.assign entries.
+// kept-machine session or conversation (with an empty machine_id) even when hub.json has no explicit owners.
 func TestOwnsRefRejectsOtherManagersKeptMachineAndConversationWithoutAssign(t *testing.T) {
 	h := newTestHub(t)
 	h.bus.idents = &memIdents{}
@@ -490,24 +488,22 @@ func TestOwnsRefRejectsOtherManagersKeptMachineAndConversationWithoutAssign(t *t
 	h.takeFleetSessions(assistantwire.FleetSessions{MachineID: "mb", Sessions: []proto.Session{{MachineID: "mb", SessionID: "b1", Title: "B's work"}}})
 
 	// Register a conversation owned by B on its kept machine mb (not listed in mb.sessions) so both the
-	// conversation lookup and the machine-session scan are exercised with len(d.assign) == 0.
+	// conversation lookup and the machine-session scan are exercised with no explicit owners.
 	bState := h.assistantOf("m-0b0b0b")
 	bState.mu.Lock()
 	bState.sessions = map[string]assistantwire.SessionView{"conv-b": {MachineID: "mb"}}
 	bState.mu.Unlock()
 
-	h.devices.mu.Lock()
-	assignLen := len(h.devices.assign)
-	h.devices.mu.Unlock()
+	assignLen := len(h.devices.owners.MachineIDs())
 	if assignLen != 0 {
-		t.Fatalf("expected empty d.assign, got %d entries", assignLen)
+		t.Fatalf("expected empty owners book, got %d entries", assignLen)
 	}
 
 	if h.ownsRef(devicesOwner, "", "b1") {
-		t.Fatal("ownsRef allowed built-in manager to reference another manager's kept-machine session without d.assign")
+		t.Fatal("ownsRef allowed built-in manager to reference another manager's kept-machine session without owners")
 	}
 	if h.ownsRef(devicesOwner, "", "conv-b") {
-		t.Fatal("ownsRef allowed built-in manager to reference another manager's conversation without d.assign")
+		t.Fatal("ownsRef allowed built-in manager to reference another manager's conversation without owners")
 	}
 	if h.cardAllowed(devicesOwner, proto.Interaction{ID: "ix_forged", SessionID: "b1", Kind: proto.IxPermission}) {
 		t.Fatal("cardAllowed accepted a built-in manager card naming another manager's kept-machine session")

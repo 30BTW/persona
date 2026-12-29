@@ -569,11 +569,11 @@ func (s *rosterIdents) PendingManagerInstalls(context.Context) ([]db.ManagerInst
 	return []db.ManagerInstallCode{{ManagerID: s.installing, Name: "Waiting", ExpiresAt: time.Now().Add(time.Hour)}}, nil
 }
 
-// owners is which manager carries which of hub.json's machines, as the hub wrote it (machineOwnersKey).
+// owners is which manager carries which of hub.json's machines, as the hub wrote it ("managers.machines").
 func (s *rosterIdents) owners(t *testing.T) map[string]string {
 	t.Helper()
 	m := map[string]string{}
-	if _, err := s.Setting(context.Background(), machineOwnersKey, &m); err != nil {
+	if _, err := s.Setting(context.Background(), "managers.machines", &m); err != nil {
 		t.Fatal(err)
 	}
 	return m

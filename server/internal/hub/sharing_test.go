@@ -499,7 +499,9 @@ func TestReviewDigestBatchingCoalescingAndManualFlush(t *testing.T) {
 func reviewManagers(t *testing.T) (*Hub, reviewtest.Fixture) {
 	hub, fixture := newTestReviewHub(t)
 	hub.cfg.Machines = []MachineConfig{{ID: "m-a"}, {ID: "m-b"}}
-	hub.devices.assign = map[string]string{"m-a": assistantwire.AssistantID, "m-b": "mgr-b"}
+	for mid, owner := range map[string]string{"m-a": assistantwire.AssistantID, "m-b": "mgr-b"} {
+		_ = hub.devices.owners.Transfer(context.Background(), nil, mid, owner, "")
+	}
 	hub.bus.current["mgr-b"] = &busConn{presence: busPresence{ID: "mgr-b", Features: []string{"modules", "module.external-review"}}}
 	return hub, fixture
 }
@@ -517,7 +519,7 @@ func TestAssistantAppReviewsSecondaryManagerIsolationAndPreLimitScope(t *testing
 func TestReviewSectionLabelsSeenAndPersistentEcho(t *testing.T) {
 	h, fixture := newTestReviewHub(t)
 	h.store = &fakeReviewHubStore{Store: newPairStore(), Memory: fixture.Store}
-	h.devices.assign = map[string]string{"m-1": assistantwire.AssistantID}
+	_ = h.devices.owners.Transfer(context.Background(), nil, "m-1", assistantwire.AssistantID, "")
 	messages := reviewNotifications(t, h)
 	mgr, _ := connectInboxManager(t, h)
 	h.bus.mu.Lock()
@@ -555,7 +557,8 @@ func TestOwnerReviewAssetEndpoint(t *testing.T) {
 
 func TestExternalReviewPluginOptInGate(t *testing.T) {
 	h, fixture := newTestReviewHub(t)
-	h.cfg.Machines, h.devices.assign = []MachineConfig{{ID: "m-1"}}, map[string]string{"m-1": assistantwire.AssistantID}
+	h.cfg.Machines = []MachineConfig{{ID: "m-1"}}
+	_ = h.devices.owners.Transfer(context.Background(), nil, "m-1", assistantwire.AssistantID, "")
 	reviewtest.CheckOptInGate(t, fixture, reviewNotifications(t, h), func(f []string) { setDefaultManagerFeatures(h, f) }, h.assistantAppCall)
 }
 

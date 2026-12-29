@@ -16,7 +16,7 @@ import (
 
 // The owners of the tests below: lap is m-0a0a0a's, every other machine the carrier's.
 func lapMovedOwners() *ownersStore {
-	return &ownersStore{kept: map[string]json.RawMessage{machineOwnersKey: json.RawMessage(`{"lap":"m-0a0a0a"}`)}}
+	return &ownersStore{kept: map[string]json.RawMessage{"managers.machines": json.RawMessage(`{"lap":"m-0a0a0a"}`)}}
 }
 
 func keptEntries(t *testing.T, st Store) reportedMachines {
@@ -216,7 +216,7 @@ func TestMachineEntriesReadLateKeepTheOthers(t *testing.T) {
 	_ = st.meshStore.PutSetting(ctx, machineEntriesKey, before)
 	h := newTestHub(t)
 	h.store = st
-	h.bus.idents = &ownersStore{kept: map[string]json.RawMessage{machineOwnersKey: json.RawMessage(`{"far":"m-0b0b0b"}`)}}
+	h.bus.idents = &ownersStore{kept: map[string]json.RawMessage{"managers.machines": json.RawMessage(`{"far":"m-0b0b0b"}`)}}
 	h.cfg.Machines = []MachineConfig{{ID: "box", Name: "Box", Kind: "ssh"}, {ID: "far", Name: "Far", Kind: "ssh"}}
 	h.startDevices(ctx) // the read fails
 	h.applyDeviceStatesFrom(devicesOwner, devicewire.States{

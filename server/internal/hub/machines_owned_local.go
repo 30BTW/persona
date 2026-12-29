@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+
+	"github.com/nwverse/persona/server/internal/hub/machinecards/assignment"
 )
 
 // addOwnedLocalMachine adds a dedicated local machine: only ever owner's, never the carrier's (OwnerRequired). It is
@@ -46,29 +48,9 @@ func (h *Hub) addMachineTo(ctx context.Context, mc *MachineConfig, owner, by str
 	if h.machineIDTaken(mc.ID) {
 		return refuseAdd(http.StatusConflict, "exists", errors.New("machine already exists"))
 	}
-	d.mu.Lock()
-	previous := d.assign
-	next := make(map[string]string, len(previous)+1)
-	for k, v := range previous {
-		next[k] = v
-	}
-	next[mc.ID] = owner
-	d.mu.Unlock()
-	if err := store.PutSetting(ctx, machineOwnersKey, next); err != nil {
-		return err
-	}
-	d.mu.Lock()
-	d.assign = next
-	d.mu.Unlock()
-	if err := h.addMachineMoving(mc, by); err != nil {
-		// The entry was not published. Restore the reservation without a cancelled
-		// request preventing cleanup; if storage is down, keep the durable-safe owner.
-		if rollbackErr := store.PutSetting(context.WithoutCancel(ctx), machineOwnersKey, previous); rollbackErr != nil {
-			return errors.Join(err, fmt.Errorf("restore machine ownership: %w", rollbackErr))
-		}
-		d.mu.Lock()
-		d.assign = previous
-		d.mu.Unlock()
+	if err := h.devices.owners.ReserveAndPublish(ctx, store, mc.ID, owner, func() error {
+		return h.addMachineMoving(mc, by)
+	}); err != nil {
 		return err
 	}
 	return nil
@@ -77,26 +59,14 @@ func (h *Hub) addMachineTo(ctx context.Context, mc *MachineConfig, owner, by str
 // releaseDedicatedMachineMoving revokes a removed manager's ownership without
 // handing its local process to the carrier. d.moving is held by releaseMachines.
 func (h *Hub) releaseDedicatedMachineMoving(ctx context.Context, mid string) error {
-	d := &h.devices
-	d.mu.Lock()
-	next := make(map[string]string, len(d.assign))
-	for k, v := range d.assign {
-		if k != mid {
-			next[k] = v
-		}
-	}
-	d.mu.Unlock()
 	store := h.managerStore()
 	if store == nil {
 		return errOwnersUnknown
 	}
-	if err := store.PutSetting(ctx, machineOwnersKey, next); err != nil {
+	if err := h.devices.owners.ReleaseDedicated(ctx, store, mid); err != nil {
 		return err
 	}
-	d.mu.Lock()
-	d.assign = next
-	d.mu.Unlock()
-	h.machineHandedOver(mid, unknownMachineOwner)
+	h.machineHandedOver(mid, assignment.Unavailable)
 	return nil
 }
 
@@ -109,7 +79,7 @@ func (h *Hub) releaseManagerDedicatedMachines(ctx context.Context, owner string)
 	defer d.moving.Unlock()
 	relevant := false
 	for _, mc := range h.cfgEntries() {
-		if mc.OwnerRequired && (h.entryOwner(mc.ID) == owner || h.entryOwner(mc.ID) == unknownMachineOwner) {
+		if mc.OwnerRequired && (h.entryOwner(mc.ID) == owner || h.entryOwner(mc.ID) == assignment.Unavailable) {
 			relevant = true
 			break
 		}

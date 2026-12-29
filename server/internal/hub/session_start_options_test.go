@@ -129,9 +129,7 @@ func TestWorkStartOptionsAndAgentStartAgreeOnTheComputer(t *testing.T) {
 		{"confirmed, the assistant's", func(*Hub) {}, true, false},
 		{"waiting to be confirmed", func(h *Hub) { h.setPendingLocal("box", time.Now(), true) }, false, true},
 		{"another manager's", func(h *Hub) {
-			h.devices.mu.Lock()
-			h.devices.assign = map[string]string{"box": "m-0c0c0c"}
-			h.devices.mu.Unlock()
+			_ = h.devices.owners.Transfer(context.Background(), nil, "box", "m-0c0c0c", "")
 		}, false, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {

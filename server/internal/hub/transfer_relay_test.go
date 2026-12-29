@@ -34,7 +34,7 @@ func transferRelayHub(t *testing.T) (*Hub, *http.ServeMux) {
 func TestTransferRelayPicksTheComputersManager(t *testing.T) {
 	h, mux := transferRelayHub(t)
 	h.cfg.Machines = []MachineConfig{{ID: "a"}, {ID: "b"}, {ID: "c"}}
-	h.devices.assign = map[string]string{"c": "mgr-2"}
+	_ = h.devices.owners.Transfer(context.Background(), nil, "c", "mgr-2", "")
 	post := func(body string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, httptest.NewRequest("POST", "/api/v1/files/transfer", strings.NewReader(body)))

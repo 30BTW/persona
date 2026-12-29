@@ -870,6 +870,7 @@ go server/internal/hub/inboxdelta/deltatest core
 go server/internal/hub/jsoncut core
 go server/internal/hub/lookupload core
 go server/internal/hub/machinecards core
+go server/internal/hub/machinecards/assignment core
 go server/internal/hub/machinecards/keptentry core
 go server/internal/hub/machineremove core
 go server/internal/hub/peercount core

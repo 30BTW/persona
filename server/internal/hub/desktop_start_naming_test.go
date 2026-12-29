@@ -51,8 +51,8 @@ func TestADesktopStartReportsItsSessionForNaming(t *testing.T) {
 			m := h.byID["machine"]
 			m.owner = "m-desktop"
 			h.cfg.Machines = []MachineConfig{m.cfg}
-			h.devices.assign = map[string]string{m.cfg.ID: m.owner}
-			h.devices.assignRead = true
+			_, _ = h.devices.owners.Restore(context.Background(), nil, false, nil)
+			_ = h.devices.owners.Transfer(context.Background(), nil, m.cfg.ID, m.owner, "")
 			tabNames := make(chan string, 4)
 			nameFrom, named := make(chan string, 1), make(chan map[string]any, 1) // named: as asked, the start's name (start)
 			manager := connectGuardManager(t, h, srv.URL, m.owner, func(method string, raw json.RawMessage) (any, error) {

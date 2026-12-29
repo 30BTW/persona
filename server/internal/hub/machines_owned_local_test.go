@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/hub/machinecards/assignment"
 )
 
 // devicesConfig is what the hub hands the manager now.
@@ -31,7 +32,7 @@ func (s *localOwnersStore) BusIdentityByID(ctx context.Context, id string) (*db.
 }
 
 func (s *localOwnersStore) PutSetting(ctx context.Context, key string, value any) error {
-	if key == machineOwnersKey {
+	if key == "managers.machines" {
 		if s.failWrite {
 			return errors.New("owner write unavailable")
 		}
@@ -46,7 +47,7 @@ func localMachineHub(t *testing.T) (*Hub, *localOwnersStore) {
 	h := newTestHub(t)
 	h.cfg.Machines = []MachineConfig{{ID: "primary-computer", Kind: "local"}, {ID: "other", Kind: "link"}}
 	h.devices.entries, h.devices.started = append([]MachineConfig(nil), h.cfg.Machines...), true
-	st := &localOwnersStore{ownersStore: &ownersStore{kept: map[string]json.RawMessage{machineOwnersKey: json.RawMessage(`{"other":"m-abcdef"}`)}}}
+	st := &localOwnersStore{ownersStore: &ownersStore{kept: map[string]json.RawMessage{"managers.machines": json.RawMessage(`{"other":"m-abcdef"}`)}}}
 	h.bus.idents = st
 	raw, err := json.Marshal(h.cfg)
 	if err != nil {
@@ -101,12 +102,12 @@ func TestOwnedLocalMachineFirstPublicationAndRestart(t *testing.T) {
 		t.Fatal("restart lost owner")
 	}
 	st.mu.Lock()
-	st.kept[machineOwnersKey] = json.RawMessage(`{}`)
+	st.kept["managers.machines"] = json.RawMessage(`{}`)
 	st.mu.Unlock()
 	if err := restarted.loadMachineOwners(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if got := restarted.entryOwner(mc.ID); got != unknownMachineOwner {
+	if got := restarted.entryOwner(mc.ID); got != assignment.Unavailable {
 		t.Fatalf("missing owner fallback: %s", got)
 	}
 	for _, raw := range restarted.devicesConfig().Machines {
@@ -201,15 +202,15 @@ func TestMachineOwnersReadFailureWithholdsDedicatedMachineOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.devices.entries = append(h.devices.entries, MachineConfig{ID: "dedicated", Kind: "local", OwnerRequired: true})
-	h.devices.assign["dedicated"] = "m-0b0b0b"
-	if err := st.PutSetting(ctx, machineOwnersKey, map[string]string{"dedicated": "m-0b0b0b", "other": "m-abcdef"}); err != nil {
+	_ = h.devices.owners.Transfer(ctx, nil, "dedicated", "m-0b0b0b", "")
+	if err := st.PutSetting(ctx, "managers.machines", map[string]string{"dedicated": "m-0b0b0b", "other": "m-abcdef"}); err != nil {
 		t.Fatal(err)
 	}
 	st.readFails = 1
 	if err := h.loadMachineOwners(ctx); err == nil {
 		t.Fatal("read should fail")
 	}
-	if h.entryOwner("dedicated") != unknownMachineOwner || len(h.devicesConfigFor("m-0b0b0b").Machines) != 0 {
+	if h.entryOwner("dedicated") != assignment.Unavailable || len(h.devicesConfigFor("m-0b0b0b").Machines) != 0 {
 		t.Fatal("unread dedicated owner was sent to a manager")
 	}
 	if h.entryOwner("primary-computer") != devicesOwner || h.entryOwner("other") != "m-abcdef" {
@@ -258,7 +259,7 @@ func TestAdminCreatesOwnedLocalMachine(t *testing.T) {
 func TestOwnedLocalMachineCrashBeforeEntryIsHarmless(t *testing.T) {
 	h, st := localMachineHub(t)
 	st.mu.Lock()
-	st.kept[machineOwnersKey] = json.RawMessage(`{"other":"m-abcdef","work-not-published":"m-0b0b0b"}`)
+	st.kept["managers.machines"] = json.RawMessage(`{"other":"m-abcdef","work-not-published":"m-0b0b0b"}`)
 	st.mu.Unlock()
 	if err := h.loadMachineOwners(context.Background()); err != nil {
 		t.Fatal(err)
@@ -278,7 +279,7 @@ func TestRemovedManagerCannotRegainDedicatedMachine(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.releaseMachines(ctx, "m-0b0b0b")
-	if h.entryOwner("work-local") != unknownMachineOwner || len(h.devicesConfigFor("m-0b0b0b").Machines) != 0 {
+	if h.entryOwner("work-local") != assignment.Unavailable || len(h.devicesConfigFor("m-0b0b0b").Machines) != 0 {
 		t.Fatal("removed manager kept dedicated owner")
 	}
 	if got := st.owners(t); len(got) != 1 || got["other"] != "m-abcdef" {
@@ -320,7 +321,25 @@ func TestDedicatedOwnerReleaseMustPersistBeforeManagerRevocation(t *testing.T) {
 	if err := h.releaseManagerDedicatedMachines(ctx, "m-0b0b0b"); err != nil {
 		t.Fatal(err)
 	}
-	if h.entryOwner("work-local") != unknownMachineOwner || len(h.devicesConfigFor("m-0b0b0b").Machines) != 0 {
+	if h.entryOwner("work-local") != assignment.Unavailable || len(h.devicesConfigFor("m-0b0b0b").Machines) != 0 {
 		t.Fatal("successful removal left reusable owner")
+	}
+}
+
+// Rejecting a reserved machine (removeMachineEntry + removeMachineLive) forgets
+// its reservation, so the carrier can re-add the same id.
+func TestOwnedLocalMachineReaddedAfterReject(t *testing.T) {
+	h, _ := localMachineHub(t)
+	ctx := context.Background()
+	const id = "work-local"
+	if err := h.addOwnedLocalMachine(ctx, &MachineConfig{ID: id, Kind: "local"}, "m-0b0b0b"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := removeMachineEntry(h.cfg.dir, id); err != nil {
+		t.Fatal(err)
+	}
+	h.removeMachineLive(id)
+	if err := h.addMachine(&MachineConfig{ID: id, Name: "Work", Kind: "local"}, "admin"); err != nil {
+		t.Fatalf("re-add after reject: %v", err)
 	}
 }

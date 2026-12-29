@@ -29,7 +29,7 @@ func newPerManagerHub(t *testing.T, warm bool) *Hub {
 	st := newMeshStore()
 	h.store = st
 	h.bus.idents = &keptIdents{ids: &memIdents{}, kept: map[string]json.RawMessage{
-		machineOwnersKey: json.RawMessage(`{"mb":"` + perManagerOther + `"}`),
+		"managers.machines": json.RawMessage(`{"mb":"` + perManagerOther + `"}`),
 	}}
 	// The roster must already know the owner when startDevices reads the assignment.
 	busToken(t, h, perManagerOther, perManagerOther)

@@ -333,7 +333,9 @@ func (s *originRow) UnmarshalJSON(raw []byte) error {
 func TestRuntimePaneSourceExtensionScope(t *testing.T) {
 	h := newTestHub(t)
 	h.cfg.Machines = []MachineConfig{{ID: "own-a"}, {ID: "own-b"}, {ID: "foreign"}}
-	h.devices.assign = map[string]string{"own-a": "manager-a", "own-b": "manager-a", "foreign": "manager-b"}
+	for mid, owner := range map[string]string{"own-a": "manager-a", "own-b": "manager-a", "foreign": "manager-b"} {
+		_ = h.devices.owners.Transfer(context.Background(), nil, mid, owner, "")
+	}
 	for _, cfg := range h.cfg.Machines {
 		m := newMachine(h, cfg)
 		m.sessions = []proto.Session{{MachineID: cfg.ID, SessionID: "same", PaneID: "w1:p1"}, {MachineID: cfg.ID, SessionID: "second", PaneID: "w1:p2"}}

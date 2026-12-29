@@ -246,8 +246,8 @@ func TestSessionStartResolvedSyncKeepsLocalNameAndCompletion(t *testing.T) {
 			m := h.byID["machine"]
 			m.owner = "m-budget"
 			h.cfg.Machines = []MachineConfig{m.cfg}
-			h.devices.assign = map[string]string{m.cfg.ID: m.owner}
-			h.devices.assignRead = true
+			_, _ = h.devices.owners.Restore(context.Background(), nil, false, nil)
+			_ = h.devices.owners.Transfer(context.Background(), nil, m.cfg.ID, m.owner, "")
 			m.cfg.Launchers = []assistantwire.ConfiguredLauncher{
 				{Launcher: proto.Launcher{Name: "old"}, AgentType: "claude"},
 				{Launcher: proto.Launcher{Name: "resolved"}, AgentType: "codex"},

@@ -60,7 +60,7 @@ func TestAssistantPlacementTreatsWorkAsPersonal(t *testing.T) {
 				t.Fatalf("placement: %+v", hello.Assistant)
 			}
 			// A manager that owns only the legacy work computer still places the assistant on it.
-			h.devices.assign = map[string]string{"personal": "other"}
+			_ = h.devices.owners.Transfer(context.Background(), nil, "personal", "other", "")
 			placed := h.placedFor(hello, assistantwire.AssistantID)
 			if placed.Assistant.MachineID != "local" || len(placed.Assistant.WorkMachines) != 0 {
 				t.Fatalf("placement for own manager: %+v", placed.Assistant)

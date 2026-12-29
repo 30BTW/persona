@@ -61,7 +61,7 @@ func newBusHub(t *testing.T) (*Hub, *httptest.Server, *db.DB) {
 			_, _ = store.DeleteBusIdentity(context.Background(), b.ID)
 		}
 		// A test's moves are kept in the database: the next test's hub would read them (ownership_moves.go).
-		_ = store.PutSetting(context.Background(), machineOwnersKey, map[string]string{})
+		_ = store.PutSetting(context.Background(), "managers.machines", map[string]string{})
 	}
 	clearBus()
 	t.Cleanup(clearBus)

@@ -799,7 +799,9 @@ func TestDevelopmentPlatformsFollowRegisteredMachines(t *testing.T) {
 		}
 		h.machines, h.byID[c.id] = append(h.machines, m), m
 	}
-	h.devices.assign = map[string]string{"mac": "remote", "remote-only": "remote"}
+	for mid, owner := range map[string]string{"mac": "remote", "remote-only": "remote"} {
+		_ = h.devices.owners.Transfer(context.Background(), nil, mid, owner, "")
+	}
 	if h.entryOwner("mac") != "remote" || !h.upd.DevelopmentAvailable() {
 		t.Fatal("a remote assistant owning a computer should allow built-in quiesce")
 	}

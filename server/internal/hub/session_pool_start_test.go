@@ -660,7 +660,8 @@ func TestStartSessionPoolAtomicReserveConcurrencyAndRelease(t *testing.T) {
 				})
 				const owner = "m-0b0b0b"
 				h.cfg.Machines = []MachineConfig{h.byID["machine"].cfg}
-				h.devices.assign, h.devices.assignRead = map[string]string{"machine": owner}, true
+				_, _ = h.devices.owners.Restore(context.Background(), nil, false, nil)
+				_ = h.devices.owners.Transfer(context.Background(), nil, "machine", owner, "")
 				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 				defer cancel()
 				poolTestManager(t, h, assistantwire.AssistantID, func(_ context.Context, method string, raw json.RawMessage) (any, error) {
@@ -697,9 +698,7 @@ func TestStartSessionPoolAtomicReserveConcurrencyAndRelease(t *testing.T) {
 						<-ctx.Done()
 						<-t.Context().Done()
 					case "owner_changed":
-						h.devices.mu.Lock()
-						h.devices.assign["machine"] = assistantwire.AssistantID
-						h.devices.mu.Unlock()
+						_ = h.devices.owners.Transfer(context.Background(), nil, "machine", assistantwire.AssistantID, "")
 					case "wrong_machine":
 						plan.MachineID = "another"
 					case "wrong_launcher":

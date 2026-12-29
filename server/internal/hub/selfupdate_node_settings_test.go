@@ -117,8 +117,8 @@ func TestNodePolicySettingsFailuresStayDisabled(t *testing.T) {
 // any node deployment. Two managers retain their own machine lists.
 func TestNodePolicyBroadcastAndExplicitPackageRecheck(t *testing.T) {
 	h := newTestHub(t)
-	h.devices.assignRead = true
-	h.devices.assign = map[string]string{"two": "m-two"}
+	_, _ = h.devices.owners.Restore(context.Background(), nil, false, nil)
+	_ = h.devices.owners.Transfer(context.Background(), nil, "two", "m-two", "")
 	h.cfg.Machines = []MachineConfig{{ID: "one"}, {ID: "two"}}
 	var managers []nodePolicyManagerFixture
 	for _, id := range []string{devicesOwner, "m-two"} {

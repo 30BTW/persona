@@ -9,6 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/hub/federation"
 	"github.com/nwverse/persona/server/internal/hub/httpauth"
 	"github.com/nwverse/persona/server/internal/hub/machinecards"
+	"github.com/nwverse/persona/server/internal/hub/machinecards/assignment"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -136,7 +137,7 @@ func (h *Hub) machineList() []proto.Machine {
 		}
 		h.withTrust(&s, m.kind()) // trust, error_code (machine_trust.go)
 		// The unavailable-owner sentinel is internal, not a manager ID.
-		if owner := m.ownerOrCarrier(); owner != unknownMachineOwner {
+		if owner := m.ownerOrCarrier(); owner != assignment.Unavailable {
 			s.Manager = owner
 		}
 		out = append(out, s)

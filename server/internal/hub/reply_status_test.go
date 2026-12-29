@@ -47,7 +47,7 @@ func newReplyStatusHub(t *testing.T) (*Hub, *Machine) {
 	m.info.Home = "/home/u"
 	registerMachine(h, m)
 	editSessions(m, func([]proto.Session) []proto.Session { return []proto.Session{interruptedPlaceholderSession()} })
-	h.devices.assign = map[string]string{"box": assistantwire.AssistantID}
+	_ = h.devices.owners.Transfer(context.Background(), nil, "box", assistantwire.AssistantID, "")
 	return h, m
 }
 

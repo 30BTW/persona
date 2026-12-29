@@ -7,7 +7,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -18,12 +17,6 @@ import (
 
 // ---- moving a machine or a source to another manager ----
 
-// machineOwnersKey keeps which of hub.json's machines another manager than the carrier carries: {machine: manager}.
-const machineOwnersKey = "managers.machines"
-
-// Not a valid roster ID: failed ownership reads must never select a manager.
-const unknownMachineOwner = "!ownership-unavailable"
-
 var (
 	errNotMovable  = errors.New("only a computer of this hub's own list can move to another manager")
 	errMoveOffline = errors.New("the manager is not connected")
@@ -32,6 +25,20 @@ var (
 	// errSourceInDoubt: the import did not answer; whether the new manager has the source could not be told either.
 	errSourceInDoubt = errors.New("the new manager did not say whether it took the source")
 )
+
+// ownerRoster adapts the hub's configuration entries and manager roster to
+// assignment.Book's Roster port. Both calls run outside the book lock.
+type ownerRoster struct {
+	h *Hub
+}
+
+func (r ownerRoster) Configured(mid string) bool {
+	return r.h.cfgEntry(mid) != nil
+}
+
+func (r ownerRoster) Has(ctx context.Context, id string) (has, sure bool) {
+	return r.h.rosterHas(ctx, id)
+}
 
 // moves orders a manager's removal against the moves to or from it: moves (machines and sources) hold managers
 // shared, a removal exclusive, so it waits for them and the ones after it find the manager gone. A machine's moves
@@ -50,46 +57,26 @@ func (h *Hub) removingManager(remove func() error) error {
 	return remove()
 }
 
-// loadMachineOwners reads machineOwnersKey (a hub that starts, before any manager connects). An error leaves assign
-// unread: dedicated local machines are withheld until a successful retry; legacy
-// machines keep their existing assignments and carrier fallback.
+// loadMachineOwners reads the ownership table (a hub that starts, before any
+// manager connects). A read error leaves the book unread: dedicated local
+// machines are withheld until a successful retry; legacy machines keep their
+// existing assignments and carrier fallback. Cleanup errors are logged but do
+// not fail the read.
 func (h *Hub) loadMachineOwners(ctx context.Context) error {
-	var m map[string]string
-	if s := h.managerStore(); s != nil {
-		if _, err := s.Setting(ctx, machineOwnersKey, &m); err != nil {
-			h.logf("managers: which manager carries which machine: %v", err)
-			h.devices.mu.Lock()
-			h.devices.assignRead, h.devices.assignFailed = false, true
-			h.devices.mu.Unlock()
-			return err
-		}
+	customCarrier := h.cfg != nil && h.cfg.DevicesOwner != ""
+	cleanupErr, readErr := h.devices.owners.Restore(ctx, h.managerStore(), customCarrier, ownerRoster{h})
+	if readErr != nil {
+		h.logf("managers: which manager carries which machine: %v", readErr)
+		return readErr
 	}
-	// A machine hub.json no longer has, or an owner the roster no longer has: back to the default carrier.
-	// Never erase explicit assignments when hub.json configures a custom devices_owner.
-	kept := map[string]string{}
-	for mid, o := range m {
-		if h.cfgEntry(mid) == nil || o == "" || (h.cfg.DevicesOwner == "" && o == assistantwire.AssistantID) {
-			continue
-		}
-		if has, sure := h.rosterHas(ctx, o); sure && !has {
-			continue // its manager was removed (a failed lookup keeps it: it is asked again at the next read)
-		}
-		kept[mid] = o
+	if cleanupErr != nil {
+		h.logf("managers: which manager carries which machine: %v", cleanupErr)
 	}
-	if s := h.managerStore(); s != nil && len(kept) != len(m) {
-		if err := s.PutSetting(ctx, machineOwnersKey, kept); err != nil {
-			h.logf("managers: which manager carries which machine: %v", err)
-		}
-	}
-	d := &h.devices
-	d.mu.Lock()
-	d.assign, d.assignRead, d.assignFailed = kept, true, false
-	d.mu.Unlock()
 	return nil
 }
 
 // moveMachine hands hub.json's machine mid to manager to (devicesOwner: back to the carrier). The hub keeps the
-// owner (machineOwnersKey) and from now on sends what concerns the machine to the new one; each manager is handed
+// owner in the assignment book and from now on sends what concerns the machine to the new one; each manager is handed
 // its machines again (devices.config): the old one lets it go, the new one connects it. Until the new one reports it
 // the machine shows offline. The credentials the hub keeps for it (a service machine's, a Persona Link's) stay with
 // the hub and go only to its owner (devices.connector_cred, the link relay).
@@ -147,24 +134,10 @@ func (h *Hub) moveMachineMoving(ctx context.Context, mid, to string) (from strin
 		h.logf("managers: [%s] moved from %s to %s", mid, from, to)
 		return from, nil
 	}
-	d.mu.Lock()
-	next := map[string]string{}
-	for k, v := range d.assign {
-		next[k] = v
-	}
-	if to == h.devicesOwner() {
-		delete(next, mid)
-	} else {
-		next[mid] = to
-	}
-	d.mu.Unlock()
-	if s := h.managerStore(); s != nil {
-		if err := s.PutSetting(ctx, machineOwnersKey, next); err != nil {
-			return from, err
-		}
+	if err := h.devices.owners.Transfer(ctx, h.managerStore(), mid, to, h.devicesOwner()); err != nil {
+		return from, err
 	}
 	d.mu.Lock()
-	d.assign = next
 	delete(d.putTried, mid) // to is put it afresh (settleOwnList)
 	d.mu.Unlock()
 	h.handMachineEntry(mid, from, to) // shown as last reported until to reports it (machine_entries.go)
@@ -212,11 +185,7 @@ func (h *Hub) carryEngine(ctx context.Context, mid, from, to string) error {
 // readOwnersMoving reads the owners if the hub could not when it started, and hands the machines another manager
 // carries to it now. d.moving is held.
 func (h *Hub) readOwnersMoving(ctx context.Context) error {
-	d := &h.devices
-	d.mu.Lock()
-	read := d.assignRead
-	d.mu.Unlock()
-	if read {
+	if h.devices.owners.Ready() {
 		return nil
 	}
 	if err := h.loadMachineOwners(ctx); err != nil {
@@ -269,12 +238,8 @@ func (h *Hub) releaseMachines(ctx context.Context, id string) {
 		return
 	}
 	d.mu.Lock()
-	var mine, keptMine []string
-	for mid, o := range d.assign {
-		if o == id {
-			mine = append(mine, mid)
-		}
-	}
+	mine := h.devices.owners.MachinesOf(id)
+	var keptMine []string
 	for mid, o := range d.kept {
 		if o == id {
 			keptMine = append(keptMine, mid)
@@ -287,11 +252,9 @@ func (h *Hub) releaseMachines(ctx context.Context, id string) {
 			h.logf("managers: [%s] kept by %s, which was removed: %v", mid, id, err)
 			continue
 		}
-		d.mu.Lock()
-		reserved := d.assign[mid] != ""
-		d.mu.Unlock()
+		reserved := h.devices.owners.Reservation(mid) != ""
 		if reserved { // a dedicated machine's reservation goes with it (machines_owned_local.go)
-			if err := h.assignOwner(ctx, mid, h.devicesOwner()); err != nil {
+			if err := h.devices.owners.Transfer(ctx, h.managerStore(), mid, h.devicesOwner(), h.devicesOwner()); err != nil {
 				h.logf("managers: [%s] kept by %s, which was removed: its owner record: %v", mid, id, err)
 			}
 		}
@@ -303,7 +266,7 @@ func (h *Hub) releaseMachines(ctx context.Context, id string) {
 	for _, mid := range mine {
 		if k := h.keptBy(mid); k != "" && k != id && h.cfgEntry(mid) == nil {
 			// Kept by another manager now: a stale reservation of id's, dropped, never a move (machines_kept.go).
-			if err := h.assignOwner(ctx, mid, h.devicesOwner()); err != nil {
+			if err := h.devices.owners.Transfer(ctx, h.managerStore(), mid, h.devicesOwner(), h.devicesOwner()); err != nil {
 				h.logf("managers: [%s] kept by %s: %s's old reservation: %v", mid, k, id, err)
 			}
 			continue
@@ -343,26 +306,7 @@ func (h *Hub) forgetMachineOwner(ctx context.Context, mid string) {
 	d := &h.devices
 	d.moving.Lock()
 	defer d.moving.Unlock()
-	d.mu.Lock()
-	_, had := d.assign[mid]
-	next := make(map[string]string, len(d.assign))
-	for k, v := range d.assign {
-		if k != mid {
-			next[k] = v
-		}
+	if err := h.devices.owners.ForgetRemoved(ctx, h.managerStore(), mid); err != nil {
+		h.logf("managers: [%s] forget who carried it: %v", mid, err)
 	}
-	read := d.assignRead
-	d.mu.Unlock()
-	if !had || !read {
-		return
-	}
-	if s := h.managerStore(); s != nil {
-		if err := s.PutSetting(ctx, machineOwnersKey, next); err != nil {
-			h.logf("managers: [%s] forget who carried it: %v", mid, err)
-			return
-		}
-	}
-	d.mu.Lock()
-	d.assign = next
-	d.mu.Unlock()
 }

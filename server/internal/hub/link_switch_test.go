@@ -516,9 +516,7 @@ func TestLinkSwitchRollbackAfterTheComputerMoved(t *testing.T) {
 		t.Fatalf("redeem the other code %d", code)
 	}
 	other := out["token"].(string)
-	h.devices.mu.Lock()
-	h.devices.assign = map[string]string{"lsw-box": "m-0e0e0e"}
-	h.devices.mu.Unlock()
+	_ = h.devices.owners.Transfer(context.Background(), nil, "lsw-box", "m-0e0e0e", "")
 	refusedWith(t, "without a hash", busEnd(h, nil, devicewire.LinkSwitchEnd{MachineID: "lsw-box", Operation: switchOp,
 		Outcome: devicewire.LinkSwitchRolledBack}), devicewire.LinkSwitchCodeNoMachine)
 	requireThat(t, switchCredentialWorks(h, ctx, cred), "a rollback without a hash revoked another manager's computer's credential")
@@ -603,8 +601,8 @@ func TestLinkSwitchHoldsItsManager(t *testing.T) {
 	busToken(t, h, "m-0c0c0c", "other")
 	h.devices.mu.Lock()
 	h.devices.entries, h.devices.started = []MachineConfig{{ID: "lsw-desk", Kind: kindLink}}, true
-	h.devices.assign = map[string]string{"lsw-desk": "m-0c0c0c"}
 	h.devices.mu.Unlock()
+	_ = h.devices.owners.Transfer(context.Background(), nil, "lsw-desk", "m-0c0c0c", "")
 	op := newSwitchOp()
 	requireNoError(t, h.linkSwitch.claim("lsw-desk", &linkSwitchRun{operation: op, by: "device", until: time.Now().Add(time.Minute)}, time.Now()))
 	var out map[string]any
@@ -638,7 +636,7 @@ func TestAdminLinkSwitchWaitsForTheManager(t *testing.T) {
 		t.Run(owner, func(t *testing.T) {
 			h := newTestHub(t)
 			h.cfg.Machines = []MachineConfig{{ID: "lsw-box", Kind: "ssh"}}
-			h.devices.assign = map[string]string{"lsw-box": owner}
+			_ = h.devices.owners.Transfer(context.Background(), nil, "lsw-box", owner, "")
 			h.devices.mu.Lock()
 			// Creation of the up channel proves the handler reached waitDevicesFor.
 			h.devices.up, h.devices.warmUntil = nil, time.Now().Add(5*time.Second)
@@ -799,9 +797,7 @@ func TestAdminLinkSwitchRoute(t *testing.T) {
 		t.Fatalf("reached the manager as %+v", req)
 	}
 	// Carried by another manager (away): answered for it, the default one asked nothing.
-	h.devices.mu.Lock()
-	h.devices.assign = map[string]string{"lsw-box": "m-0e0e0e"}
-	h.devices.mu.Unlock()
+	_ = h.devices.owners.Transfer(context.Background(), nil, "lsw-box", "m-0e0e0e", "")
 	if status, out, _ := admin.do("POST", "/api/v1/admin/machines/lsw-box/link-switch", `{}`); status != 503 || out["code"] != "assistant_offline" {
 		t.Fatalf("its manager away: %d %v", status, out)
 	}
@@ -847,7 +843,7 @@ func checkAdminSwitchWait(t *testing.T, owner, reporting string, grace time.Dura
 	h := newTestHub(t)
 	const mid = "lsw-box"
 	h.cfg.Machines = []MachineConfig{{ID: mid, Kind: "ssh"}}
-	h.devices.assign = map[string]string{mid: owner}
+	_ = h.devices.owners.Transfer(context.Background(), nil, mid, owner, "")
 	h.devices.warmUntil = time.Now().Add(grace)
 	h.applyDeviceStatesFrom(reporting, devicewire.States{})
 	mux := http.NewServeMux()

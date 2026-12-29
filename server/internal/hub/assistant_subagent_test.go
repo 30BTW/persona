@@ -162,7 +162,7 @@ func TestBackgroundUnreadLegacyDisplayOnly(t *testing.T) {
 	m := newMachine(h, MachineConfig{ID: "mac"})
 	h.machines, h.byID["mac"] = []*Machine{m}, m
 	h.cfg.Machines = []MachineConfig{{ID: "mac"}}
-	h.devices.assign = map[string]string{"mac": "owner"}
+	_ = h.devices.owners.Transfer(context.Background(), nil, "mac", "owner", "")
 	makeList := func(enabled bool) []proto.Session {
 		var list []proto.Session
 		for _, id := range []string{"routine", "job", "handoff", "owner"} {
