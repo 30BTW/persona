@@ -17,6 +17,7 @@ import (
 func loadOneImport(t *testing.T, d *db.DB, dir, id string) {
 	t.Helper()
 	r := importRegistry(t, d, dir)
+	holdRetiredDefaults(r)
 	r.Bootstraps = map[string]extension.BuiltinBootstrap{id: r.Bootstraps[id]}
 	mustImport(t, r.Load(t.Context()))
 }
@@ -41,17 +42,7 @@ func TestRetiredImportUninstall(t *testing.T) {
 					var old, got json.RawMessage
 					_, err := d.Setting(ctx, weeklyRecord, &old)
 					mustImport(t, err)
-					reg := importRegistry(t, d, dir)
-					if mode == "purge all" {
-						mustImport(t, reg.PurgeRetained(ctx, id, "owner"))
-					} else {
-						scope := extension.StorageScope{Owner: true, PublicID: id, InstalledAt: row.InstalledAt}
-						removed, err := reg.PurgeRetainedSpace(ctx, scope, "settings", "owner")
-						mustImport(t, err)
-						if !removed {
-							t.Fatal("retained settings were not purged")
-						}
-					}
+					purgeRetiredData(t, d, dir, row, mode == "purge generation")
 					found, err := d.Setting(ctx, weeklyRecord, &got)
 					mustImport(t, err)
 					if !found || !bytes.Equal(old, got) {
@@ -80,6 +71,57 @@ func TestRetiredImportUninstall(t *testing.T) {
 					if p == nil || p.Record.Source != extension.SourceInstalled || !p.Record.Enabled || !p.Record.InstalledAt.Equal(row.InstalledAt) {
 						t.Fatal("purge prevented a fresh market installation")
 					}
+				}
+			})
+		}
+	}
+}
+
+// A market rename changes the public ID but keeps the original storage key.
+// After uninstall either name can still reserve an import slot.
+func TestRetiredPurgeRenamed(t *testing.T) {
+	const other = "renamed-package"
+	for _, tc := range []struct {
+		name, slot, public string
+		keepSlot           bool
+	}{
+		{"storage only", reviews.WeeklyID, other, false},
+		{"public only", other, reviews.WeeklyID, false},
+		{"both", reviews.WeeklyID, cacheID, false},
+		{"storage retained", reviews.WeeklyID, cacheID, true},
+	} {
+		for _, mode := range []string{"all", "generation"} {
+			t.Run(tc.name+"/"+mode, func(t *testing.T) {
+				ctx, d, dir := t.Context(), retiredUninstallDB(t), t.TempDir()
+				seedRelease(t, d, "v0.17.0")
+				if tc.public == cacheID {
+					mustImport(t, d.PutSetting(ctx, db.ModulesSettingKey, db.ModuleSwitch{Enabled: []string{cacheID}}))
+				}
+				row := retainMarketForPurge(t, d, tc.slot, tc.public)
+				if tc.keepSlot {
+					importSQL(t, d, `INSERT INTO extension_retained_settings(storage_id,extension_key,installed_at,provider,version,config)
+						VALUES ('other-storage',$1,now(),'fixture','1.0.0','{}')`, tc.slot)
+				}
+				purgeRetiredData(t, d, dir, row, mode == "generation")
+				held, err := d.RetainedSlotExists(ctx, tc.slot)
+				mustImport(t, err)
+				if held != tc.keepSlot {
+					t.Fatalf("storage ID %s: retained=%v", tc.slot, held)
+				}
+				before := importSnapshot(t, d)
+				for start := range 2 {
+					r := importRegistry(t, d, dir)
+					holdRetiredDefaults(r)
+					mustImport(t, r.Load(ctx))
+					if importSnapshot(t, d) != before {
+						t.Fatalf("start %d restored a renamed slot or changed legacy data", start+1)
+					}
+				}
+				if got := retiredStopShell(t, d, tc.slot); got != (tc.slot != other && !tc.keepSlot) {
+					t.Fatalf("storage ID %s: unexpected stop receipt %t", tc.slot, got)
+				}
+				if got := retiredStopShell(t, d, tc.public); got != (tc.public != other) {
+					t.Fatalf("public ID %s: unexpected stop receipt %t", tc.public, got)
 				}
 			})
 		}
@@ -202,13 +244,13 @@ func TestRetiredPurgeBoundaries(t *testing.T) {
 				}
 				return
 			case "another slot":
-				importSQL(t, d, `UPDATE extension_retained_settings SET storage_id='renamed-slot' WHERE extension_key=$1`, id)
+				importSQL(t, d, `UPDATE extension_retained_settings SET storage_id=$2 WHERE extension_key=$1`, id, cacheID)
 				importSQL(t, d, `INSERT INTO extension_retained_settings(storage_id,extension_key,installed_at,provider,version,config)
 					VALUES ($1,'other-name',now(),'fixture','1.0.0','{}')`, id)
 				ok, err := d.PurgeRetainedSpace(ctx, scope, "settings", move)
 				mustImport(t, err)
-				if !ok {
-					t.Fatal("failed to purge the renamed generation")
+				if !ok || !retiredStopShell(t, d, cacheID) {
+					t.Fatal("missing receipt for the released storage ID")
 				}
 			case "rollback":
 				fail := errors.New("move failed")

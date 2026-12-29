@@ -1,5 +1,12 @@
 # Lessons: extension settings lifecycle
 
+- A seeded sandbox on the second start can belong to a brand new server
+  (#38391). Freeze the old manager evidence before the first seed and
+  exercise three starts. Compare a direct upgrade with the same database
+  upgraded through the last built-in release. A default-on receipt can
+  coexist with a missing installation and the old producer's disable.
+  Remove that disable before expanding the owner's parent switches.
+
 - A frozen manifest also affects market-only uninstall receipts (#38391).
   Exercise removal with the program compiled and with it absent. For a
   retired importer, compare the entire transaction on an empty database.

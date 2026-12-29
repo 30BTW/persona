@@ -8,21 +8,11 @@ package all
 // continues it. An entry is inert while the built-in is still compiled in this
 // build (the registry finds it), so a full build behaves as before.
 //
-// Core knows only the closed evidence kinds (receipt, setting key, connector
-// credential, account table); every id and every concrete reference below is
-// composition data. The store validates references against its own fixed
-// allowlists and never builds SQL from an id or a free-form name.
-//
-// The first wave (`briefing`, `second-opinion`, `web-publishing`,
-// `knowledge-history`) left the migrations.default_on_builtin.<id> receipt in
-// v0.26/v0.27. The mail and GitHub connectors never wrote that receipt, so
-// they carry their own durable proofs: non-empty mail_accounts, and the
-// github_auth setting or a github connector credential row. Full also registers legacy imports
-// in retired_imports.go. Core never shipped those programs. Recording
-// is intentionally absent: it never wrote the receipt and its only usage
-// evidence is the knowledge-base recordings directory plus the
-// assistant_space_recordings table, outside the transactional evidence kinds;
-// see docs/architecture/core-and-modules.md.
+// The four default-on programs left receipts once converted to standard
+// extensions. Full also restores the defaults older managers would have
+// received through a staged upgrade. Core never shipped those programs.
+// Mail and GitHub retain their own proofs. Recording has no transactional
+// proof here. See docs/architecture/core-and-modules.md.
 
 import (
 	_ "embed"
@@ -49,18 +39,15 @@ var retiredMailManifest []byte
 //go:embed retired_manifests/github.json
 var retiredGitHubManifest []byte
 
-// retiredReceiptEvidence is the default-on bootstrap receipt every first-wave
-// entry shares; the receipt key itself is derived from the entry id.
-var retiredReceiptEvidence = []extension.RetiredEvidence{
-	extension.NewRetiredEvidence(extension.RetiredEvidenceDefaultOnReceipt, ""),
-}
-
-func retiredBuiltins() map[string]extension.RetiredBuiltin {
+func retiredBuiltins(extra ...extension.RetiredEvidence) map[string]extension.RetiredBuiltin {
+	defaults := append([]extension.RetiredEvidence{
+		extension.NewRetiredEvidence(extension.RetiredEvidenceDefaultOnReceipt, ""),
+	}, extra...)
 	return map[string]extension.RetiredBuiltin{
-		"briefing":          extension.NewRetiredBuiltin(retiredBriefingManifest, retiredReceiptEvidence...),
-		"second-opinion":    extension.NewRetiredBuiltin(retiredSecondOpinionManifest, retiredReceiptEvidence...),
-		"web-publishing":    extension.NewRetiredBuiltin(retiredWebPublishingManifest, retiredReceiptEvidence...),
-		"knowledge-history": extension.NewRetiredBuiltin(retiredKnowledgeHistoryManifest, retiredReceiptEvidence...),
+		"briefing":          extension.NewRetiredBuiltin(retiredBriefingManifest, defaults...),
+		"second-opinion":    extension.NewRetiredBuiltin(retiredSecondOpinionManifest, defaults...),
+		"web-publishing":    extension.NewRetiredBuiltin(retiredWebPublishingManifest, defaults...),
+		"knowledge-history": extension.NewRetiredBuiltin(retiredKnowledgeHistoryManifest, defaults...),
 		// Mail's pre-isolation accounts are the durable proof the connector ran;
 		// the table name is validated against the store's fixed allowlist.
 		"mail": extension.NewRetiredBuiltin(retiredMailManifest,

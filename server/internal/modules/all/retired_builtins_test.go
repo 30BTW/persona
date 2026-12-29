@@ -55,6 +55,7 @@ func TestRetiredBuiltinListIsWellFormed(t *testing.T) {
 		for _, proof := range evidence {
 			switch proof.Kind() {
 			case extension.RetiredEvidenceDefaultOnReceipt,
+				extension.RetiredEvidencePriorManager,
 				extension.RetiredEvidenceSettingKey,
 				extension.RetiredEvidenceConnectorSecret,
 				extension.RetiredEvidenceAccountTable:
@@ -63,13 +64,13 @@ func TestRetiredBuiltinListIsWellFormed(t *testing.T) {
 			}
 		}
 	}
-	// The first retirement wave is the default-on set that left the
-	// default_on_builtin receipt in v0.26/v0.27; mail and GitHub carry their
-	// own mainline-code proofs instead.
-	for _, id := range []string{
-		"briefing", "second-opinion", "web-publishing", "knowledge-history",
-		"mail", "github",
-	} {
+	for _, id := range retiredDefaults {
+		proofs, _ := extension.RetiredBuiltinEvidence(id)
+		if len(proofs) == 0 || proofs[0].Kind() != extension.RetiredEvidenceDefaultOnReceipt {
+			t.Fatalf("%s missing the default-on receipt", id)
+		}
+	}
+	for _, id := range []string{"mail", "github"} {
 		if !known[id] {
 			t.Fatalf("retired list missing %s", id)
 		}

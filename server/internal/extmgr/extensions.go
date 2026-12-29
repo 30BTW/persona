@@ -720,17 +720,16 @@ func (h *Manager) attachExtensions(ctx context.Context) {
 		h.logf("plugin iphone: %v", err)
 	}
 	h.addVoiceExtension(ctx, reg, store) // `personad voice`, taking hub.json's entry of it over (voice_extension.go)
-	// The rows of a module an installed extension may supply wait unread while nothing may serve them: a built-in's
-	// row on a build without it, or any row of a module the modules setting switched off (module_providers.go).
 	for _, m := range modapi.ExtensionModules() {
 		reg.HoldModule(string(m.ID), !h.modules().On(string(m.ID)))
 	}
-	// Hold retained connector rows on trimmed builds. Embedded connectors record their holds after registration.
-	if _, compiled := builtinext.LookupProgram(githubwire.ID); !compiled {
-		reg.HoldModule(githubwire.ID, !h.modules().On(githubwire.ID))
-	}
-	if _, compiled := builtinext.LookupProgram(mailID); !compiled {
-		reg.HoldModule(mailID, !h.modules().On(mailID))
+	// Remove producer markers before expanding parent switches, as in ModuleSwitch.OffFor.
+	off := slices.DeleteFunc(h.modules().IDs(), func(id string) bool { return slices.Contains(h.opts.BuiltinModuleAliases, id) })
+	off = modapi.WithImpliedOff(off)
+	for _, id := range slices.Concat(h.opts.BuiltinModuleAliases, []string{githubwire.ID, mailID}) {
+		if _, compiled := builtinext.LookupProgram(id); !compiled {
+			reg.HoldModule(id, slices.Contains(off, id))
+		}
 	}
 	h.addStandardBuiltins(reg)
 	reg.Bootstraps = h.opts.BuiltinBootstraps

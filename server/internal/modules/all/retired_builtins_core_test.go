@@ -32,18 +32,33 @@ func TestRetiredBuiltinsAreAbsentInCoreOnly(t *testing.T) {
 // Before v0.18 a Core manager seeded its sandbox too. A switch from Full
 // to Core must also leave any unclaimed legacy settings for a Full build.
 func TestRetiredCoreLeavesImportsAlone(t *testing.T) {
-	for _, version := range []string{"core", "full"} {
+	for _, id := range retiredDefaults {
+		proofs, _ := extension.RetiredBuiltinEvidence(id)
+		if len(proofs) != 1 || proofs[0].Kind() != extension.RetiredEvidenceDefaultOnReceipt {
+			t.Errorf("Core must require a receipt for %s", id)
+		}
+	}
+	for _, version := range []string{"core", "full", "v0.28.0"} {
 		t.Run(version, func(t *testing.T) {
 			d, dir := retiredUninstallDB(t), t.TempDir()
-			if version == "core" {
+			switch version {
+			case "v0.28.0":
+				seedDefaultRelease(t, d, version)
+			case "core":
 				mustImport(t, d.PutSetting(t.Context(), "extension_sandbox", map[string]bool{"seeded": true}))
-			} else {
+			case "full":
 				seedRelease(t, d, "v0.17.0")
 				mustImport(t, d.PutSetting(t.Context(), "modules", map[string][]string{"enabled": {"cache-monitor"}}))
 			}
 			before := importSnapshot(t, d)
-			for range 3 {
+			for start := range 3 {
 				restartImport(t, d, dir)
+				rows, err := d.Extensions(t.Context())
+				mustImport(t, err)
+				t.Logf("Core start %d: %d plugin rows", start+1, len(rows))
+				if len(rows) != 0 {
+					t.Fatalf("Core start %d wrote %d rows, want 0", start+1, len(rows))
+				}
 				if importSnapshot(t, d) != before {
 					t.Fatal("Core changed a legacy setting, receipt or installation")
 				}

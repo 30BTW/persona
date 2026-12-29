@@ -1,0 +1,20 @@
+{
+  "modules": {
+    "enabled": [],
+    "disabled": [
+      "briefing",
+      "knowledge-history",
+      "second-opinion",
+      "web-publishing",
+      "weekly-review"
+    ]
+  },
+  "extension_sandbox": {
+    "seeded": true
+  },
+  "migrations.builtin_prior_manager": false,
+  "migrations.default_on_builtin.briefing": true,
+  "migrations.default_on_builtin.second-opinion": true,
+  "migrations.default_on_builtin.web-publishing": true,
+  "migrations.default_on_builtin.knowledge-history": true
+}

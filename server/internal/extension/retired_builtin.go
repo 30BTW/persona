@@ -28,7 +28,7 @@ func NewRetiredBackfillFacts(evidence, switchOff, moduleOff, occupied, retained,
 }
 
 // RetiredBackfillShouldWrite is the single decision for the one-time missing-row
-// backfill. It writes only for a server that really ran the default-on built-in
+// backfill. It writes only for a server that would have received the default-on built-in
 // and where no owner choice, module switch, slot occupant or uninstall trace
 // forbids the row. Evidence that cannot be read is an error from the store, not
 // a decision here; the next start retries.
@@ -37,7 +37,7 @@ func RetiredBackfillShouldWrite(f RetiredBackfillFacts) bool {
 }
 
 // RetiredEvidenceKind is the closed set of durable proofs that a server
-// really ran a built-in before its compiled copy retired. Core knows only
+// qualifies for a missing installation after retirement. Core knows only
 // these kinds; the composition root supplies the concrete setting key,
 // connector or table reference in the data list. The values are plain strings
 // (an untyped const set) rather than a named primitive type, which the
@@ -46,6 +46,9 @@ const (
 	// RetiredEvidenceDefaultOnReceipt is the migrations.default_on_builtin.<id>
 	// boolean the old default-on bootstrap claimed when it ran.
 	RetiredEvidenceDefaultOnReceipt = "default_on_receipt"
+	// RetiredEvidencePriorManager covers defaults an older manager would
+	// have received by upgrading through the built-in releases.
+	RetiredEvidencePriorManager = "prior_manager"
 	// RetiredEvidenceSettingKey proves use through a settings row the owner
 	// configured (the store checks existence only, never the value).
 	RetiredEvidenceSettingKey = "setting_key"
@@ -61,8 +64,7 @@ const (
 // store validates against its own fixed allowlist: a setting key for
 // RetiredEvidenceSettingKey, a connector id for
 // RetiredEvidenceConnectorSecret, or a table name for
-// RetiredEvidenceAccountTable. It is empty for
-// RetiredEvidenceDefaultOnReceipt, whose key is derived from the id.
+// RetiredEvidenceAccountTable. Neither boolean marker needs a reference.
 type RetiredEvidence struct {
 	kind string
 	ref  string

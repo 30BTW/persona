@@ -88,7 +88,7 @@ func (database *DB) bootstrapBuiltin(ctx context.Context, row extension.Record, 
 		if err := database.checkWriterLeaseTx(ctx, tx, lease); err != nil {
 			return err
 		}
-		first, err := tx.Exec(ctx, claimBuiltinSQL, marker, BuiltinPriorManagerKey, defaultOnMarker)
+		first, err := tx.Exec(ctx, claimBuiltinSQL, BuiltinPriorManagerKey, defaultOnMarker, marker)
 		if err != nil {
 			return err
 		}
@@ -678,7 +678,7 @@ func (d *DB) PurgeRetainedSpace(ctx context.Context, scope extension.StorageScop
 			if err := move(slot); err != nil {
 				return false, err
 			}
-			if err := stopPurgedImport(ctx, tx, id); err != nil {
+			if err := stopPurgedImport(ctx, tx, id, slot); err != nil {
 				return false, err
 			}
 		}
@@ -781,7 +781,7 @@ func (d *DB) PurgeExtensionRetention(ctx context.Context, id string, install []e
 		return false, err
 	}
 	if found && len(install) == 0 {
-		if err := stopPurgedImport(ctx, tx, id); err != nil {
+		if err := stopPurgedImport(ctx, tx, id, slot); err != nil {
 			return false, err
 		}
 	}
@@ -797,15 +797,24 @@ func (d *DB) PurgeExtensionRetention(ctx context.Context, id string, install []e
 
 // Only import slots defer the removal receipt until the owner discards
 // the retained data. Other retired slots already record it at uninstall.
-func stopPurgedImport(ctx context.Context, tx pgx.Tx, id string) error {
-	if !extension.RetiredBuiltinNeedsStopShell(id, false) || extension.RetiredBuiltinNeedsStopShell(id, true) {
-		return nil
+// A rename can free two distinct import slots, each with its own retention.
+func stopPurgedImport(ctx context.Context, tx pgx.Tx, publicID, storageID string) error {
+	for _, id := range slices.Compact([]string{publicID, storageID}) {
+		if !extension.RetiredBuiltinNeedsStopShell(id, false) || extension.RetiredBuiltinNeedsStopShell(id, true) {
+			continue
+		}
+		retained, err := retainedSlotExists(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if retained {
+			continue
+		}
+		if err := writeBuiltinStopShell(ctx, tx, id); err != nil {
+			return err
+		}
 	}
-	retained, err := retainedSlotExists(ctx, tx, id)
-	if err != nil || retained {
-		return err
-	}
-	return writeBuiltinStopShell(ctx, tx, id)
+	return nil
 }
 
 func writeBuiltinStopShell(ctx context.Context, tx pgx.Tx, id string) error {

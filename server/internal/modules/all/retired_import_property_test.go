@@ -4,10 +4,13 @@ package all
 
 import (
 	"encoding/json"
+	"maps"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/reviews"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/builtinext"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
@@ -26,7 +29,7 @@ func addImportBuiltin(t *testing.T, r *extension.Registry, id string) {
 	mustImport(t, err)
 	m.Runtime.Command = extension.Command{Path: "personad"}
 	m.Runtime.Args = []string{id}
-	mustImport(t, r.AddStandardBuiltin(m, false, nil))
+	mustImport(t, r.AddStandardBuiltin(m, slices.Contains(retiredDefaults, id), nil))
 	r.AllowBuiltinHandoff(id)
 }
 
@@ -34,6 +37,11 @@ func TestRetiredImportMatchesCompiled(t *testing.T) {
 	d, dir := retiredUninstallDB(t), t.TempDir()
 	ctx := t.Context()
 	due := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	defaultsRemoved := !slices.ContainsFunc(retiredDefaults, func(id string) bool {
+		_, compiled := builtinext.LookupProgram(id)
+		return compiled
+	})
+	core := retiredBuiltins()
 	rapid.Check(t, func(rt *rapid.T) {
 		seed := map[string]any{}
 		booking := rapid.Bool().Draw(rt, "booking")
@@ -63,6 +71,10 @@ func TestRetiredImportMatchesCompiled(t *testing.T) {
 		removed := rapid.IntRange(0, 3).Draw(rt, "uninstalled") == 0
 		purge := removed && rapid.Bool().Draw(rt, "purge after retention")
 		byGeneration := purge && rapid.Bool().Draw(rt, "purge one generation")
+		publicID := reviews.WeeklyID
+		if purge && rapid.Bool().Draw(rt, "renamed before uninstall") {
+			publicID = "renamed-package"
+		}
 		if removed && !purge {
 			seed["migrations.builtin_stop_shell."+reviews.WeeklyID] = true
 		}
@@ -81,11 +93,11 @@ func TestRetiredImportMatchesCompiled(t *testing.T) {
 			seed["modules"] = sw
 		}
 		var want, cacheWant string
+		defaults, rows := drawRetiredDefaults(rt)
+		var staged map[string]bool
 		var referenceInserted bool
 		for _, compiled := range []bool{true, false} {
-			importSQL(t, d, `DELETE FROM todo_appointments; DELETE FROM urgent_calls; DELETE FROM todos;
-				DELETE FROM extension_import_sources; DELETE FROM plugins`)
-			importSQL(t, d, `DELETE FROM settings WHERE key <> $1`, db.ManagerWriterLeaseKey)
+			resetImport(t, d)
 			mustImport(t, d.PutSettings(ctx, seed))
 			if booking {
 				importSQL(t, d, `INSERT INTO todos(id,title,item_type,origin,due_at) VALUES('example-booking','Meeting','personal','',$1)`, due)
@@ -94,16 +106,8 @@ func TestRetiredImportMatchesCompiled(t *testing.T) {
 				seedLegacyCall(t, d, due)
 			}
 			if purge {
-				mustImport(t, d.PutExtension(ctx, market))
-				mustImport(t, d.DeleteExtensionRecordRetainingData(ctx, market, true))
-				r := importRegistry(t, d, dir)
-				if byGeneration {
-					scope := extension.StorageScope{Owner: true, PublicID: market.ID, InstalledAt: market.InstalledAt}
-					_, err := r.PurgeRetainedSpace(ctx, scope, "settings", "owner")
-					mustImport(t, err)
-				} else {
-					mustImport(t, r.PurgeRetained(ctx, market.ID, "owner"))
-				}
+				row := retainMarketForPurge(t, d, market.ID, publicID)
+				purgeRetiredData(t, d, dir, row, byGeneration)
 				if !retiredStopShell(t, d, market.ID) {
 					rt.Fatal("purging the final retention lost the owner's removal")
 				}
@@ -115,6 +119,7 @@ func TestRetiredImportMatchesCompiled(t *testing.T) {
 				mustImport(t, d.PutExtension(ctx, legacyCacheRow()))
 				r := importRegistry(t, d, dir)
 				r.HoldBuiltin(reviews.WeeklyID)
+				holdRetiredDefaults(r)
 				if compiled {
 					addImportBuiltin(t, r, cacheID)
 				}
@@ -129,6 +134,7 @@ func TestRetiredImportMatchesCompiled(t *testing.T) {
 			load := func() {
 				r := importRegistry(t, d, dir)
 				r.HoldBuiltin(cacheID)
+				holdRetiredDefaults(r)
 				if compiled {
 					addImportBuiltin(t, r, reviews.WeeklyID)
 				}
@@ -153,6 +159,159 @@ func TestRetiredImportMatchesCompiled(t *testing.T) {
 					rt.Fatalf("second import with compiled=%t", compiled)
 				}
 			}
+
+			if !defaultsRemoved {
+				continue
+			}
+			// Replay the same release state with and without the intermediate
+			// default-on bootstrap, then remove the programs in both runs.
+			resetImport(t, d)
+			mustImport(t, d.PutSettings(ctx, defaults))
+			for _, row := range rows {
+				mustImport(t, d.PutExtension(ctx, row))
+			}
+			if !compiled {
+				// The same old database gives Core either no receipt or a disabled
+				// producer. Its receipt-only declarations must leave every slot alone.
+				for _, id := range retiredDefaults {
+					entry := core[id]
+					wrote, err := d.BackfillRetiredBuiltin(ctx, id, entry.Manifest(), entry.Evidence(), false)
+					mustImport(t, err)
+					if wrote {
+						rt.Fatalf("Core bypassed the saved disable for %s", id)
+					}
+				}
+			} else {
+				r := importRegistry(t, d, dir)
+				r.HoldBuiltin(cacheID)
+				r.HoldBuiltin(reviews.WeeklyID)
+				sw, err := settings.ReadModuleSwitch(ctx, d)
+				mustImport(t, err)
+				off := sw.Off(nil)
+				for _, id := range retiredDefaults {
+					if slices.Contains(off, id) {
+						r.HoldBuiltin(id)
+					} else {
+						addImportBuiltin(t, r, id)
+					}
+				}
+				mustImport(t, r.Load(ctx))
+				staged = map[string]bool{}
+				for _, id := range retiredDefaults {
+					p := r.SnapshotExact(id)
+					staged[id] = p != nil && p.Record.Enabled
+				}
+			}
+			for start := range restarts + 1 {
+				r := importRegistry(t, d, dir)
+				r.Bootstraps = nil
+				mustImport(t, r.Load(ctx))
+				got := map[string]bool{}
+				for _, id := range retiredDefaults {
+					p := r.Orphan(id)
+					got[id] = p != nil && p.Record.Enabled
+				}
+				if !maps.Equal(got, staged) {
+					rt.Fatalf("compiled=%t start=%d switches=%v, staged=%v", compiled, start, got, staged)
+				}
+				if start > 0 && importSnapshot(t, d) != after {
+					rt.Fatal("default-on restart changed the database")
+				}
+				after = importSnapshot(t, d)
+			}
 		}
 	})
+}
+
+// Market renames keep the installation generation and its original storage key.
+func retainMarketForPurge(t *testing.T, d *db.DB, slot, public string) extension.Record {
+	t.Helper()
+	ctx := t.Context()
+	market := func(id string) extension.Record {
+		raw, ok := extension.RetiredBuiltinManifest(id)
+		if !ok {
+			raw = json.RawMessage(`{"id":"` + id + `"}`)
+		}
+		return retiredMarketRow(id, raw)
+	}
+	row := market(slot)
+	mustImport(t, d.PutExtension(ctx, row))
+	if public != slot {
+		old := row
+		row = market(public)
+		row.StorageID, row.PreviousID, row.Aliases = old.ID, old.ID, []string{old.ID}
+		row.NewInstallation, row.InstalledAt = false, old.InstalledAt
+		row.ExpectedID, row.ExpectedVersion = old.ID, old.Version
+		mustImport(t, d.PutExtensionPlan(ctx, []extension.Record{row}))
+	}
+	mustImport(t, d.DeleteExtensionRecordRetainingData(ctx, row, true))
+	return row
+}
+
+func purgeRetiredData(t *testing.T, d *db.DB, dir string, row extension.Record, byGeneration bool) {
+	t.Helper()
+	ctx := t.Context()
+	reg := importRegistry(t, d, dir)
+	if !byGeneration {
+		mustImport(t, reg.PurgeRetained(ctx, row.ID, "owner"))
+		return
+	}
+	scope := extension.StorageScope{Owner: true, PublicID: row.ID, InstalledAt: row.InstalledAt}
+	removed, err := reg.PurgeRetainedSpace(ctx, scope, "settings", "owner")
+	mustImport(t, err)
+	if !removed {
+		t.Fatal("retained settings were not purged")
+	}
+}
+
+func resetImport(t *testing.T, d *db.DB) {
+	importSQL(t, d, `DELETE FROM todo_appointments; DELETE FROM urgent_calls; DELETE FROM todos;
+		DELETE FROM extension_import_sources; DELETE FROM plugins`)
+	importSQL(t, d, `DELETE FROM settings WHERE key <> $1`, db.ManagerWriterLeaseKey)
+}
+
+// Before v0.18 the old modules had only the saved switch. The first three
+// defaults got rows in v0.18, history in v0.19. Starting in v0.27 the default
+// lives in memory until the owner edits it, while earlier rows survive.
+func drawRetiredDefaults(rt *rapid.T) (map[string]any, []extension.Record) {
+	version := rapid.IntRange(10, 28).Draw(rt, "release")
+	seed := map[string]any{"extension_sandbox": map[string]bool{"seeded": true}}
+	if version >= 19 {
+		seed[db.BuiltinPriorManagerKey] = rapid.Bool().Draw(rt, "upgraded")
+	}
+	var rows []extension.Record
+	var sw db.ModuleSwitch
+	if rapid.Bool().Draw(rt, "parent off") {
+		sw.Disabled = append(sw.Disabled, "knowledge-ui")
+	}
+	for _, id := range retiredDefaults {
+		if version == 10 && (id == "second-opinion" || id == "web-publishing") {
+			continue
+		}
+		choice := rapid.SampledFrom([]string{"default", "on", "off"}).Draw(rt, id)
+		if version < 18 || version == 18 && id == "knowledge-history" {
+			switch choice {
+			case "on":
+				sw.Enabled = append(sw.Enabled, id)
+			case "off":
+				sw.Disabled = append(sw.Disabled, id)
+			}
+			continue
+		}
+		seed["migrations.default_on_builtin."+id] = true
+		sw.Disabled = append(sw.Disabled, id)
+		if version >= 27 && rapid.Bool().Draw(rt, id+" removed") {
+			seed["migrations.builtin_stop_shell."+id] = true
+			continue
+		}
+		if version >= 27 && choice == "default" {
+			continue
+		}
+		manifest, _ := extension.RetiredBuiltinManifest(id)
+		row := retiredMarketRow(id, manifest)
+		row.Source, row.Origin, row.Enabled = extension.SourceBuiltin, "", choice != "off"
+		rows = append(rows, row)
+	}
+	seed[db.ModulesSettingKey] = sw
+	return seed, rows
 }

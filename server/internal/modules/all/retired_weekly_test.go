@@ -86,6 +86,9 @@ func TestRetiredImportNoWrites(t *testing.T) {
 			before := importSnapshot(t, d)
 			for range 2 {
 				r := importRegistry(t, d, dir)
+				if tc != "fresh" {
+					holdRetiredDefaults(r)
+				}
 				switch tc {
 				case "held":
 					r.HoldBuiltin(reviews.WeeklyID)
@@ -107,6 +110,7 @@ func TestRetiredImportRetry(t *testing.T) {
 	seedRelease(t, d, "v0.17.0")
 	before := importSnapshot(t, d)
 	r := importRegistry(t, d, dir)
+	holdRetiredDefaults(r)
 	// Admission follows the original importer's booking writes in the same transaction.
 	refused := false
 	r.CanEnable = func(_ context.Context, row extension.Record, _ *extension.Manifest) error {

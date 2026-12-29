@@ -16,7 +16,7 @@ var retiredWeeklyReviewManifest []byte
 
 // Core never shipped these programs. Full keeps their data migrations after removal.
 func init() {
-	entries := retiredBuiltins()
+	entries := retiredBuiltins(extension.NewRetiredEvidence(extension.RetiredEvidencePriorManager, ""))
 	entries["cache-monitor"] = extension.NewRetiredImport(retiredCacheMonitorManifest)
 	entries["weekly-review"] = extension.NewRetiredImport(retiredWeeklyReviewManifest)
 	extension.SetRetiredBuiltins(entries, programInBuild)

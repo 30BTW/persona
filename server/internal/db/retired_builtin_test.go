@@ -172,14 +172,15 @@ func TestBackfillRetiredBuiltinNewServerWritesNothing(t *testing.T) {
 	}
 }
 
-// TestBackfillRetiredBuiltinSkipsSwitchOff: the modules switch disables the id.
+// Without a default-on receipt the saved disable is the owner's choice.
 func TestBackfillRetiredBuiltinSkipsSwitchOff(t *testing.T) {
 	d := retiredBackfillDB(t)
 	ctx := t.Context()
-	setRetiredSetting(t, d, retiredMarkerKey(retiredProbeID), true)
+	setRetiredSetting(t, d, "configured", true)
 	setRetiredModules(t, d, retiredProbeID)
+	proof := []extension.RetiredEvidence{extension.NewRetiredEvidence(extension.RetiredEvidenceSettingKey, "configured")}
 
-	written, err := d.BackfillRetiredBuiltin(ctx, retiredProbeID, retiredProbeManifest(), retiredReceiptEvidence(), false)
+	written, err := d.BackfillRetiredBuiltin(ctx, retiredProbeID, retiredProbeManifest(), proof, false)
 	if err != nil {
 		t.Fatalf("backfill: %v", err)
 	}
@@ -191,10 +192,26 @@ func TestBackfillRetiredBuiltinSkipsSwitchOff(t *testing.T) {
 	}
 }
 
+// A memory-only default still retires its old producer by disabling the alias.
+func TestBackfillRetiredBuiltinIgnoresProducerFence(t *testing.T) {
+	d := retiredBackfillDB(t)
+	setRetiredSetting(t, d, retiredMarkerKey(retiredProbeID), true)
+	setRetiredModules(t, d, retiredProbeID)
+	written, err := d.BackfillRetiredBuiltin(t.Context(), retiredProbeID, retiredProbeManifest(), retiredReceiptEvidence(), false)
+	if err != nil || written {
+		t.Fatalf("receipt alone bypassed the disable: written=%t err=%v", written, err)
+	}
+	proofs := append(retiredReceiptEvidence(), extension.NewRetiredEvidence(extension.RetiredEvidencePriorManager, ""))
+	written, err = d.BackfillRetiredBuiltin(t.Context(), retiredProbeID, retiredProbeManifest(), proofs, false)
+	if err != nil || !written {
+		t.Fatalf("default-on row blocked by its own fence: written=%t err=%v", written, err)
+	}
+}
+
 // TestBackfillRetiredBuiltinSkipsImpliedParentModuleOff covers the switch
 // expansion the manager applies too: disabling a parent module with an implied
 // child (knowledge-ui with knowledge-history, #16266) must withhold the child
-// even when the child id is absent from the saved disabled list.
+// with or without the child's own producer fence.
 func TestBackfillRetiredBuiltinSkipsImpliedParentModuleOff(t *testing.T) {
 	for parent, children := range modapi.ImpliedOff() {
 		for _, child := range children {
@@ -202,17 +219,16 @@ func TestBackfillRetiredBuiltinSkipsImpliedParentModuleOff(t *testing.T) {
 				d := retiredBackfillDB(t)
 				ctx := t.Context()
 				setRetiredSetting(t, d, retiredMarkerKey(child), true)
-				setRetiredModules(t, d, parent)
-
-				written, err := d.BackfillRetiredBuiltin(ctx, child, retiredManifestFor(child), retiredReceiptEvidence(), false)
-				if err != nil {
-					t.Fatalf("backfill: %v", err)
-				}
-				if written {
-					t.Fatal("wrote the child row while its implied parent module is off")
-				}
-				if n := countRetiredRows(t, d, child); n != 0 {
-					t.Fatalf("rows = %d, want 0", n)
+				proofs := append(retiredReceiptEvidence(), extension.NewRetiredEvidence(extension.RetiredEvidencePriorManager, ""))
+				for _, disabled := range [][]string{{parent}, {parent, child}} {
+					setRetiredModules(t, d, disabled...)
+					written, err := d.BackfillRetiredBuiltin(ctx, child, retiredManifestFor(child), proofs, false)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if written || countRetiredRows(t, d, child) != 0 {
+						t.Fatalf("wrote the child with disabled=%v", disabled)
+					}
 				}
 			})
 		}

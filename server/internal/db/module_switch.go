@@ -19,22 +19,21 @@ const BuiltinPriorManagerKey = "migrations.builtin_prior_manager"
 
 const defaultOnMarker = "migrations.default_on_builtin."
 
-// Freeze shared evidence before any built-in can retire a module or the host
-// can seed its sandbox. The first committed claim wins across retries and
-// concurrent loads. Only the outer INSERT counts towards RowsAffected.
-// A build predating this snapshot may have committed some retirements already.
-// Its default-on receipts identify disabled IDs that cannot prove prior use.
-const claimBuiltinSQL = `WITH switches AS (
+// All three startup paths take the same snapshot before a sandbox seed
+// or a producer fence can change the evidence. The first committed value wins.
+const freezeBuiltinPriorManagerSQL = `WITH switches AS (
 	SELECT value->'enabled' AS enabled,
 		CASE WHEN jsonb_typeof(value->'disabled')='array' THEN value->'disabled' END AS disabled
 	FROM settings WHERE key='modules'
-), origin AS (
-	INSERT INTO settings(key,value)
-	SELECT $2, to_jsonb(` + builtinPriorEvidenceSQL + `)
-	WHERE NOT EXISTS (SELECT FROM settings WHERE key=$2)
-	ON CONFLICT DO NOTHING
 )
-INSERT INTO settings(key,value) VALUES($1,'true') ON CONFLICT DO NOTHING`
+INSERT INTO settings(key,value)
+SELECT $1, to_jsonb(` + builtinPriorEvidenceSQL + `)
+WHERE NOT EXISTS (SELECT FROM settings WHERE key=$1)
+ON CONFLICT DO NOTHING`
+
+// Only the outer receipt insert counts towards RowsAffected.
+const claimBuiltinSQL = `WITH origin AS (` + freezeBuiltinPriorManagerSQL + `)
+INSERT INTO settings(key,value) VALUES($3,'true') ON CONFLICT DO NOTHING`
 
 // FreezeBuiltinPriorManager records whether manager settings predate built-in migration before the first sandbox
 // seed can look like old-manager evidence. It is idempotent: the first committed value survives later starts.
@@ -42,26 +41,17 @@ func (d *DB) FreezeBuiltinPriorManager(ctx context.Context) error {
 	if d.sets == HubSet {
 		return ErrModuleSwitchUnavailable
 	}
-	_, err := d.pool.Exec(ctx, `WITH switches AS (
-		SELECT value->'enabled' AS enabled,
-			CASE WHEN jsonb_typeof(value->'disabled')='array' THEN value->'disabled' END AS disabled
-		FROM settings WHERE key=$2
-	)
-	INSERT INTO settings(key,value)
-	SELECT $1, to_jsonb(`+builtinPriorEvidenceSQL+`)
-	WHERE NOT EXISTS (SELECT FROM settings WHERE key=$1)
-	ON CONFLICT DO NOTHING`, BuiltinPriorManagerKey, ModulesSettingKey, defaultOnMarker)
+	_, err := d.pool.Exec(ctx, freezeBuiltinPriorManagerSQL, BuiltinPriorManagerKey, defaultOnMarker)
 	return err
 }
 
-// builtinPriorEvidenceSQL is the pre-migration evidence predicate. Keep it identical in the bootstrap claim and
-// the early sandbox freeze: a seeded sandbox, an explicit enabled choice, or a disabled id with no default-on
-// retirement receipt proves this database had a manager before the built-in migration.
+// A seeded sandbox, an explicit enabled choice or a disable without a
+// default-on retirement receipt proves that a manager ran before migration.
 const builtinPriorEvidenceSQL = `EXISTS (SELECT FROM settings WHERE key='extension_sandbox' AND value->'seeded'='true')
 	OR EXISTS (SELECT FROM switches WHERE enabled->0 IS NOT NULL)
 	OR EXISTS (
 		SELECT FROM switches, jsonb_array_elements_text(disabled) AS choice(id)
-		WHERE NOT EXISTS (SELECT FROM settings WHERE key=$3 || choice.id)
+		WHERE NOT EXISTS (SELECT FROM settings WHERE key=$2 || choice.id)
 	)`
 
 // ModuleSwitch is the persisted JSON shape of the module choices.

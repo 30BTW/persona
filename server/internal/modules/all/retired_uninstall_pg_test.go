@@ -81,6 +81,8 @@ func seedRetiredEvidence(t *testing.T, d *db.DB, id string, proofs []extension.R
 	ctx := t.Context()
 	for _, proof := range proofs {
 		switch proof.Kind() {
+		case extension.RetiredEvidencePriorManager:
+			mustImport(t, d.PutSetting(ctx, db.BuiltinPriorManagerKey, true))
 		case extension.RetiredEvidenceDefaultOnReceipt:
 			if err := d.PutSetting(ctx, "migrations.default_on_builtin."+id, true); err != nil {
 				t.Fatal(err)
