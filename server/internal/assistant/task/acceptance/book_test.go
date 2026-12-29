@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"pgregory.net/rapid"
 )
 
 // PutSettings writes all of values or, when one of them is refused, none.
@@ -445,4 +446,146 @@ func TestACopyDoesNotReachTheBook(t *testing.T) {
 func jsonEqual(a Ask, want []byte) bool {
 	got, _ := json.Marshal(a)
 	return string(got) == string(want)
+}
+
+func TestSupersedeClearsBlockedDecisionAndBlockedWaitsHonorsSupervisionProgress(t *testing.T) {
+	ctx, st := t.Context(), &fakeSettings{}
+	b := st.asks()
+	asked := time.Date(2026, 12, 29, 5, 8, 0, 0, time.UTC)
+	answered := asked.Add(12 * time.Minute)
+	laterReview := asked.Add(30 * time.Minute)
+
+	b.Keep(ctx, "task", decision(asked), needsYou)
+	if _, _, _, err := b.RecordAnswer(ctx, nil, asked, db.TodoDecisionRow{
+		TodoID: "task", Choice: "B", CreatedAt: answered,
+	}, &agentdelivery.DecisionAnswerReceipt{
+		Delivery: "pending", Choice: "B", Answer: "B", DecisionAskedAt: asked,
+	}, noImages); err != nil {
+		t.Fatalf("RecordAnswer: %v", err)
+	}
+	blocked, _, ok, err := b.Delivered(ctx, "task", asked, agentdelivery.DecisionAnswerReceipt{
+		Delivery: "blocked", Choice: "B", Answer: "B", DecisionAskedAt: asked, LastError: "dialog open",
+	})
+	if err != nil || !ok || !blocked.Blocked() {
+		t.Fatalf("Delivered(blocked): ok=%v err=%v ask=%+v", ok, err, blocked)
+	}
+
+	// Blocked decision still waits while the task is open after userDecided cleared needs_user with no later review.
+	afterAnswer := NewTask(nil, nil, "").Reviewed("", asked, false, false, false)
+	if !blocked.BlockedWaits(afterAnswer) {
+		t.Fatal("BlockedWaits = false right after userDecided; want true while waiting for owner retry/hand-off")
+	}
+
+	// Once supervision moves to user_check, accepted, cancelled, closed, reopened, or a newer review, it stops waiting.
+	doneAt := laterReview
+	for _, tc := range []struct {
+		name string
+		task Task
+	}{
+		{"user_check", NewTask(nil, nil, "").Reviewed("user_check", time.Time{}, false, false, true)},
+		{"accepted", NewTask(nil, nil, "").Reviewed("accepted", time.Time{}, false, false, false)},
+		{"cancelled", NewTask(nil, nil, "").Reviewed("cancelled", laterReview, false, false, false)},
+		{"closed", NewTask(&doneAt, nil, db.DoneByReview).Reviewed("", asked, false, false, false)},
+		{"reopened", NewTask(nil, &laterReview, "").Reviewed("", asked, false, false, false)},
+		{"later_rework_review", NewTask(nil, nil, "").Reviewed("rework", laterReview, false, false, false)},
+	} {
+		if blocked.BlockedWaits(tc.task) {
+			t.Fatalf("BlockedWaits(%s) = true; want false once supervision moved on", tc.name)
+		}
+	}
+
+	// Supersede must retire a blocked decision too, clearing Delivery="blocked" while preserving AcceptedAt.
+	ended, superseded := b.Supersede(ctx, "task", "accepted for user verification")
+	if !superseded {
+		t.Fatal("Supersede on blocked decision returned ok=false; want true")
+	}
+	if ended.Blocked() || ended.Answer == nil || ended.Answer.Delivery != "none" || !ended.Superseded || !ended.AcceptedAt.Equal(answered) {
+		t.Fatalf("superseded blocked ask = %+v, answer = %+v", ended, ended.Answer)
+	}
+	if _, again := b.Supersede(ctx, "task", "repeat"); again {
+		t.Fatal("second Supersede should be a no-op")
+	}
+
+	// Persisted reload agrees and allows ClaimVerification for user_check.
+	reloaded := st.asks()
+	stored, found := reloaded.Ask("task")
+	if !found || stored.Blocked() || !stored.Superseded {
+		t.Fatalf("reloaded ask = found:%v %+v", found, stored)
+	}
+	userCheckTask := NewTask(nil, nil, "").Reviewed("user_check", time.Time{}, false, false, true)
+	if _, claimed := reloaded.ClaimVerification(ctx, "task", userCheckTask, true); !claimed {
+		t.Fatal("ClaimVerification(user_check) refused after Supersede of blocked decision")
+	}
+}
+
+func TestRapidBlockedWaitsAndSupersede(t *testing.T) {
+	base := time.Date(2026, 12, 29, 5, 8, 0, 0, time.UTC)
+	rapid.Check(t, func(rt *rapid.T) {
+		delivery := rapid.SampledFrom([]string{"", "none", "pending", "delivered", "blocked"}).Draw(rt, "delivery")
+		state := rapid.SampledFrom([]string{"", "needs_user", "rework", "user_check", "accepted", "cancelled"}).Draw(rt, "state")
+		closed := rapid.Bool().Draw(rt, "closed")
+		reopenDelta := rapid.IntRange(-60, 60).Draw(rt, "reopenDelta")
+		hasReopen := rapid.Bool().Draw(rt, "hasReopen")
+		refuseDelta := rapid.IntRange(-60, 60).Draw(rt, "refuseDelta")
+		hasRefuse := rapid.Bool().Draw(rt, "hasRefuse")
+
+		asked := base
+		ask := decision(asked)
+		if delivery != "" {
+			ask.AcceptedAt = asked.Add(time.Minute)
+			ask.Answer = &agentdelivery.DecisionAnswerReceipt{
+				Delivery:        delivery,
+				Choice:          "A",
+				Answer:          "A",
+				DecisionAskedAt: asked,
+			}
+		}
+
+		var doneAt, reopenedAt *time.Time
+		if closed {
+			d := asked.Add(10 * time.Minute)
+			doneAt = &d
+		}
+		if hasReopen {
+			r := asked.Add(time.Duration(reopenDelta) * time.Second)
+			reopenedAt = &r
+		}
+		var refusedAt time.Time
+		if hasRefuse {
+			refusedAt = asked.Add(time.Duration(refuseDelta) * time.Second)
+		}
+		task := NewTask(doneAt, reopenedAt, "").Reviewed(state, refusedAt, false, false, state == "user_check")
+
+		got := ask.BlockedWaits(task)
+		if delivery != "blocked" && got {
+			rt.Fatalf("non-blocked delivery %q returned BlockedWaits=true", delivery)
+		}
+		if (closed || state == "user_check" || state == "accepted" || state == "cancelled") && got {
+			rt.Fatalf("terminal/user_check task (closed=%v state=%q) returned BlockedWaits=true", closed, state)
+		}
+		if hasReopen && reopenedAt.After(asked) && got {
+			rt.Fatalf("reopened task after askedAt returned BlockedWaits=true")
+		}
+		if hasRefuse && refusedAt.After(asked) && got {
+			rt.Fatalf("later refusedAt after askedAt returned BlockedWaits=true")
+		}
+
+		// Supersede on any open or blocked decision always clears BlockedWaits and is idempotent.
+		st := &fakeSettings{}
+		b := st.asks()
+		b.Keep(context.Background(), "task", ask, needsYou)
+		ended, ok := b.Supersede(context.Background(), "task", "moved on")
+		wantSupersede := ask.AcceptedAt.IsZero() || delivery == "blocked"
+		if ok != wantSupersede {
+			rt.Fatalf("Supersede ok=%v, want %v (delivery=%q)", ok, wantSupersede, delivery)
+		}
+		if ok {
+			if ended.Blocked() || ended.BlockedWaits(task) || !ended.Superseded {
+				rt.Fatalf("superseded ask still blocked or not superseded: %+v", ended)
+			}
+			if _, again := b.Supersede(context.Background(), "task", "repeat"); again {
+				rt.Fatalf("second Supersede succeeded, want idempotent false")
+			}
+		}
+	})
 }

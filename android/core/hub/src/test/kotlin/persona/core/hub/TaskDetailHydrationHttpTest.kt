@@ -15,6 +15,7 @@ import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -30,6 +31,10 @@ class TaskDetailHydrationHttpTest {
         var failDetail: Boolean = false,
         var waiting: Boolean = false,
         var roundSince: String? = null,
+        var userCheck: Boolean = false,
+        var userCheckAskReady: Boolean = true,
+        var userCheckSince: String = "2026-12-26T08:48:00Z",
+        var decisionOutcome: Boolean = false,
     )
 
     private val tasks = ConcurrentHashMap<String, Task>()
@@ -53,12 +58,32 @@ class TaskDetailHydrationHttpTest {
 
     private fun row(id: String, task: Task, detail: Boolean): String {
         val agents = task.agent?.takeIf { detail }?.let { ",\"agents\":[{\"machine_id\":\"m1\",\"session_id\":\"$it\"}]" }.orEmpty()
+        if (task.userCheck) {
+            val askPending = if (task.userCheckAskReady) ",\"ask_pending\":true" else ""
+            val ask = if (detail && task.userCheckAskReady) {
+                ",\"ask\":{\"verdict\":\"✅ 做完了：请验收结果\",\"asked_at\":\"${task.userCheckSince}\"}"
+            } else {
+                ""
+            }
+            val sup = if (detail) ",\"supervision\":{\"supervisor\":\"conv_dir\",\"state\":\"user_check\"}" else ",\"supervisor\":\"conv_dir\""
+            return """{"id":"$id","title":"$id","phase":"pending_review","updated_at":"${task.updatedAt}"$askPending$sup$ask$agents}"""
+        }
         if (task.waiting) {
             val since = task.roundSince ?: task.updatedAt
-            val ask = if (detail) ",\"ask\":{\"asked_at\":\"$since\",\"question\":\"Decide?\"}" else ""
-            return """{"id":"$id","title":"$id","phase":"needs_you","updated_at":"${task.updatedAt}","ask_pending":true,"needs":{"kind":"decision","since":"$since"}$ask$agents}"""
+            val ask = if (detail) {
+                if (task.decisionOutcome) {
+                    ",\"ask\":{\"outcome\":\"decide\",\"verdict\":\"Choose alias\",\"asked_at\":\"$since\",\"question\":\"Decide?\",\"options\":[{\"label\":\"Fallback\",\"leads_to\":\"Continue\"}]}"
+                } else {
+                    ",\"ask\":{\"asked_at\":\"$since\",\"question\":\"Decide?\"}"
+                }
+            } else {
+                ""
+            }
+            val sup = if (detail && task.decisionOutcome) ",\"supervision\":{\"supervisor\":\"conv_dir\",\"state\":\"needs_user\"}" else ""
+            return """{"id":"$id","title":"$id","phase":"needs_you","updated_at":"${task.updatedAt}","ask_pending":true,"needs":{"kind":"decision","since":"$since"}$sup$ask$agents}"""
         }
-        return """{"id":"$id","title":"$id","phase":"working","updated_at":"${task.updatedAt}"$agents}"""
+        val sup = if (detail && task.decisionOutcome) ",\"supervision\":{\"supervisor\":\"conv_dir\",\"state\":\"\"}" else ""
+        return """{"id":"$id","title":"$id","phase":"working","updated_at":"${task.updatedAt}"$sup$agents}"""
     }
 
     private fun respond(request: RecordedRequest): MockResponse {
@@ -195,5 +220,73 @@ class TaskDetailHydrationHttpTest {
 
         assertTrue(api.todoNeedsDetail(Todo("t1", itemType = "task")))
         assertFalse(api.todoNeedsDetail(Todo("p1", itemType = "personal")))
+    }
+
+    @Test fun answeredNeedsUserThenUserCheckReplacesDecisionAcrossFrozenUpdatedAtAndTwoStepWindow() = runBlocking {
+        // Reproduces #48833: needs_user -> answered (working, omitempty ask_pending) -> user_check before ask ready
+        // -> user_check ask posted, all with frozen updated_at.
+        val task = Task(waiting = true, roundSince = "2026-12-26T05:08:00Z", decisionOutcome = true)
+        tasks["t1"] = task
+        val api = api()
+
+        val needsUser = api.row()
+        assertEquals("decide", needsUser.ask?.outcome)
+        assertEquals("needs_user", needsUser.supervision?.state)
+        assertEquals(1, detailReads())
+
+        // 13:20: answered -> working (server omits ask_pending and ask; updated_at stays frozen).
+        task.waiting = false
+        val working = api.row()
+        assertNull(working.ask)
+        assertEquals(false, working.askPending)
+        assertEquals("", working.supervision?.state)
+        assertEquals(2, detailReads())
+
+        // 13:48 step 1: supervision writes user_check before JudgeAcceptance posts the verification ask.
+        task.userCheck = true
+        task.userCheckAskReady = false
+        val userCheckPendingAsk = api.row()
+        assertNull(userCheckPendingAsk.ask)
+        assertEquals("user_check", userCheckPendingAsk.supervision?.state)
+        assertEquals(3, detailReads())
+
+        // 13:48 step 2: JudgeAcceptance posts the verification ask (ask_pending=true, updated_at still frozen).
+        task.userCheckAskReady = true
+        val userCheckReady = api.row()
+        assertEquals("✅ 做完了：请验收结果", userCheckReady.ask?.verdict)
+        assertNull(userCheckReady.ask?.outcome)
+        assertEquals("user_check", userCheckReady.supervision?.state)
+        assertEquals(4, detailReads())
+
+        // 14:07 poll (unchanged): dedups without extra detail reads and keeps the user_check ask.
+        val steady = api.row()
+        assertEquals("✅ 做完了：请验收结果", steady.ask?.verdict)
+        assertEquals(4, detailReads())
+    }
+
+    @Test fun ownerWaitingUserCheckRowIsPrioritizedAheadOfTenWorkingRows() = runBlocking {
+        // 12 working tasks sorted before z_task (which transitions from needs_user to user_check).
+        repeat(12) { idx -> tasks["a_${idx.toString().padStart(2, '0')}"] = Task() }
+        val target = Task(waiting = true, roundSince = "2026-12-26T05:08:00Z", decisionOutcome = true)
+        tasks["z_target"] = target
+        val api = api()
+
+        val initial = api.todoList().todos.single { it.id == "z_target" }
+        assertEquals("decide", initial.ask?.outcome)
+        assertEquals(1, detailReads())
+
+        // All 12 working tasks bump updated_at while z_target transitions to user_check with frozen updated_at.
+        tasks.forEach { (id, t) ->
+            if (id != "z_target") t.updatedAt = "2026-12-26T02:00:00Z"
+        }
+        target.waiting = false
+        target.userCheck = true
+        target.userCheckAskReady = true
+
+        val refreshed = api.todoList().todos.single { it.id == "z_target" }
+        assertEquals(11, detailReads()) // 1 initial + 10 bounded reads (z_target prioritized + 9 working rows)
+        assertEquals("✅ 做完了：请验收结果", refreshed.ask?.verdict)
+        assertNull(refreshed.ask?.outcome)
+        assertEquals("user_check", refreshed.supervision?.state)
     }
 }

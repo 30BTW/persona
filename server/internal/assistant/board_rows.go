@@ -159,7 +159,7 @@ func (s *Service) acceptanceRoundsOf(ctx context.Context, includeReturned bool, 
 	var out []awaitingAccept
 	for id, a := range asks {
 		t, ok := s.todoNow(id)
-		if !ok || !a.Waits(taskFacts(t), policy, includeReturned) && !(a.Blocked() && t.DoneAt == nil && !a.Stale(taskFacts(t))) {
+		if !ok || !a.Waits(taskFacts(t), policy, includeReturned) && !a.BlockedWaits(taskFacts(t)) {
 			continue
 		}
 		var review *TaskReview

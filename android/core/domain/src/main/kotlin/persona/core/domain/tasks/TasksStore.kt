@@ -2588,6 +2588,17 @@ class TasksStore(
             chosen = text.trim(),
             outcome = TaskAnswerOutcome(result.delivery, result.deliveryRef),
         )
+        val settled = effectiveDelivery != TaskAnswerDelivery.Pending &&
+            effectiveDelivery != TaskAnswerDelivery.RecordedRefused
+        if (settled && askedAt.isNotBlank()) {
+            synchronized(todosLock) {
+                acceptedAsks += todoId to askedAt
+                _todos.update { rows ->
+                    rows.map { if (it.id == todoId && it.ask?.askedAt == askedAt) it.withoutSettledAsk(askedAt) else it }
+                }
+            }
+            api.noteTodoActionResolved(todoId = todoId, clearAskAt = askedAt)
+        }
         reloadTodos()
         return result.copy(delivery = effectiveDelivery)
     }
@@ -2669,10 +2680,23 @@ class TasksStore(
                 })
             } else outcomes
         }
-        if (settled.status == TodoAnswerDeliveryStatus.Delivered && settled.round.isNotBlank()) {
+        if ((settled.status == TodoAnswerDeliveryStatus.Delivered ||
+                settled.status == TodoAnswerDeliveryStatus.RecordedForSupervisor) &&
+            settled.round.isNotBlank()
+        ) {
             synchronized(todosLock) {
                 acceptedAsks += settled.todoId to settled.round
+                _todos.update { rows ->
+                    rows.map {
+                        if (it.id == settled.todoId && it.ask?.askedAt == settled.round) {
+                            it.withoutSettledAsk(settled.round)
+                        } else {
+                            it
+                        }
+                    }
+                }
             }
+            scope.launch { api.noteTodoActionResolved(todoId = settled.todoId, clearAskAt = settled.round) }
         }
         if (triggerReload) {
             reloadTodos()
@@ -2684,7 +2708,11 @@ class TasksStore(
         if (cache != null) scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val cached = try { cache.read() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
             if (!cached.isNullOrEmpty()) synchronized(todosLock) {
-                if (answered == null && _todos.value.isEmpty()) { written = cached; _todos.value = cached }
+                if (answered == null && _todos.value.isEmpty()) {
+                    val sanitized = cached.map { it.withoutStaleDecisionOnUserCheck() }
+                    written = sanitized
+                    _todos.value = sanitized
+                }
             }
         }
         if (externalTodoSendSettlements != null) {
@@ -2803,6 +2831,28 @@ internal fun Todo.withoutSettledAsk(
     return copy(
         ask = if (clearTopAsk) null else ask,
         supervision = updatedSupervision,
+        view = updatedView,
+    )
+}
+
+/** Drops any pre-fix stale `needs_user` / blocked decision ask persisted onto a `user_check` row on cold boot. */
+internal fun Todo.withoutStaleDecisionOnUserCheck(): Todo {
+    if (reviewState != "user_check") return this
+    val topAsk = ask
+    val staleTopAsk = topAsk != null && (topAsk.outcome == "decide" || topAsk.isBlockedDelivery)
+    val staleViewBlocked = view?.asks?.any { it.isBlockedDelivery || it.kind == "decision" } == true
+    if (!staleTopAsk && !staleViewBlocked) return this
+    val remainingAsks = view?.asks?.filterNot { it.isBlockedDelivery || it.kind == "decision" }?.takeIf { it.isNotEmpty() }
+    val updatedView = view?.let { summary ->
+        val nextReason = if (summary.reason == TodoReason.OwnerDecides || summary.reason == TodoReason.CanWait) {
+            TodoReason.Unknown("")
+        } else {
+            summary.reason
+        }
+        summary.copy(reason = nextReason, asks = remainingAsks)
+    }
+    return copy(
+        ask = if (staleTopAsk) null else ask,
         view = updatedView,
     )
 }

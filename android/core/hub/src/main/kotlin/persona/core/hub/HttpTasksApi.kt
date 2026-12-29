@@ -1106,7 +1106,12 @@ class HttpTasksApi internal constructor(
                     )
                 val matchesAskedAt = clearAskAt != null && clearAskAt.isNotBlank() && rowAsk.askedAt == clearAskAt
                 if (matchesExpected || matchesAskedAt) {
-                    next = next.copy(ask = null)
+                    val sup = next.supervision
+                    next = next.copy(
+                        ask = null,
+                        askPending = false,
+                        supervision = if (sup?.state == "needs_user") sup.copy(state = "") else sup,
+                    )
                 }
             }
             if (!planId.isNullOrBlank() && next.planId == planId) {
@@ -1208,13 +1213,36 @@ class HttpTasksApi internal constructor(
         previous: CachedTodoList?,
         activeNotModifiedCount: Int = 0,
     ): List<Todo> {
+        val prevById = previous?.snapshot?.todos?.associateBy { it.id }.orEmpty()
+        // Snapshot per-row cache state once to select up to MAX_BOUNDED_DETAIL_ENRICHMENT candidates, prioritizing
+        // owner-waiting rows (NeedsYou / PendingReview / ask_pending) so user_check and decision transitions are never
+        // starved behind background working tasks.
+        val priorityCandidates = ArrayList<Int>()
+        val regularCandidates = ArrayList<Int>()
+        synchronized(todoCacheLock) {
+            for ((idx, row) in rows.withIndex()) {
+                val known = knownTodos[row.id]
+                val hasDetailRev = detailRevisions.containsKey(row.id)
+                val old = known ?: prevById[row.id]
+                if (!row.needsBoundedDetail(old, hasDetailRev)) continue
+                if (row.isOwnerWaiting()) priorityCandidates += idx else regularCandidates += idx
+            }
+        }
+        val enrichIndices = HashSet<Int>(MAX_BOUNDED_DETAIL_ENRICHMENT)
+        for (idx in priorityCandidates) {
+            if (enrichIndices.size >= MAX_BOUNDED_DETAIL_ENRICHMENT) break
+            enrichIndices += idx
+        }
+        for (idx in regularCandidates) {
+            if (enrichIndices.size >= MAX_BOUNDED_DETAIL_ENRICHMENT) break
+            enrichIndices += idx
+        }
         val merged = ArrayList<Todo>(rows.size)
-        var detailReads = 0
         for ((idx, row) in rows.withIndex()) {
             val (known, hasDetailRev, rowStartVersion) = synchronized(todoCacheLock) {
                 Triple(knownTodos[row.id], detailRevisions.containsKey(row.id), todoCacheVersions[row.id] ?: 0L)
             }
-            val old = known ?: previous?.snapshot?.todos?.firstOrNull { it.id == row.id }
+            val old = known ?: prevById[row.id]
             val owner = row.manager ?: old?.manager
             var next = row.mergeInto(old, owner)
             if (old != null && isOlderTodoRevision(next.updatedAt, old.updatedAt)) {
@@ -1228,8 +1256,7 @@ class HttpTasksApi internal constructor(
                 merged += known
                 continue
             }
-            if (detailReads < MAX_BOUNDED_DETAIL_ENRICHMENT && row.needsBoundedDetail(old, hasDetailRev)) {
-                detailReads++
+            if (idx in enrichIndices && row.needsBoundedDetail(old, hasDetailRev)) {
                 val enrichedCommit = readBoundedCoreDetail(row.id, owner, old, floorUpdatedAt = next.updatedAt)
                 if (enrichedCommit != null) {
                     val (enriched, committedVersion) = enrichedCommit

@@ -200,19 +200,27 @@ func (b *Book) Explain(ctx context.Context, task string, asked time.Time, respon
 	b.note(ctx, task, asked, func(a *Ask) bool { a.Response = response; return true })
 }
 
-// Supersede ends task's open decision because its supervision moved on, for reason; never as the owner's choice (#13112).
+// Supersede ends task's open or delivery-blocked decision because its supervision moved on, for reason; never as the
+// owner's choice (#13112).
 func (b *Book) Supersede(ctx context.Context, task, reason string) (_ Ask, ok bool) {
 	defer b.mu.Unlock()
 	if !b.lock(ctx) {
 		return Ask{}, false
 	}
 	a := b.asks[task]
-	if a == nil || !a.IsDecision() || !a.AcceptedAt.IsZero() {
+	if a == nil || !a.IsDecision() || !a.AcceptedAt.IsZero() && !a.Blocked() {
 		return Ask{}, false
 	}
-	a.AcceptedAt = time.Now().UTC()
+	if a.AcceptedAt.IsZero() {
+		a.AcceptedAt = time.Now().UTC()
+	}
 	if !a.Deadline.IsZero() && a.DueAt.IsZero() {
 		a.DueAt = a.AcceptedAt
+	}
+	if a.Blocked() {
+		cp := *a.Answer
+		cp.Delivery = "none"
+		a.Answer = &cp
 	}
 	a.Superseded, a.SupersededReason = true, reason
 	b.saveOrLog(ctx)

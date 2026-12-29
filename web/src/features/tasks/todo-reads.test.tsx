@@ -252,6 +252,51 @@ it("drops the detail's ask when a Core task summary has no open ask pending", ()
   expect(todoWithDetail(summaryRow, { loading: true, data: detailTodo }).ask).toBeUndefined();
 });
 
+it("drops a stale needs_user or blocked decision ask when a Core summary moves to pending_review or working with frozen updated_at", () => {
+  const decideAsk: NonNullable<Todo["ask"]> = {
+    outcome: "decide",
+    verdict: "Which remote alias?",
+    asked_at: at,
+    options: [
+      { label: "Use fallback path", leads_to: "Continue with fallback workspace" },
+      { label: "Provide host alias", leads_to: "Sync against custom remote host" },
+    ],
+  };
+  const needsUserDetail: Todo = {
+    ...full,
+    phase: "needs_you",
+    ask_pending: true,
+    ask: decideAsk,
+    supervision: { supervisor: "dir-1", state: "needs_user" },
+    decision_review: { review_at: at, dismissal_id: "dismiss-1" },
+    decision_later: { round_at: at, later_until: "2026-12-02T08:00:00Z", receipt: "later-1" as TodoDecisionLaterReceipt },
+  };
+  // 1. Answered -> working (omitempty ask_pending absent, updated_at frozen, settled snapshot).
+  const workingRow = coreSummary({ phase: "working" });
+  const workingMerged = todoWithDetail(workingRow, { loading: false, data: needsUserDetail });
+  expect(workingMerged.ask).toBeUndefined();
+  expect(workingMerged.phase).toBe("working");
+
+  // 2. Promoted to user_check (pending_review + ask_pending: true) while cached detail still holds the old decide ask.
+  const userCheckRow = coreSummary({ phase: "pending_review", ask_pending: true });
+  const userCheckLoading = todoWithDetail(userCheckRow, { loading: true, data: needsUserDetail });
+  expect(userCheckLoading.ask).toBeUndefined();
+  expect(userCheckLoading.decision_review).toBeUndefined();
+  expect(userCheckLoading.decision_later).toBeUndefined();
+  expect(userCheckLoading.supervision?.state).toBe("user_check");
+
+  const userCheckSettled = todoWithDetail(userCheckRow, { loading: false, data: needsUserDetail });
+  expect(userCheckSettled.ask).toBeUndefined();
+  expect(userCheckSettled.supervision?.state).toBe("user_check");
+
+  // 3. Blocked decision ask on cached detail is also dropped on pending_review.
+  const blockedDetail: Todo = {
+    ...needsUserDetail,
+    ask: { ...decideAsk, delivery: "blocked", chosen: "Use fallback path" },
+  };
+  expect(todoWithDetail(userCheckRow, { loading: true, data: blockedDetail }).ask).toBeUndefined();
+});
+
 it("honors a row that carries the decision fields and omits them", () => {
   const detailTodo: Todo = {
     ...full,

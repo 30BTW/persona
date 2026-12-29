@@ -296,7 +296,13 @@ export function todoWithDetail(row: Todo | undefined, detail: Snapshot<Todo | nu
   const rowIsNewer = timeMs(row.updated_at) > timeMs(full.updated_at);
   // a card whose version moved is about to be read again: until then the list's row is the newer one
   const reread = !!row.card_version && row.card_version !== full.card_version;
-  if (!detail.loading && !detail.error && !rowIsNewer && !reread) return full;
+  const staleDecision = row.phase === "pending_review" && (full.ask?.outcome === "decide" || full.ask?.delivery === "blocked");
+  const phaseMoved = row.core_summary === true && (
+    staleDecision ||
+    (row.phase !== undefined && full.phase !== undefined && row.phase !== full.phase) ||
+    (row.ask_pending !== true && full.ask !== undefined)
+  );
+  if (!detail.loading && !detail.error && !rowIsNewer && !reread && !phaseMoved) return full;
   const listCloseGuardAuthoritative = row.close_guard !== undefined || row.close_guard_known === true || row.view !== undefined;
   const preservedCloseGuard = listCloseGuardAuthoritative ? {} : { close_guard: full.close_guard };
   // Only a Core task summary (`taskSummaryToTodo` row) structurally omits the detail-only decision fields, so it
@@ -304,18 +310,22 @@ export function todoWithDetail(row: Todo | undefined, detail: Snapshot<Todo | nu
   // A row that carries the fields (detail, card or legacy) states their absence itself: a legacy `/todos?fields=list`
   // row can also hold a phase and no notes preview, but its omission is authoritative. An explicit own undefined is a
   // confirmed clear (reconcileTodoAnswerRow, DecisionLater.saved), and the summary's ask_pending disproves an ask when
-  // absent.
+  // absent; a pending_review (user_check) summary also disproves a stale needs_user/blocked decision ask.
   const has = (key: "ask" | "decision_review" | "decision_later") => Object.prototype.hasOwnProperty.call(row, key);
   const summaryOnly = row.core_summary === true && row.phase !== undefined && row.notes === undefined
     && row.card_version === undefined && row.notes_preview === undefined;
   const decision = summaryOnly
     ? {
-        ask: has("ask") || row.ask_pending !== true ? row.ask : full.ask,
-        decision_review: has("decision_review") ? row.decision_review : full.decision_review,
-        decision_later: has("decision_later") ? row.decision_later : full.decision_later,
+        ask: has("ask") || row.ask_pending !== true || staleDecision ? row.ask : full.ask,
+        decision_review: has("decision_review") || staleDecision ? row.decision_review : full.decision_review,
+        decision_later: has("decision_later") || staleDecision ? row.decision_later : full.decision_later,
       }
     : { ask: row.ask, decision_review: row.decision_review, decision_later: row.decision_later };
   if (row.notes !== undefined) return rowIsNewer ? row : { ...row, ...preservedCloseGuard, ...decision, supervision: full.supervision };
+  const mergedSupervision = rowIsNewer || phaseMoved ? mergeProjectedSupervision(row.supervision, full.supervision) : full.supervision;
+  const supervision = phaseMoved && row.phase !== "needs_you" && !row.supervision?.state && mergedSupervision?.state === "needs_user"
+    ? { ...mergedSupervision, state: undefined }
+    : mergedSupervision;
   return {
     ...row,
     manager: row.manager ?? full.manager,
@@ -325,7 +335,7 @@ export function todoWithDetail(row: Todo | undefined, detail: Snapshot<Todo | nu
     planned_run: full.planned_run,
     ...preservedCloseGuard,
     ...decision,
-    supervision: rowIsNewer ? mergeProjectedSupervision(row.supervision, full.supervision) : full.supervision,
+    supervision,
   };
 }
 

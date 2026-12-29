@@ -946,6 +946,113 @@ class TodoAnswerDeliveryOutcomesTest {
         )
     }
 
+    @Test fun routedAnswerAndSupervisorHandoffSettlementClearStaleDecisionAskAndColdCacheSanitizesUserCheck() = runTest {
+        val scope = TestScope(StandardTestDispatcher(testScheduler))
+        val events = MutableSharedFlow<ServerEvent>(extraBufferCapacity = 16)
+        val connection = object : HubConnection {
+            override val state = MutableStateFlow<ConnectionState>(ConnectionState.Connecting)
+            override val events = events
+            override val currentHello = MutableStateFlow<SocketHello?>(
+                SocketHello(1L, Hello(hubId = "hub", todoSendState = 1)),
+            )
+            override fun reconnect() = Unit
+            override fun send(message: JsonObject) = true
+        }
+        val askedAt = "2026-12-29T05:08:00Z"
+        val decisionTodo = Todo(
+            id = "todo-routed",
+            title = "Sync host config",
+            ask = TodoAsk(outcome = "decide", verdict = "Which alias?", askedAt = askedAt),
+            supervision = persona.core.contracts.Supervision(supervisor = "conv_dir", state = "needs_user"),
+            view = TodoSummary(
+                phase = persona.core.contracts.generated.TodoPhase.NeedsYou,
+                section = persona.core.contracts.generated.TodoListSection.NeedsYou,
+                reason = persona.core.contracts.generated.TodoReason.OwnerDecides,
+                asks = listOf(OwnerAsk(id = "todo:decision@$askedAt", kind = "decision", home = "todo", round = askedAt)),
+            ),
+        )
+        val pendingTodo = decisionTodo.copy(id = "todo-handoff")
+        val staleCachedUserCheck = Todo(
+            id = "todo-cached-user-check",
+            title = "Already in user_check on disk",
+            ask = TodoAsk(outcome = "decide", verdict = "Old decision", askedAt = askedAt),
+            supervision = persona.core.contracts.Supervision(supervisor = "conv_dir", state = "user_check"),
+            view = TodoSummary(
+                phase = persona.core.contracts.generated.TodoPhase.Ready,
+                section = persona.core.contracts.generated.TodoListSection.JustFinished,
+                reason = persona.core.contracts.generated.TodoReason.OwnerDecides,
+                asks = listOf(OwnerAsk(id = "todo:decision@$askedAt", kind = "decision", home = "todo", round = askedAt, delivery = ASK_DELIVERY_BLOCKED, chosen = "Fallback")),
+            ),
+        )
+        val resolvedNotified = mutableListOf<Pair<String, String?>>()
+        var serverTodos = listOf(decisionTodo, pendingTodo)
+        val api = object : TasksApi {
+            override val features = MutableStateFlow(setOf("todo_asks"))
+            override suspend fun todos() = serverTodos
+            override suspend fun noteTodoActionResolved(todoId: String, clearAskAt: String?, planId: String?, resolvedPlanState: String?) {
+                resolvedNotified += todoId to clearAskAt
+            }
+            override suspend fun routeWithDelivery(
+                conversation: String,
+                todoId: String,
+                text: String,
+                askedAt: String?,
+                operationId: String?,
+            ): RoutedAnswerResult {
+                val delivery = if (todoId == "todo-routed") TaskAnswerDelivery.RecordedForSupervisor else TaskAnswerDelivery.Pending
+                return RoutedAnswerResult(
+                    item = FeedItem(id = "f-$todoId", conversation = conversation, kind = "routed", ref = todoId, at = "2026-12-29T05:20:00Z"),
+                    delivery = delivery,
+                    deliveryRef = if (delivery == TaskAnswerDelivery.Pending) "ref-$todoId" else null,
+                )
+            }
+            override suspend fun feed(conversation: String, since: String?) = FeedResponse(emptyList())
+            override suspend fun startPlan(id: String, remember: Boolean): TaskPlan = error("unused")
+            override suspend fun dismissPlan(id: String): TaskPlan = error("unused")
+            override suspend fun retryTask(todoId: String): Todo = error("unused")
+            override suspend fun removeTask(todoId: String) = Unit
+            override suspend fun route(conversation: String, todoId: String, text: String): FeedItem = error("unused")
+            override suspend fun today(conversation: String): FeedItem = error("unused")
+            override suspend fun mainConversation(): String? = null
+            override suspend fun inboxReply(itemId: String, text: String, card: String?) = Unit
+        }
+        val diskCache = object : TodoCache {
+            override suspend fun read() = listOf(staleCachedUserCheck)
+            override suspend fun write(todos: List<Todo>) = Unit
+        }
+        val store = TasksStore(api, connection, scope, cache = diskCache, clock = fixedClock)
+        scope.advanceUntilIdle()
+
+        // 1. Cold-boot disk cache sanitization immediately drops stale decide/blocked ask on a user_check row.
+        val bootRow = store.todos.value.single { it.id == "todo-cached-user-check" }
+        assertNull(bootRow.ask)
+        assertFalse(bootRow.isBlockedDecision)
+        assertEquals("user_check", bootRow.supervision?.state)
+
+        // Load active rows into store.
+        store.reloadTodos()
+        scope.advanceUntilIdle()
+
+        // 2. sendRoutedAnswer settling immediately to RecordedForSupervisor strips the ask locally and notifies cache.
+        val routed = store.sendRoutedAnswer("conv_dir", "Use fallback path", "todo-routed", askedAt, operationId = "op-1")
+        scope.advanceUntilIdle()
+        assertEquals(TaskAnswerDelivery.RecordedForSupervisor, routed.delivery)
+        val afterRouted = store.todos.value.single { it.id == "todo-routed" }
+        assertNull(afterRouted.ask)
+        assertEquals("", afterRouted.supervision?.state)
+        assertTrue(("todo-routed" to askedAt) in resolvedNotified)
+
+        // 3. Pending routed answer later settling via TodoSendStateEvent to Delivered also clears ask locally and notifies cache.
+        val pending = store.sendRoutedAnswer("conv_dir", "Use fallback path", "todo-handoff", askedAt, operationId = "op-handoff")
+        scope.advanceUntilIdle()
+        assertEquals(TaskAnswerDelivery.Pending, pending.delivery)
+        events.tryEmit(TodoSendStateEvent("todo-handoff", "op-handoff", "delivered", "2026-12-29T05:21:00Z", socketGeneration = 1L))
+        scope.advanceUntilIdle()
+        val afterHandoff = store.todos.value.single { it.id == "todo-handoff" }
+        assertNull(afterHandoff.ask)
+        assertTrue(("todo-handoff" to askedAt) in resolvedNotified)
+    }
+
     private fun findOutcomesFixture(): File {
         var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
         repeat(6) {

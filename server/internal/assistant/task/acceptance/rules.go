@@ -57,6 +57,14 @@ func (a *Ask) PendingFeedback() *acceptfeedback.Round {
 // Blocked: the recorded answer was refused by the Agent's computer before anything was typed (#25490).
 func (a *Ask) Blocked() bool { return a.Answer != nil && a.Answer.Delivery == "blocked" }
 
+// BlockedWaits reports that a's recorded answer is still blocked for owner retry and has not been superseded by task
+// completion, reopen, personal verification (user_check), terminal acceptance/cancellation, or a later review round.
+func (a *Ask) BlockedWaits(t Task) bool {
+	return a.Blocked() && t.doneAt == nil && !a.Stale(t) &&
+		t.state != "user_check" && t.state != "accepted" && t.state != "cancelled" &&
+		!t.refusedAt.After(a.AskedAt)
+}
+
 // Held: a decision that waits for a briefing to bring it to the owner.
 func (a *Ask) Held() bool {
 	return a != nil && a.IsDecision() && a.ForBriefing && !a.AskedAt.IsZero() && a.AcceptedAt.IsZero() && a.AgentReply == nil

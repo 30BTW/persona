@@ -8,11 +8,13 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import persona.core.contracts.DecisionReview
 import persona.core.contracts.JsonCodec
 import persona.core.contracts.Supervision
 import persona.core.contracts.Todo
 import persona.core.contracts.TodoAgent
 import persona.core.contracts.TodoAsk
+import persona.core.contracts.TodoDecisionLater
 import persona.core.contracts.generated.CoreTaskIdle
 import persona.core.contracts.generated.CoreTaskIdleReason
 import persona.core.contracts.generated.CoreTaskNeeds
@@ -25,6 +27,7 @@ import persona.core.contracts.generated.RolePipelineEffectiveState
 import persona.core.contracts.generated.TodoBoardDue
 import persona.core.contracts.generated.TodoBoardDueGroup
 import persona.core.contracts.generated.TodoBoardDueKey
+import persona.core.contracts.generated.TodoDecisionOption
 import persona.core.contracts.generated.TodoLine
 import persona.core.contracts.generated.TodoLineKey
 import persona.core.contracts.generated.TodoListSection
@@ -33,6 +36,7 @@ import persona.core.contracts.generated.TodoReason
 import persona.core.contracts.generated.TodoSummary
 import persona.core.contracts.generated.TodoID
 import persona.core.domain.tasks.assistantEntries
+import persona.core.domain.tasks.isBlockedDecision
 import persona.core.domain.tasks.recheckDecision
 import persona.core.domain.tasks.trayNeedsYou
 
@@ -727,6 +731,150 @@ class TaskDomainSupportTest {
         assertNull(finishedIdle.startError)
         assertNull(finishedIdle.failedStartSuperseded)
         assertEquals(TodoReason.Unknown(""), finishedIdle.view?.reason)
+    }
+
+    @Test fun staleNeedsUserDecisionClearedAcrossAnswerWorkingAndUserCheckTransitions() {
+        val createdAt = "2026-12-29T05:00:00Z"
+        val askedAt = "2026-12-29T05:08:00Z"
+        val userCheckAt = "2026-12-29T05:48:00Z"
+        val checkNow = Instant.parse("2026-12-29T06:07:00Z").toEpochMilli()
+        val cachedNeedsUser = Todo(
+            id = "todo_48833",
+            title = "Sync remote host config",
+            origin = "conv_dir",
+            directionId = "conv_dir",
+            effectiveDirectionId = "conv_dir",
+            createdAt = createdAt,
+            updatedAt = createdAt,
+            phase = CoreTaskPhase.NeedsYou,
+            askPending = true,
+            needs = CoreTaskNeeds(CoreTaskNeedsKind.Decision, askedAt),
+            ask = TodoAsk(
+                outcome = "decide",
+                verdict = "Which remote alias should be used?",
+                askedAt = askedAt,
+                question = "Provide the target alias or continue with fallback.",
+                options = listOf(
+                    TodoDecisionOption(label = "Use fallback path", leadsTo = "Continue with fallback"),
+                    TodoDecisionOption(label = "Provide host alias", leadsTo = "Use custom remote host"),
+                ),
+            ),
+            supervision = Supervision(supervisor = "conv_dir", state = "needs_user"),
+            decisionReview = DecisionReview(reviewAt = askedAt, dismissalId = "dism-1"),
+            decisionLater = TodoDecisionLater(roundAt = askedAt, laterUntil = "2026-12-29T09:00:00Z", receipt = "later-1"),
+            view = TodoSummary(
+                phase = TodoPhase.NeedsYou,
+                section = TodoListSection.NeedsYou,
+                reason = TodoReason.OwnerDecides,
+                since = askedAt,
+                asks = listOf(
+                    OwnerAsk(
+                        id = "todo:decision@$askedAt",
+                        kind = "decision",
+                        home = "todo",
+                        round = askedAt,
+                    ),
+                ),
+            ),
+        )
+
+        // 1. Answered -> working summary omits ask_pending (server omitempty) and keeps updated_at frozen.
+        val workingSummary = JsonCodec.decodeFromJsonElement(
+            CoreTaskRowWire.serializer(),
+            raw("""{"id":"todo_48833","title":"Sync remote host config","phase":"working","updated_at":"$createdAt","supervisor":"conv_dir","effective_direction_id":"conv_dir"}"""),
+        )
+        assertTrue(workingSummary.needsBoundedDetail(cachedNeedsUser, detailed = true))
+        val mergedWorking = workingSummary.mergeInto(cachedNeedsUser, "assistant")
+        assertNull(mergedWorking.ask)
+        assertEquals(false, mergedWorking.askPending)
+        assertEquals("", mergedWorking.supervision?.state)
+        assertEquals("conv_dir", mergedWorking.supervision?.supervisor)
+        assertEquals(TodoReason.Unknown(""), mergedWorking.view?.reason)
+        assertNull(mergedWorking.view?.asks)
+        val workingEntries = assistantEntries(
+            "conv_dir", "conv_main", listOf(mergedWorking), emptyList(), emptyList(), emptyList(), emptyList(), checkNow,
+        )
+        assertTrue(workingEntries.needsYou.none { it.key == "task:todo_48833" })
+
+        // 2. Detail read after answer omits ask, ask_pending, decision_review, and decision_later: all must clear.
+        val workingDetailRaw = raw(
+            """{"id":"todo_48833","title":"Sync remote host config","notes":"sync","phase":"working","updated_at":"$createdAt","supervision":{"supervisor":"conv_dir","state":""}}""",
+        )
+        val mergedWorkingDetail = requireNotNull(mergeCoreTaskDetail(cachedNeedsUser, workingDetailRaw, "assistant"))
+        assertNull(mergedWorkingDetail.ask)
+        assertNull(mergedWorkingDetail.decisionReview)
+        assertNull(mergedWorkingDetail.decisionLater)
+        assertEquals(false, mergedWorkingDetail.askPending)
+        assertEquals("", mergedWorkingDetail.supervision?.state)
+        assertNull(mergedWorkingDetail.view?.asks)
+
+        // 3. Direct summary transition needs_user -> pending_review (user_check) with ask_pending=true and frozen updated_at:
+        //    must evict the stale outcome="decide" ask immediately and still request bounded detail for the new user_check ask.
+        val userCheckSummary = JsonCodec.decodeFromJsonElement(
+            CoreTaskRowWire.serializer(),
+            raw("""{"id":"todo_48833","title":"Sync remote host config","phase":"pending_review","ask_pending":true,"updated_at":"$createdAt","supervisor":"conv_dir","effective_direction_id":"conv_dir"}"""),
+        )
+        assertTrue(userCheckSummary.needsBoundedDetail(cachedNeedsUser, detailed = true))
+        val mergedUserCheckSummary = userCheckSummary.mergeInto(cachedNeedsUser, "assistant")
+        assertNull(mergedUserCheckSummary.ask)
+        assertEquals(true, mergedUserCheckSummary.askPending)
+        assertEquals("user_check", mergedUserCheckSummary.supervision?.state)
+        assertEquals(TodoPhase.Ready, mergedUserCheckSummary.view?.phase)
+        assertEquals(TodoReason.Unknown(""), mergedUserCheckSummary.view?.reason)
+        assertNull(mergedUserCheckSummary.view?.asks)
+        // Because ask was evicted while ask_pending=true, a subsequent poll retries detail hydration automatically.
+        assertTrue(userCheckSummary.needsBoundedDetail(mergedUserCheckSummary, detailed = true))
+
+        // 4. Authoritative user_check detail installs the new verification ask and clears stale decision metadata;
+        //    unchanged subsequent polls dedup cleanly.
+        val userCheckDetailRaw = raw(
+            """{"id":"todo_48833","title":"Sync remote host config","notes":"sync","phase":"pending_review","ask_pending":true,"updated_at":"$createdAt","supervision":{"supervisor":"conv_dir","state":"user_check"},"ask":{"verdict":"✅ 做完了：请验收结果","asked_at":"$userCheckAt","summary":"Fallback workspace verified"}}""",
+        )
+        val mergedUserCheckDetail = requireNotNull(mergeCoreTaskDetail(cachedNeedsUser, userCheckDetailRaw, "assistant"))
+        assertEquals("✅ 做完了：请验收结果", mergedUserCheckDetail.ask?.verdict)
+        assertNull(mergedUserCheckDetail.ask?.outcome)
+        assertEquals(userCheckAt, mergedUserCheckDetail.ask?.askedAt)
+        assertEquals("user_check", mergedUserCheckDetail.supervision?.state)
+        assertNull(mergedUserCheckDetail.decisionReview)
+        assertNull(mergedUserCheckDetail.decisionLater)
+        assertFalse(mergedUserCheckDetail.isBlockedDecision)
+        assertFalse(userCheckSummary.needsBoundedDetail(mergedUserCheckDetail, detailed = true))
+
+        // 5. Blocked decision ask on both todo.ask and todo.view.asks is also cleared on PendingReview (user_check).
+        val cachedBlocked = cachedNeedsUser.copy(
+            ask = cachedNeedsUser.ask!!.copy(delivery = "blocked", chosen = "Use fallback path"),
+            view = cachedNeedsUser.view!!.copy(
+                asks = listOf(
+                    OwnerAsk(
+                        id = "todo:decision@$askedAt",
+                        kind = "decision",
+                        home = "todo",
+                        round = askedAt,
+                        delivery = "blocked",
+                        chosen = "Use fallback path",
+                    ),
+                ),
+            ),
+        )
+        assertTrue(cachedBlocked.isBlockedDecision)
+        val blockedToUserCheck = userCheckSummary.mergeInto(cachedBlocked, "assistant")
+        assertNull(blockedToUserCheck.ask)
+        assertNull(blockedToUserCheck.view?.asks)
+        assertFalse(blockedToUserCheck.isBlockedDecision)
+
+        // 6. A newer needs_user decision round evicts the older round's ask on summary merge.
+        val nextRoundSummary = CoreTaskRowWire(
+            id = "todo_48833",
+            title = "Sync remote host config",
+            phase = CoreTaskPhase.NeedsYou,
+            askPending = true,
+            updatedAt = createdAt,
+            needs = CoreTaskNeedsWire(kind = "decision", since = "2026-12-29T05:30:00Z"),
+        )
+        assertTrue(nextRoundSummary.needsBoundedDetail(cachedNeedsUser, detailed = true))
+        val mergedNextRound = nextRoundSummary.mergeInto(cachedNeedsUser, "assistant")
+        assertNull(mergedNextRound.ask)
+        assertTrue(nextRoundSummary.needsBoundedDetail(mergedNextRound, detailed = true))
     }
 
     private fun view(
