@@ -255,7 +255,7 @@ func TestTokensFailures(t *testing.T) {
 		var e *ext.Error
 		if err := h.Call("lark_tokens.user", call, nil); !errors.As(err, &e) || e.Code != c.code || strings.Contains(e.Message, "used-token") {
 			t.Errorf("%s: %v, want %s", c.name, err, c.code)
-		} else if c.code == "rate_limited" && string(e.Data) != `{"retry_after":30}` {
+		} else if c.code == "rate_limited" && string(e.Data) != `{"platform_code":99991400,"retry_after":30}` {
 			t.Errorf("%s: data %s", c.name, e.Data)
 		}
 	}

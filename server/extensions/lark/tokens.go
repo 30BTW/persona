@@ -309,15 +309,25 @@ func tokenFailure(err error) error {
 	if !errors.As(err, &e) {
 		return out
 	}
+	var data map[string]int
 	switch e.Kind {
 	case larkauth.ErrKindTransient:
 	case larkauth.ErrKindInvalidGrant:
 		out.Code = "invalid_grant"
 	case larkauth.ErrKindRateLimited:
 		out.Code = "rate_limited"
-		out.Data, _ = json.Marshal(map[string]int{"retry_after": int(e.RetryAfter.Seconds())})
+		data = map[string]int{"retry_after": int(e.RetryAfter.Seconds())}
 	default:
 		out.Code = "refused"
+	}
+	if e.Code != 0 {
+		if data == nil {
+			data = map[string]int{}
+		}
+		data["platform_code"] = e.Code
+	}
+	if data != nil {
+		out.Data, _ = json.Marshal(data)
 	}
 	return out
 }

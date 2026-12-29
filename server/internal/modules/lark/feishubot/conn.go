@@ -161,7 +161,7 @@ func (c *Conn) nextReconnectWait(backoff, retryAfter time.Duration, err error) t
 	c.mu.Lock()
 	interval, nonce := c.reconnectInterval, c.reconnectNonce
 	c.mu.Unlock()
-	return botcodec.WSReconnectDelay(backoff, interval, nonce, retryAfter, errorCode(err), c.jitterRand())
+	return botcodec.WSReconnectDelay(backoff, interval, nonce, retryAfter, tokenSourceErrorCode(err), c.jitterRand())
 }
 
 // Run keeps the connection up until ctx ends, reconnecting with backoff; the same failure is logged once.
@@ -211,10 +211,11 @@ func (c *Conn) endpointWithWait(ctx context.Context) (string, *clientConfig, boo
 	if c.api.tokens != nil {
 		raw, cfg, official, err := c.tokenSourceEndpoint(ctx)
 		if err != nil {
-			if errorCode(err) == botcodec.CodeMonthlyQuotaExceeded {
+			if tokenSourceErrorCode(err) == botcodec.CodeMonthlyQuotaExceeded {
 				c.api.recordQuotaRefusal()
+				return "", nil, false, 0, err
 			}
-			return "", nil, false, 0, err
+			return "", nil, false, tokenSourceRetryAfter(err), err
 		}
 		c.api.quota().RecordSuccess(gen)
 		return raw, cfg, official, 0, nil
@@ -271,18 +272,62 @@ func (c *Conn) endpointWithWait(ctx context.Context) (string, *clientConfig, boo
 // the dial itself still has to be wss with a verified TLS peer on that host before callbacks are marked official. A
 // private deployment's, or another host's, never is.
 func (c *Conn) tokenSourceEndpoint(ctx context.Context) (string, *clientConfig, bool, error) {
-	raw, ping, err := c.api.tokens.Endpoint(ctx)
+	var ep botcard.EndpointConfig
+	var err error
+	if src, ok := c.api.tokens.(botcard.EndpointConfigSource); ok {
+		ep, err = src.EndpointConfig(ctx)
+	} else {
+		raw, ping, e := c.api.tokens.Endpoint(ctx)
+		ep, err = botcard.NewEndpointConfig(raw, ping, 0, 0, 0), e
+	}
 	if err != nil {
 		return "", nil, false, err
 	}
+	raw := ep.URL()
 	if raw == "" {
 		return "", nil, false, &APIError{Op: "endpoint", Msg: "the token source answered no address"}
 	}
 	var cfg *clientConfig
-	if ping > 0 {
-		cfg = &clientConfig{PingInterval: int(min(ping/time.Second, time.Duration(math.MaxInt)))}
+	pingSec := 0
+	if ping := ep.Ping(); ping > 0 {
+		pingSec = int(min(ping/time.Second, time.Duration(math.MaxInt)))
+	}
+	rc, ri, rn := ep.ReconnectCount(), ep.ReconnectInterval(), ep.ReconnectNonce()
+	if pingSec > 0 || rc != 0 || ri != 0 || rn != 0 {
+		cfg = &clientConfig{
+			PingInterval:      pingSec,
+			ReconnectCount:    rc,
+			ReconnectInterval: ri,
+			ReconnectNonce:    rn,
+		}
 	}
 	return raw, cfg, cloudHost(c.api.domain, raw), nil
+}
+
+func tokenSourceErrorCode(err error) int {
+	if err == nil {
+		return 0
+	}
+	var coded interface{ FeishuCode() int }
+	if errors.As(err, &coded) {
+		if code := coded.FeishuCode(); code != 0 {
+			return code
+		}
+	}
+	return errorCode(err)
+}
+
+func tokenSourceRetryAfter(err error) time.Duration {
+	if err == nil {
+		return 0
+	}
+	var timed interface{ RetryAfterDuration() time.Duration }
+	if errors.As(err, &timed) {
+		if d := timed.RetryAfterDuration(); d > 0 {
+			return d
+		}
+	}
+	return 0
 }
 
 // cloudHost says whether raw's host is the cloud of domain's: feishu.cn for Feishu's open platform, larksuite.com for

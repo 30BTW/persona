@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/url"
 	"strings"
 	"time"
@@ -18,11 +19,8 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-// Lark token providers (docs/extensions/lark-token-providers.md): an app whose token source is an extension's
-// lark_token_providers contribution has its tenant token, its users' tokens and its long connection's address asked
-// of that program, here and nowhere else, and the hub never reads or sends the app's secret. What is asked and answered
-// (access tokens, refresh tokens, authorization codes, code verifiers, redirect URIs) is never logged, put in an error,
-// an audit detail or an event; the audit records only the app, the call and its result.
+// Lark token providers (docs/extensions/lark-token-providers.md): extension-supplied tenant tokens, user tokens and
+// long-connection endpoints without keeping or sending an app secret. Sensitive request/response values are never logged.
 
 var (
 	// larkTokenCallTimeout bounds one lark_tokens call.
@@ -48,16 +46,12 @@ const (
 	larkCallEndpoint    = "endpoint"
 )
 
-// larkTokenError is why a provider gave no token. Code is for callers: no_provider (the setting names no contribution
-// that is on), provider_off (its program is not running), wrong_kind (it does not supply the app's cloud),
-// rate_limited, invalid_grant (the code or refresh token is no longer valid: authorize again), refused, unavailable,
-// failed, too_long, bad_answer. The words read in the asker's language and never hold a token, a code or a refresh
-// token.
+// larkTokenError is why a provider gave no token. Words are localized and never hold sensitive values.
 type larkTokenError struct {
-	Code string
-	// RetryAfter is the provider's own wait for rate_limited, in seconds (0: unknown).
-	RetryAfter float64
-	err        error
+	Code         string
+	RetryAfter   float64 // wait for rate_limited, in seconds (0: unknown)
+	PlatformCode int     // Feishu/Lark numeric platform error code (0: unknown)
+	err          error
 }
 
 // Error is the error's words; one made with only a Code (a test's) is its code.
@@ -70,9 +64,19 @@ func (e *larkTokenError) Error() string {
 
 func (e *larkTokenError) Unwrap() error { return e.err }
 
-// FinalToken says asking the provider again in a moment cannot change the answer: none is set up or on for the app,
-// it refused, its answer was unusable, or the hub's own rate limit stopped the call. The bot's client then stops
-// instead of retrying (feishubot finalTokenError); a timeout, an unavailable provider or a failure may pass.
+func (e *larkTokenError) FeishuCode() int { return e.PlatformCode }
+
+func (e *larkTokenError) RetryAfterDuration() time.Duration {
+	if e.RetryAfter <= 0 || math.IsNaN(e.RetryAfter) {
+		return 0
+	}
+	if e.RetryAfter >= float64(math.MaxInt64/int64(time.Second)) {
+		return time.Duration(math.MaxInt64)
+	}
+	return time.Duration(e.RetryAfter * float64(time.Second))
+}
+
+// FinalToken reports failures that retrying immediately cannot fix.
 func (e *larkTokenError) FinalToken() bool {
 	switch e.Code {
 	case "no_provider", "wrong_kind", "refused", "invalid_grant", "too_long", "bad_answer", "rate_limited":
@@ -93,8 +97,7 @@ func larkTokenErr(code string, args i18n.Args) *larkTokenError {
 	return &larkTokenError{Code: code, err: i18n.Err("hub-extension_lark_tokens."+code, args)}
 }
 
-// larkTokenKind is the cloud of an app's domain ("", "feishu", "lark" or a URL): lark for Lark's, feishu for
-// Feishu's and a private deployment's.
+// larkTokenKind maps an app domain to its provider kind ("lark" or "feishu").
 func larkTokenKind(domain string) string {
 	if botcard.ResolveDomain(domain) == botcard.DomainLark {
 		return string(wire.LarkTokenKindLark)
@@ -121,15 +124,12 @@ func (h *Manager) larkTokenUnready(provider string) *larkTokenError {
 	return nil
 }
 
-// larkTokenNoneNamed is no_provider for a setting that names no provider. Only manager.json can: its token_source is
-// not valid (checkTokenSource) or it lacks token_provider. The words say where to fix it rather than naming an empty
-// extension.
+// larkTokenNoneNamed is no_provider when manager.json names no provider or an invalid token_source.
 func larkTokenNoneNamed() *larkTokenError {
 	return &larkTokenError{Code: "no_provider", err: i18n.Err("hub-extension_lark_tokens.no_provider_named")}
 }
 
-// larkTenantToken is a tenant access token of the app appID on domain from provider ("<extension>/<contribution>").
-// Errors are *larkTokenError.
+// larkTenantToken fetches a tenant access token from provider. Errors are *larkTokenError.
 func (h *Manager) larkTenantToken(ctx context.Context, provider, appID, domain string) (wire.LarkTenantTokenResult, error) {
 	if err := h.larkTokenUnready(provider); err != nil {
 		return wire.LarkTenantTokenResult{}, err
@@ -144,9 +144,7 @@ func (h *Manager) larkTenantToken(ctx context.Context, provider, appID, domain s
 		})
 }
 
-// larkUserToken trades p's authorization code or refresh token for the user's token from provider; p.Contribution is
-// filled in here, p.Domain resolved. It is never retried: the platform rotates refresh tokens. Errors are
-// *larkTokenError.
+// larkUserToken trades p's code or refresh token via provider without retries. Errors are *larkTokenError.
 func (h *Manager) larkUserToken(ctx context.Context, provider string, p wire.LarkUserTokenParams) (wire.LarkUserTokenResult, error) {
 	if err := h.larkTokenUnready(provider); err != nil {
 		return wire.LarkUserTokenResult{}, err
@@ -190,8 +188,7 @@ func (h *Manager) larkUserToken(ctx context.Context, provider string, p wire.Lar
 		})
 }
 
-// larkEndpoint is the address of the app's event long connection, and the client settings that came with it, from
-// provider. Errors are *larkTokenError.
+// larkEndpoint fetches the event long-connection endpoint and client config from provider. Errors are *larkTokenError.
 func (h *Manager) larkEndpoint(ctx context.Context, provider, appID, domain string) (wire.LarkEndpointResult, error) {
 	if err := h.larkTokenUnready(provider); err != nil {
 		return wire.LarkEndpointResult{}, err
@@ -255,9 +252,7 @@ func (ps *extensions) larkTokenProvider(id, domain string) (extension.LarkTokenP
 	return prov, hp, nil
 }
 
-// larkTokenCall makes one lark_tokens call of the provider id names for the app appID on domain: the lookup, the rate
-// limit, the timeout, the answer's checks (check), the audit row and the log line. call is the audit's word for it;
-// sent are the request's sensitive values, which a provider's words in an error never repeat.
+// larkTokenCall runs one lark_tokens call with rate limit, timeout, validation, audit and redaction.
 func larkTokenCall[P, R any](ctx context.Context, ps *extensions, m buswire.Method[P, R], id, appID, domain, call string,
 	sent []string, params func(contribution string) P, check func(name string, r R) *larkTokenError) (R, error) {
 	var zero R
@@ -295,8 +290,7 @@ func larkTokenCall[P, R any](ctx context.Context, ps *extensions, m buswire.Meth
 	return res, nil
 }
 
-// larkProviderError is a provider's failure as a larkTokenError: its code when it is one the protocol names, its words
-// (one line, clipped, every sent value taken out) otherwise. timedOut: the call ran out of larkTokenCallTimeout.
+// larkProviderError converts a provider error to a *larkTokenError with optional retry_after and platform_code.
 func larkProviderError(prov extension.LarkTokenProvider, err error, timedOut bool, sent []string) *larkTokenError {
 	args := i18n.Args{"provider": prov.Name()}
 	if timedOut {
@@ -308,31 +302,64 @@ func larkProviderError(prov extension.LarkTokenProvider, err error, timedOut boo
 		args["why"] = larkProviderWords(err.Error(), sent)
 		return larkTokenErr("failed", args)
 	}
+	var out *larkTokenError
 	switch re.Code {
-	case "invalid_grant":
-		return larkTokenErr("invalid_grant", args)
-	case "rate_limited":
-		e := larkTokenErr("rate_limited", args)
-		var d struct {
-			RetryAfter float64 `json:"retry_after"`
-		}
-		if json.Unmarshal(re.Data, &d) == nil && d.RetryAfter > 0 {
-			e.RetryAfter = d.RetryAfter
-		}
-		return e
+	case "invalid_grant", "rate_limited":
+		out = larkTokenErr(re.Code, args)
 	case "refused", "unavailable":
 		args["why"] = larkProviderWords(re.Message, sent)
-		return larkTokenErr(re.Code, args)
+		out = larkTokenErr(re.Code, args)
 	case extension.CodeUnknownMethod, extension.CodeNoContribution:
 		args["why"] = "it does not supply tokens (an older version?)"
-		return larkTokenErr("failed", args)
+		out = larkTokenErr("failed", args)
+	default:
+		args["why"] = larkProviderWords(re.Message, sent)
+		out = larkTokenErr("failed", args)
 	}
-	args["why"] = larkProviderWords(re.Message, sent)
-	return larkTokenErr("failed", args)
+	applyLarkProviderData(out, re.Data)
+	return out
 }
 
-// larkProviderWords is a provider's message on one line, clipped, with every value the request carried (an
-// authorization code, a code verifier, a refresh token, a redirect URI) taken out first.
+func applyLarkProviderData(out *larkTokenError, data json.RawMessage) {
+	if len(data) == 0 {
+		return
+	}
+	dec := json.NewDecoder(strings.NewReader(string(data)))
+	dec.UseNumber()
+	var raw map[string]any
+	if dec.Decode(&raw) != nil {
+		return
+	}
+	if out.Code == "rate_limited" {
+		if n, ok := raw["retry_after"].(json.Number); ok {
+			if secs, err := n.Float64(); err == nil && secs > 0 && !math.IsNaN(secs) {
+				out.RetryAfter = secs
+			}
+		}
+	}
+	out.PlatformCode = decodeLarkPlatformCode(raw["platform_code"])
+}
+
+func decodeLarkPlatformCode(v any) int {
+	switch n := v.(type) {
+	case json.Number:
+		if i, err := n.Int64(); err == nil && i >= math.MinInt && i <= math.MaxInt {
+			return int(i)
+		}
+		if f, err := n.Float64(); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) && math.Trunc(f) == f && f >= -(1<<53) && f <= (1<<53) {
+			return int(f)
+		}
+	case float64:
+		if !math.IsNaN(n) && !math.IsInf(n, 0) && math.Trunc(n) == n && n >= -(1<<53) && n <= (1<<53) {
+			return int(n)
+		}
+	case int:
+		return n
+	}
+	return 0
+}
+
+// larkProviderWords normalizes, clips and redacts request secrets from a provider error message.
 func larkProviderWords(s string, sent []string) string {
 	for _, v := range sent {
 		if v != "" {

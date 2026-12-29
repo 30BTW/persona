@@ -206,6 +206,39 @@ type TokenSource interface {
 	Endpoint(ctx context.Context) (url string, ping time.Duration, err error)
 }
 
+// EndpointConfig is the long connection's address and platform client settings supplied by a TokenSource.
+// ReconnectCount, ReconnectInterval and ReconnectNonce carry the raw ClientConfig values (0: unset).
+type EndpointConfig struct {
+	url               string
+	ping              time.Duration
+	reconnectCount    int
+	reconnectInterval int
+	reconnectNonce    int
+}
+
+// NewEndpointConfig constructs an EndpointConfig with raw ClientConfig reconnect fields (0: unset).
+func NewEndpointConfig(url string, ping time.Duration, reconnectCount, reconnectInterval, reconnectNonce int) EndpointConfig {
+	return EndpointConfig{
+		url:               url,
+		ping:              ping,
+		reconnectCount:    reconnectCount,
+		reconnectInterval: reconnectInterval,
+		reconnectNonce:    reconnectNonce,
+	}
+}
+
+func (c EndpointConfig) URL() string            { return c.url }
+func (c EndpointConfig) Ping() time.Duration    { return c.ping }
+func (c EndpointConfig) ReconnectCount() int    { return c.reconnectCount }
+func (c EndpointConfig) ReconnectInterval() int { return c.reconnectInterval }
+func (c EndpointConfig) ReconnectNonce() int    { return c.reconnectNonce }
+
+// EndpointConfigSource is an optional extension of TokenSource that preserves the full endpoint ClientConfig
+// (reconnect count, interval and nonce) alongside the address and ping interval.
+type EndpointConfigSource interface {
+	EndpointConfig(ctx context.Context) (EndpointConfig, error)
+}
+
 // Handler takes one event's payload (the JSON Feishu would POST to a webhook) and returns what to answer: nil for an
 // event, the toast / new card for a card callback. It must return quickly: slow work goes on in its own goroutine.
 type Handler func(ctx context.Context, payload []byte) (any, error)
