@@ -1668,6 +1668,36 @@ func (e *Engine) chairEvaluateLocked(ctx context.Context, req collabwire.ChairDe
 		chairMsgID = storedChairMsg.ID
 	}
 
+	saveDecision := func() error {
+		run.UpdatedAt = now
+		if err := e.store.PutRun(ctx, run); err != nil {
+			return err
+		}
+		g.UpdatedAt = now
+		if err := e.store.PutGroup(ctx, g); err != nil {
+			return err
+		}
+		e.emit(collabwire.CollabEvent{
+			Kind:    collabwire.CollabEventKindPhaseChanged,
+			GroupID: g.ID,
+			RunID:   run.ID,
+			Epoch:   run.Epoch,
+			Detail:  string(collabwire.RoundtablePhaseChairEval),
+			At:      now,
+		})
+		if chairMsgID != "" {
+			e.emit(collabwire.CollabEvent{
+				Kind:      collabwire.CollabEventKindMessageAppended,
+				GroupID:   g.ID,
+				RunID:     run.ID,
+				MessageID: chairMsgID,
+				Epoch:     run.Epoch,
+				At:        now,
+			})
+		}
+		return nil
+	}
+
 	if req.Converged || shouldForceStop {
 		summaryText := strings.TrimSpace(req.Summary)
 		if summaryText == "" {
@@ -1701,31 +1731,8 @@ func (e *Engine) chairEvaluateLocked(ctx context.Context, req collabwire.ChairDe
 			run.StopReason = forcedReason
 			g.ActiveRunID = ""
 		}
-		run.UpdatedAt = now
-		if err := e.store.PutRun(ctx, run); err != nil {
+		if err := saveDecision(); err != nil {
 			return collabwire.GroupRun{}, err
-		}
-		g.UpdatedAt = now
-		if err := e.store.PutGroup(ctx, g); err != nil {
-			return collabwire.GroupRun{}, err
-		}
-		e.emit(collabwire.CollabEvent{
-			Kind:    collabwire.CollabEventKindPhaseChanged,
-			GroupID: g.ID,
-			RunID:   run.ID,
-			Epoch:   run.Epoch,
-			Detail:  string(collabwire.RoundtablePhaseChairEval),
-			At:      now,
-		})
-		if chairMsgID != "" {
-			e.emit(collabwire.CollabEvent{
-				Kind:      collabwire.CollabEventKindMessageAppended,
-				GroupID:   g.ID,
-				RunID:     run.ID,
-				MessageID: chairMsgID,
-				Epoch:     run.Epoch,
-				At:        now,
-			})
 		}
 		e.emit(collabwire.CollabEvent{
 			Kind:    collabwire.CollabEventKindPhaseChanged,
@@ -1753,31 +1760,8 @@ func (e *Engine) chairEvaluateLocked(ctx context.Context, req collabwire.ChairDe
 	run.PendingQueue = slices.Clone(nextOrder[1:])
 	permit := e.issuePermitLocked(g.ID, run.ID, run.Epoch, first, run.CurrentRound, now, run.DeadlineAt)
 	run.ActiveTurn = &permit
-	run.UpdatedAt = now
-	if err := e.store.PutRun(ctx, run); err != nil {
+	if err := saveDecision(); err != nil {
 		return collabwire.GroupRun{}, err
-	}
-	g.UpdatedAt = now
-	if err := e.store.PutGroup(ctx, g); err != nil {
-		return collabwire.GroupRun{}, err
-	}
-	e.emit(collabwire.CollabEvent{
-		Kind:    collabwire.CollabEventKindPhaseChanged,
-		GroupID: g.ID,
-		RunID:   run.ID,
-		Epoch:   run.Epoch,
-		Detail:  string(collabwire.RoundtablePhaseChairEval),
-		At:      now,
-	})
-	if chairMsgID != "" {
-		e.emit(collabwire.CollabEvent{
-			Kind:      collabwire.CollabEventKindMessageAppended,
-			GroupID:   g.ID,
-			RunID:     run.ID,
-			MessageID: chairMsgID,
-			Epoch:     run.Epoch,
-			At:        now,
-		})
 	}
 	e.emit(collabwire.CollabEvent{
 		Kind:    collabwire.CollabEventKindPhaseChanged,
