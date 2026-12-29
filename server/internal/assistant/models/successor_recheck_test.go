@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -21,6 +23,8 @@ import (
 // on only while every goroutine in the bubble waits, as when a message waits out SuccessorRecheckWait on a held check.
 type successorRecheckRig struct {
 	c       *Component
+	h       *roleLaunchTestHost
+	prev    *assistantwire.ResolvedLaunchWire
 	probes  atomic.Int32
 	free    int32
 	mu      sync.Mutex
@@ -54,7 +58,7 @@ func (r *successorRecheckRig) held() <-chan struct{} {
 func newSuccessorRecheckRig(t *testing.T, failure string) *successorRecheckRig {
 	t.Helper()
 	c, h := newRoleLaunchComponent(t)
-	r := &successorRecheckRig{c: c, gate: make(chan struct{}), failure: failure}
+	r := &successorRecheckRig{c: c, h: h, gate: make(chan struct{}), failure: failure}
 	hello := assistantwire.Hello{Locale: string(i18n.En)}
 	hello.Agents.LauncherHealth.Enabled = new(true)
 	h.SetHello(hello)
@@ -84,7 +88,7 @@ func (r *successorRecheckRig) startFailed(ctx context.Context) {
 func (r *successorRecheckRig) successor(ctx context.Context) error {
 	last := proto.Session{MachineID: "box", SessionID: "old", Agent: "claude", Launcher: "claude", Cwd: "/code/app"}
 	got, _, err := r.c.ResolveTaskSuccessor(ctx, assistantwire.Device{ID: "box", Name: "box", Online: true, Reachable: true},
-		last, "todo", "", nil, "", "", nil)
+		last, "todo", "", r.prev, "", "", nil)
 	if err == nil && got.Runtime != "claude" {
 		return errors.New("resolved another runtime: " + got.Runtime)
 	}
@@ -203,16 +207,22 @@ func TestSuccessorRecheckProperties(t *testing.T) {
 		messages := rapid.IntRange(1, 4).Draw(rt, "messages")
 		fail := rapid.Bool().Draw(rt, "fail")
 		late := rapid.Bool().Draw(rt, "late")
+		assigned := rapid.Bool().Draw(rt, "assigned")
 		var problem string
-		synctest.Test(t, func(t *testing.T) { problem = successorRecheckCase(t, messages, fail, late) })
+		synctest.Test(t, func(t *testing.T) { problem = successorRecheckCase(t, messages, fail, late, assigned) })
 		if problem != "" {
 			rt.Fatal(problem)
 		}
 	})
 }
 
-func successorRecheckCase(t *testing.T, messages int, fail, late bool) string {
+func successorRecheckCase(t *testing.T, messages int, fail, late, assigned bool) string {
 	r := newSuccessorRecheckRig(t, "")
+	if assigned {
+		r.h.settings.collaborationRoles = true
+		putRoleLaunchProfile(t, r.h, map[string]ModelTier{"builder": {Launcher: "claude"}})
+		r.prev = &assistantwire.ResolvedLaunchWire{Machine: "box", Todo: "todo", Preset: "builder", Capability: "workspace"}
+	}
 	if fail {
 		r.failure = "API Error: 400 Bare Claude model name cannot be routed"
 	}
@@ -264,4 +274,102 @@ func successorRecheckCase(t *testing.T, messages int, fail, late bool) string {
 		return fmt.Sprintf("probes after the next message = %d, want the one recheck", n)
 	}
 	return ""
+}
+
+// Seed failures without a running check, as when the start could not claim one
+// inside the throttle. Only the launchers identified by resolution may be probed.
+func TestSuccessorResolvedStart(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		role     []string
+		override string
+		standIn  bool
+		want     string
+		late     bool
+	}{
+		{name: "assigned", role: []string{"codex"}, want: "codex"},
+		{name: "second recovers first", role: []string{"claude", "codex"}, want: "codex"},
+		{name: "shared deadline", role: []string{"claude", "codex"}, late: true},
+		{name: "runtime override", override: "codex", want: "codex"},
+		{name: "restricted role", role: []string{"claude", "codex"}, override: "codex", want: "codex"},
+		{name: "substituted", standIn: true, want: "claude"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx := t.Context()
+				c, h := newRoleLaunchComponent(t)
+				hello := assistantwire.Hello{Locale: string(i18n.En)}
+				hello.Agents.LauncherHealth.Enabled = new(true)
+				h.SetHello(hello)
+				h.settings.collaborationRoles = true
+				dev := assistantwire.Device{ID: "box", Online: true, Reachable: true}
+				last := proto.Session{MachineID: dev.ID, SessionID: "old", Agent: "claude", Launcher: "claude", Cwd: "workspace"}
+				list := []proto.Launcher{{Name: "claude", Agent: "claude", Source: "zshrc"}, {Name: "codex", Agent: "codex", Source: "zshrc"}}
+				if tc.standIn {
+					dev.Engine = proto.EnginePaseo
+					last.Launcher = "old-wrapper"
+					list = []proto.Launcher{{Name: "claude", Agent: "claude", Source: proto.EnginePaseo}}
+					c.models.Zshrc[dev.ID] = list
+				}
+				h.SetDevices(dev)
+				var prev *assistantwire.ResolvedLaunchWire
+				if len(tc.role) > 0 {
+					tier := ModelTier{Launcher: tc.role[0], CandidatePolicy: CandidatePolicyOrdered}
+					for _, name := range tc.role {
+						tier.Candidates = append(tier.Candidates, TierCandidate{Launcher: name})
+					}
+					putRoleLaunchProfile(t, h, map[string]ModelTier{"builder": tier})
+					prev = &assistantwire.ResolvedLaunchWire{Machine: "box", Todo: "todo", Preset: "builder", Capability: "workspace"}
+				} else if tc.override != "" {
+					// An unassigned task still needs a default role. Its launcher
+					// differs from the requested runtime and must not be probed.
+					putRoleLaunchProfile(t, h, map[string]ModelTier{"dev": {Launcher: "claude"}})
+				}
+				var probes []string
+				var mu sync.Mutex
+				gate := make(chan struct{})
+				defer func() { close(gate); synctest.Wait() }()
+				h.HandleCalls(func(_ context.Context, machine, method string, params any) (any, error) {
+					switch method {
+					case assistantwire.DeviceLaunchersList:
+						return map[string]any{"launchers": list, "host_runtime": tc.standIn}, nil
+					case assistantwire.DeviceLaunchersCheck:
+						name := params.(map[string]any)["name"].(string)
+						mu.Lock()
+						probes = append(probes, machine+"/"+name)
+						mu.Unlock()
+						if name != tc.want {
+							<-gate
+						}
+						return proto.LauncherCheck{OK: true, Agent: name, Answer: "ok"}, nil
+					}
+					return nil, assistantwire.ErrNoDevice
+				})
+				for _, l := range list {
+					c.RecordHealth(ctx, dev.ID, l.Name, HealthResult{Source: HealthSourceStart, Kind: ErrKindOther, Err: "start failed"})
+				}
+				start := time.Now()
+				got, _, err := c.ResolveTaskSuccessor(ctx, dev, last, "todo", tc.override, prev, "", "", nil)
+				elapsed := time.Since(start)
+				synctest.Wait()
+				wantProbes := []string{"box/" + tc.want}
+				if len(tc.role) > 1 && tc.override == "" {
+					wantProbes = []string{"box/claude", "box/codex"}
+				}
+				mu.Lock()
+				actual := slices.Sorted(slices.Values(probes))
+				mu.Unlock()
+				if !slices.Equal(actual, wantProbes) {
+					t.Errorf("probes = %v, want %v", actual, wantProbes)
+				}
+				if tc.late {
+					if elapsed != SuccessorRecheckWait || err == nil || !strings.Contains(err.Error(), "is being rechecked") {
+						t.Fatalf("refusal after %v: %v", elapsed, err)
+					}
+				} else if err != nil || got.LegacyLauncher != tc.want || elapsed >= SuccessorRecheckWait {
+					t.Fatalf("resolved %q after %v: %v", got.LegacyLauncher, elapsed, err)
+				}
+			})
+		})
+	}
 }

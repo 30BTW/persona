@@ -116,6 +116,7 @@ type TierPick struct {
 
 // TierCandidateCheck is one candidate as the pick judged it (several candidates only).
 type TierCandidateCheck struct {
+	startFailed      bool
 	Index            int    `json:"index"`
 	Launcher         string `json:"launcher"`
 	Model            string `json:"model,omitempty"`

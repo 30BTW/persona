@@ -308,6 +308,7 @@ func (req LaunchResolveReq) WithPlacementHealth() LaunchResolveReq {
 
 type LaunchResolveReq struct {
 	placementHealth bool
+	successor       bool
 	// compatibilityCheck limits target-specific health annotation to automatic placement's read-only check.
 	compatibilityCheck bool
 	Draft              assistantwire.LaunchDraftInput
@@ -1403,6 +1404,12 @@ func (c *Component) resolveLaunch(ctx context.Context, req LaunchResolveReq, all
 				}
 			}
 		}
+		if req.successor {
+			if refusal, ok := errors.AsType[*assistantwire.LaunchRefusalError](err); ok && refusal.Code == assistantwire.LaunchFailChannelUnavailable {
+				selected := cmp.Or(draftIn.Launcher, presetLauncher, spaceDefs.Launcher, modelDefs.Launcher)
+				refusal.RecheckLaunchers = successorRechecks(d, launchadapt.InspectFailure(rf), selected, draftIn.Runtime, pick)
+			}
+		}
 		if req.compatibilityCheck && hasTargetDev {
 			detail := launchadapt.InspectFailure(rf)
 			if refusal, ok := errors.AsType[*assistantwire.LaunchRefusalError](err); ok && refusal.Launcher == "" &&
@@ -1960,6 +1967,7 @@ func (c *Component) ResolveTaskSuccessor(sctx context.Context, m assistantwire.D
 			Machine: m.ID, Workdir: last.Cwd, Launcher: last.Launcher,
 			LegacyPermissionMode: last.PermissionMode, Todo: todoID,
 		},
+		successor:          true,
 		DraftFn:            launchadapt.DraftFromTaskSuccessor,
 		KeepLegacyDefaults: true,
 		Caller:             assistantwire.LaunchCallerInput{Ceiling: "full", Outbound: "allowed"},
@@ -2006,7 +2014,7 @@ func (c *Component) ResolveTaskSuccessor(sctx context.Context, m assistantwire.D
 	}
 	resolved, pick, err := c.ResolveLaunch(sctx, req)
 	if err != nil {
-		resolved, pick, err = c.successorAfterRefusal(sctx, m, req.Draft.Launcher, err,
+		resolved, pick, err = c.successorAfterRefusal(sctx, m, err,
 			func() (assistantwire.ResolvedLaunchWire, *TierPick, error) { return c.ResolveLaunch(sctx, req) })
 	}
 	if err != nil {

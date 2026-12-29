@@ -562,6 +562,9 @@ type LaunchRefusalError struct {
 	Launcher  string            `json:"launcher,omitempty"`
 	Available []string          `json:"available,omitempty"`
 	Cause     error             `json:"-"`
+	// RecheckLaunchers identifies successor candidates on this machine only.
+	// Launcher separately authorizes placement recovery on other machines.
+	RecheckLaunchers []string `json:"-"`
 }
 
 func (e *LaunchRefusalError) Error() string { return e.Message }
