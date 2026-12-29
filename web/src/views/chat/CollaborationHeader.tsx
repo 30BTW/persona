@@ -31,7 +31,7 @@ export function RoleActivityContent({ mark, title, badge, chip, meta, extra, sta
         <span title={title} className="min-w-0 truncate text-meta leading-5 font-medium text-ink">{title}</span>
         {badge}
       </span>
-      {(chip || meta) && <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-label leading-4 text-ink-2">{chip}{meta}</span>}
+      {(chip || meta) && <span className="flex min-w-0 flex-nowrap items-center gap-x-1.5 overflow-hidden text-label leading-4 text-ink-2">{chip}{meta}</span>}
       {extra}
     </span>
     {status}

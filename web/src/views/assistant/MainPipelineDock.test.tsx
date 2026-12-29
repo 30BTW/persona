@@ -16,6 +16,7 @@ vi.mock("../../lib/handoff", async (orig) => ({ ...(await orig<typeof import("..
 import { getState } from "../../lib/store";
 import MainPipelineDock from "./MainPipelineDock";
 import { HandoffCard } from "./Handoff";
+import { avatarParts } from "../../ui/CodingAgentAvatar";
 import PipelineLaunchReceipt from "./PipelineLaunchReceipt";
 import { PlanCardView } from "./AssistantPlanCard";
 import { AssistantTrayContents } from "../shell/overlays/AssistantTrayContents";
@@ -1054,5 +1055,46 @@ describe("Task-projected no-home pipeline counts on the tray only", () => {
     });
     await act(async () => { await Promise.resolve(); });
     expect(host.querySelector("[data-pipeline-pulse]")?.getAttribute("data-pipeline-needs")).toBe("0");
+  });
+});
+
+
+describe("MainPipelineDock expanded Agent meta", () => {
+  it("shows the executing Agent avatar and device name on expanded active rows", async () => {
+    await act(async () => { await avatarParts.load(); });
+    const t1 = makeTodo("t1", "Fix login crash", makeSummary({
+      current: 1,
+      stages: [
+        { id: rolePipelineStageID("investigate"), kind: "investigate", role: collaborationRoleSlug("@codeinsight"), done: true },
+        { id: rolePipelineStageID("implement"), kind: "implement", role: collaborationRoleSlug("@dev"), runtime: "codex", current: true },
+        { id: rolePipelineStageID("review"), kind: "review", role: collaborationRoleSlug("@review") },
+      ],
+    }), { agents: [{ machine_id: "m1", session_id: "s1", linked_at: "2026-12-21T08:00:00Z" }] } as Partial<Todo>);
+    const t2 = makeTodo("t2", "Update release notes", makeSummary({ current: 0 }), {
+      agents: [{ machine_id: "m2", session_id: "s2", linked_at: "2026-12-21T08:00:00Z" }],
+    } as Partial<Todo>);
+    Object.assign(getState(), {
+      todos: [t1, t2],
+      machines: [
+        { id: "m1", name: "Build Mac", online: true },
+        { id: "m2", name: "Release PC", online: false },
+      ],
+      sessions: {
+        m1: [{ machine_id: "m1", session_id: "s1", title: "worker", cwd: "/app", state: "working", status: "working", agent: "codex", updated_at: "2026-12-21T08:00:00Z" }],
+        m2: [{ machine_id: "m2", session_id: "s2", title: "worker", cwd: "/app", state: "working", status: "working", agent: "claude", updated_at: "2026-12-21T08:00:00Z" }],
+      },
+    });
+    renderDock({ mode: "panel", open: true });
+    const rows = [...host.querySelectorAll<HTMLElement>("[data-pipeline-dock-item]")];
+    expect(rows).toHaveLength(2);
+    const byId = new Map(rows.map((row) => [row.dataset.pipelineDockItem, row]));
+    const first = byId.get("t1")!.querySelector<HTMLElement>("[data-pipeline-agent-meta]")!;
+    expect(first.querySelector<HTMLElement>("[data-coding-agent-avatar]")?.dataset.codingAgentAvatar).toBe("codex");
+    expect(first.querySelector("[data-pipeline-device]")?.textContent).toContain("Build Mac");
+    const second = byId.get("t2")!.querySelector<HTMLElement>("[data-pipeline-agent-meta]")!;
+    expect(second.querySelector<HTMLElement>("[data-coding-agent-avatar]")?.dataset.codingAgentAvatar).toBe("claude");
+    expect(second.querySelector("[data-pipeline-device]")?.textContent).toContain("Release PC");
+    expect(second.querySelector("[data-pipeline-device]")?.textContent).toContain(t("assistant-tasks.handoff_device_offline"));
+    expect(second.dataset.pipelineDeviceOffline).toBe("true");
   });
 });

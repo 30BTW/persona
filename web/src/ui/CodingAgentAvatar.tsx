@@ -20,6 +20,7 @@ export interface CodingAgentAvatarStatus {
   awaiting?: boolean;
   finished?: boolean;
   waiting?: boolean;
+  starting?: boolean;
 }
 
 export type CodingAgentAvatarRing = "page" | "canvas" | "surface";
@@ -62,6 +63,7 @@ export function CodingAgentAvatar({
   const avatar = parts ? parts.resolveCodingAgentAvatar(session) : codingAgentLetter(session);
   const engine = parts && effectiveShowBadge ? parts.resolveHostingEngine(session, machine) : null;
   const label = parts ? parts.codingAgentAvatarLabel(avatar, engine) : avatar.label;
+  const EngineGlyph = parts?.HostingEngineBadge;
   // a mark whose file cannot load draws the avatar's letter, as before the tables are in (ui/mark-file.ts)
   const mark = useMarkFailed(avatar.mark ? agentMarkFile(avatar.mark) : undefined) ? null : avatar.mark;
   const inner = markSize ?? Math.round(size * 0.84);
@@ -118,13 +120,13 @@ export function CodingAgentAvatar({
           className={cx("absolute -top-0.5 -right-0.5 z-10 flex items-center justify-center rounded-full", bgCls, size >= 32 ? "ring-2" : "ring-1", ringCls)}
           style={{ width: stBox, height: stBox }}
         >
-          <StatusMark state={status.state} size="sm" awaiting={status.awaiting} finished={status.finished} waiting={status.waiting} />
+          <StatusMark state={status.state} size="sm" awaiting={status.awaiting} finished={status.finished} waiting={status.waiting} starting={status.starting} />
         </span>
       )}
 
       {remote && !status && <RemoteSignal size={size} />}
 
-      {parts && engine && <parts.HostingEngineBadge engine={engine} size={badge} ring={ring} decorative className={cx("absolute", badgePos, "z-10")} />}
+      {EngineGlyph && engine && <EngineGlyph engine={engine} size={badge} ring={ring} decorative className={cx("absolute", badgePos, "z-10")} />}
     </span>
   );
 }

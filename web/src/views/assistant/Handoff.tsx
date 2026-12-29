@@ -1,10 +1,9 @@
-import { useRpgRoleIcons } from "../../ui/RpgRoleIcon";
 // The card an Agent the conversation handed work to is drawn as (#5096): cindy's SessionHandoffCard in Persona's tokens.
 // One card per Agent a dispatch started or a task took over, in the chat where it happened; a click opens that Agent's
 // own page (lib/handoff.ts), never a panel. Before its Agent is up the card stands for the task: starting, or why it
 // did not start, in plain words (lib/start-failure.ts; the task's Needs you row has Retry and Remove). It is the task's
 // only card in the chat (#8237): a turn the model service cut off shows on it too, in place, with why.
-import { createContext, lazy, Suspense, useEffect } from "react";
+import { createContext, lazy, Suspense, useEffect, useRef, useState } from "react";
 import { openAgent, openTask } from "../../lib/handoff";
 import { collaborationAgentName, isMarked, markId, providerAgent, sessionAgent } from "../../lib/agent-kind";
 import { roleMention } from "../../lib/collaboration-role-reads";
@@ -27,6 +26,8 @@ import type { ChatLine } from "../../lib/turns";
 import type { Session, StatusMarkState } from "../../lib/types";
 import { cx, useNow } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
+import { CodingAgentAvatar, avatarParts } from "../../ui/CodingAgentAvatar";
+import { executionMachineId, machineWithHub } from "../../lib/mesh";
 import { rowLoading } from "../../ui/row-loading";
 import { StatusMark } from "../../ui/StatusMark";
 import { ROLE_ACTIVITY_CHIP, ROLE_ACTIVITY_ROW, ROLE_ACTIVITY_SURFACE, RoleActivityContent } from "../chat/CollaborationHeader";
@@ -40,6 +41,9 @@ const LazyInboxForwardLine = lazy(() => import("./InboxForwardGroup").then((m) =
 const LazyTaskResultStatus = lazy(() => import("./TaskResultStatus").then((m) => ({ default: m.TaskResultStatus })));
 // The role-pipeline launch receipt loads only when collaboration_roles is on and the task has a role_pipeline.
 const LazyPipelineLaunchReceipt = lazy(() => import("./PipelineLaunchReceipt"));
+const LazyHandoffHoverCard = lazy(() => import("./HandoffHoverCard"));
+
+export const HANDOFF_HOVER_DWELL_MS = 300;
 
 /** How the Agent came to the task (a `task` feed item's `wake`): started for it (New), running already when the task
  *  took it over (Already active), or closed and resumed by the hand-off's message (Resumed). A plan can start a new Agent (Started)
@@ -61,6 +65,9 @@ export interface Handoff {
   /** The Agent's computer and session; none while the task has no Agent yet. */
   mid?: string;
   sid?: string;
+  /** Planned placement before an Agent is linked (Tasks.tsx place()). */
+  plannedMachine?: string;
+  plannedCwd?: string;
   /** What the to-do calls its Agent, before the session list has it. */
   agentTitle?: string;
   preset?: string;
@@ -105,8 +112,8 @@ export interface Handoff {
   taskStatus?: TodoStatus;
 }
 
-/** cindy's short id: the first 8 and last 4 characters ("83639512…7ed0"). Only in the card's tooltip: the Assistant's
- *  chat keeps ids out of sight (super rule 4). */
+/** cindy's short id: the first 8 and last 4 characters ("83639512…7ed0"). The Assistant's chat keeps ids out of
+ *  sight (super rule 4); kept exported for callers and tests. */
 export function shortSessionId(id: string): string {
   return id.length <= 13 ? id : `${id.slice(0, 8)}…${id.slice(-4)}`;
 }
@@ -187,7 +194,7 @@ export function HandoffCard({ handoff, row, carriedOver }: { handoff: Handoff; r
   const shown = useShownManager();
   const manager = handoff.manager ?? todoItem?.manager ?? session?.manager ?? shown;
   const rolesEnabled = useStore((s) => s.assistant?.collaboration_roles === true && sameManager(s.assistant.manager, manager));
-  const rpgIcons = useRpgRoleIcons();
+  const machines = useStore((s) => s.machines);
   const covered = !agent && Boolean(handoff.covered || (todoItem && isSupersededFailedStart(todoItem)));
   const coveredTargetId = covered ? (handoff.coveredTodoId || todoItem?.view?.line?.args?.todo_id?.trim() || undefined) : undefined;
   const coveredFallbackTitle = useStore((s) =>
@@ -219,7 +226,16 @@ export function HandoffCard({ handoff, row, carriedOver }: { handoff: Handoff; r
   }, manager);
   const engine = rolesEnabled ? role.engine : recordedEngine;
   const executionAgent = hasRunningAgent || engine ? collaborationAgentName(engine ?? "", runningAgent?.label) : undefined;
-  const binding = carriedOver || covered ? "" : [rolesEnabled && role.name && roleMention(role.name), executionAgent].filter(Boolean).join(" · ");
+  const targetAgent = recordedEngine ?? engine ?? "";
+  const avatarSession = session ?? { agent: targetAgent, launcher: handoff.launcher };
+  const parts = avatarParts.useModule();
+  const avatarIdentity = parts?.resolveCodingAgentAvatar(avatarSession);
+  const avatarAgent = sessionAgent(avatarSession);
+  const hasBrandMark = Boolean(avatarIdentity ? avatarIdentity.mark : isMarked(markId(avatarAgent.agent, avatarAgent.label)));
+  const roleChip = rolesEnabled && role.name ? roleMention(role.name) : undefined;
+  const binding = carriedOver || covered ? "" : hasBrandMark && roleChip ? roleChip : [roleChip, executionAgent].filter(Boolean).join(" · ");
+  // With a brand avatar the chip shrinks to @role; keep the omitted Agent brand name in the accessible text.
+  const srOnlyAgent = !carriedOver && !covered && hasBrandMark && roleChip && executionAgent ? executionAgent : undefined;
   const interactive = Boolean(agent || (covered ? (coveredTargetId || todo) : todo));
   // the chip says only where the Agent came from (P6 N2, the owner 2026-12-06): it was running already, or it carries
   // on a task. New, Started and Resumed said what the state column says, so they are gone. Only while the task is open,
@@ -258,16 +274,18 @@ export function HandoffCard({ handoff, row, carriedOver }: { handoff: Handoff; r
   let wordState: string | undefined;
   let wordTone = "text-ink-2";
   let sub: React.ReactNode = null;
+  // The same detail sub shows, as text, so the card's accessible name carries it too (failure, interruption, wait, placement).
+  let detail: string | undefined;
   let finished = false;
   if (carriedOver) {
     word = todoItem && handoff.taskStatus ? todoStatusLabel(todoItem, handoff.taskStatus) : handoff.ended ? t("assistant-tasks.handoff_gone") : undefined;
     wordState = handoff.taskStatus;
   } else if (agent) {
-    const time = active ?? t("assistant-tasks.handoff_not_active");
     if (cut) {
       mark = errorMark;
       word = TODO_STATUS_INFO.interrupted.label;
       wordTone = "font-medium text-red";
+      detail = cut.reason;
       sub = <span data-handoff-interrupted className="min-w-0 truncate text-red">{cut.reason}</span>;
     } else if (closed && todoItem && !superseded) {
       // a closed task says how it closed (Accepted, Cancelled…), as its row in the task list does, whatever its Agent does now
@@ -275,47 +293,42 @@ export function HandoffCard({ handoff, row, carriedOver }: { handoff: Handoff; r
       word = todoStatusLabel(todoItem, "done");
       wordState = "done";
       finished = true;
-      sub = <span className="min-w-0 truncate">{time}</span>;
     } else if (state) {
       mark = <StatusMark state={state} size="sm" label={false} />;
       word = stateName(state);
       wordState = state;
       if (state === "needs_you") wordTone = "font-medium text-status-needs-ink";
-      sub = <span className="min-w-0 truncate">{time}</span>;
     } else if (narrowPhase) {
       mark = <StatusMark state={narrowPhase.mark} size="sm" label={false} />;
       word = narrowPhase.word;
       wordState = narrowPhase.wordState;
       if (narrowPhase.tone) wordTone = narrowPhase.tone;
-      sub = active ? <span className="min-w-0 truncate">{active}</span> : null;
     } else {
       // linked, its session not in yet: the state column says what the "Started" chip used to (D1, "Starting")
       word = t("assistant-tasks.starting_agent");
       wordState = "starting";
-      sub = active ? <span className="min-w-0 truncate">{active}</span> : null;
     }
   } else if (covered) {
-    sub = (
-      <span data-handoff-state="covered" className="min-w-0 truncate">
-        {handoff.skipped && !coveredTargetId && !coveredTargetTitle
-          ? t("assistant-tasks.handoff_skipped")
-          : coveredTargetTitle
-            ? t("assistant-tasks.handoff_covered_by", { title: coveredTargetTitle })
-            : t("assistant-tasks.handoff_covered")}
-      </span>
-    );
+    detail = handoff.skipped && !coveredTargetId && !coveredTargetTitle
+      ? t("assistant-tasks.handoff_skipped")
+      : coveredTargetTitle
+        ? t("assistant-tasks.handoff_covered_by", { title: coveredTargetTitle })
+        : t("assistant-tasks.handoff_covered");
+    sub = <span data-handoff-state="covered" className="min-w-0 truncate">{detail}</span>;
     mark = doneMark;
+    wordState = "done";
   } else if (failure) {
     mark = errorMark;
     word = stateName("failed");
+    wordState = "failed";
     wordTone = "font-medium text-red";
-    sub = <span data-handoff-failure className="min-w-0 break-words text-red">{startFailureCardLine(failure, interactive)}</span>;
+    detail = startFailureCardLine(failure, interactive);
+    sub = <span data-handoff-failure className="min-w-0 break-words text-red">{detail}</span>;
   } else if (todoItem && failedToStart(todoItem)) {
     mark = errorMark;
     word = stateName("failed");
     wordState = "failed";
     wordTone = "font-medium text-red";
-    sub = active ? <span className="min-w-0 truncate">{active}</span> : null;
   } else if (handoff.ended) {
     // Narrow Core task summaries omit `agents`; a closed summary row without an attached agent in memory must not claim
     // "Closed before an Agent started" when the task completed normally — show its closed outcome instead.
@@ -324,15 +337,16 @@ export function HandoffCard({ handoff, row, carriedOver }: { handoff: Handoff; r
       word = todoStatusLabel(todoItem, "done");
       wordState = "done";
       finished = true;
-      sub = active ? <span className="min-w-0 truncate">{active}</span> : null;
     } else {
-      sub = <span className="min-w-0 truncate text-ink-3">{todo ? t("assistant-tasks.handoff_closed") : t("assistant-tasks.handoff_gone")}</span>;
+      detail = todo ? t("assistant-tasks.handoff_closed") : t("assistant-tasks.handoff_gone");
+      sub = <span className="min-w-0 truncate text-ink-3">{detail}</span>;
     }
   } else if (handoff.checking) {
     // its own read is on the way: no claim yet
   } else if (handoff.waitingPrerequisites) {
     word = waitName("prerequisite");
     wordState = "waiting_prerequisites";
+    detail = handoff.waitingPrerequisiteLine;
     sub = handoff.waitingPrerequisiteLine ? (
       <span data-handoff-prerequisites title={handoff.waitingPrerequisiteTitles} className="min-w-0 truncate">
         {handoff.waitingPrerequisiteLine}
@@ -344,23 +358,75 @@ export function HandoffCard({ handoff, row, carriedOver }: { handoff: Handoff; r
   } else if (queued || placement) {
     word = queued ? stateName("queued") : undefined;
     wordState = queued ? "queued" : undefined;
+    detail = placement;
     sub = placement ? <span className="min-w-0 break-words">{placement}</span> : null;
   } else if (narrowPhase) {
     mark = <StatusMark state={narrowPhase.mark} size="sm" label={false} />;
     word = narrowPhase.word;
     wordState = narrowPhase.wordState;
     if (narrowPhase.tone) wordTone = narrowPhase.tone;
-    sub = active ? <span className="min-w-0 truncate">{active}</span> : null;
   } else {
     word = reason === "rest" ? stateName("not_started") : t("assistant-tasks.starting_agent");
     wordState = reason === "rest" ? "not_started" : "starting";
   }
+  const machineId = (session ? executionMachineId(session) : "") || mid || linkedAgent?.machine_id || handoff.plannedMachine || "";
+  const machine = machineId ? machines.find((m) => m.id === machineId) : undefined;
+  const deviceName = machineId ? machineWithHub(machineId, machines) : "";
+  const deviceOffline = machine?.online === false;
+  const timeText = agent ? (active ?? t("assistant-tasks.handoff_not_active")) : undefined;
+  const showAvatar = !covered && !handoff.ended && Boolean(session || targetAgent || handoff.agentKind || handoff.launcher || handoff.preset);
+  const statusState: StatusMarkState = cut || wordState === "failed" || wordState === "error" || wordState === "interrupted" ? "error"
+    : wordState === "needs_you" ? "needs_you"
+    : finished || wordState === "done" ? "done"
+    : wordState === "starting" || wordState === "waiting_prerequisites" ? "working"
+    : state === "needs_you" ? "needs_you"
+    : state === "error" ? "error"
+    : state === "done" ? "done"
+    : state === "working" || wordState === "working" ? "working"
+    : session?.status === "offline" ? "offline" : "idle";
+  const avatarStatus = {
+    state: statusState,
+    ...(statusState === "working" && (wordState === "starting" || wordState === "waiting_prerequisites") ? { starting: true } : {}),
+    ...(statusState === "done" ? { finished: true } : {}),
+  };
+  const markSlot = showAvatar ? (
+    <span data-handoff-mark className={cx("relative flex size-7 shrink-0 items-center justify-center", !session && "opacity-75")}>
+      <CodingAgentAvatar session={avatarSession} size={28} ring="surface" status={avatarStatus} machine={machine} decorative />
+    </span>
+  ) : (
+    <span data-handoff-mark className="flex size-7 shrink-0 items-center justify-center">{mark}</span>
+  );
+  const deviceNode = deviceName ? (
+    <span data-handoff-device data-handoff-device-offline={deviceOffline || undefined} title={deviceOffline ? `${deviceName} · ${t("assistant-tasks.handoff_device_offline")}` : deviceName} className="inline-flex min-w-0 shrink items-center gap-1">
+      <Icon name="monitor" size={12} stroke={2} className="shrink-0 text-ink-3" />
+      <span className="min-w-0 truncate">{deviceName}</span>
+      {deviceOffline && (
+        <>
+          <span aria-hidden className="shrink-0 text-ink-3">·</span>
+          <span className="shrink-0 text-ink-3">{t("assistant-tasks.handoff_device_offline")}</span>
+        </>
+      )}
+    </span>
+  ) : null;
+  const timeNode = timeText ? (
+    <span data-handoff-time title={timeText} className="shrink-0 text-ink-3 tabular-nums max-[420px]:hidden">{timeText}</span>
+  ) : null;
+  const pipeline = hasRolePipeline ? todoItem?.role_pipeline : undefined;
+  const [hoverOpen, setHoverOpen] = useState(false);
+  const hoverTimer = useRef<number | undefined>(undefined);
+  const hoverAnchor = useRef<HTMLButtonElement>(null);
+  useEffect(() => () => { if (hoverTimer.current !== undefined) window.clearTimeout(hoverTimer.current); }, []);
   const body = (
-    <RoleActivityContent title={title} mark={<>{rpgIcons && !covered && <rpgIcons.RpgRoleIcon role={rpgIcons.sessionRpgRole(session)} size={22} />}<span data-handoff-mark className="flex size-5 shrink-0 items-center justify-center">{mark}</span></>}
+    <RoleActivityContent title={title} mark={markSlot}
       badge={badge && <span data-handoff-wake={wake} className="shrink-0 rounded-chip bg-field px-1.5 py-px text-submeta font-medium whitespace-nowrap text-ink-2">{badge}</span>}
-      chip={binding && <span data-handoff-binding data-role-activity-binding={rolesEnabled || undefined} title={binding} className={ROLE_ACTIVITY_CHIP}>{binding}</span>}
-      meta={(carriedOver || !result) && sub}
-      extra={(handoff.quotaNote || hasRolePipeline) && (
+      chip={binding && (
+        <>
+          <span data-handoff-binding data-role-activity-binding={rolesEnabled || undefined} title={binding} className={cx(ROLE_ACTIVITY_CHIP, "shrink-0")}>{binding}</span>
+          {srOnlyAgent && <span className="sr-only">{srOnlyAgent}</span>}
+        </>
+      )}
+      meta={deviceName || timeText ? <>{deviceNode}{timeNode}</> : undefined}
+      extra={(handoff.quotaNote || hasRolePipeline || ((carriedOver || !result) && sub)) && (
         <>
           {handoff.quotaNote && <span className="break-words text-label text-ink-2">{handoff.quotaNote}</span>}
           {hasRolePipeline && todoItem && (
@@ -368,6 +434,7 @@ export function HandoffCard({ handoff, row, carriedOver }: { handoff: Handoff; r
               <LazyPipelineLaunchReceipt todo={todoItem} />
             </Suspense>
           )}
+          {(carriedOver || !result) && sub}
         </>
       )}
       status={word && <span data-handoff-state={wordState} className={cx("max-w-[40%] shrink-0 truncate text-label", wordTone)}>{word}</span>}
@@ -387,17 +454,44 @@ export function HandoffCard({ handoff, row, carriedOver }: { handoff: Handoff; r
     "data-role-activity-card": rolesEnabled || undefined,
   };
   if (!interactive) return <div {...data} className={look}>{body}</div>;
+  const hoverData = {
+    title, agentTitle: agentTitle || undefined, roleName: carriedOver || covered ? undefined : roleChip,
+    agentName: carriedOver || covered ? undefined : executionAgent, deviceName: deviceName || undefined, deviceOffline,
+    word, state: statusState, avatarStatus, session, avatar: avatarSession, machine,
+    cwd: session?.current_cwd || session?.cwd || linkedAgent?.cwd || handoff.plannedCwd || "",
+    detail, pipeline, opensAgent: Boolean(agent && !hasRolePipeline), interactive,
+  };
   const card = (
-    // opens the linked Agent session or task from its chat hand-off card
-    <button
-      type="button"
-      {...data}
-      title={agent ? `${agentTitle || title} · ${shortSessionId(agent.sid)}` : title}
-      onClick={open}
-      className={cx(look, result && "shadow-none", row ? "group focus-visible:outline-none focus-visible:bg-hover" : "group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-2 focus-visible:ring-offset-canvas")}
-    >
-      {body}
-    </button>
+    <>
+      {/* opens the linked Agent session or task from its chat hand-off card */}
+      <button
+        ref={hoverAnchor}
+        type="button"
+        {...data}
+        onClick={open}
+        onPointerEnter={(e) => {
+          if (e.pointerType === "touch" || e.buttons) return;
+          if (!window.matchMedia?.("(hover: hover) and (pointer: fine)")?.matches) return;
+          if (hoverTimer.current !== undefined) window.clearTimeout(hoverTimer.current);
+          hoverTimer.current = window.setTimeout(() => {
+            hoverTimer.current = undefined;
+            if (hoverAnchor.current?.isConnected) setHoverOpen(true);
+          }, HANDOFF_HOVER_DWELL_MS);
+        }}
+        onPointerLeave={() => {
+          if (hoverTimer.current !== undefined) { window.clearTimeout(hoverTimer.current); hoverTimer.current = undefined; }
+          setHoverOpen(false);
+        }}
+        className={cx(look, result && "shadow-none", row ? "group focus-visible:outline-none focus-visible:bg-hover" : "group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-2 focus-visible:ring-offset-canvas")}
+      >
+        {body}
+      </button>
+      {hoverOpen && interactive && hoverAnchor.current && (
+        <Suspense fallback={null}>
+          <LazyHandoffHoverCard anchor={hoverAnchor.current} data={hoverData} onClose={() => setHoverOpen(false)} />
+        </Suspense>
+      )}
+    </>
   );
   if (!result || !todoItem) return card;
   return (

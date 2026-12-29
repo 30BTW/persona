@@ -1107,11 +1107,16 @@ describe("Assistant Needs you / In progress trays", () => {
   it("draws the dispatched Agent as a hand-off card that opens it in the side panel, or its page set to Full page, not the In progress tray (#3700, #5096, #5424)", () => {
     const card = host.querySelector<HTMLButtonElement>('[data-handoff-card="demo/worker"]')!;
     expect(card.tagName).toBe("BUTTON");
-    // the task's own words and its state; the Agent's own title is in the row's tooltip, and an Agent the dispatch
-    // started wears no chip: the state column says what it is doing (P6 N1 / N2, the owner 2026-12-06)
+    // the task's own words and its state; the Agent's details live in aria-label and the hover preview, and an Agent
+    // the dispatch started wears no chip: the state column says what it is doing (P6 N1 / N2, the owner 2026-12-06)
     expect(card.textContent).toContain("Demo task");
     expect(card.textContent).not.toContain("Demo agent");
-    expect(card.title).toContain("Demo agent");
+    expect(card.getAttribute("title")).toBeNull();
+    // no aria-label override: the accessible name is the button's own DOM subtree
+    expect(card.getAttribute("aria-label")).toBeNull();
+    expect(card.textContent).toContain("Demo task");
+    expect(card.textContent).toContain("Claude Code");
+    expect(card.textContent).toContain("demo");
     expect(card.querySelector("[data-handoff-wake]")).toBeNull();
     expect(card.querySelector('[data-handoff-state="working"]')?.textContent).toBe(t("lib-state-labels.working"));
     act(() => card.click());
@@ -1172,7 +1177,10 @@ describe("Assistant Needs you / In progress trays", () => {
       // title in the tooltip, so the two Agents of one task read alike (P6 N1's accepted cost)
       expect(cards[1]!.querySelector('[data-handoff-state="needs_you"]')).not.toBeNull();
       expect(cards[1]!.textContent).toContain("Second task");
-      expect(cards[1]!.getAttribute("title")).toContain("Second agent");
+      expect(cards[1]!.getAttribute("title")).toBeNull();
+      expect(cards[1]!.getAttribute("aria-label")).toBeNull();
+      expect(cards[1]!.textContent).toContain("Second task");
+      expect(cards[1]!.textContent).toContain("demo");
       expect(cards[2]!.textContent).toContain("Second task");
       expect(cards[3]!.textContent).toContain("Failed task");
       // in plain words (#8237): the raw "machine offline" is the task's details'

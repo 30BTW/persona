@@ -25,8 +25,10 @@ import { applyCompleteSessions, getState, patchAssistant, refreshAssistant, refr
 import { resetTodoLookups } from "../../lib/todo-lookup";
 import { TODO_STATUS_INFO, type Todo, type TodoAgent } from "../../lib/todos";
 import type { Session } from "../../lib/types";
+import { avatarParts } from "../../ui/CodingAgentAvatar";
 import {
   groupAssistantLines,
+  HANDOFF_HOVER_DWELL_MS,
   HandoffCard,
   HandoffFeedRun,
   HandoffGroupStateContext,
@@ -56,6 +58,11 @@ const settle = () => act(async () => {
 const opened = () => location.pathname + location.search;
 const tray = () => host.querySelector<HTMLButtonElement>('[data-tray-entry="running"]')!;
 const cards = () => [...host.querySelectorAll<HTMLElement>("[data-handoff-card]")];
+// The card's accessible name comes from its visible DOM subtree (no aria-label override); sr-only spans are part of it.
+const accessibleText = (card: Element) => {
+  expect(card.getAttribute("aria-label")).toBeNull();
+  return card.textContent ?? "";
+};
 
 beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
@@ -128,7 +135,7 @@ describe("hand-off cards", () => {
     act(() => host.querySelector<HTMLButtonElement>("[data-handoff-group-toggle]")!.click());
     await settle();
     const bindings = () => cards().map((card) => card.querySelector("[data-handoff-binding]")?.textContent);
-    expect(bindings()).toEqual(["@Development · Claude Code", "@Reviewer · Codex", "Codex", "@writing · Claude Code"]);
+    expect(bindings()).toEqual(["@Development", "@Reviewer", "Codex", "@writing"]);
     await act(async () => patchAssistant({ collaboration_roles: false }));
     expect(bindings()).toEqual(["Claude Code", "Codex", "Codex", "Claude Code"]);
   });
@@ -145,10 +152,10 @@ describe("hand-off cards", () => {
       }} />);
     });
     const binding = () => host.querySelector("[data-handoff-binding]")?.textContent;
-    expect(binding()).toBe("@review · Codex");
+    expect(binding()).toBe("@review");
 
     await act(async () => applyCompleteSessions([{ ...summary, agent: "claude" }]));
-    expect(binding()).toBe("@review · Claude Code");
+    expect(binding()).toBe("@review");
     await act(async () => patchAssistant({ collaboration_roles: false }));
     expect(binding()).toBe("Claude Code");
   });
@@ -316,8 +323,10 @@ describe("hand-off cards", () => {
     getFeedState().plans[plan.id] = { ...plan, tasks: [{ ...placed, machine: agent.machine_id }] };
     await show(item, [linked("queued-task", "Queued task", [agent])], [agent]);
     expect(cards()).toHaveLength(1);
-    // the Agent is up: the row is its Agent's (P6 N1: the task's title leads, the Agent's own in the tooltip)
-    expect(cards()[0]?.getAttribute("title")).toContain("Example Agent");
+    // the Agent is up: the row is its Agent's (P6 N1: the task's title leads, details in the accessible subtree/preview)
+    expect(cards()[0]?.getAttribute("title")).toBeNull();
+    expect(accessibleText(cards()[0]!)).toContain("Queued task");
+    expect(accessibleText(cards()[0]!)).toContain("example-computer");
     expect(cards()[0]?.querySelector('[data-handoff-state="working"]')).not.toBeNull();
     expect(cards()[0]?.textContent).not.toContain(reason);
   });
@@ -333,9 +342,12 @@ describe("hand-off cards", () => {
     // P6 N2: a new Agent has no chip, as the state column already says what it does
     expect(card!.querySelector("[data-handoff-wake]")).toBeNull();
     expect(card!.querySelector('[data-handoff-state="working"]')?.textContent).toBe(t("lib-state-labels.working"));
-    // the id is only in the tooltip, cindy's short form
+    // the internal short session id never appears in text or the native title (now a structured hover preview)
     expect(card!.textContent).not.toContain("0f3c2a91");
-    expect(card!.getAttribute("title")).toBe("Example Agent · 0f3c2a91…7ed0");
+    expect(card!.getAttribute("title")).toBeNull();
+    expect(accessibleText(card!)).toContain("Example task");
+    expect(accessibleText(card!)).toContain("example-computer");
+    expect(accessibleText(card!)).toContain(t("lib-state-labels.working"));
     // the default (#5424): beside the chat, which stays where it is
     act(() => card!.click());
     expect(getPanel()).toEqual({ kind: "agent", mid: "example-computer", sid: agent.session_id });
@@ -353,6 +365,9 @@ describe("hand-off cards", () => {
   it("a task made of an Agent that was running already says Already active", async () => {
     await show({ id: "task-event", conversation, at, kind: "task", ref: "example-task", body: { wake: "active" } }, [linked("example-task", "Example task", [agent])], [agent]);
     expect(cards()[0]!.querySelector('[data-handoff-wake="active"]')?.textContent).toBe(t("assistant-tasks.handoff_wake_active"));
+    const label = accessibleText(cards()[0]!);
+    expect(label).toContain(t("assistant-tasks.handoff_wake_active"));
+    expect(label).toContain(cards()[0]!.querySelector("[data-handoff-time]")!.textContent!);
   });
 
   it("a closed Agent the hand-off resumed has no chip: only Already active and Continuation say where it came from (P6 N2)", async () => {
@@ -459,8 +474,9 @@ describe("hand-off cards", () => {
       await show(c, [todo], [first, second, third]);
       expect(ids()).toEqual([`example-computer/third-agent`]);
       const [card] = cards();
-      // which Agent: in the tooltip, the task's title on the row (P6 N1)
-      expect(card!.getAttribute("title")).toContain("Third Agent");
+      // which Agent: the task's title on the row, the Agent's own in the accessible subtree/preview (P6 N1)
+      expect(card!.getAttribute("title")).toBeNull();
+      expect(accessibleText(card!)).toContain("Continued task");
       expect(card!.querySelector('[data-handoff-wake="continuation"]')).not.toBeNull();
       expect(card!.querySelector('[data-handoff-state="working"]')).not.toBeNull();
       act(() => card!.click());
@@ -629,7 +645,8 @@ describe("hand-off cards", () => {
       [linked("example-task", "Example task", [agent, next])], [agent, next]);
     const [card] = cards();
     expect(cards()).toHaveLength(1);
-    expect(card!.getAttribute("title")).toContain("Next Agent");
+    expect(card!.getAttribute("title")).toBeNull();
+    expect(accessibleText(card!)).toContain("Example task");
     act(() => card!.click());
     expect(getPanel()).toEqual({ kind: "agent", mid: "example-computer", sid: "next-agent" });
     act(() => closePanel());
@@ -1269,6 +1286,7 @@ it("shows the hub's selected account and recovery time on the dispatched task ca
     [linked("quota-task", "Quota task", [agent])], [agent]);
   expect(cards()).toHaveLength(1);
   expect(cards()[0]!.textContent).toContain(note);
+  expect(accessibleText(cards()[0]!)).toContain(note);
 });
 
 describe("covered and superseded hand-offs (#21809)", () => {
@@ -1580,6 +1598,8 @@ describe("covered and superseded hand-offs (#21809)", () => {
         expect(waitingCard.querySelector('[data-handoff-state="waiting_prerequisites"]')?.textContent).toBe(rowLabel);
         expect(waitingCard.querySelector('[data-handoff-state="waiting_prerequisites"]')?.textContent).toBe(waitName("prerequisite"));
         expect(waitingCard.querySelector("[data-handoff-prerequisites]")?.textContent).toBe(waitingLine);
+        expect(accessibleText(waitingCard)).toContain(waitingLine);
+        expect(accessibleText(waitingCard)).toContain(waitName("prerequisite"));
         expect(waitingCard.textContent).not.toContain(t("assistant-tasks.starting_agent"));
         expect(waitingCard.textContent).not.toContain("todo_pre_1");
 
@@ -1894,5 +1914,438 @@ describe("covered and superseded hand-offs (#21809)", () => {
       expect(card.querySelector('[data-handoff-state="failed"]')?.textContent).toBe(t("lib-state-labels.failed"));
       expect(card.querySelector('[data-handoff-state="done"]')).toBeNull();
     }
+  });
+});
+
+
+describe("hand-off card avatar, device and hover preview", () => {
+  const mk = (over: Partial<Session> = {}): Session => ({
+    ...agent,
+    agent: "claude",
+    model: "claude-sonnet-4-5-20250929",
+    host: "orca",
+    cwd: "/Users/demo/work/signin",
+    last_text: "Reproduced the sign-in crash.",
+    activity: "Running the regression test",
+    activity_at: "2026-11-10T08:09:00Z",
+    ...over,
+  } as Session);
+
+  async function withRoleFetch() {
+    vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+      const path = new URL(input, "http://localhost").pathname;
+      if (path.endsWith("/model-roles")) {
+        return Response.json({ revision: 1, roles: { dev: { display_name: "Developer", launcher: "claude" } } });
+      }
+      if (path.endsWith("/assistant")) return Response.json({ manager: BUILTIN_MANAGER, conversations: [], collaboration_roles: true });
+      if (path.endsWith("/todos")) return Response.json({ todos: served, todo_write_seq: 10 });
+      if (path.endsWith("/items")) return Response.json({ items: [], to_seq: 0 });
+      return Response.json({});
+    }));
+    await act(async () => { await refreshAssistant(); });
+  }
+
+  async function hoverPreview(card: HTMLElement): Promise<HTMLElement> {
+    vi.stubGlobal("matchMedia", ((query: string) => ({
+      matches: query === "(hover: hover) and (pointer: fine)",
+      media: query, onchange: null,
+      addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false,
+    })) as typeof window.matchMedia);
+    card.getBoundingClientRect = () => ({ x: 100, y: 100, left: 100, top: 100, right: 500, bottom: 150, width: 400, height: 50, toJSON: () => ({}) }) as DOMRect;
+    for (const type of ["pointerover", "pointerenter"]) {
+      const event = new MouseEvent(type, { bubbles: true });
+      Object.defineProperty(event, "pointerType", { value: "mouse" });
+      act(() => { card.dispatchEvent(event); });
+    }
+    await act(async () => { await new Promise((r) => setTimeout(r, HANDOFF_HOVER_DWELL_MS + 60)); });
+    await settle();
+    return document.body.querySelector<HTMLElement>("[data-handoff-hover-card]")!;
+  }
+
+  it("shows the coding Agent avatar with live status and engine badge, dedupes @role and puts the device name in the second line", async () => {
+    await withRoleFetch();
+    await act(async () => { await avatarParts.load(); });
+    Object.assign(getState(), { machines: [{ id: agent.machine_id, name: "Example Mac", online: true }] });
+    const session = mk();
+    await show(
+      { id: "task-avatar", conversation, at, kind: "task", ref: "task-avatar", body: { preset: "dev", preset_display_name: "Developer", agent: "claude" } },
+      [linked("task-avatar", "Example task", [session])],
+      [session],
+    );
+    const [card] = cards();
+    const mark = card!.querySelector<HTMLElement>("[data-handoff-mark]")!;
+    const avatar = mark.querySelector<HTMLElement>("[data-coding-agent-avatar]")!;
+    expect(avatar.dataset.codingAgentAvatar).toBe("claude");
+    expect(avatar.style.width).toBe("28px");
+    expect(avatar.querySelector("[data-avatar-status]")?.getAttribute("data-avatar-status")).toBe("working");
+    expect(avatar.querySelector("[data-avatar-status]")?.className).toContain("ring-surface");
+    expect(avatar.querySelector<HTMLElement>("[data-engine-badge]")?.dataset.engineBadge).toBe("orca");
+    expect(card!.querySelector("[data-rpg-role]")).toBeNull();
+    expect(card!.querySelector("[data-handoff-binding]")?.textContent).toBe("@Developer");
+    const device = card!.querySelector("[data-handoff-device]")!;
+    expect(device.textContent).toContain("Example Mac");
+    expect(device.querySelector("svg")).not.toBeNull();
+    expect(card!.querySelector("[data-handoff-time]")).not.toBeNull();
+    const label = accessibleText(card!);
+    expect(label).toContain("Example task");
+    expect(label).toContain("@Developer");
+    expect(label).toContain("Claude Code");
+    expect(label).toContain("Example Mac");
+    expect(label).toContain(t("lib-state-labels.working"));
+    // the chip shrank to @Developer; the omitted Agent brand name stays in an sr-only span
+    expect(card!.querySelector("[data-handoff-binding]")?.textContent).toBe("@Developer");
+    expect(card!.querySelector("[data-handoff-binding]")?.nextElementSibling?.className).toBe("sr-only");
+    expect(card!.querySelector("[data-handoff-binding]")?.nextElementSibling?.textContent).toBe("Claude Code");
+    expect(card!.getAttribute("title")).toBeNull();
+  });
+
+  it("pre-renders the target Agent before the session arrives and falls back to a neutral StatusMark when covered", async () => {
+    await act(async () => { await avatarParts.load(); });
+    Object.assign(getState(), { machines: [{ id: agent.machine_id, name: "Planned PC", online: true }] });
+    const plan: TaskPlan = {
+      id: "plan-prestart", conversation, state: "started", created_at: at,
+      tasks: [{
+        title: "Pre-start task", prompt: "a", cwd: "/example", machine: agent.machine_id, todo_id: "pre-start",
+        resolved: { preset: "dev", agent: "codex", runtime: "codex" },
+      }],
+    };
+    getFeedState().plans[plan.id] = plan;
+    await show(
+      { id: "plan-prestart-ev", conversation, at, kind: "plan", ref: plan.id },
+      [linked("pre-start", "Pre-start task", [])],
+      [],
+    );
+    const [card] = cards();
+    const mark = card!.querySelector<HTMLElement>("[data-handoff-mark]")!;
+    expect(mark.className).toContain("opacity-75");
+    expect(mark.querySelector<HTMLElement>("[data-coding-agent-avatar]")?.dataset.codingAgentAvatar).toBe("codex");
+    expect(mark.querySelector('[data-avatar-status="working"] [data-state="starting"]')).not.toBeNull();
+    expect(card!.querySelector("[data-handoff-device]")?.textContent).toContain("Planned PC");
+
+    const covered: TaskPlan = {
+      id: "plan-covered-only", conversation, state: "started", created_at: at,
+      tasks: [{ title: "Skipped task", prompt: "a", cwd: "/example", machine: agent.machine_id, skipped: true }],
+    };
+    getFeedState().plans[covered.id] = covered;
+    await show({ id: "plan-covered-ev", conversation, at, kind: "plan", ref: covered.id }, [], []);
+    const [coveredCard] = cards();
+    expect(coveredCard!.querySelector("[data-coding-agent-avatar]")).toBeNull();
+    expect(coveredCard!.querySelector('[data-handoff-mark] .status-mark[data-state="done"]')).not.toBeNull();
+  });
+
+  it("resolves the device from the session execution machine and marks an offline device gently", async () => {
+    Object.assign(getState(), { machines: [{ id: "offline-box", name: "Studio Mac", online: false }] });
+    const session = mk({ machine_id: "example-computer", execution_machine_id: "offline-box", session_id: "offline-agent" });
+    await show(
+      { id: "task-offline", conversation, at, kind: "task", ref: "task-offline" },
+      [linked("task-offline", "Offline task", [session])],
+      [session],
+    );
+    const [card] = cards();
+    const device = card!.querySelector<HTMLElement>("[data-handoff-device]")!;
+    expect(device.dataset.handoffDeviceOffline).toBe("true");
+    expect(device.textContent).toContain("Studio Mac");
+    expect(device.textContent).toContain(t("assistant-tasks.handoff_device_offline"));
+    expect(accessibleText(card!)).toContain("Studio Mac");
+  });
+
+  it("shows a structured hover preview after the dwell, never exposes the raw model id, and closes on Escape", async () => {
+    await withRoleFetch();
+    vi.stubGlobal("matchMedia", ((query: string) => ({
+      matches: query === "(hover: hover) and (pointer: fine)",
+      media: query, onchange: null,
+      addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false,
+    })) as typeof window.matchMedia);
+    Object.assign(getState(), { machines: [{ id: agent.machine_id, name: "Example Mac", online: true }] });
+    const session = mk();
+    await show(
+      { id: "task-hover", conversation, at, kind: "task", ref: "task-hover", body: { preset: "dev", preset_display_name: "Developer", agent: "claude" } },
+      [linked("task-hover", "Example task", [session])],
+      [session],
+    );
+    const [card] = cards();
+    card!.getBoundingClientRect = () => ({ x: 100, y: 100, left: 100, top: 100, right: 500, bottom: 150, width: 400, height: 50, toJSON: () => ({}) }) as DOMRect;
+    const enter = new MouseEvent("pointerover", { bubbles: true });
+    Object.defineProperty(enter, "pointerType", { value: "mouse" });
+    act(() => {
+      card!.dispatchEvent(enter);
+      const enter2 = new MouseEvent("pointerenter", { bubbles: true });
+      Object.defineProperty(enter2, "pointerType", { value: "mouse" });
+      card!.dispatchEvent(enter2);
+    });
+    await act(async () => { await new Promise((r) => setTimeout(r, HANDOFF_HOVER_DWELL_MS + 60)); });
+    await settle();
+    const preview = document.body.querySelector<HTMLElement>("[data-handoff-hover-card]");
+    expect(preview).not.toBeNull();
+    expect(preview!.getAttribute("role")).toBe("tooltip");
+    expect(preview!.querySelector<HTMLElement>("[data-coding-agent-avatar]")?.dataset.codingAgentAvatar).toBe("claude");
+    expect(preview!.textContent).toContain("Example task");
+    expect(preview!.textContent).toContain("Example Mac");
+    expect(preview!.textContent).toContain(t("assistant-tasks.card_preview_online"));
+    expect(preview!.textContent).toContain("@Developer");
+    expect(preview!.textContent).toContain("Claude Code");
+    expect(preview!.textContent).toContain("Orca");
+    expect(preview!.textContent).toContain("Sonnet 4.5");
+    expect(preview!.textContent).not.toContain("claude-sonnet-4-5-20250929");
+    expect(preview!.querySelector("[data-handoff-hover-workspace] .font-medium")?.textContent).toBe("signin");
+    expect(preview!.textContent).toContain("~/work/signin");
+    expect(preview!.querySelector("[data-handoff-hover-activity]")?.textContent).toContain("Running the regression test");
+    expect(preview!.textContent).toContain(t("assistant-tasks.card_preview_open_agent"));
+    act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
+    expect(document.body.querySelector("[data-handoff-hover-card]")).toBeNull();
+  });
+
+  it("keeps every start-failure path on the error state across the pre-rendered avatar, status word and hover preview", async () => {
+    await withRoleFetch();
+    await act(async () => { await avatarParts.load(); });
+    Object.assign(getState(), { machines: [{ id: agent.machine_id, name: "Example Mac", online: true }] });
+    // 1. the hub reports the start failure on the task while only the preset's brand avatar exists (no session yet)
+    await show(
+      { id: "task-fail-avatar", conversation, at, kind: "task", ref: "fail-avatar", body: { preset: "dev", preset_display_name: "Developer", agent: "claude", launcher: "claude" } },
+      [linked("fail-avatar", "Deploy preview environment", [], { start_error: "No worker was available on this computer.", phase: "idle", idle: { reason: "start_failed" } })],
+      [],
+    );
+    const [failed] = cards();
+    const failedAvatar = failed!.querySelector<HTMLElement>("[data-handoff-mark] [data-coding-agent-avatar]")!;
+    expect(failedAvatar.dataset.codingAgentAvatar).toBe("claude");
+    expect(failedAvatar.querySelector("[data-avatar-status]")?.getAttribute("data-avatar-status")).toBe("error");
+    expect(failed!.querySelector("[data-handoff-state]")?.getAttribute("data-handoff-state")).toBe("failed");
+    expect(failed!.querySelector("[data-handoff-state]")?.textContent).toBe(t("lib-state-labels.failed"));
+    const failureLine = t("assistant-tasks.start_failed", { error: "No worker was available on this computer." });
+    expect(accessibleText(failed!)).toContain(failureLine);
+    expect(accessibleText(failed!)).toContain(t("lib-state-labels.failed"));
+    const preview = await hoverPreview(failed!);
+    expect(preview.querySelector("[data-handoff-hover-state]")?.getAttribute("data-handoff-hover-state")).toBe("error");
+    expect(preview.querySelector("[data-handoff-hover-state]")?.textContent).toBe(t("lib-state-labels.failed"));
+    expect(preview.querySelector("[data-handoff-hover-detail]")?.textContent).toBe(failureLine);
+    expect(preview.querySelector("[data-coding-agent-avatar] [data-avatar-status]")?.getAttribute("data-avatar-status")).toBe("error");
+    act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
+    expect(document.body.querySelector("[data-handoff-hover-card]")).toBeNull();
+
+    // 2. the failure lives only on the to-do row (no start_error on the plan/feed): the failedToStart branch
+    await show(
+      { id: "task-fail-row", conversation, at, kind: "task", ref: "fail-row", body: { preset: "dev", preset_display_name: "Developer", agent: "codex", launcher: "codex" } },
+      [linked("fail-row", "Row-only failure", [], { phase: "idle", idle: { reason: "start_failed" } })],
+      [],
+    );
+    const [rowOnly] = cards();
+    expect(rowOnly!.querySelector<HTMLElement>("[data-handoff-mark] [data-coding-agent-avatar]")?.dataset.codingAgentAvatar).toBe("codex");
+    expect(rowOnly!.querySelector("[data-avatar-status]")?.getAttribute("data-avatar-status")).toBe("error");
+    expect(rowOnly!.querySelector("[data-handoff-state]")?.getAttribute("data-handoff-state")).toBe("failed");
+    expect(accessibleText(rowOnly!)).toContain(t("lib-state-labels.failed"));
+
+    // 3. a linked Agent whose last turn was cut off: the cut branch keeps the same error avatar and hover state
+    const cutSession = mk({ session_id: "cut-agent", state: "idle", status: "idle", turn_error: "The model service did not answer" });
+    await show(
+      { id: "task-cut-avatar", conversation, at, kind: "task", ref: "cut-avatar", body: { preset: "dev", preset_display_name: "Developer", agent: "claude", launcher: "claude" } },
+      [linked("cut-avatar", "Cut-off task", [cutSession])],
+      [cutSession],
+    );
+    const [cutCard] = cards();
+    expect(cutCard!.querySelector("[data-handoff-interrupted]")).not.toBeNull();
+    expect(cutCard!.querySelector("[data-avatar-status]")?.getAttribute("data-avatar-status")).toBe("error");
+    const cutReason = cutCard!.querySelector("[data-handoff-interrupted]")!.textContent!;
+    expect(accessibleText(cutCard!)).toContain(TODO_STATUS_INFO.interrupted.label);
+    expect(accessibleText(cutCard!)).toContain(cutReason);
+    const cutPreview = await hoverPreview(cutCard!);
+    expect(cutPreview.querySelector("[data-handoff-hover-state]")?.getAttribute("data-handoff-hover-state")).toBe("error");
+    expect(cutPreview.querySelector("[data-handoff-hover-detail]")?.textContent).toBe(cutReason);
+    expect(cutPreview.querySelector("[data-coding-agent-avatar] [data-avatar-status]")?.getAttribute("data-avatar-status")).toBe("error");
+  });
+
+  it("keeps a failed start, its retry coverage and the covered detail on the accessible name across the full failure sequence", async () => {
+    await withRoleFetch();
+    await act(async () => { await avatarParts.load(); });
+    Object.assign(getState(), { machines: [{ id: agent.machine_id, name: "Example Mac", online: true }] });
+    const reason = "No worker was available on this computer.";
+    const failureLine = t("assistant-tasks.start_failed", { error: reason });
+
+    // 1. Pre-start plan task: the preset brand avatar pre-renders and the accessible name already names the device and status.
+    const plan: TaskPlan = {
+      id: "seq-plan", conversation, state: "started", created_at: at,
+      tasks: [{
+        title: "Sequence task", prompt: "a", cwd: "/example", machine: agent.machine_id, todo_id: "seq-todo",
+        resolved: { preset: "dev", preset_display_name: "Developer", agent: "claude", runtime: "claude" },
+      }],
+    };
+    getFeedState().plans[plan.id] = plan;
+    const item: FeedItem = { id: "seq-event", conversation, at, kind: "plan", ref: plan.id };
+    await show(item, [linked("seq-todo", "Sequence task", [])], []);
+    const [starting] = cards();
+    expect(accessibleText(starting!)).toContain("Sequence task");
+    expect(accessibleText(starting!)).toContain("Example Mac");
+    expect(accessibleText(starting!)).toContain(t("assistant-tasks.starting_agent"));
+
+    // 2. The hub reports a start failure: the reason and failed state enter the accessible name and hover preview.
+    plan.tasks[0]!.error = reason;
+    await show(item, [linked("seq-todo", "Sequence task", [])], []);
+    const [failed] = cards();
+    expect(accessibleText(failed!)).toContain(failureLine);
+    expect(accessibleText(failed!)).toContain(t("lib-state-labels.failed"));
+    expect(accessibleText(failed!)).toContain("Example Mac");
+    const preview = await hoverPreview(failed!);
+    expect(preview.querySelector("[data-handoff-hover-detail]")?.textContent).toBe(failureLine);
+    act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
+
+    // 3. A later plan retries the same task: the first card is covered, says by whom, and no longer reads as a failure.
+    const retry: TaskPlan = {
+      id: "seq-retry", conversation, state: "started", created_at: "2026-11-10T08:05:00Z",
+      tasks: [{ title: "Sequence task", prompt: "a", cwd: "/example", machine: agent.machine_id, todo_id: "seq-retry-todo" }],
+    };
+    getFeedState().plans[retry.id] = retry;
+    await show(item, [
+      linked("seq-todo", "Sequence task", [], { start_error: reason }),
+      linked("seq-retry-todo", "Sequence task", []),
+    ], []);
+    const [covered] = cards();
+    expect(accessibleText(covered!)).toContain(t("assistant-tasks.handoff_covered_by", { title: "Sequence task" }));
+    expect(accessibleText(covered!)).not.toContain(failureLine);
+  });
+
+  it("exposes a collaboration-role pipeline's route, progress and blocked reason to screen readers and the hover preview", async () => {
+    await withRoleFetch();
+    await act(async () => { await avatarParts.load(); });
+    Object.assign(getState(), { machines: [{ id: agent.machine_id, name: "Example Mac", online: true }] });
+    const session = mk({ session_id: "pipeline-agent", title: "Fix the sign-in crash", agent: "claude" });
+    const reason = "The review found a failing regression test.";
+    const todo = linked("pipeline-task", "Fix the sign-in crash", [session], {
+      role_pipeline: {
+        state: "running", effective_state: "blocked", current: 1, total: 3, rework_rounds: 0, max_rework_rounds: 2,
+        stages: [
+          { id: "investigate", kind: "investigate", role: "@codeinsight", done: true },
+          { id: "implement", kind: "implement", role: "@dev", current: true },
+          { id: "review", kind: "review", role: "@review" },
+        ],
+        updated_at: at,
+        human_reason: reason,
+      } as unknown as Todo["role_pipeline"],
+    });
+    await show(
+      { id: "task-pipeline", conversation, at, kind: "task", ref: "pipeline-task", body: { preset: "dev", preset_display_name: "Developer", agent: "claude", launcher: "claude" } },
+      [todo],
+      [session],
+    );
+    await settle();
+    const [card] = cards();
+    expect(card!.querySelector("[data-pipeline-launch-receipt]")).not.toBeNull();
+    const text = accessibleText(card!);
+    // the button's accessible name is its DOM subtree: route, state and blocked reason stay readable without aria-label
+    expect(text).toContain(t("role-pipeline.kind_investigate"));
+    expect(text).toContain(t("role-pipeline.kind_implement"));
+    expect(text).toContain(t("role-pipeline.kind_review"));
+    expect(text).toContain(t("role-pipeline.state_blocked"));
+    expect(text).toContain(reason);
+    const preview = await hoverPreview(card!);
+    expect(preview.querySelector("[data-handoff-hover-detail]")?.textContent).toBe(reason);
+    act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
+
+    // a running pipeline shows its stage progress in the receipt, its accessible text and the hover preview
+    const running = { ...todo, role_pipeline: { ...todo.role_pipeline!, state: "running", effective_state: "running" } } as Todo;
+    await show(
+      { id: "task-pipeline", conversation, at, kind: "task", ref: "pipeline-task", body: { preset: "dev", preset_display_name: "Developer", agent: "claude", launcher: "claude" } },
+      [running],
+      [session],
+    );
+    await settle();
+    const [runningCard] = cards();
+    const runningText = accessibleText(runningCard!);
+    expect(runningText).toContain(t("role-pipeline.kind_investigate"));
+    expect(runningText).toContain(t("role-pipeline.receipt_stage_ratio", { current: 2, total: 3 }));
+    expect(runningText).not.toContain(reason);
+    const runningPreview = await hoverPreview(runningCard!);
+    const progress = runningPreview.querySelector("[data-handoff-hover-detail]")?.textContent ?? "";
+    expect(progress).toContain(t("role-pipeline.kind_investigate"));
+    expect(progress).toContain(t("role-pipeline.receipt_stage_ratio", { current: 2, total: 3 }));
+  });
+
+  it("keeps the Agent name in the chip when the avatar falls back to a letter", async () => {
+    await withRoleFetch();
+    const session = mk({ agent: "acme-bot", agent_label: "Acme Bot", session_id: "acme-agent", host: undefined, model: "internal-v2" });
+    await show(
+      { id: "task-letter", conversation, at, kind: "task", ref: "task-letter", body: { preset: "dev", preset_display_name: "Developer", agent: "acme-bot" } },
+      [linked("task-letter", "Letter task", [session])],
+      [session],
+    );
+    const [card] = cards();
+    expect(card!.querySelector("[data-handoff-binding]")?.textContent).toBe("@Developer · Acme Bot");
+    expect(card!.querySelector<HTMLElement>("[data-coding-agent-avatar]")?.dataset.codingAgentAvatar).toBe("letter");
+  });
+
+  it("ignores touch pointers for the hover preview", async () => {
+    vi.stubGlobal("matchMedia", ((query: string) => ({
+      matches: query === "(hover: hover) and (pointer: fine)",
+      media: query, onchange: null,
+      addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false,
+    })) as typeof window.matchMedia);
+    Object.assign(getState(), { machines: [{ id: agent.machine_id, name: "Example Mac", online: true }] });
+    const session = mk();
+    await show(
+      { id: "task-touch", conversation, at, kind: "task", ref: "task-touch" },
+      [linked("task-touch", "Touch task", [session])],
+      [session],
+    );
+    const [card] = cards();
+    const enter = new MouseEvent("pointerover", { bubbles: true });
+    Object.defineProperty(enter, "pointerType", { value: "touch" });
+    act(() => { card!.dispatchEvent(enter); });
+    await act(async () => { await new Promise((r) => setTimeout(r, HANDOFF_HOVER_DWELL_MS + 60)); });
+    await settle();
+    expect(document.body.querySelector("[data-handoff-hover-card]")).toBeNull();
+  });
+});
+
+
+describe("hand-off group avatar stack and device range", () => {
+  const workerSession = (id: string, agentId: string, mid = "example-computer"): Session => ({
+    ...agent, machine_id: mid, session_id: id, agent: agentId, title: id, state: "working", status: "working",
+  } as Session);
+
+  async function showGroup(sessions: Session[]) {
+    await act(async () => { await avatarParts.load(); });
+    const plan: TaskPlan = {
+      id: "plan-group-avatars", conversation, state: "started", created_at: at,
+      tasks: sessions.map((s, i) => ({
+        title: `Task ${i + 1}`, prompt: "a", cwd: "/example", machine: s.machine_id, todo_id: `ga-${i + 1}`,
+        resolved: { agent: s.agent, runtime: s.agent },
+      })),
+    };
+    getFeedState().plans[plan.id] = plan;
+    await show(
+      { id: "plan-group-avatars-ev", conversation, at, kind: "plan", ref: plan.id },
+      sessions.map((s, i) => linked(`ga-${i + 1}`, `Task ${i + 1}`, [s])),
+      sessions,
+    );
+  }
+
+  it("stacks at most three deduped Agent avatars and shows the single machine name", async () => {
+    Object.assign(getState(), { machines: [{ id: "example-computer", name: "Example Mac", online: true }] });
+    const sessions = [
+      workerSession("s1", "claude"), workerSession("s2", "codex"),
+      workerSession("s3", "claude"), workerSession("s4", "gemini"),
+    ];
+    await showGroup(sessions);
+    const head = host.querySelector<HTMLElement>("[data-handoff-group-head]")!;
+    const avatars = [...head.querySelectorAll<HTMLElement>("[data-handoff-group-avatars] [data-coding-agent-avatar]")];
+    expect(avatars.map((el) => el.dataset.codingAgentAvatar).sort()).toEqual(["claude", "codex", "gemini"]);
+    expect(head.querySelector("[data-rpg-role]")).toBeNull();
+    expect(head.querySelector("[data-handoff-group-devices]")?.textContent).toContain("Example Mac");
+  });
+
+  it("names the computer count when the group spans more than one machine", async () => {
+    Object.assign(getState(), {
+      machines: [
+        { id: "example-computer", name: "Example Mac", online: true },
+        { id: "other-box", name: "Other PC", online: true },
+      ],
+    });
+    const sessions = [
+      workerSession("s1", "claude", "example-computer"),
+      workerSession("s2", "codex", "other-box"),
+    ];
+    await showGroup(sessions);
+    const head = host.querySelector<HTMLElement>("[data-handoff-group-head]")!;
+    expect(head.querySelector("[data-handoff-group-devices]")?.textContent).toContain(
+      t("assistant-tasks.multi_handoff_devices", { count: 2 }),
+    );
   });
 });

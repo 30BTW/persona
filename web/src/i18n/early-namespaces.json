@@ -66,6 +66,7 @@
   "assistant-tasks.inbox_forward_summary_tasks",
   "assistant-tasks.list_separator",
   "assistant-tasks.multi_handoff_covered",
+  "assistant-tasks.multi_handoff_devices",
   "assistant-tasks.multi_handoff_expand",
   "assistant-tasks.multi_handoff_failed",
   "assistant-tasks.multi_handoff_interrupted",
