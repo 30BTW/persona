@@ -26,14 +26,13 @@ type ProviderSource = modapi.InstallationProviderSource
 // Projection is the Manager's single Health visibility and old-module admission decision.
 type Projection = modapi.ModuleProjection
 
-// ProjectProvider applies the compatibility rules without inferring ownership from a process being alive. LEGACY
-// preserves the old module exactly; FROZEN and an unknown authority stop both writers; CLAIMED never restores the
-// legacy module. A claimed but restarting provider keeps its feature visibility while Writes is false.
-func ProjectProvider(status ProviderStatus, legacy bool) Projection {
+// ProjectProvider applies the compatibility rules without inferring ownership from a process being alive. The
+// legacy module is retired: LEGACY authority keeps the authority identity but grants no Core feature or writes;
+// FROZEN and an unknown authority stop both writers; CLAIMED never restores the legacy module. A claimed but
+// restarting provider keeps its feature visibility while Writes is false.
+func ProjectProvider(status ProviderStatus) Projection {
 	out := Projection{Authority: status.Authority, Epoch: status.Epoch}
 	switch status.Authority {
-	case AuthorityLegacy:
-		out.Feature, out.Legacy, out.Writes = legacy, legacy, legacy
 	case AuthorityClaimed:
 		out.Feature = status.Matched && status.Enabled
 		out.Writes = out.Feature && status.Active
@@ -51,9 +50,11 @@ func ProjectModuleFeatures(features []string, projection Projection) []string {
 	return features
 }
 
-// LegacyToolAvailable denies only the compiled Health tools while ownership is not LEGACY.
-func LegacyToolAvailable(name string, legacy bool) bool {
-	return name != Tool && name != StrengthTool || legacy
+// ReservedHealthTool reports the two legacy compiled Health tool names. Until the extension-first tool directory
+// cutover lands, Core must not expose them through the kernel even while the claimed extension owns Health; the
+// extension contributes the same public names through MCP tools.
+func ReservedHealthTool(name string) bool {
+	return name == Tool || name == StrengthTool
 }
 
 // Projector caches the authority read only briefly so per-request Health gates do not query PostgreSQL each time.
@@ -75,11 +76,11 @@ func WorkoutsBlocked(p Projection) bool {
 }
 
 // Project returns the current projection. Installations without an authority store or provider source are older
-// test/embedder setups and retain the legacy behavior; a present authority store that errors fails closed without
-// caching the failed read across unrelated healthy callers.
-func (p *Projector) Project(ctx context.Context, legacy bool, source ProviderSource, authority Authority, force bool) Projection {
+// test/embedder setups and retain the LEGACY authority identity but no Core feature; a present authority store that
+// errors fails closed without caching the failed read across unrelated healthy callers.
+func (p *Projector) Project(ctx context.Context, source ProviderSource, authority Authority, force bool) Projection {
 	if source == nil && authority == nil {
-		return ProjectProvider(ProviderStatus{Authority: AuthorityLegacy}, legacy)
+		return ProjectProvider(ProviderStatus{Authority: AuthorityLegacy})
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -88,12 +89,12 @@ func (p *Projector) Project(ctx context.Context, legacy bool, source ProviderSou
 		if err != nil {
 			p.status = ProviderStatus{}
 			p.fetched = time.Time{}
-			return ProjectProvider(ProviderStatus{}, legacy)
+			return ProjectProvider(ProviderStatus{})
 		}
 		p.status = status
 		p.fetched = time.Now()
 	}
-	return ProjectProvider(p.status, legacy)
+	return ProjectProvider(p.status)
 }
 
 // Invalidate forces the next projection to reread authority and installation state.

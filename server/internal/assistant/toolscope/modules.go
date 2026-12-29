@@ -103,10 +103,10 @@ func (e reactionEligibility) BindTool(ctx context.Context, machine, session, ori
 }
 
 // ModuleTools returns the loaded modules' definitions. Unavailable tools are absent.
-func ModuleTools(ctx context.Context, k *kernel.Kernel, legacy bool) []proto.Tool {
+func ModuleTools(ctx context.Context, k *kernel.Kernel) []proto.Tool {
 	var out []proto.Tool
 	for _, tool := range k.MCPTools() {
-		if !healthhost.LegacyToolAvailable(tool.Name, legacy) || tool.Available != nil && !tool.Available(ctx) {
+		if healthhost.ReservedHealthTool(tool.Name) || tool.Available != nil && !tool.Available(ctx) {
 			continue
 		}
 		out = append(out, proto.Tool{Name: tool.Name, Description: tool.Description, InputSchema: json.RawMessage(tool.InputSchema)})
@@ -118,7 +118,7 @@ type reactionWriter func(context.Context, string, string, json.RawMessage) (any,
 
 // RunModuleTool binds a write capability only to the original, authorized
 // logical conversation. Module code cannot retarget the write or edit its body.
-func RunModuleTool(ctx context.Context, k *kernel.Kernel, publishing *webpublishadapt.Port, legacy bool, machine, self, name string, args json.RawMessage, react reactionWriter) (string, error, bool) {
+func RunModuleTool(ctx context.Context, k *kernel.Kernel, publishing *webpublishadapt.Port, machine, self, name string, args json.RawMessage, react reactionWriter) (string, error, bool) {
 	if webpublishadapt.IsTool(name) {
 		if _, ok := publishing.Tool(ctx, name); !ok {
 			return "", nil, false
@@ -128,7 +128,7 @@ func RunModuleTool(ctx context.Context, k *kernel.Kernel, publishing *webpublish
 		return out, err, true
 	}
 	tool, ok := k.MCPTool(name)
-	if !healthhost.LegacyToolAvailable(name, legacy) || !ok || (tool.Available != nil && !tool.Available(ctx)) {
+	if healthhost.ReservedHealthTool(name) || !ok || (tool.Available != nil && !tool.Available(ctx)) {
 		return "", nil, false
 	}
 	tooltelemetry.RecognizeTool(ctx, name)

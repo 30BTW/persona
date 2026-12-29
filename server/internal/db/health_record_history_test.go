@@ -88,9 +88,9 @@ func TestHealthRecordHistoryAuthorityRoutingAndFailClosed(t *testing.T) {
 	d, ctx := open(t), t.Context()
 	resetHealthAuthorityFixture(t, d)
 	at := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
-	if _, _, err := d.HealthIntakeAdd(ctx, assistantwire.HealthIntakeRow{
-		ID: healthHistoryOldEntry, Kind: "water", Amount: 250, At: at,
-	}); err != nil {
+	// Seed the legacy row directly in the shape an old manager binary wrote; the retired Go writer no longer exists.
+	if _, err := d.pool.Exec(ctx, `INSERT INTO health_intake(id,kind,amount,at) VALUES ($1,'water',250,$2)`,
+		healthHistoryOldEntry, at); err != nil {
 		t.Fatal(err)
 	}
 	spaceID := insertHealthHistorySpace(t, d, "health")

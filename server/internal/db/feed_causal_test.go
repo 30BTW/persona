@@ -468,24 +468,3 @@ func itoaTest(i int) string {
 	}
 	return string(b)
 }
-
-func TestHealthStrengthDraftCreateCardWritesCausalAnchor(t *testing.T) {
-	ctx := context.Background()
-	d := open(t)
-	at := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
-	draft := StrengthDraft{ID: "00000000-0000-0000-0000-000000000123", Kind: "sets", Status: "open", Revision: 1,
-		Body: json.RawMessage(`{"sets":[]}`), Conversation: "conv-health-card", MachineID: "mac",
-		CardID: "card-health-1", CardVersion: 1, CreatedAt: at, UpdatedAt: at}
-	card := StrengthCard{ID: "card-health-1", Conversation: "conv-health-card", MachineID: "mac",
-		FeedID: "feed-health-1", View: json.RawMessage(`{"title":"Strength"}`), Version: 1, At: at}
-	if err := d.HealthStrengthDraftCreateCard(ctx, draft, &card); err != nil {
-		t.Fatal(err)
-	}
-	if card.CausalSeq <= 0 || card.CausalEpoch <= 0 {
-		t.Fatalf("HealthStrengthDraftCreateCard writeback = %+v, want nonzero causal anchor", card)
-	}
-	stored, err := d.FeedItem(ctx, "feed-health-1")
-	if err != nil || stored == nil || stored.CausalSeq != card.CausalSeq || stored.CausalEpoch != card.CausalEpoch {
-		t.Fatalf("stored health card feed = %+v err=%v, writeback %+v", stored, err, card)
-	}
-}

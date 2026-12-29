@@ -36,7 +36,7 @@ func (s *Service) serveHealthCompat(w http.ResponseWriter, r *http.Request) bool
 var errHealthDisabled = spacework.ErrHealthDisabled
 
 func (s *Service) healthProjection(ctx context.Context, force bool) healthhost.Projection {
-	return s.moduleChanges.HealthProjection(ctx, false, s.ext, s.currentStore(), force)
+	return s.moduleChanges.HealthProjection(ctx, s.ext, s.currentStore(), force)
 }
 func (s *Service) healthClaimed(ctx context.Context) bool {
 	return healthhost.Claimed(s.healthProjection(ctx, false))

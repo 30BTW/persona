@@ -19,7 +19,7 @@ func TestReactionModuleScopedDispatch(t *testing.T) {
 	ctx := t.Context()
 	mods := []modapi.Module{messageReactions{}}
 	k := kernel.New(mods, nil, t.Logf)
-	tools := toolscope.ModuleTools(ctx, k, false)
+	tools := toolscope.ModuleTools(ctx, k)
 	if len(tools) != 1 || tools[0].Name != modapi.MessageReactTool {
 		t.Fatalf("unexpected tools: %+v", tools)
 	}
@@ -36,7 +36,7 @@ func TestReactionModuleScopedDispatch(t *testing.T) {
 		return struct{ Revision int }{8}, nil
 	}
 	run := func(ctx context.Context, machine, session string) error {
-		out, err, handled := toolscope.RunModuleTool(ctx, k, nil, false, machine, session, modapi.MessageReactTool, raw, write)
+		out, err, handled := toolscope.RunModuleTool(ctx, k, nil, machine, session, modapi.MessageReactTool, raw, write)
 		if !handled || err == nil && out != `{"Revision":8}` {
 			t.Fatalf("dispatch returned %q, %v, %v", out, err, handled)
 		}
@@ -50,7 +50,7 @@ func TestReactionModuleScopedDispatch(t *testing.T) {
 		t.Fatalf("expected one write, got %d: %v", writes, err)
 	}
 	k = kernel.New(mods, func(id string) bool { return id == "message-reactions" }, t.Logf)
-	if _, _, handled := toolscope.RunModuleTool(bound, k, nil, false, "host", "chat", modapi.MessageReactTool, raw, write); handled || writes != 1 || len(toolscope.ModuleTools(ctx, k, false)) != 0 {
+	if _, _, handled := toolscope.RunModuleTool(bound, k, nil, "host", "chat", modapi.MessageReactTool, raw, write); handled || writes != 1 || len(toolscope.ModuleTools(ctx, k)) != 0 {
 		t.Fatal("disabled module was discoverable or accepted a write")
 	}
 }

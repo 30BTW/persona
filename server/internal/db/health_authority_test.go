@@ -163,9 +163,15 @@ func TestHealthAuthoritySettingsRenameAndHostChatException(t *testing.T) {
 func TestHealthAuthorityLeaseFailClosed(t *testing.T) {
 	d, ctx := open(t), t.Context()
 	lease := enableHealthAuthorityForTest(t, d)
-	row := HealthIntakeRow{ID: "00000000-0000-4000-8000-000000000010", Kind: "water", Amount: 1, At: time.Now()}
+	// The retired Go business writers all ran checkHealthWriteTx; exercise the same guard directly so lease
+	// fail-closed behavior survives the writer removal.
+	check := func() error {
+		return pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+			return d.checkHealthWriteTx(ctx, tx)
+		})
+	}
 	d.SetWriterLease(nil)
-	if _, _, err := d.HealthIntakeAdd(ctx, row); !errors.Is(err, ErrWriterLeaseLost) {
+	if err := check(); !errors.Is(err, ErrWriterLeaseLost) {
 		t.Fatalf("nil lease error = %v", err)
 	}
 	d.SetWriterLease(lease)
@@ -173,14 +179,14 @@ func TestHealthAuthorityLeaseFailClosed(t *testing.T) {
 	if err != nil || other == nil {
 		t.Fatalf("takeover: %+v %v", other, err)
 	}
-	if _, _, err := d.HealthIntakeAdd(ctx, row); !errors.Is(err, ErrWriterLeaseLost) {
+	if err := check(); !errors.Is(err, ErrWriterLeaseLost) {
 		t.Fatalf("stale epoch error = %v", err)
 	}
 	if _, err := d.pool.Exec(ctx, `UPDATE manager_writer_leases SET probation = true WHERE lease_key = $1`, ManagerWriterLeaseKey); err != nil {
 		t.Fatal(err)
 	}
 	d.SetWriterLease(other)
-	if _, _, err := d.HealthIntakeAdd(ctx, row); !errors.Is(err, ErrWriterLeaseProbation) {
+	if err := check(); !errors.Is(err, ErrWriterLeaseProbation) {
 		t.Fatalf("probation error = %v", err)
 	}
 }
@@ -231,7 +237,9 @@ func TestHealthAuthorityFreezeDrainsAndPersistsRestart(t *testing.T) {
 	if err != nil || a.State != HealthAuthorityFrozen || a.Epoch != 2 {
 		t.Fatalf("frozen authority = %+v err=%v", a, err)
 	}
-	if _, _, err := d1.HealthIntakeAdd(ctx, HealthIntakeRow{ID: "00000000-0000-4000-8000-000000000011", Kind: "water", Amount: 1, At: time.Now()}); !errors.Is(err, ErrHealthAuthorityClosed) {
+	if err := pgx.BeginFunc(ctx, d1.pool, func(tx pgx.Tx) error {
+		return d1.checkHealthWriteTx(ctx, tx)
+	}); !errors.Is(err, ErrHealthAuthorityClosed) {
 		t.Fatalf("write after freeze error = %v", err)
 	}
 	d1.Close()

@@ -37,16 +37,13 @@ func TestProjectProviderAuthorityMatrix(t *testing.T) {
 	tests := []struct {
 		name          string
 		status        ProviderStatus
-		legacy        bool
 		feature       bool
-		legacyWrites  bool
 		providerWrite bool
 	}{
-		{name: "legacy module on", status: ProviderStatus{Authority: AuthorityLegacy, Epoch: 2}, legacy: true, feature: true, legacyWrites: true, providerWrite: true},
-		{name: "legacy module off", status: ProviderStatus{Authority: AuthorityLegacy, Epoch: 2}, feature: false},
-		{name: "legacy ignores a claimed-looking provider", status: ProviderStatus{Authority: AuthorityLegacy, Epoch: 2, Matched: true, Enabled: true, Active: true}, legacy: true, feature: true, legacyWrites: true, providerWrite: true},
-		{name: "frozen stops every writer", status: ProviderStatus{Authority: AuthorityFrozen, Epoch: 3}, legacy: true},
-		{name: "unknown authority fails closed", status: ProviderStatus{Authority: "", Epoch: 4}, legacy: true},
+		{name: "legacy authority grants no core feature or writes", status: ProviderStatus{Authority: AuthorityLegacy, Epoch: 2}},
+		{name: "legacy ignores a claimed-looking provider", status: ProviderStatus{Authority: AuthorityLegacy, Epoch: 2, Matched: true, Enabled: true, Active: true}},
+		{name: "frozen stops every writer", status: ProviderStatus{Authority: AuthorityFrozen, Epoch: 3}},
+		{name: "unknown authority fails closed", status: ProviderStatus{Authority: "", Epoch: 4}},
 		{name: "claimed active provider", status: withActive(claimed, true), feature: true, providerWrite: true},
 		{name: "claimed restart keeps feature but not writes", status: claimed, feature: true},
 		{name: "claimed disabled provider", status: withEnabled(claimed, false)},
@@ -54,10 +51,10 @@ func TestProjectProviderAuthorityMatrix(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := ProjectProvider(tc.status, tc.legacy)
-			if got.Feature != tc.feature || got.Legacy != tc.legacyWrites || got.Writes != tc.providerWrite {
-				t.Fatalf("ProjectProvider() = %+v, want feature=%v legacy=%v writes=%v",
-					got, tc.feature, tc.legacyWrites, tc.providerWrite)
+			got := ProjectProvider(tc.status)
+			if got.Feature != tc.feature || got.Legacy || got.Writes != tc.providerWrite {
+				t.Fatalf("ProjectProvider() = %+v, want feature=%v legacy=false writes=%v",
+					got, tc.feature, tc.providerWrite)
 			}
 			if got.Authority != tc.status.Authority || got.Epoch != tc.status.Epoch {
 				t.Fatalf("projection lost authority identity: %+v", got)
@@ -70,23 +67,23 @@ func TestProjectProviderAuthorityMatrix(t *testing.T) {
 	}
 }
 
-func TestProjectorFailsClosedAndPreservesLegacyWithoutAuthorityStore(t *testing.T) {
+func TestProjectorFailsClosedWithoutAuthorityStore(t *testing.T) {
 	ctx := t.Context()
 	legacy := testAuthority{state: AuthorityLegacy, epoch: 1}
 	projector := new(Projector)
-	if got := projector.Project(ctx, true, nil, nil, false); !got.Legacy || !got.Feature {
-		t.Fatalf("missing store must preserve legacy tests/embedders: %+v", got)
+	if got := projector.Project(ctx, nil, nil, false); got.Authority != AuthorityLegacy || got.Feature || got.Writes {
+		t.Fatalf("missing store must keep the legacy authority identity but grant no feature: %+v", got)
 	}
-	if got := projector.Project(ctx, true, nil, legacy, true); !got.Legacy {
-		t.Fatalf("LEGACY authority did not preserve the module: %+v", got)
+	if got := projector.Project(ctx, nil, legacy, true); got.Authority != AuthorityLegacy || got.Feature || got.Writes {
+		t.Fatalf("LEGACY authority must not restore the retired module: %+v", got)
 	}
 	broken := testAuthority{err: errors.New("database unavailable")}
-	got := projector.Project(ctx, true, nil, broken, true)
+	got := projector.Project(ctx, nil, broken, true)
 	if got.Feature || got.Legacy || got.Writes {
 		t.Fatalf("authority read error admitted Health: %+v", got)
 	}
 	source := testProviderSource{err: errors.New("market unavailable")}
-	got = projector.Project(ctx, true, source, legacy, true)
+	got = projector.Project(ctx, source, legacy, true)
 	if got.Feature || got.Legacy || got.Writes {
 		t.Fatalf("provider verification error admitted Health: %+v", got)
 	}
@@ -94,24 +91,24 @@ func TestProjectorFailsClosedAndPreservesLegacyWithoutAuthorityStore(t *testing.
 
 func TestProjectModuleFeaturesNeverRevivesLegacyHealth(t *testing.T) {
 	initial := []string{"module.health", "module.recording"}
-	frozen := ProjectProvider(ProviderStatus{Authority: AuthorityFrozen}, true)
+	frozen := ProjectProvider(ProviderStatus{Authority: AuthorityFrozen})
 	if got := ProjectModuleFeatures(slices.Clone(initial), frozen); !slices.Equal(got, []string{"module.recording"}) {
 		t.Fatalf("frozen features = %v", got)
 	}
-	restarting := ProjectProvider(ProviderStatus{Authority: AuthorityClaimed, Matched: true, Enabled: true}, false)
+	restarting := ProjectProvider(ProviderStatus{Authority: AuthorityClaimed, Matched: true, Enabled: true})
 	got := ProjectModuleFeatures([]string{"module.health"}, restarting)
 	if !slices.Equal(got, []string{"module.health"}) {
 		t.Fatalf("temporary restart features = %v, want health visibility", got)
 	}
-	disabled := ProjectProvider(ProviderStatus{Authority: AuthorityClaimed, Matched: true}, false)
+	disabled := ProjectProvider(ProviderStatus{Authority: AuthorityClaimed, Matched: true})
 	if got := ProjectModuleFeatures([]string{"module.health"}, disabled); len(got) != 0 {
 		t.Fatalf("disabled claimed features = %v", got)
 	}
 }
 
-func TestLegacyToolGate(t *testing.T) {
-	if !LegacyToolAvailable(Tool, true) || !LegacyToolAvailable("other", false) || LegacyToolAvailable(Tool, false) {
-		t.Fatal("legacy tool gate admitted the wrong state")
+func TestReservedHealthToolGate(t *testing.T) {
+	if !ReservedHealthTool(Tool) || !ReservedHealthTool(StrengthTool) || ReservedHealthTool("other") {
+		t.Fatal("reserved Health tool names must stay unavailable while the extension tool directory is cut over")
 	}
 }
 
@@ -161,10 +158,10 @@ func TestProjectorDoesNotCacheReadErrorsOrCanceledContext(t *testing.T) {
 		canceled, cancel := context.WithCancel(t.Context())
 		cancel()
 
-		if got := p.Project(canceled, true, src, nil, false); got.Feature || got.Legacy || got.Writes || got.Authority != "" {
+		if got := p.Project(canceled, src, nil, false); got.Feature || got.Legacy || got.Writes || got.Authority != "" {
 			t.Fatalf("canceled caller must fail closed: %+v", got)
 		}
-		got := p.Project(t.Context(), true, src, nil, false)
+		got := p.Project(t.Context(), src, nil, false)
 		if !got.Feature || !got.Writes || got.Authority != AuthorityClaimed {
 			t.Fatalf("healthy caller poisoned by prior canceled request: %+v", got)
 		}
@@ -176,12 +173,12 @@ func TestProjectorDoesNotCacheReadErrorsOrCanceledContext(t *testing.T) {
 		auth.failErr.Store(&boom)
 		p := new(Projector)
 
-		if got := p.Project(t.Context(), true, nil, auth, false); got.Feature || got.Legacy || got.Writes {
+		if got := p.Project(t.Context(), nil, auth, false); got.Feature || got.Legacy || got.Writes {
 			t.Fatalf("transient error must fail closed: %+v", got)
 		}
 		auth.failErr.Store(nil)
-		got := p.Project(t.Context(), true, nil, auth, false)
-		if !got.Feature || !got.Legacy || !got.Writes || got.Authority != AuthorityLegacy {
+		got := p.Project(t.Context(), nil, auth, false)
+		if got.Feature || got.Legacy || got.Writes || got.Authority != AuthorityLegacy {
 			t.Fatalf("healthy caller poisoned after transient DB error recovered: %+v", got)
 		}
 	})
@@ -211,9 +208,9 @@ func TestProjectorErrorRecoveryProperty(t *testing.T) {
 				cancel()
 				var got Projection
 				if useSource {
-					got = p.Project(cctx, true, src, nil, force)
+					got = p.Project(cctx, src, nil, force)
 				} else {
-					got = p.Project(cctx, true, nil, auth, force)
+					got = p.Project(cctx, nil, auth, force)
 				}
 				if force || !cachedValid {
 					if got.Feature || got.Legacy || got.Writes || got.Authority != "" {
@@ -227,9 +224,9 @@ func TestProjectorErrorRecoveryProperty(t *testing.T) {
 				auth.failErr.Store(&boom)
 				var got Projection
 				if useSource {
-					got = p.Project(context.Background(), true, src, nil, force)
+					got = p.Project(context.Background(), src, nil, force)
 				} else {
-					got = p.Project(context.Background(), true, nil, auth, force)
+					got = p.Project(context.Background(), nil, auth, force)
 				}
 				src.failErr.Store(nil)
 				auth.failErr.Store(nil)
@@ -243,13 +240,13 @@ func TestProjectorErrorRecoveryProperty(t *testing.T) {
 				force := rapid.Bool().Draw(rt, "ok_force")
 				var got Projection
 				if useSource {
-					got = p.Project(context.Background(), true, src, nil, force)
+					got = p.Project(context.Background(), src, nil, force)
 					if !got.Feature || !got.Writes || got.Authority != AuthorityClaimed {
 						rt.Fatalf("healthy source call saw stale/poisoned projection: %+v", got)
 					}
 				} else {
-					got = p.Project(context.Background(), true, nil, auth, force)
-					if !got.Feature || !got.Legacy || !got.Writes || got.Authority != AuthorityLegacy {
+					got = p.Project(context.Background(), nil, auth, force)
+					if got.Feature || got.Legacy || got.Writes || got.Authority != AuthorityLegacy {
 						rt.Fatalf("healthy authority call saw stale/poisoned projection: %+v", got)
 					}
 				}

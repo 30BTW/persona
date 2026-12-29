@@ -14,7 +14,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/nwverse/persona/server/internal/assistant/dbpools/pooltest"
-	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/db/dbtest"
 )
@@ -40,46 +39,58 @@ func TestPostgresHistoryWithoutAnyInstallation(t *testing.T) {
 	}
 	t.Cleanup(d.Close)
 	ctx := t.Context()
+	admin, err := pgx.Connect(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = admin.Close(context.Background()) })
 	at := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	// Seed the legacy tables directly in the shape the retired module's writers produced: the history read path must
+	// work without the module, its writer methods or any plugin installation.
 	for i := 1; i <= 2; i++ {
-		row := assistantwire.HealthIntakeRow{ID: historyPostgresID(fmt.Sprintf("intake-%d", i)), Kind: "water", Amount: 250, At: at}
-		if _, _, err := d.HealthIntakeAdd(ctx, row); err != nil {
+		if _, err := admin.Exec(ctx,
+			`INSERT INTO health_intake(id,kind,amount,at) VALUES ($1,'water',250,$2)`,
+			historyPostgresID(fmt.Sprintf("intake-%d", i)), at); err != nil {
 			t.Fatal(err)
 		}
 	}
 	exerciseID := historyPostgresID("exercise")
-	if _, _, err := d.HealthStrengthExerciseSave(ctx, assistantwire.StrengthExercise{ID: exerciseID, Name: "History press"}); err != nil {
+	if _, err := admin.Exec(ctx,
+		`INSERT INTO health_strength_exercises(id,name) VALUES ($1,'History press')`, exerciseID); err != nil {
 		t.Fatal(err)
 	}
 	setID := historyPostgresID("set")
 	otherSetID := historyPostgresID("set-other")
-	if _, err := d.HealthStrengthSetAdd(ctx, []assistantwire.StrengthSet{
-		{ID: setID, ExerciseID: exerciseID, Weight: 40, Reps: 10, At: at},
-		{ID: otherSetID, ExerciseID: exerciseID, Weight: 35, Reps: 12, At: at.Add(time.Minute)},
-	}); err != nil {
+	for _, set := range []struct {
+		id     string
+		weight float64
+		reps   int
+		at     time.Time
+	}{
+		{setID, 40, 10, at},
+		{otherSetID, 35, 12, at.Add(time.Minute)},
+	} {
+		if _, err := admin.Exec(ctx,
+			`INSERT INTO health_strength_sets(id,exercise_id,weight,reps,at) VALUES ($1,$2,$3,$4,$5)`,
+			set.id, exerciseID, set.weight, set.reps, set.at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := admin.Exec(ctx,
+		`UPDATE health_strength_sets SET deleted_at=now(), seq=nextval('health_strength_set_seq') WHERE id=$1`, setID); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := d.HealthStrengthSetUndo(ctx, setID); err != nil {
+	if _, err := admin.Exec(ctx, `INSERT INTO health_archive_streams(id) VALUES ('history-stream') ON CONFLICT (id) DO NOTHING`); err != nil {
 		t.Fatal(err)
 	}
-	samples := make([]assistantwire.HealthArchiveUploadSample, 0, 2)
 	for i := 1; i <= 2; i++ {
 		value := float64(60 + i)
-		samples = append(samples, assistantwire.HealthArchiveUploadSample{
-			UUID:  assistantwire.HealthArchiveSampleUUID(historyPostgresID(fmt.Sprintf("sample-%d", i))),
-			Start: assistantwire.HealthArchiveAt(at), End: assistantwire.HealthArchiveAt(at),
-			Value: &value, Unit: "count/min", Metadata: assistantwire.HealthArchiveMetadata(`{}`),
-		})
-	}
-	batch := assistantwire.HealthArchiveBatch{
-		V: 1, Batch: assistantwire.HealthArchiveBatchID(historyPostgresID("batch")),
-		Stream:  assistantwire.HealthArchiveStream{Install: "history-stream"},
-		Trigger: assistantwire.HealthArchiveTriggerForeground,
-		Of:      "heart_rate", Class: assistantwire.HealthArchiveKindQuantity, Phase: assistantwire.HealthArchiveIncremental,
-		Samples: samples,
-	}
-	if _, err := d.HealthArchiveWrite(ctx, batch, at); err != nil {
-		t.Fatal(err)
+		if _, err := admin.Exec(ctx,
+			`INSERT INTO health_archive_samples(uuid,seq,type,start_at,end_at,value,unit,stream_id)
+			 VALUES ($1, nextval('health_archive_seq'), 'heart_rate', $2, $2, $3, 'count/min', 'history-stream')`,
+			historyPostgresID(fmt.Sprintf("sample-%d", i)), at, value); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	mux := historyMux(d)
@@ -146,9 +157,8 @@ func TestPostgresHistoryClaimedRecordSpace(t *testing.T) {
 
 	at := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 	const oldID = "00000000-0000-4000-8000-000000000099"
-	if _, _, err := d.HealthIntakeAdd(ctx, assistantwire.HealthIntakeRow{
-		ID: oldID, Kind: "water", Amount: 999, At: at,
-	}); err != nil {
+	if _, err := admin.Exec(ctx,
+		`INSERT INTO health_intake(id,kind,amount,at) VALUES ($1,'water',999,$2)`, oldID, at); err != nil {
 		t.Fatal(err)
 	}
 

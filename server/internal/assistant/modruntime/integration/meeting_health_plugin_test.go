@@ -73,14 +73,12 @@ func (*pluginTestHub) Tell(string, any) error                                   
 type pluginLifecycleStore struct {
 	*platformtest.MemStore
 	*platformtest.HealthTellReceipts
-	*platformtest.HealthIntakeRows
 }
 
 func newPluginLifecycleStore() *pluginLifecycleStore {
 	return &pluginLifecycleStore{
 		MemStore:           &platformtest.MemStore{},
 		HealthTellReceipts: &platformtest.HealthTellReceipts{},
-		HealthIntakeRows:   &platformtest.HealthIntakeRows{},
 	}
 }
 

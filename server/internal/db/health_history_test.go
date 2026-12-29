@@ -2,36 +2,59 @@ package db
 
 import (
 	"context"
-	"encoding/json"
 	"testing"
 	"time"
-
-	"github.com/nwverse/persona/server/internal/assistantwire"
 )
+
+// seedLegacyIntake inserts one row in the shape the retired Health module wrote. The history read path must
+// keep serving it without the module or any plugin installation.
+func seedLegacyIntake(t *testing.T, d *DB, id string, at time.Time) {
+	t.Helper()
+	if _, err := d.pool.Exec(t.Context(),
+		`INSERT INTO health_intake(id,kind,amount,at) VALUES ($1,'water',250,$2)`, id, at); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestHealthStrengthHistoryIncludesUndoAndWorkoutContext(t *testing.T) {
 	d, ctx := open(t), context.Background()
 	at := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
-	exercise := assistantwire.StrengthExercise{ID: "00000000-0000-4000-8000-000000000101", Name: "Synthetic press", WeightRule: "stack"}
-	if _, _, err := d.HealthStrengthExerciseSave(ctx, exercise); err != nil {
+	exerciseID := "00000000-0000-4000-8000-000000000101"
+	workoutID := "00000000-0000-4000-8000-000000000301"
+	setIDs := []string{
+		"00000000-0000-4000-8000-000000000201",
+		"00000000-0000-4000-8000-000000000202",
+		"00000000-0000-4000-8000-000000000203",
+		"00000000-0000-4000-8000-000000000204",
+	}
+	if _, err := d.pool.Exec(ctx,
+		`INSERT INTO health_strength_exercises(id,name) VALUES ($1,'Synthetic press')`, exerciseID); err != nil {
 		t.Fatal(err)
 	}
-	sets := []assistantwire.StrengthSet{
-		{ID: "00000000-0000-4000-8000-000000000201", ExerciseID: exercise.ID, Weight: 40, Reps: 10, At: at.Add(10 * time.Minute)},
-		{ID: "00000000-0000-4000-8000-000000000202", ExerciseID: exercise.ID, Weight: 35, Reps: 12, At: at.Add(11 * time.Minute)},
-		{ID: "00000000-0000-4000-8000-000000000203", ExerciseID: exercise.ID, Weight: 30, Reps: 14, At: at.Add(12 * time.Minute)},
-		{ID: "00000000-0000-4000-8000-000000000204", ExerciseID: exercise.ID, Weight: 20, Reps: 20, At: at.Add(48 * time.Hour)},
+	for i, id := range setIDs {
+		weight := 40 - float64(i*5)
+		if _, err := d.pool.Exec(ctx,
+			`INSERT INTO health_strength_sets(id,exercise_id,weight,reps,at) VALUES ($1,$2,$3,$4,$5)`,
+			id, exerciseID, weight, 10+i*2, at.Add(time.Duration(i)*time.Minute)); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if _, err := d.HealthStrengthSetAdd(ctx, sets); err != nil {
+	if _, err := d.pool.Exec(ctx,
+		`INSERT INTO health_strength_workouts(id,start_at,end_at,report) VALUES ($1,$2,$3,$4::jsonb)`,
+		workoutID, at, at.Add(time.Hour), `{}`); err != nil {
 		t.Fatal(err)
 	}
-	workout := assistantwire.StrengthWorkout{ID: "00000000-0000-4000-8000-000000000301", Start: at, End: at.Add(time.Hour), Report: json.RawMessage(`{}`)}
-	if _, err := d.HealthStrengthWorkoutAdd(ctx, workout); err != nil {
+	// The old workout writer linked sets inside its window; replicate that window join for the first three.
+	if _, err := d.pool.Exec(ctx,
+		`UPDATE health_strength_sets SET workout_id=$1 WHERE id = ANY($2::uuid[])`,
+		workoutID, setIDs[:3]); err != nil {
 		t.Fatal(err)
 	}
-	undone, _, err := d.HealthStrengthSetUndo(ctx, sets[1].ID)
-	if err != nil || undone == nil || undone.DeletedAt == nil {
-		t.Fatalf("undo: %+v %v", undone, err)
+	// Undo the second set with a fresh sequence, exactly as the retired writer's tombstone did.
+	if _, err := d.pool.Exec(ctx,
+		`UPDATE health_strength_sets SET deleted_at=now(), seq=nextval('health_strength_set_seq') WHERE id=$1`,
+		setIDs[1]); err != nil {
+		t.Fatal(err)
 	}
 
 	var seenWorkout, seenUndo, seenUnlinked bool
@@ -53,12 +76,12 @@ func TestHealthStrengthHistoryIncludesUndoAndWorkoutContext(t *testing.T) {
 			if row.Seq <= after {
 				t.Fatalf("cursor did not advance: after=%d row=%d", after, row.Seq)
 			}
-			if row.ExerciseName != exercise.Name {
-				t.Fatalf("exercise name = %q, want %q", row.ExerciseName, exercise.Name)
+			if row.ExerciseName != "Synthetic press" {
+				t.Fatalf("exercise name = %q, want %q", row.ExerciseName, "Synthetic press")
 			}
-			if row.WorkoutID != nil && *row.WorkoutID == workout.ID {
+			if row.WorkoutID != nil && *row.WorkoutID == workoutID {
 				seenWorkout = true
-				if row.WorkoutStart.IsZero() || !row.WorkoutStart.Equal(workout.Start) || row.WorkoutEnd.IsZero() {
+				if row.WorkoutStart.IsZero() || !row.WorkoutStart.Equal(at) || row.WorkoutEnd.IsZero() {
 					t.Fatalf("workout window missing: %+v", row)
 				}
 			}
@@ -66,11 +89,11 @@ func TestHealthStrengthHistoryIncludesUndoAndWorkoutContext(t *testing.T) {
 				if !row.WorkoutStart.IsZero() || !row.WorkoutEnd.IsZero() {
 					t.Fatalf("unlinked set has a workout window: %+v", row)
 				}
-				if row.ID == sets[3].ID {
+				if row.ID == setIDs[3] {
 					seenUnlinked = true
 				}
 			}
-			if row.ID == sets[1].ID && row.DeletedAt != nil {
+			if row.ID == setIDs[1] && row.DeletedAt != nil {
 				seenUndo = true
 			}
 		}
@@ -92,19 +115,20 @@ func TestHealthStrengthHistoryIncludesUndoAndWorkoutContext(t *testing.T) {
 // plugin row: present, disabled and uninstalled with retained storage. The read result must be identical in each.
 func TestHealthHistoryReadsThroughDisableAndRetainedUninstall(t *testing.T) {
 	d, ctx := open(t), context.Background()
+	resetHealthAuthorityFixture(t, d)
 	row, scope := storageFixture(t, d, "health-history-lifecycle")
 	cleanupStorageFixture(t, d, row.ID)
 	if _, err := d.ExtensionStorage(ctx, scope, fixtureInitial(), fixtureStorageUpdate("kept")); err != nil {
 		t.Fatal(err)
 	}
-	seed := intakeRow(72)
-	if _, _, err := d.HealthIntakeAdd(ctx, seed); err != nil {
-		t.Fatal(err)
-	}
+	seedID := "00000000-0000-4000-8000-000000000072"
+	seedLegacyIntake(t, d, seedID, time.Now())
 	read := func(stage string) {
 		t.Helper()
-		rows, err := d.HealthIntakeChanges(ctx, 0, 10)
-		if err != nil || len(rows) != 1 || rows[0].ID != seed.ID {
+		source := openHealthHistory(t, d)
+		defer func() { _ = source.Close() }()
+		rows, err := source.HealthIntakeChanges(ctx, 0, 10)
+		if err != nil || len(rows) != 1 || rows[0].ID != seedID {
 			t.Fatalf("%s: rows=%+v err=%v", stage, rows, err)
 		}
 	}
@@ -128,10 +152,11 @@ func TestHealthHistoryReadsThroughDisableAndRetainedUninstall(t *testing.T) {
 
 func TestHealthHistoryQueriesDoNotWrite(t *testing.T) {
 	d, ctx := open(t), context.Background()
-	row := intakeRow(71)
-	if _, _, err := d.HealthIntakeAdd(ctx, row); err != nil {
-		t.Fatal(err)
-	}
+	resetHealthAuthorityFixture(t, d)
+	seedID := "00000000-0000-4000-8000-000000000071"
+	seedLegacyIntake(t, d, seedID, time.Now())
+	source := openHealthHistory(t, d)
+	defer func() { _ = source.Close() }()
 	var before int64
 	if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM health_intake`).Scan(&before); err != nil {
 		t.Fatal(err)
@@ -140,10 +165,10 @@ func TestHealthHistoryQueriesDoNotWrite(t *testing.T) {
 		if _, err := d.HealthStrengthHistory(ctx, 0, 10); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := d.HealthIntakeChanges(ctx, 0, 10); err != nil {
+		if _, err := source.HealthIntakeChanges(ctx, 0, 10); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := d.HealthArchiveChanges(ctx, 0, 10, nil); err != nil {
+		if _, err := source.HealthArchiveChanges(ctx, 0, 10, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
