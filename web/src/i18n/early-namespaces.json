@@ -403,6 +403,7 @@
   "lib-answered.separator",
   "lib-answered.unanswered",
   "lib-connectors.telegram_",
+  "lib-elicitation.from_conversation",
   "lib-elicitation.from_server",
   "lib-elicitation.from_side",
   "lib-elicitation.from_subagent",
