@@ -78,7 +78,7 @@ See the [script catalog](../scripts/README.md), [PR review standard](../REVIEW.m
 
 - [`docs/operations/collaboration.md`](operations/collaboration.md) Claim an issue and use the PR templates
 - [`docs/operations/development-workflow.md`](operations/development-workflow.md) Follow the change process and run the affected checks
-- [`docs/operations/testing.md`](operations/testing.md) Test against a mock hub, use simulators and check privacy
+- [`docs/operations/testing.md`](operations/testing.md) Test against a mock hub, use simulators and check privacy · [CI selection](../scripts/ci/paths.py) · [Lane tests](../scripts/ci/test_ci.py)
 - [`docs/operations/dual-track-verification.md`](operations/dual-track-verification.md) Verify Core and UX changes
 - [`docs/operations/pr-review-automation.md`](operations/pr-review-automation.md) Managed review and merge
 - [`docs/operations/main-verification.md`](operations/main-verification.md) Check main and prepare repairs
@@ -99,7 +99,7 @@ See the [script catalog](../scripts/README.md), [PR review standard](../REVIEW.m
 
 See [shared behavior and fixtures](../spec/README.md) and the [wire schemas](../schema/wire/).
 
-- [`docs/protocol/protocol.md`](protocol/protocol.md) HTTP, WebSocket and node RPC contracts
+- [`docs/protocol/protocol.md`](protocol/protocol.md) HTTP, WebSocket and node RPC contracts · [Protocol types](../server/internal/proto/) · [Wire checks](../scripts/test/test_doc_wire.py)
 - [`docs/protocol/agent-states.md`](protocol/agent-states.md) Agent states and spaces
 - [`docs/protocol/counts.md`](protocol/counts.md) Ownership and meaning of user-visible counts
 - [`docs/protocol/deep-links.md`](protocol/deep-links.md) Web and app routes
@@ -107,13 +107,13 @@ See [shared behavior and fixtures](../spec/README.md) and the [wire schemas](../
 - [`docs/protocol/connector-protocol.md`](protocol/connector-protocol.md) Connector v2
 - [`docs/protocol/multi-hub.md`](protocol/multi-hub.md) Multiple hub groups on a device
 - [`docs/protocol/i18n.md`](protocol/i18n.md) Localization resources and checks
-- [`docs/protocol/rolling-upgrade-compatibility.md`](protocol/rolling-upgrade-compatibility.md) Client declarations, server admission and compatibility checks
+- [`docs/protocol/rolling-upgrade-compatibility.md`](protocol/rolling-upgrade-compatibility.md) Client declarations, server admission and compatibility checks · [Release policy](../server/internal/upgrade/release_policy.go) · [Policy tests](../server/internal/upgrade/release_policy_test.go)
 
 ### Server
 
 Read the [server domain rules](../server/internal/CLAUDE.md) and [server review guide](../server/REVIEW.md).
 
-- [`docs/server/architecture.md`](server/architecture.md) Process boundaries, package ownership and domain model
+- [`docs/server/architecture.md`](server/architecture.md) Process boundaries, package ownership and the [domain model](server/architecture.md#domain-model) · [Server packages](../server/internal/)
 - [`docs/server/server.md`](server/server.md) Program modes, storage and operations
 - [`docs/server/mesh.md`](server/mesh.md) Linked hubs
 - [`docs/server/collab.md`](server/collab.md) Multi-agent collaboration
@@ -147,7 +147,7 @@ Read the [server domain rules](../server/internal/CLAUDE.md) and [server review 
 - [`docs/assistant/model-profiles.md`](assistant/model-profiles.md) Model profiles
 - [`docs/assistant/execution-spec.md`](assistant/execution-spec.md) Runtime, channel, model and effort
 - [`docs/assistant/execution-pools.md`](assistant/execution-pools.md) Cross-machine routing and execution pools
-- [`docs/assistant/prompts.md`](assistant/prompts.md) Prompt sources, composition, language and tests
+- [`docs/assistant/prompts.md`](assistant/prompts.md) Prompt sources, composition and language · [Templates](../server/internal/prompts/) · [Assistant goldens](../server/internal/prompts/assistant_prompt_goldens_test.go)
 - [`docs/assistant/tone-cards.md`](assistant/tone-cards.md) Tone cards
 - [`docs/assistant/rulebooks.md`](assistant/rulebooks.md) Managed rules
 - [`docs/assistant/factbooks.md`](assistant/factbooks.md) Managed facts
@@ -156,7 +156,7 @@ Read the [server domain rules](../server/internal/CLAUDE.md) and [server review 
 - [`docs/assistant/office.md`](assistant/office.md) Generate Office files
 - [`docs/assistant/voice.md`](assistant/voice.md) Voice conversations
 - [`docs/assistant/urgent-call.md`](assistant/urgent-call.md) Urgent calls and fallbacks
-- [`docs/assistant/meeting-minutes.md`](assistant/meeting-minutes.md) Recorded meetings
+- [`docs/assistant/meeting-minutes.md`](assistant/meeting-minutes.md) Recorded meetings · [Bundled minutes and tests](../server/extensions/recording/minutesalgo/)
 - [`docs/assistant/day-recap.md`](assistant/day-recap.md) All-day recording and daily recap
 - [`docs/assistant/weekly-review.md`](assistant/weekly-review.md) Weekly review
 - [`docs/assistant/health.md`](assistant/health.md) Health space
@@ -369,7 +369,7 @@ See the [build guide](../harmony/README.md) and [historical design preview](arch
 
 See [Web guidance](../web/CLAUDE.md) and [implementation tokens and variants](../DESIGN.md).
 
-- [`docs/web/web.md`](web/web.md) Hub web app
+- [`docs/web/web.md`](web/web.md) Hub web app · [Module host](../web/src/core/module-host.ts) · [Host tests](../web/src/core/module-host.test.ts)
 - [`docs/web/browser-extension.md`](web/browser-extension.md) Selection and comments
 - [`docs/web/workspace-board.md`](web/workspace-board.md) Workspace board
 - [`docs/web/review.md`](web/review.md) Review session changes
@@ -410,7 +410,7 @@ Check the [rolling-upgrade contract](protocol/rolling-upgrade-compatibility.md) 
 - [`docs/operations/hub-backup.md`](operations/hub-backup.md) Scheduled backups
 - [`docs/operations/upgrade.md`](operations/upgrade.md) In-place upgrades
 - [`docs/operations/hub-restart.md`](operations/hub-restart.md) Seamless hub restart
-- [`docs/operations/hub-update.md`](operations/hub-update.md) Hub releases and automatic updates
+- [`docs/operations/hub-update.md`](operations/hub-update.md) Hub releases and automatic updates · [Update logic](../server/internal/hub/updateprogram/) · [Ordinary confirmation and rollback tests](../server/internal/hub/selfupdate_test.go)
 - [`docs/operations/node-update.md`](operations/node-update.md) Update a node through Persona Link
 - [`docs/operations/n1-compatibility.md`](operations/n1-compatibility.md) N-1 compatibility gates
 - [`docs/operations/rename.md`](operations/rename.md) Naming and registered identities
@@ -484,7 +484,7 @@ Check the corresponding guide and source to see which phases have shipped.
 - Record pitfalls in the [lessons index](lessons/README.md) by topic. Keep design trade-offs in the module guide.
   Keep [dated evidence](archive/README.md) only for unique measurements, unresolved checks or decisions missing from a guide.
 - Keep verification media outside the checkout and attach it to the PR. Only production media belongs in Git.
-  See [README assets](lessons/readme-assets.md) and [the asset generator](../scripts/assets/make_readme_assets.py).
-- Run the [documentation checks](operations/development-workflow.md#build-and-verify). For document or asset moves,
+  See [README assets](lessons/readme-assets.md), [the asset generator](../scripts/assets/make_readme_assets.py) and its [tests](../scripts/assets/test_readme_assets.py).
+- Run the [documentation checks](operations/development-workflow.md#build-and-verify), including [index checks](../scripts/test/test_doc_paths.py). For document or asset moves,
   also run `python3 scripts/test/test_readme_languages.py`. Check [tracker numbering](operations/collaboration.md#rules)
   before following issue references in older lines.
