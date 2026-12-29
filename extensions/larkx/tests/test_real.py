@@ -188,6 +188,178 @@ class OutboundMarkdownTest(unittest.TestCase):
         self.assertFalse(plain_md)
         self.assertEqual(plain_inner, "plain | pipes | only")
 
+    def test_mention_inline_code_styled_link_and_quote_emit_native_elements_without_light_rgb(self):
+        from larkx_persona.real import _linked, _markdown, _populate_markdown_rich_text, _populate_rich_text, _post_blocks
+
+        def encode_string_field(field_number, value):
+            raw = value.encode("utf-8")
+            out = bytearray([(field_number << 3) | 2])
+            n = len(raw)
+            while True:
+                b = n & 0x7F
+                n >>= 7
+                out.append(b | (0x80 if n else 0))
+                if not n:
+                    break
+            out.extend(raw)
+            return bytes(out)
+
+        class FakeProp:
+            def __init__(self, payload=b""):
+                self._payload = payload
+
+            def SerializeToString(self):
+                return self._payload
+
+        class FakeElement:
+            def __init__(self):
+                self.tag = 0
+                self.property = None
+                self.style = {}
+                self.childIds = []
+
+            def HasField(self, name):
+                return name == "property" and self.property is not None
+
+        class ElementDict(dict):
+            def __missing__(self, key):
+                el = FakeElement()
+                self[key] = el
+                return el
+
+        def make_req():
+            rich = types.SimpleNamespace(
+                version=0,
+                innerText="",
+                elementIds=[],
+                atIds=[],
+                anchorIds=[],
+                imageIds=[],
+                markdownIds=[],
+                elements=types.SimpleNamespace(dictionary=ElementDict()),
+            )
+            return types.SimpleNamespace(atUserIdList=[], content=types.SimpleNamespace(richText=rich))
+
+        rte = types.SimpleNamespace(
+            TextProperty=lambda content="": FakeProp(encode_string_field(1, content) if content else b""),
+            ParagraphProperty=lambda: FakeProp(b""),
+            QuoteProperty=lambda: FakeProp(b""),
+            CodeProperty=lambda: FakeProp(b""),
+            AtProperty=lambda userId="", content="": FakeProp(
+                encode_string_field(1, userId) + encode_string_field(2, content)
+            ),
+            AnchorProperty=lambda href="", content="", textContent="": FakeProp(
+                encode_string_field(1, href) + encode_string_field(2, content) + encode_string_field(3, textContent)
+            ),
+            MarkdownProperty=lambda content="": FakeProp(encode_string_field(1, content)),
+        )
+        fake_L = types.SimpleNamespace(entities=types.SimpleNamespace(RichTextElement=rte))
+        counter = [0]
+
+        def next_cid():
+            counter[0] += 1
+            return "el_%d" % counter[0]
+
+        fake_ids = types.SimpleNamespace(generate_request_cid=next_cid)
+
+        def to_rich_dict(rich):
+            return {
+                "elementIds": list(rich.elementIds),
+                "elements": {
+                    "dictionary": {
+                        eid: {"tag": el.tag, "property": el.property, "childIds": list(el.childIds)}
+                        for eid, el in rich.elements.dictionary.items()
+                    }
+                },
+            }
+
+        def assert_no_light_code_rgb(rich):
+            for eid, el in rich.elements.dictionary.items():
+                self.assertTrue(el.HasField("property"), f"element {eid} (tag={el.tag}) missing property")
+                for val in el.style.values():
+                    self.assertNotIn(val.lower(), ("#eff0f1", "#1f2329"))
+
+        # Exact #49150 repro: @mention line with inline code spans + non-mention MARKDOWN(49) paragraph.
+        repro = "@Alice 已核对 `foo` 和 `bar`，结论如下：\n\n关键字段 `baz` 已确认无误。"
+        mentions = [{"id": "7001", "name": "Alice"}]
+        _, inner, _, _ = parse_markdown_rich_text(repro, mentions=mentions)
+        req = make_req()
+        _populate_markdown_rich_text(req, repro, mentions, inner, fake_L, fake_ids)
+        rich = req.content.richText
+        assert_no_light_code_rgb(rich)
+        self.assertEqual([rich.elements.dictionary[eid].tag for eid in rich.elementIds], [3, 49])
+        p_el = rich.elements.dictionary[rich.elementIds[0]]
+        code_ids = [cid for cid in p_el.childIds if rich.elements.dictionary[cid].tag == 30]
+        self.assertEqual(len(code_ids), 2)
+        for cid, expected in zip(code_ids, ("foo", "bar")):
+            code_el = rich.elements.dictionary[cid]
+            self.assertEqual(code_el.property, b"")
+            self.assertEqual(code_el.style, {})
+            self.assertEqual(len(code_el.childIds), 1)
+            child = rich.elements.dictionary[code_el.childIds[0]]
+            self.assertEqual(child.tag, 1)
+            self.assertEqual(child.style, {})
+            self.assertEqual(child.property, encode_string_field(1, expected))
+        rich_dict = to_rich_dict(rich)
+        decoded_text, spans = _linked(rich_dict, always=True)
+        self.assertEqual(decoded_text, "@Alice 已核对 foo 和 bar，结论如下：\n关键字段 `baz` 已确认无误。")
+        self.assertEqual(len(spans), 1)
+        self.assertEqual(decoded_text[spans[0]["start"]:spans[0]["end"]], "@Alice")
+        md_readback = _markdown(rich_dict)
+        self.assertIn("`foo`", md_readback)
+        self.assertIn("`bar`", md_readback)
+        self.assertIn("`baz`", md_readback)
+
+        # Link with inline code label on a mention line stays a direct theme-safe A(6) element.
+        link_text = "@Alice check [`code_link`](https://example.com/ref) and `snake_case`"
+        _, link_inner, _, _ = parse_markdown_rich_text(link_text, mentions=mentions)
+        link_req = make_req()
+        _populate_markdown_rich_text(link_req, link_text, mentions, link_inner, fake_L, fake_ids)
+        link_rich = link_req.content.richText
+        assert_no_light_code_rgb(link_rich)
+        link_p = link_rich.elements.dictionary[link_rich.elementIds[0]]
+        self.assertEqual([link_rich.elements.dictionary[cid].tag for cid in link_p.childIds], [5, 1, 6, 1, 30])
+        anchor_el = link_rich.elements.dictionary[link_rich.anchorIds[0]]
+        self.assertEqual(anchor_el.style, {})
+        self.assertIn("`snake_case`", _markdown(to_rich_dict(link_rich)))
+
+        # Mention quote line emits native QUOTE(29) wrapping P(3) and round-trips without triple newlines.
+        quote_text = "> @Alice quoted `foo`\n\nFollow up"
+        _, quote_inner, _, _ = parse_markdown_rich_text(quote_text, mentions=mentions)
+        quote_req = make_req()
+        _populate_markdown_rich_text(quote_req, quote_text, mentions, quote_inner, fake_L, fake_ids)
+        quote_rich = quote_req.content.richText
+        assert_no_light_code_rgb(quote_rich)
+        self.assertEqual([quote_rich.elements.dictionary[eid].tag for eid in quote_rich.elementIds], [29, 49])
+        quote_el = quote_rich.elements.dictionary[quote_rich.elementIds[0]]
+        self.assertEqual(len(quote_el.childIds), 1)
+        quote_p = quote_rich.elements.dictionary[quote_el.childIds[0]]
+        self.assertEqual(quote_p.tag, 3)
+        self.assertEqual([quote_rich.elements.dictionary[cid].tag for cid in quote_p.childIds], [5, 1, 30])
+        quote_md = _markdown(to_rich_dict(quote_rich))
+        self.assertIn("> \\@Alice quoted `foo`", quote_md)
+        self.assertNotIn("\n\n\n", quote_md)
+
+        # Structured post spans with ["code"] and ["bold", "code"] emit CODE(30) without hardcoded light RGB.
+        post = {
+            "title": "Status",
+            "content": [[
+                {"tag": "text", "text": "plain_code", "style": ["code"]},
+                {"tag": "text", "text": "bold_code", "style": ["bold", "code"]},
+            ]],
+        }
+        _, post_blocks, post_inner = _post_blocks(post)
+        post_req = make_req()
+        _populate_rich_text(post_req, post_blocks, post_inner, fake_L, None, fake_ids, as_post=True)
+        post_rich = post_req.content.richText
+        assert_no_light_code_rgb(post_rich)
+        post_p = post_rich.elements.dictionary[post_rich.elementIds[0]]
+        self.assertEqual([post_rich.elements.dictionary[cid].tag for cid in post_p.childIds], [30, 30])
+        first_code = post_rich.elements.dictionary[post_p.childIds[0]]
+        second_code = post_rich.elements.dictionary[post_p.childIds[1]]
+        self.assertEqual(post_rich.elements.dictionary[first_code.childIds[0]].style, {})
+        self.assertEqual(post_rich.elements.dictionary[second_code.childIds[0]].style, {"fontWeight": "bold"})
+
 
 class MuteStateTest(unittest.TestCase):
     def test_reminder_fields_preserve_presence_and_never_use_mute_at_all(self):
@@ -1499,7 +1671,12 @@ class RealTest(unittest.TestCase):
         rte_desc = self.full_lark.entities.RichTextElement
         tags = rte_desc.Tag.DESCRIPTOR.values_by_name
         self.assertEqual(tags["MARKDOWN"].number, 49)
+        self.assertEqual(tags["CODE"].number, 30)
+        self.assertEqual(tags["QUOTE"].number, 29)
+        self.assertEqual(len(rte_desc.CodeProperty.DESCRIPTOR.fields), 0)
+        self.assertEqual(len(rte_desc.QuoteProperty.DESCRIPTOR.fields), 0)
         self.assertEqual(rte_desc.MarkdownProperty.DESCRIPTOR.fields_by_name["content"].number, 1)
+        self.assertEqual(rte_desc.MarkdownProperty.DESCRIPTOR.fields_by_name["atUserIds"].number, 3)
         self.assertEqual(self.full_lark.entities.RichText.DESCRIPTOR.fields_by_name["markdownIds"].number, 15)
 
         backend = RealBackend(ROOT, self.home.name, "feishu")
@@ -1558,9 +1735,17 @@ class RealTest(unittest.TestCase):
         self.assertEqual(len(rich.anchorIds), 1)
         p_el = rich.elements.dictionary[rich.elementIds[1]]
         child_tags = [rich.elements.dictionary[cid].tag for cid in p_el.childIds]
-        self.assertEqual(child_tags, [5, 1, 1, 1, 1, 1, 6, 1])
+        self.assertEqual(child_tags, [5, 1, 1, 1, 30, 1, 6, 1])
         self.assertEqual(dict(rich.elements.dictionary[p_el.childIds[2]].style), {"fontWeight": "bold"})
-        self.assertEqual(dict(rich.elements.dictionary[p_el.childIds[4]].style), {"backgroundColor": "#eff0f1", "color": "#1f2329"})
+        code_el = rich.elements.dictionary[p_el.childIds[4]]
+        self.assertEqual(code_el.tag, 30)
+        self.assertTrue(code_el.HasField("property"))
+        self.assertEqual(dict(code_el.style), {})
+        self.assertEqual(len(code_el.childIds), 1)
+        code_child = rich.elements.dictionary[code_el.childIds[0]]
+        self.assertEqual(code_child.tag, 1)
+        self.assertEqual(dict(code_child.style), {})
+        self.assertEqual(rte_desc.TextProperty.FromString(code_child.property).content, "cmd")
         fenced_prop = rte_desc.MarkdownProperty()
         fenced_prop.ParseFromString(rich.elements.dictionary[rich.elementIds[3]].property)
         self.assertIn('print("@Example")', fenced_prop.content)
@@ -1661,6 +1846,98 @@ class RealTest(unittest.TestCase):
                 for sp in m["mentions"]:
                     self.assertEqual(m["text"][sp["start"]:sp["end"]], "@Example")
         connector.store.claimed.assert_not_called()
+
+    def test_mention_inline_code_styled_link_and_quote_roundtrip_without_light_rgb(self):
+        from larkx_persona.connector import _post_echo_texts
+        from larkx_persona.real import RealBackend, _linked
+        rte_desc = self.full_lark.entities.RichTextElement
+        backend = RealBackend(ROOT, self.home.name, "feishu")
+        backend._client = self.larkx.LarkClient.__new__(self.larkx.LarkClient)
+        backend._client.is_thread_chat = lambda chat: False
+        sent = []
+        ok_resp = self.P.PutMessageResponse()
+        ok_resp.message.id = "m_code"
+        ok_pkt = self.P.Packet(status=0, payload=ok_resp.SerializeToString())
+        backend._client._gateway_post = lambda packet: sent.append(packet) or ok_pkt.SerializeToString()
+
+        def assert_no_hardcoded_light_code_rgb(rich):
+            for eid, el in rich.elements.dictionary.items():
+                self.assertTrue(el.HasField("property"), f"element {eid} (tag={el.tag}) missing property")
+                for val in el.style.values():
+                    self.assertNotIn(val.lower(), ("#eff0f1", "#1f2329"))
+
+        # Exact #49150 repro message: @mention + inline code on line 1, native MARKDOWN(49) below.
+        repro = "@Alice 已核对 `foo` 和 `bar`，结论如下：\n\n关键字段 `baz` 已确认无误。"
+        mentions = [{"id": "7001", "name": "Alice"}]
+        self.assertEqual(backend.send("6001", repro, None, mentions=mentions), "m_code")
+        req = self.full_lark.messages.PutMessageRequest.FromString(sent[0].payload)
+        rich = req.content.richText
+        assert_no_hardcoded_light_code_rgb(rich)
+        self.assertEqual([rich.elements.dictionary[eid].tag for eid in rich.elementIds], [3, 49])
+        p_el = rich.elements.dictionary[rich.elementIds[0]]
+        code_els = [rich.elements.dictionary[cid] for cid in p_el.childIds if rich.elements.dictionary[cid].tag == 30]
+        self.assertEqual(len(code_els), 2)
+        for el, expected in zip(code_els, ("foo", "bar")):
+            self.assertEqual(dict(el.style), {})
+            self.assertEqual(len(el.childIds), 1)
+            child = rich.elements.dictionary[el.childIds[0]]
+            self.assertEqual(child.tag, 1)
+            self.assertEqual(dict(child.style), {})
+            self.assertEqual(rte_desc.TextProperty.FromString(child.property).content, expected)
+        pc = self.full_lark.entities.PostContent(title=req.content.title, richText=rich)
+        m = self.normalized(self.frame([self.message("9101", 2, pc.SerializeToString())]))[0]
+        self.assertEqual(len(m["mentions"]), 1)
+        self.assertEqual(m["text"][m["mentions"][0]["start"]:m["mentions"][0]["end"]], "@Alice")
+        for token in ("`foo`", "`bar`", "`baz`"):
+            self.assertIn(token, m["markdown"])
+
+        # Code-styled link and quote mention line emit theme-safe A(6) and native QUOTE(29).
+        sent.clear()
+        combo = "> @Alice check [`code_link`](https://example.com/ref) and `snake_case`\n\nNext paragraph"
+        self.assertEqual(backend.send("6001", combo, None, mentions=mentions), "m_code")
+        req2 = self.full_lark.messages.PutMessageRequest.FromString(sent[0].payload)
+        rich2 = req2.content.richText
+        assert_no_hardcoded_light_code_rgb(rich2)
+        self.assertEqual([rich2.elements.dictionary[eid].tag for eid in rich2.elementIds], [29, 49])
+        quote_el = rich2.elements.dictionary[rich2.elementIds[0]]
+        quote_p = rich2.elements.dictionary[quote_el.childIds[0]]
+        self.assertEqual(quote_p.tag, 3)
+        self.assertEqual([rich2.elements.dictionary[cid].tag for cid in quote_p.childIds], [5, 1, 6, 1, 30])
+        self.assertEqual(dict(rich2.elements.dictionary[rich2.anchorIds[0]].style), {})
+        pc2 = self.full_lark.entities.PostContent(title=req2.content.title, richText=rich2)
+        m2 = self.normalized(self.frame([self.message("9102", 2, pc2.SerializeToString())]))[0]
+        self.assertIn("> \\@Alice check [code\\_link](https://example.com/ref) and `snake_case`", m2["markdown"])
+        self.assertNotIn("\n\n\n", m2["markdown"])
+
+        # Structured send_post spans with ["code"] and ["bold", "code"] use CODE(30) and match echo suppression.
+        sent.clear()
+        post = {
+            "title": "Report",
+            "content": [[
+                {"tag": "text", "text": "plain_code", "style": ["code"]},
+                {"tag": "text", "text": " "},
+                {"tag": "text", "text": "bold_code", "style": ["bold", "code"]},
+            ]],
+        }
+        self.assertEqual(backend.send_post("6001", post, "root"), "m_code")
+        req3 = self.full_lark.messages.PutMessageRequest.FromString(sent[0].payload)
+        rich3 = req3.content.richText
+        assert_no_hardcoded_light_code_rgb(rich3)
+        p3 = rich3.elements.dictionary[rich3.elementIds[0]]
+        self.assertEqual([rich3.elements.dictionary[cid].tag for cid in p3.childIds], [30, 1, 30])
+        bold_code_el = rich3.elements.dictionary[p3.childIds[2]]
+        self.assertEqual(dict(rich3.elements.dictionary[bold_code_el.childIds[0]].style), {"fontWeight": "bold"})
+        rich3_dict = {
+            "elementIds": list(rich3.elementIds),
+            "elements": {
+                "dictionary": {
+                    eid: {"tag": el.tag, "property": el.property, "childIds": list(el.childIds)}
+                    for eid, el in rich3.elements.dictionary.items()
+                }
+            },
+        }
+        decoded, _ = _linked(rich3_dict, always=True)
+        self.assertIn(decoded.rstrip(), _post_echo_texts(post))
 
     def test_plain_override_preserves_literal_markdown(self):
         from larkx_persona.real import RealBackend
