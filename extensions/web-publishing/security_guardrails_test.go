@@ -84,41 +84,156 @@ func TestRenderRejectsSectionTitlesAmplification(t *testing.T) {
 	}
 }
 
+func TestRenderRejectsJSONEscapeAmplification(t *testing.T) {
+	// 16 KiB of '&' repeated across 400 comments stays ~6.6 MiB as plain rendered text
+	// (well under 32 MiB), but default JSON HTML escaping turns each '&' into '\u0026' (6x),
+	// expanding the JSON response to ~39.3 MiB (> 32 MiB).
+	ampTitle := strings.Repeat("&", 16384)
+	var ampBody strings.Builder
+	ampBody.WriteString(`{"review":{"id":"rev_1","title":"Spec","status":"active"},"section_titles":{"s":"`)
+	ampBody.WriteString(ampTitle)
+	ampBody.WriteString(`"},"comments":[`)
+	for i := range 400 {
+		if i > 0 {
+			ampBody.WriteByte(',')
+		}
+		ampBody.WriteString(`{"section_key":"s"}`)
+	}
+	ampBody.WriteString(`]}`)
+	if ampBody.Len() >= maxRenderBodyBytes {
+		t.Fatalf("amp fixture body = %d bytes, want < %d", ampBody.Len(), maxRenderBodyBytes)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/comments", strings.NewReader(ampBody.String()))
+	rec := httptest.NewRecorder()
+	render(rec, req)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("ampersand-amplified /comments status = %d (body %d bytes), want %d", rec.Code, rec.Body.Len(), http.StatusRequestEntityTooLarge)
+	}
+	if rec.Body.Len() != 0 {
+		t.Fatalf("ampersand-amplified /comments wrote %d body bytes on 413, want 0", rec.Body.Len())
+	}
+
+	// Quote/backslash double-escaping: 16 KiB of '"' becomes 32 KiB '\"' in quoteUntrusted,
+	// then 64 KiB '\\\"' in JSON. Across 600 comments: ~19.7 MiB plain text (< 32 MiB),
+	// but ~39.3 MiB JSON-encoded (> 32 MiB).
+	var quoteBody strings.Builder
+	quoteBody.WriteString(`{"review":{"id":"rev_1","title":"Spec","status":"active"},"section_titles":{"s":"`)
+	quoteBody.WriteString(strings.Repeat(`\"`, 16384))
+	quoteBody.WriteString(`"},"comments":[`)
+	for i := range 600 {
+		if i > 0 {
+			quoteBody.WriteByte(',')
+		}
+		quoteBody.WriteString(`{"section_key":"s"}`)
+	}
+	quoteBody.WriteString(`]}`)
+	if quoteBody.Len() >= maxRenderBodyBytes {
+		t.Fatalf("quote fixture body = %d bytes, want < %d", quoteBody.Len(), maxRenderBodyBytes)
+	}
+
+	req = httptest.NewRequest(http.MethodPost, "/comments", strings.NewReader(quoteBody.String()))
+	rec = httptest.NewRecorder()
+	render(rec, req)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("quote-amplified /comments status = %d (body %d bytes), want %d", rec.Code, rec.Body.Len(), http.StatusRequestEntityTooLarge)
+	}
+	if rec.Body.Len() != 0 {
+		t.Fatalf("quote-amplified /comments wrote %d body bytes on 413, want 0", rec.Body.Len())
+	}
+
+	// Control: '&'-heavy section_titles whose JSON-encoded response stays within 32 MiB
+	// remains accepted and preserves standard HTML-escaped JSON wire format.
+	var okBody strings.Builder
+	okBody.WriteString(`{"review":{"id":"rev_1","title":"R & D <v1>","status":"active"},"section_titles":{"s":"`)
+	okBody.WriteString(strings.Repeat("&", 1024))
+	okBody.WriteString(`"},"comments":[`)
+	for i := range 4 {
+		if i > 0 {
+			okBody.WriteByte(',')
+		}
+		okBody.WriteString(`{"id":"c1","section_key":"s","author_name":"A","body":"ok"}`)
+	}
+	okBody.WriteString(`]}`)
+	req = httptest.NewRequest(http.MethodPost, "/comments", strings.NewReader(okBody.String()))
+	rec = httptest.NewRecorder()
+	render(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("in-bound & /comments status = %d, want 200", rec.Code)
+	}
+	if rec.Body.Len() > maxRenderOutputBytes {
+		t.Fatalf("in-bound & /comments body = %d bytes, want <= %d", rec.Body.Len(), maxRenderOutputBytes)
+	}
+	if strings.ContainsAny(rec.Body.String(), "&<>") {
+		t.Fatalf("expected standard JSON HTML escaping in response body")
+	}
+	var decoded string
+	if err := json.Unmarshal(rec.Body.Bytes(), &decoded); err != nil {
+		t.Fatalf("unmarshal valid & response: %v", err)
+	}
+	if strings.Count(decoded, strings.Repeat("&", 1024)) != 4 {
+		t.Fatalf("decoded /comments missing repeated & section_label")
+	}
+}
+
 func TestBoundedReviewFormattingBoundariesAndMassiveFanOut(t *testing.T) {
 	now := time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC)
 
 	sharesRes := reviewsListResult{
 		Reviews: []reviewShareSummary{
-			{ID: "rev_1", Title: "One", Status: "active", CreatedAt: now, UpdatedAt: now},
-			{ID: "rev_2", Title: "Two", Status: "locked", CreatedAt: now, UpdatedAt: now},
+			{ID: "rev_1", Title: "One & Two", Status: "active", CreatedAt: now, UpdatedAt: now},
+			{ID: "rev_2", Title: "Two <Three>", Status: "locked", CreatedAt: now, UpdatedAt: now},
 		},
 	}
 	unboundedShares := formatReviewSharesList(sharesRes)
-	if got, err := formatReviewSharesListBounded(sharesRes, len(unboundedShares)); err != nil || got != unboundedShares {
-		t.Fatalf("shares exact limit: err=%v len=%d want=%d", err, len(got), len(unboundedShares))
+	marshaledShares, err := json.Marshal(unboundedShares)
+	if err != nil {
+		t.Fatalf("marshal shares: %v", err)
 	}
-	if _, err := formatReviewSharesListBounded(sharesRes, len(unboundedShares)-1); !errors.Is(err, errRenderOutputTooLarge) {
-		t.Fatalf("shares under limit: err=%v, want errRenderOutputTooLarge", err)
+	if got := jsonStringEncodedLen(unboundedShares); got != len(marshaledShares) {
+		t.Fatalf("jsonStringEncodedLen(shares) = %d, want %d", got, len(marshaledShares))
+	}
+	if got, err := formatReviewSharesListBounded(sharesRes, len(marshaledShares)); err != nil || got != unboundedShares {
+		t.Fatalf("shares exact encoded limit: err=%v len=%d want=%d", err, len(got), len(unboundedShares))
+	}
+	if _, err := formatReviewSharesListBounded(sharesRes, len(marshaledShares)-1); !errors.Is(err, errRenderOutputTooLarge) {
+		t.Fatalf("shares under encoded limit: err=%v, want errRenderOutputTooLarge", err)
+	}
+	if _, err := formatReviewSharesListBounded(sharesRes, len(unboundedShares)); !errors.Is(err, errRenderOutputTooLarge) {
+		t.Fatalf("shares plain-text limit (< encoded): err=%v, want errRenderOutputTooLarge", err)
+	}
+	if _, err := formatReviewSharesListBounded(sharesRes, 1); !errors.Is(err, errRenderOutputTooLarge) {
+		t.Fatalf("shares limit below JSON wrapper: err=%v, want errRenderOutputTooLarge", err)
 	}
 
 	commentsRes := reviewsGetResult{
-		Review:        reviewShareSummary{ID: "rev_1", Title: "Spec", Status: "active", CreatedAt: now, UpdatedAt: now},
-		SectionTitles: map[string]string{"sec-1": "Heading <One>"},
+		Review:        reviewShareSummary{ID: "rev_1", Title: "Spec & Notes", Status: "active", CreatedAt: now, UpdatedAt: now},
+		SectionTitles: map[string]string{"sec-1": "Heading <One> & More"},
 		Comments: []reviewShareComment{
 			{ID: "c1", SectionKey: "sec-1", AuthorName: "Alice", Body: "body 1", CreatedAt: now},
 			{ID: "c2", SectionKey: "sec-1", AuthorName: "Bob", Body: "body 2", CreatedAt: now},
 		},
 		Events: []reviewShareCommentEvent{
-			{ID: "e1", CommentID: "c1", ActorName: "Owner", EventKind: "reply", Note: "noted", CreatedAt: now},
+			{ID: "e1", CommentID: "c1", ActorName: "Owner", EventKind: "status_change", FromStatus: "open", ToStatus: "resolved", Note: "noted & done", CreatedAt: now},
 		},
 	}
 	for _, includeComments := range []bool{true, false} {
 		unbounded := formatReviewCommentsGet(commentsRes, includeComments)
-		if got, err := formatReviewCommentsGetBounded(commentsRes, includeComments, len(unbounded)); err != nil || got != unbounded {
-			t.Fatalf("comments(include=%v) exact limit: err=%v len=%d want=%d", includeComments, err, len(got), len(unbounded))
+		marshaled, err := json.Marshal(unbounded)
+		if err != nil {
+			t.Fatalf("marshal comments(include=%v): %v", includeComments, err)
 		}
-		if _, err := formatReviewCommentsGetBounded(commentsRes, includeComments, len(unbounded)-1); !errors.Is(err, errRenderOutputTooLarge) {
-			t.Fatalf("comments(include=%v) under limit: err=%v, want errRenderOutputTooLarge", includeComments, err)
+		if got := jsonStringEncodedLen(unbounded); got != len(marshaled) {
+			t.Fatalf("jsonStringEncodedLen(comments include=%v) = %d, want %d", includeComments, got, len(marshaled))
+		}
+		if got, err := formatReviewCommentsGetBounded(commentsRes, includeComments, len(marshaled)); err != nil || got != unbounded {
+			t.Fatalf("comments(include=%v) exact encoded limit: err=%v len=%d want=%d", includeComments, err, len(got), len(unbounded))
+		}
+		if _, err := formatReviewCommentsGetBounded(commentsRes, includeComments, len(marshaled)-1); !errors.Is(err, errRenderOutputTooLarge) {
+			t.Fatalf("comments(include=%v) under encoded limit: err=%v, want errRenderOutputTooLarge", includeComments, err)
+		}
+		if _, err := formatReviewCommentsGetBounded(commentsRes, includeComments, 1); !errors.Is(err, errRenderOutputTooLarge) {
+			t.Fatalf("comments(include=%v) limit below JSON wrapper: err=%v, want errRenderOutputTooLarge", includeComments, err)
 		}
 	}
 
@@ -132,12 +247,26 @@ func TestBoundedReviewFormattingBoundariesAndMassiveFanOut(t *testing.T) {
 		SectionTitles: map[string]string{"big": strings.Repeat("x", 1<<20)},
 		Comments:      fanOutComments,
 	}
-	if _, err := formatReviewCommentsGetBounded(fanOutRes, true, maxRenderOutputBytes); !errors.Is(err, errRenderOutputTooLarge) {
+	if _, err := formatReviewCommentsGetBounded(fanOutRes, true, maxRenderOutputBytes-1); !errors.Is(err, errRenderOutputTooLarge) {
 		t.Fatalf("40 GiB fan-out err = %v, want errRenderOutputTooLarge", err)
 	}
 	// Summary mode omits comments so the same struct still renders cleanly.
-	if out, err := formatReviewCommentsGetBounded(fanOutRes, false, maxRenderOutputBytes); err != nil || !strings.Contains(out, "comments: omitted") {
+	if out, err := formatReviewCommentsGetBounded(fanOutRes, false, maxRenderOutputBytes-1); err != nil || !strings.Contains(out, "comments: omitted") {
 		t.Fatalf("summary on fan-out struct: err=%v out=%q", err, out)
+	}
+
+	// Ampersand fan-out where plain text (~6.6 MiB) is well under 32 MiB but JSON encoding (~39.3 MiB) exceeds it.
+	ampComments := make([]reviewShareComment, 400)
+	for i := range ampComments {
+		ampComments[i] = reviewShareComment{ID: "c", SectionKey: "amp", CreatedAt: now}
+	}
+	ampRes := reviewsGetResult{
+		Review:        reviewShareSummary{ID: "rev_1", Title: "Spec", Status: "active", CreatedAt: now, UpdatedAt: now},
+		SectionTitles: map[string]string{"amp": strings.Repeat("&", 16384)},
+		Comments:      ampComments,
+	}
+	if _, err := formatReviewCommentsGetBounded(ampRes, true, maxRenderOutputBytes-1); !errors.Is(err, errRenderOutputTooLarge) {
+		t.Fatalf("ampersand fan-out err = %v, want errRenderOutputTooLarge", err)
 	}
 
 	// Large whitespace-only section_titles entry is memoized once across 10,000 comments.
@@ -443,9 +572,12 @@ func TestGuardrailsSeededProperty(t *testing.T) {
 
 			// 3. Seeded bounded formatter property + quoteUntrusted lower-bound invariant.
 			titleLen := 4 + rng.IntN(32)
-			title := strings.Repeat("<a", titleLen)
+			title := strings.Repeat("<a&", titleLen)
 			if len(quoteUntrusted(title)) < len(title)+2 {
 				t.Fatalf("quoteUntrusted length invariant violated for len=%d", len(title))
+			}
+			if jsonContentEncodedLen(quoteUntrusted(title)) < len(title)+4 {
+				t.Fatalf("quoteUntrusted JSON-encoded length invariant violated for len=%d", len(title))
 			}
 			count := 1 + rng.IntN(6)
 			cmts := make([]reviewShareComment, count)
@@ -464,20 +596,28 @@ func TestGuardrailsSeededProperty(t *testing.T) {
 				Comments:      cmts,
 			}
 			unbounded := formatReviewCommentsGet(res, true)
-			limit := len(unbounded) - 10 + rng.IntN(21)
+			marshaled, merr := json.Marshal(unbounded)
+			if merr != nil {
+				t.Fatalf("seed %#x: marshal unbounded: %v", seed, merr)
+			}
+			encodedLen := jsonStringEncodedLen(unbounded)
+			if encodedLen != len(marshaled) {
+				t.Fatalf("seed %#x: jsonStringEncodedLen = %d, want %d", seed, encodedLen, len(marshaled))
+			}
+			limit := encodedLen - 10 + rng.IntN(21)
 			if limit < 1 {
 				limit = 1
 			}
 			got, berr := formatReviewCommentsGetBounded(res, true, limit)
-			if len(unbounded) <= limit {
+			if encodedLen <= limit {
 				observed["bound:accept"]++
 				if berr != nil || got != unbounded {
-					t.Fatalf("seed %#x: bounded(limit=%d, len=%d) err=%v mismatch", seed, limit, len(unbounded), berr)
+					t.Fatalf("seed %#x: bounded(limit=%d, encodedLen=%d) err=%v mismatch", seed, limit, encodedLen, berr)
 				}
 			} else {
 				observed["bound:reject"]++
 				if !errors.Is(berr, errRenderOutputTooLarge) {
-					t.Fatalf("seed %#x: bounded(limit=%d, len=%d) err=%v, want errRenderOutputTooLarge", seed, limit, len(unbounded), berr)
+					t.Fatalf("seed %#x: bounded(limit=%d, encodedLen=%d) err=%v, want errRenderOutputTooLarge", seed, limit, encodedLen, berr)
 				}
 			}
 		}
@@ -497,28 +637,33 @@ func TestGuardrailsSeededProperty(t *testing.T) {
 }
 
 func TestConcurrentRenderAndValidationGuardrails(t *testing.T) {
-	var ampBody strings.Builder
-	ampBody.WriteString(`{"review":{"id":"r1","title":"T"},"section_titles":{"s":"`)
-	ampBody.WriteString(strings.Repeat("<", 16384))
-	ampBody.WriteString(`"},"comments":[`)
-	for i := range 400 {
-		if i > 0 {
-			ampBody.WriteByte(',')
+	buildAmplified := func(ch string) string {
+		var b strings.Builder
+		b.WriteString(`{"review":{"id":"r1","title":"T"},"section_titles":{"s":"`)
+		b.WriteString(strings.Repeat(ch, 16384))
+		b.WriteString(`"},"comments":[`)
+		for i := range 400 {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			b.WriteString(`{"section_key":"s"}`)
 		}
-		ampBody.WriteString(`{"section_key":"s"}`)
+		b.WriteString(`]}`)
+		return b.String()
 	}
-	ampBody.WriteString(`]}`)
-	amplified := ampBody.String()
+	amplifiedAngle := buildAmplified("<")
+	amplifiedAmp := buildAmplified("&")
 
 	const (
 		goroutines = 12
-		iterations = 8
+		iterations = 10
 	)
 	var (
 		wg               sync.WaitGroup
 		start            = make(chan struct{})
-		errCh            = make(chan error, goroutines*iterations*4)
-		seen413          atomic.Int64
+		errCh            = make(chan error, goroutines*iterations*5)
+		seenAngle413     atomic.Int64
+		seenAmp413       atomic.Int64
 		seenFold400      atomic.Int64
 		seenSurrogateErr atomic.Int64
 		seenValidOK      atomic.Int64
@@ -529,17 +674,26 @@ func TestConcurrentRenderAndValidationGuardrails(t *testing.T) {
 			defer wg.Done()
 			<-start
 			for i := range iterations {
-				switch (g + i) % 4 {
+				switch (g + i) % 5 {
 				case 0:
-					req := httptest.NewRequest(http.MethodPost, "/comments", strings.NewReader(amplified))
+					req := httptest.NewRequest(http.MethodPost, "/comments", strings.NewReader(amplifiedAngle))
 					rec := httptest.NewRecorder()
 					render(rec, req)
 					if rec.Code != http.StatusRequestEntityTooLarge {
-						errCh <- fmt.Errorf("amplified status = %d, want 413", rec.Code)
+						errCh <- fmt.Errorf("angle-amplified status = %d, want 413", rec.Code)
 					} else {
-						seen413.Add(1)
+						seenAngle413.Add(1)
 					}
 				case 1:
+					req := httptest.NewRequest(http.MethodPost, "/comments", strings.NewReader(amplifiedAmp))
+					rec := httptest.NewRecorder()
+					render(rec, req)
+					if rec.Code != http.StatusRequestEntityTooLarge {
+						errCh <- fmt.Errorf("amp-amplified status = %d, want 413", rec.Code)
+					} else {
+						seenAmp413.Add(1)
+					}
+				case 2:
 					req := httptest.NewRequest(http.MethodPost, "/shares", strings.NewReader("{\"reviews\":[],\"Review\u017f\":[]}"))
 					rec := httptest.NewRecorder()
 					render(rec, req)
@@ -548,7 +702,7 @@ func TestConcurrentRenderAndValidationGuardrails(t *testing.T) {
 					} else {
 						seenFold400.Add(1)
 					}
-				case 2:
+				case 3:
 					_, err := call(context.Background(), wire.MCPToolCallParams{
 						Contribution: comments,
 						Args:         wire.MCPToolArguments(`{"id":"rev_\uD800"}`),
@@ -579,8 +733,256 @@ func TestConcurrentRenderAndValidationGuardrails(t *testing.T) {
 	for err := range errCh {
 		t.Error(err)
 	}
-	if seen413.Load() == 0 || seenFold400.Load() == 0 || seenSurrogateErr.Load() == 0 || seenValidOK.Load() == 0 {
-		t.Fatalf("anti-vacuity failure: 413=%d fold400=%d surrogateErr=%d validOK=%d",
-			seen413.Load(), seenFold400.Load(), seenSurrogateErr.Load(), seenValidOK.Load())
+	if seenAngle413.Load() == 0 || seenAmp413.Load() == 0 || seenFold400.Load() == 0 || seenSurrogateErr.Load() == 0 || seenValidOK.Load() == 0 {
+		t.Fatalf("anti-vacuity failure: angle413=%d amp413=%d fold400=%d surrogateErr=%d validOK=%d",
+			seenAngle413.Load(), seenAmp413.Load(), seenFold400.Load(), seenSurrogateErr.Load(), seenValidOK.Load())
+	}
+}
+
+func TestJSONStringEncodedLenMatchesMarshalExhaustive(t *testing.T) {
+	seenLens := map[int]int{}
+
+	check := func(label, s string) {
+		t.Helper()
+		marshaled, err := json.Marshal(s)
+		if err != nil {
+			t.Fatalf("%s: json.Marshal failed: %v", label, err)
+		}
+		if got := jsonStringEncodedLen(s); got != len(marshaled) {
+			t.Fatalf("%s: jsonStringEncodedLen(%q) = %d, want %d (marshaled=%s)", label, s, got, len(marshaled), marshaled)
+		}
+		if got := jsonEncodedStringWrapperBytes + jsonContentEncodedLen([]byte(s)); got != len(marshaled) {
+			t.Fatalf("%s: jsonContentEncodedLen([]byte) = %d, want %d", label, got, len(marshaled))
+		}
+	}
+
+	check("empty", "")
+
+	// Exhaustive check across all 256 single-byte values (ASCII controls, HTML escapes, quotes, DEL, invalid UTF-8 bytes).
+	for b := range 256 {
+		s := string([]byte{byte(b)})
+		check(fmt.Sprintf("byte_0x%02x", b), s)
+		byteLen := jsonByteEncodedLen(byte(b))
+		contentLen := jsonContentEncodedLen(s)
+		if byteLen != contentLen {
+			t.Fatalf("byte 0x%02x: jsonByteEncodedLen = %d, want %d", b, byteLen, contentLen)
+		}
+		seenLens[byteLen]++
+	}
+
+	// Special Unicode runes, valid multi-byte UTF-8, explicit U+FFFD, and truncated UTF-8 sequences.
+	specials := []struct {
+		name string
+		s    string
+	}{
+		{"c1_start", "\u0080"},
+		{"c1_end", "\u009f"},
+		{"line_sep", "\u2028"},
+		{"para_sep", "\u2029"},
+		{"bom", "\ufeff"},
+		{"bidi_rlo", "\u202e"},
+		{"bidi_lri", "\u2066"},
+		{"explicit_fffd", "\ufffd"},
+		{"utf8_2byte", "é"},
+		{"utf8_3byte", "中"},
+		{"utf8_4byte", "🚀"},
+		{"truncated_2byte", "\xc2"},
+		{"truncated_3byte", "\xe0\xa0"},
+		{"truncated_4byte", "\xf0\x9f\x98"},
+		{"mixed_all", "a&b<c>d\"e\\f\b\f\n\r\t\x00\x1f\x7f\u2028\u2029\ufffdé中🚀\xff\xfe"},
+	}
+	for _, tc := range specials {
+		check(tc.name, tc.s)
+		seenLens[jsonContentEncodedLen(tc.s)]++
+	}
+
+	for _, wantLen := range []int{1, 2, 3, 4, 6} {
+		if seenLens[wantLen] == 0 {
+			t.Fatalf("anti-vacuity failure: encoded length class %d not observed", wantLen)
+		}
+	}
+}
+
+func TestRenderJSONEncodedBoundsSeededProperty(t *testing.T) {
+	seeds := []uint64{
+		0x6a736f01, 0x6a736f02, 0x6a736f03, 0x6a736f04,
+		0x6a736f05, 0x6a736f06, 0x6a736f07, 0x6a736f08,
+		0x6a736f09, 0x6a736f0a, 0x6a736f0b, 0x6a736f0c,
+		0x6a736f0d, 0x6a736f0e, 0x6a736f0f, 0x6a736f10,
+	}
+
+	type token struct {
+		s    string
+		kind string
+	}
+	alphabet := []token{
+		{"plain", "plain"},
+		{"&", "amp"},
+		{"&&&", "amp"},
+		{"<tag>", "angle"},
+		{">", "angle"},
+		{`"`, "quote"},
+		{`\`, "backslash"},
+		{"\n", "ctrl"},
+		{"\t", "ctrl"},
+		{"\r", "ctrl"},
+		{"\b", "ctrl"},
+		{"\f", "ctrl"},
+		{"\x00", "ctrl"},
+		{"\x1f", "ctrl"},
+		{"\x7f", "ctrl"},
+		{"\u0085", "ctrl"},
+		{"\u2028", "lineSep"},
+		{"\u2029", "lineSep"},
+		{"\u202e", "bidi"},
+		{"中文", "multibyte"},
+		{"🚀", "multibyte"},
+		{"https://example.com/a?x=1&y=2", "amp"},
+		{"198.51.100.10", "plain"},
+	}
+
+	observed := map[string]int{}
+	now := time.Date(2026, 12, 30, 4, 0, 0, 0, time.UTC)
+
+	buildText := func(rng *rand.Rand, minParts, maxParts int) string {
+		n := minParts + rng.IntN(maxParts-minParts+1)
+		var sb strings.Builder
+		for range n {
+			tok := alphabet[rng.IntN(len(alphabet))]
+			sb.WriteString(tok.s)
+			observed["tok:"+tok.kind]++
+		}
+		return sb.String()
+	}
+
+	for _, seed := range seeds {
+		rng := rand.New(rand.NewPCG(seed, seed^0x517cc1b727220a95))
+		for range 25 {
+			summary := reviewShareSummary{
+				ID:            "rev_" + buildText(rng, 1, 2),
+				TokenPreview:  "rvw_" + buildText(rng, 1, 2),
+				Title:         buildText(rng, 2, 6),
+				Status:        buildText(rng, 1, 2),
+				SourceMachine: buildText(rng, 0, 2),
+				SourceSession: buildText(rng, 0, 2),
+				CreatedAt:     now,
+				UpdatedAt:     now,
+			}
+
+			// 1. /shares bounded formatting + writeRenderedJSON exact boundary.
+			sharesRes := reviewsListResult{Reviews: []reviewShareSummary{summary}}
+			sharesUnbounded := formatReviewSharesList(sharesRes)
+			sharesMarshaled, err := json.Marshal(sharesUnbounded)
+			if err != nil {
+				t.Fatalf("seed %#x: marshal shares: %v", seed, err)
+			}
+			sharesEncLen := jsonStringEncodedLen(sharesUnbounded)
+			if sharesEncLen != len(sharesMarshaled) {
+				t.Fatalf("seed %#x: shares jsonStringEncodedLen = %d, want %d", seed, sharesEncLen, len(sharesMarshaled))
+			}
+			if got, err := formatReviewSharesListBounded(sharesRes, sharesEncLen); err != nil || got != sharesUnbounded {
+				t.Fatalf("seed %#x: shares exact bound failed: err=%v", seed, err)
+			}
+			if _, err := formatReviewSharesListBounded(sharesRes, sharesEncLen-1); !errors.Is(err, errRenderOutputTooLarge) {
+				t.Fatalf("seed %#x: shares under bound err=%v, want errRenderOutputTooLarge", seed, err)
+			}
+			observed["mode:shares"]++
+
+			// 2. /comments & /summary with section_titles reuse and event transitions.
+			sectionTitle := buildText(rng, 2, 6)
+			if strings.TrimSpace(sectionTitle) == "" {
+				sectionTitle = "A & B"
+			}
+			numComments := 1 + rng.IntN(4)
+			cmts := make([]reviewShareComment, numComments)
+			for i := range numComments {
+				cmts[i] = reviewShareComment{
+					ID:               fmt.Sprintf("c%d", i),
+					SectionKey:       "sec-a",
+					AuthorName:       buildText(rng, 1, 3),
+					QuoteText:        buildText(rng, 0, 3),
+					Body:             buildText(rng, 1, 4),
+					ResolutionStatus: buildText(rng, 0, 2),
+					ResolutionNote:   buildText(rng, 0, 2),
+					CreatedAt:        now,
+				}
+			}
+			if numComments > 1 {
+				observed["feature:sectionTitleReuse"]++
+			}
+			ev := reviewShareCommentEvent{
+				ID:         "e1",
+				CommentID:  "c0",
+				ActorName:  buildText(rng, 1, 2),
+				EventKind:  "status_change",
+				FromStatus: "open",
+				ToStatus:   "resolved",
+				Note:       buildText(rng, 0, 3),
+				CreatedAt:  now,
+			}
+			observed["feature:eventTransition"]++
+
+			getRes := reviewsGetResult{
+				Review:        summary,
+				SectionTitles: map[string]string{"sec-a": sectionTitle},
+				Comments:      cmts,
+				Events:        []reviewShareCommentEvent{ev},
+			}
+
+			for _, includeComments := range []bool{true, false} {
+				unbounded := formatReviewCommentsGet(getRes, includeComments)
+				marshaled, err := json.Marshal(unbounded)
+				if err != nil {
+					t.Fatalf("seed %#x: marshal comments(include=%v): %v", seed, includeComments, err)
+				}
+				encLen := jsonStringEncodedLen(unbounded)
+				if encLen != len(marshaled) {
+					t.Fatalf("seed %#x: comments(include=%v) jsonStringEncodedLen = %d, want %d", seed, includeComments, encLen, len(marshaled))
+				}
+				if got, err := formatReviewCommentsGetBounded(getRes, includeComments, encLen); err != nil || got != unbounded {
+					t.Fatalf("seed %#x: comments(include=%v) exact bound failed: err=%v", seed, includeComments, err)
+				}
+				if _, err := formatReviewCommentsGetBounded(getRes, includeComments, encLen-1); !errors.Is(err, errRenderOutputTooLarge) {
+					t.Fatalf("seed %#x: comments(include=%v) under bound err=%v, want errRenderOutputTooLarge", seed, includeComments, err)
+				}
+
+				// Verify writeRenderedJSON exact HTTP response length (including trailing '\n') and byte parity.
+				okRec := httptest.NewRecorder()
+				writeRenderedJSON(okRec, unbounded, encLen+1)
+				if okRec.Code != http.StatusOK {
+					t.Fatalf("seed %#x: writeRenderedJSON exact status = %d, want 200", seed, okRec.Code)
+				}
+				wantWire := append(append([]byte(nil), marshaled...), '\n')
+				if okRec.Body.String() != string(wantWire) {
+					t.Fatalf("seed %#x: writeRenderedJSON wire mismatch (got %d bytes, want %d bytes)", seed, okRec.Body.Len(), len(wantWire))
+				}
+				observed["http:accept"]++
+
+				rejectRec := httptest.NewRecorder()
+				writeRenderedJSON(rejectRec, unbounded, encLen)
+				if rejectRec.Code != http.StatusRequestEntityTooLarge || rejectRec.Body.Len() != 0 {
+					t.Fatalf("seed %#x: writeRenderedJSON over-limit status=%d len=%d, want 413 empty", seed, rejectRec.Code, rejectRec.Body.Len())
+				}
+				observed["http:reject"]++
+
+				if includeComments {
+					observed["mode:comments"]++
+				} else {
+					observed["mode:summary"]++
+				}
+			}
+		}
+	}
+
+	for _, key := range []string{
+		"tok:plain", "tok:amp", "tok:angle", "tok:quote", "tok:backslash",
+		"tok:ctrl", "tok:lineSep", "tok:bidi", "tok:multibyte",
+		"mode:shares", "mode:comments", "mode:summary",
+		"feature:sectionTitleReuse", "feature:eventTransition",
+		"http:accept", "http:reject",
+	} {
+		if observed[key] == 0 {
+			t.Fatalf("anti-vacuity failure: %s count = 0", key)
+		}
 	}
 }

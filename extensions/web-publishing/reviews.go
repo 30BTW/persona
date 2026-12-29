@@ -4,25 +4,117 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"strings"
 	"time"
 	"unicode/utf8"
 )
 
-var errRenderOutputTooLarge = errors.New("rendered review exceeds maximum size")
+const (
+	// jsonEncodedStringWrapperBytes is the fixed framing overhead of json.Marshal(text):
+	// opening '"' and closing '"'.
+	jsonEncodedStringWrapperBytes = 2
+)
 
-type boundedReviewWriter struct {
-	b     strings.Builder
-	limit int // <= 0 means unlimited
-	err   error
+var (
+	errRenderOutputTooLarge = errors.New("rendered review exceeds maximum size")
+	jsonASCIIEncodedLen     [utf8.RuneSelf]int
+	jsonInvalidUTF8Len      int
+	jsonLineSepEncodedLen   int
+	jsonParaSepEncodedLen   int
+)
+
+func init() {
+	// Derive per-byte/special-rune JSON string lengths directly from encoding/json
+	// so budget accounting stays exact across Go standard library versions.
+	for b := range utf8.RuneSelf {
+		raw, err := json.Marshal(string([]byte{byte(b)}))
+		if err != nil {
+			panic(err)
+		}
+		jsonASCIIEncodedLen[b] = len(raw) - jsonEncodedStringWrapperBytes
+	}
+	for _, entry := range []struct {
+		s   string
+		dst *int
+	}{
+		{string([]byte{0x80}), &jsonInvalidUTF8Len},
+		{"\u2028", &jsonLineSepEncodedLen},
+		{"\u2029", &jsonParaSepEncodedLen},
+	} {
+		raw, err := json.Marshal(entry.s)
+		if err != nil {
+			panic(err)
+		}
+		*entry.dst = len(raw) - jsonEncodedStringWrapperBytes
+	}
 }
 
-func (w *boundedReviewWriter) checkAdd(n int) bool {
+func jsonByteEncodedLen(b byte) int {
+	if b < utf8.RuneSelf {
+		return jsonASCIIEncodedLen[b]
+	}
+	return jsonInvalidUTF8Len
+}
+
+func jsonContentEncodedLen[Bytes []byte | string](src Bytes) int {
+	total := 0
+	for i := 0; i < len(src); {
+		if b := src[i]; b < utf8.RuneSelf {
+			total += jsonASCIIEncodedLen[b]
+			i++
+			continue
+		}
+		var tmp [utf8.UTFMax]byte
+		n := min(len(src)-i, utf8.UTFMax)
+		copy(tmp[:n], src[i:i+n])
+		r, size := utf8.DecodeRune(tmp[:n])
+		if r == utf8.RuneError && size == 1 {
+			total += jsonInvalidUTF8Len
+			i++
+			continue
+		}
+		switch r {
+		case '\u2028':
+			total += jsonLineSepEncodedLen
+		case '\u2029':
+			total += jsonParaSepEncodedLen
+		default:
+			total += size
+		}
+		i += size
+	}
+	return total
+}
+
+// jsonStringEncodedLen returns the exact byte length of encoding s with encoding/json.Marshal
+// (default HTML escaping enabled), including the surrounding double quotes.
+func jsonStringEncodedLen(s string) int {
+	return jsonEncodedStringWrapperBytes + jsonContentEncodedLen(s)
+}
+
+type boundedReviewWriter struct {
+	b          strings.Builder
+	encodedLen int // exact byte length of json.Marshal(b.String()) when limit > 0
+	limit      int // <= 0 means unlimited; caps jsonStringEncodedLen(b.String())
+	err        error
+}
+
+func newBoundedReviewWriter(limit int) boundedReviewWriter {
+	w := boundedReviewWriter{
+		encodedLen: jsonEncodedStringWrapperBytes,
+		limit:      limit,
+	}
+	if limit > 0 && w.encodedLen > limit {
+		w.err = errRenderOutputTooLarge
+	}
+	return w
+}
+
+func (w *boundedReviewWriter) checkAddEncoded(encodedBytes int) bool {
 	if w.err != nil {
 		return false
 	}
-	if w.limit > 0 && n > w.limit-w.b.Len() {
+	if w.limit > 0 && encodedBytes > w.limit-w.encodedLen {
 		w.err = errRenderOutputTooLarge
 		return false
 	}
@@ -30,38 +122,109 @@ func (w *boundedReviewWriter) checkAdd(n int) bool {
 }
 
 func (w *boundedReviewWriter) writeString(s string) {
-	if !w.checkAdd(len(s)) {
+	if w.err != nil {
 		return
+	}
+	if w.limit > 0 {
+		if !w.checkAddEncoded(len(s)) {
+			return
+		}
+		encLen := jsonContentEncodedLen(s)
+		if !w.checkAddEncoded(encLen) {
+			return
+		}
+		w.encodedLen += encLen
+	}
+	w.b.WriteString(s)
+}
+
+func (w *boundedReviewWriter) writePreEncoded(s string, encLen int) {
+	if !w.checkAddEncoded(encLen) {
+		return
+	}
+	if w.limit > 0 {
+		w.encodedLen += encLen
 	}
 	w.b.WriteString(s)
 }
 
 func (w *boundedReviewWriter) writeByte(c byte) {
-	if !w.checkAdd(1) {
+	if w.err != nil {
 		return
+	}
+	if w.limit > 0 {
+		encLen := jsonByteEncodedLen(c)
+		if !w.checkAddEncoded(encLen) {
+			return
+		}
+		w.encodedLen += encLen
 	}
 	w.b.WriteByte(c)
 }
 
 func (w *boundedReviewWriter) Write(p []byte) (int, error) {
-	if !w.checkAdd(len(p)) {
+	if w.err != nil {
 		return 0, w.err
+	}
+	if w.limit > 0 {
+		if !w.checkAddEncoded(len(p)) {
+			return 0, w.err
+		}
+		encLen := jsonContentEncodedLen(p)
+		if !w.checkAddEncoded(encLen) {
+			return 0, w.err
+		}
+		w.encodedLen += encLen
 	}
 	return w.b.Write(p)
 }
 
 func (w *boundedReviewWriter) writeQuoted(prefix, value string) {
-	// quoteUntrusted(value) always emits at least len(value)+2 bytes (surrounding quotes plus
-	// at least one byte per input byte), so reject oversized values before allocating the quoted string.
-	if !w.checkAdd(len(prefix) + len(value) + 2) {
+	if w.err != nil {
+		return
+	}
+	// quoteUntrusted(value) emits surrounding '"' quotes (encoded as '\"' = 2 bytes each in JSON,
+	// so 4 bytes total) plus at least one byte per input byte of value. Reject oversized values
+	// before allocating the quoted string.
+	if w.limit > 0 && !w.checkAddEncoded(len(prefix)+len(value)+4) {
 		return
 	}
 	quoted := quoteUntrusted(value)
-	if !w.checkAdd(len(prefix) + len(quoted)) {
-		return
+	if w.limit > 0 {
+		encLen := jsonContentEncodedLen(prefix) + jsonContentEncodedLen(quoted)
+		if !w.checkAddEncoded(encLen) {
+			return
+		}
+		w.encodedLen += encLen
 	}
 	w.b.WriteString(prefix)
 	w.b.WriteString(quoted)
+}
+
+func (w *boundedReviewWriter) writeScalar(prefix, value string) {
+	if w.err != nil {
+		return
+	}
+	// safeReviewScalar(value) returns either value verbatim (>= len(value) JSON bytes)
+	// or quoteUntrusted(value) (>= len(value)+4 JSON bytes).
+	if w.limit > 0 && !w.checkAddEncoded(len(prefix)+len(value)) {
+		return
+	}
+	formatted := safeReviewScalar(value)
+	if w.limit > 0 {
+		encLen := jsonContentEncodedLen(prefix) + jsonContentEncodedLen(formatted)
+		if !w.checkAddEncoded(encLen) {
+			return
+		}
+		w.encodedLen += encLen
+	}
+	w.b.WriteString(prefix)
+	w.b.WriteString(formatted)
+}
+
+type cachedSectionTitle struct {
+	quoted     string
+	encodedLen int
 }
 
 type reviewShareSummary struct {
@@ -189,16 +352,21 @@ func safeReviewScalar(s string) string {
 }
 
 func writeReviewSummary(b *strings.Builder, indent string, r reviewShareSummary) {
-	writeReviewSummaryTo(b, indent, r)
+	w := newBoundedReviewWriter(0)
+	writeReviewSummaryTo(&w, indent, r)
+	b.WriteString(w.b.String())
 }
 
-func writeReviewSummaryTo(w io.Writer, indent string, r reviewShareSummary) {
-	_, _ = fmt.Fprintf(w, "%sid: %s | title: %s | status: %s | token_preview: %s | locked: %t | has_passcode: %t | comments: %d | unread: %d | open: %d | resolved: %d | assets: %d",
-		indent,
-		safeReviewScalar(r.ID),
-		quoteUntrusted(r.Title),
-		safeReviewScalar(r.Status),
-		safeReviewScalar(r.TokenPreview),
+func writeReviewSummaryTo(w *boundedReviewWriter, indent string, r reviewShareSummary) {
+	w.writeString(indent)
+	w.writeScalar("id: ", r.ID)
+	w.writeQuoted(" | title: ", r.Title)
+	w.writeScalar(" | status: ", r.Status)
+	w.writeScalar(" | token_preview: ", r.TokenPreview)
+	if w.err != nil {
+		return
+	}
+	_, _ = fmt.Fprintf(w, " | locked: %t | has_passcode: %t | comments: %d | unread: %d | open: %d | resolved: %d | assets: %d",
 		r.Locked,
 		r.HasPasscode,
 		r.CommentCount,
@@ -208,16 +376,16 @@ func writeReviewSummaryTo(w io.Writer, indent string, r reviewShareSummary) {
 		r.AssetCount,
 	)
 	if r.SourceMachine != "" {
-		_, _ = fmt.Fprintf(w, " | source_machine: %s", safeReviewScalar(r.SourceMachine))
+		w.writeScalar(" | source_machine: ", r.SourceMachine)
 	}
 	if r.SourceSession != "" {
-		_, _ = fmt.Fprintf(w, " | source_session: %s", safeReviewScalar(r.SourceSession))
+		w.writeScalar(" | source_session: ", r.SourceSession)
 	}
 	if r.SourceItemID != "" {
-		_, _ = fmt.Fprintf(w, " | source_item_id: %s", safeReviewScalar(r.SourceItemID))
+		w.writeScalar(" | source_item_id: ", r.SourceItemID)
 	}
 	if r.SupersedesSnapshotID != "" {
-		_, _ = fmt.Fprintf(w, " | supersedes: %s", safeReviewScalar(r.SupersedesSnapshotID))
+		w.writeScalar(" | supersedes: ", r.SupersedesSnapshotID)
 	}
 	if !r.ExpiresAt.IsZero() {
 		_, _ = fmt.Fprintf(w, " | expires_at: %s", r.ExpiresAt.UTC().Format(time.RFC3339))
@@ -236,8 +404,11 @@ func formatReviewSharesList(res reviewsListResult) string {
 	return text
 }
 
-func formatReviewSharesListBounded(res reviewsListResult, maxBytes int) (string, error) {
-	w := boundedReviewWriter{limit: maxBytes}
+func formatReviewSharesListBounded(res reviewsListResult, maxJSONBytes int) (string, error) {
+	w := newBoundedReviewWriter(maxJSONBytes)
+	if w.err != nil {
+		return "", w.err
+	}
 	_, _ = fmt.Fprintf(&w, "count: %d\n", len(res.Reviews))
 	if w.err != nil {
 		return "", w.err
@@ -256,8 +427,11 @@ func formatReviewCommentsGet(res reviewsGetResult, includeComments bool) string 
 	return text
 }
 
-func formatReviewCommentsGetBounded(res reviewsGetResult, includeComments bool, maxBytes int) (string, error) {
-	w := boundedReviewWriter{limit: maxBytes}
+func formatReviewCommentsGetBounded(res reviewsGetResult, includeComments bool, maxJSONBytes int) (string, error) {
+	w := newBoundedReviewWriter(maxJSONBytes)
+	if w.err != nil {
+		return "", w.err
+	}
 	w.writeString("review:\n")
 	writeReviewSummaryTo(&w, "  ", res.Review)
 	if w.err != nil {
@@ -274,44 +448,53 @@ func formatReviewCommentsGetBounded(res reviewsGetResult, includeComments bool, 
 	if w.err != nil {
 		return "", w.err
 	}
-	var quotedSectionTitles map[string]string
+	const sectionLabelPrefix = " | section_label: "
+	sectionLabelPrefixEncodedLen := len(sectionLabelPrefix)
+	var quotedSectionTitles map[string]cachedSectionTitle
 	for _, c := range res.Comments {
-		_, _ = fmt.Fprintf(&w, "  - id: %s", safeReviewScalar(c.ID))
+		w.writeScalar("  - id: ", c.ID)
 		if c.ParentID != nil && *c.ParentID != "" {
-			_, _ = fmt.Fprintf(&w, " | parent_id: %s", safeReviewScalar(*c.ParentID))
+			w.writeScalar(" | parent_id: ", *c.ParentID)
 		}
 		w.writeQuoted(" | section_key: ", c.SectionKey)
 		if secLabel := strings.TrimSpace(c.SectionLabel); secLabel != "" {
-			w.writeQuoted(" | section_label: ", secLabel)
+			w.writeQuoted(sectionLabelPrefix, secLabel)
 		} else if res.SectionTitles != nil {
-			quotedLabel, cached := quotedSectionTitles[c.SectionKey]
+			entry, cached := quotedSectionTitles[c.SectionKey]
 			if !cached {
 				if rawTitle, exists := res.SectionTitles[c.SectionKey]; exists {
 					if quotedSectionTitles == nil {
-						quotedSectionTitles = make(map[string]string)
+						quotedSectionTitles = make(map[string]cachedSectionTitle)
 					}
 					if title := strings.TrimSpace(rawTitle); title != "" {
-						if !w.checkAdd(len(" | section_label: ") + len(title) + 2) {
+						if !w.checkAddEncoded(sectionLabelPrefixEncodedLen + len(title) + 4) {
 							return "", w.err
 						}
-						quotedLabel = quoteUntrusted(title)
+						quoted := quoteUntrusted(title)
+						entry = cachedSectionTitle{quoted: quoted}
+						if w.limit > 0 {
+							entry.encodedLen = jsonContentEncodedLen(quoted)
+						}
 					}
-					quotedSectionTitles[c.SectionKey] = quotedLabel
+					quotedSectionTitles[c.SectionKey] = entry
 				}
 			}
-			if quotedLabel != "" {
-				w.writeString(" | section_label: ")
-				w.writeString(quotedLabel)
+			if entry.quoted != "" {
+				if !w.checkAddEncoded(sectionLabelPrefixEncodedLen + entry.encodedLen) {
+					return "", w.err
+				}
+				w.writePreEncoded(sectionLabelPrefix, sectionLabelPrefixEncodedLen)
+				w.writePreEncoded(entry.quoted, entry.encodedLen)
 			}
 		}
 		if c.AuthorRole != "" {
-			_, _ = fmt.Fprintf(&w, " | author_role: %s", safeReviewScalar(c.AuthorRole))
+			w.writeScalar(" | author_role: ", c.AuthorRole)
 		}
 		if c.Visibility == "internal" {
 			w.writeString(" | visibility: internal")
 		}
 		if c.ResolutionStatus != "" {
-			_, _ = fmt.Fprintf(&w, " | resolution_status: %s", safeReviewScalar(c.ResolutionStatus))
+			w.writeScalar(" | resolution_status: ", c.ResolutionStatus)
 		}
 		_, _ = fmt.Fprintf(&w, " | created_at: %s\n", c.CreatedAt.UTC().Format(time.RFC3339))
 		w.writeQuoted("    author_name: ", c.AuthorName)
@@ -338,7 +521,7 @@ func formatReviewCommentsGetBounded(res reviewsGetResult, includeComments bool, 
 				_, _ = fmt.Fprintf(&w, " | resolved_at: %s", c.ResolvedAt.UTC().Format(time.RFC3339))
 			}
 			if c.ResolvedInSnapshotID != "" {
-				_, _ = fmt.Fprintf(&w, " | resolved_in_snapshot: %s", safeReviewScalar(c.ResolvedInSnapshotID))
+				w.writeScalar(" | resolved_in_snapshot: ", c.ResolvedInSnapshotID)
 			}
 			w.writeByte('\n')
 		}
@@ -352,19 +535,21 @@ func formatReviewCommentsGetBounded(res reviewsGetResult, includeComments bool, 
 			return "", w.err
 		}
 		for _, ev := range res.Events {
-			_, _ = fmt.Fprintf(&w, "  - comment_id: %s | kind: %s", safeReviewScalar(ev.CommentID), safeReviewScalar(ev.EventKind))
+			w.writeScalar("  - comment_id: ", ev.CommentID)
+			w.writeScalar(" | kind: ", ev.EventKind)
 			if ev.ActorRole != "" {
-				_, _ = fmt.Fprintf(&w, " | actor_role: %s", safeReviewScalar(ev.ActorRole))
+				w.writeScalar(" | actor_role: ", ev.ActorRole)
 			}
 			w.writeQuoted(" | actor: ", ev.ActorName)
 			if ev.FromStatus != "" || ev.ToStatus != "" {
-				_, _ = fmt.Fprintf(&w, " | transition: %s -> %s", safeReviewScalar(ev.FromStatus), safeReviewScalar(ev.ToStatus))
+				w.writeScalar(" | transition: ", ev.FromStatus)
+				w.writeScalar(" -> ", ev.ToStatus)
 			}
 			if ev.RefSnapshotID != "" {
-				_, _ = fmt.Fprintf(&w, " | ref_snapshot: %s", safeReviewScalar(ev.RefSnapshotID))
+				w.writeScalar(" | ref_snapshot: ", ev.RefSnapshotID)
 			}
 			if ev.RefSessionID != "" {
-				_, _ = fmt.Fprintf(&w, " | ref_session: %s", safeReviewScalar(ev.RefSessionID))
+				w.writeScalar(" | ref_session: ", ev.RefSessionID)
 			}
 			if ev.Note != "" {
 				w.writeQuoted(" | note: ", ev.Note)
