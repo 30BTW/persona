@@ -487,6 +487,10 @@ type ScheduleRun struct {
 	ConclusionRelayed bool      `json:"conclusion_relayed,omitempty"`
 	QuietRev          int64     `json:"quiet_rev,omitempty"`
 	QuietAt           time.Time `json:"quiet_at,omitzero"`
+	// WaitingAtExit records a concrete request at the end of observation, not a live card.
+	WaitingAtExit bool `json:"waiting_at_exit,omitempty"`
+	// ProgressSaved is projected from StateClaim only for run history.
+	ProgressSaved bool `json:"progress_saved,omitempty"`
 	// WatchExtendedUntil bounds late notification correlation. The outcome write clips it to settlement time.
 	WatchExtendedUntil time.Time `json:"watch_extended_until,omitzero"`
 	// QuestionChecks names only the IDs in the task input, never the private source material.
@@ -3616,6 +3620,7 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 					needsYouSettled := settlement.exitReason == "needs_you" && schedulewatch.ConcreteUserWait(failedSession)
 					if needsYouSettled || settlement.exitReason == "hard_stop" || settlement.exitReason == "turn_error" {
 						saveStagedState = needsYouSettled
+						run.WaitingAtExit = needsYouSettled
 						unconfirmed()
 						cancelVerify()
 						return

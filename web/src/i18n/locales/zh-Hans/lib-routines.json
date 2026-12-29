@@ -31,6 +31,8 @@
   "last": "上次 {moment} · {status}",
   "status_accepted": "已接收",
   "status_running": "运行中",
+  "progress_saved": "已保存进度",
+  "waited_for_reply": "当时等待答复",
   "status_unconfirmed": "结果未确认",
   "status_succeeded": "已完成",
   "status_failed": "失败",

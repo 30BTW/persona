@@ -37,6 +37,8 @@
   "last": "Last {moment} · {status}",
   "status_accepted": "Received",
   "status_running": "Running",
+  "progress_saved": "Progress saved",
+  "waited_for_reply": "Paused for input",
   "status_unconfirmed": "Result unconfirmed",
   "status_succeeded": "Completed",
   "status_failed": "Failed",

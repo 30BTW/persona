@@ -171,6 +171,8 @@ export function historyRuns(reply: RunHistory): Run[] {
 
 export interface Run {
   phase?: string;
+  progress_saved?: boolean;
+  waiting_at_exit?: boolean;
   delivery_unknown?: boolean;
   origin_machine_id?: string;
   origin_session_id?: string;
@@ -791,6 +793,13 @@ export function runDetail(r: Run): string {
       else if (late < 7200) detail = t("lib-routines.late_minutes", { count: Math.floor(late / 60) });
       else detail = t("lib-routines.late_hours", { count: Math.floor(late / 3600) });
     }
+  }
+  if (phase === "unconfirmed" && r.waiting_at_exit && !r.delivery_unknown) {
+    detail += ` · ${t("lib-routines.waited_for_reply")}`;
+  }
+  if (r.progress_saved) {
+    const saved = t("lib-routines.progress_saved");
+    detail = phase === "succeeded" ? `${saved} · ${detail}` : `${detail} · ${saved}`;
   }
   if (r.compatibility_fallback === "legacy_task_execution") return `${detail} · ${t("lib-routines.run_legacy_fallback")}`;
   return detail;

@@ -84,6 +84,7 @@ func (current *ScheduleRun) settle(r ScheduleRun, status, errText string) bool {
 	}
 	wasUnconfirmed := current.Phase == assistantwire.ScheduleUnconfirmed
 	current.Phase = phase
+	current.WaitingAtExit = phase == assistantwire.ScheduleUnconfirmed && r.WaitingAtExit
 	current.Status, current.Error = status, errText
 	if r.DeliveryUnknown {
 		current.DeliveryUnknown = true

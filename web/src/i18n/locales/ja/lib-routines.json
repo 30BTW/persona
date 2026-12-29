@@ -31,6 +31,8 @@
   "last": "前回：{moment} · {status}",
   "status_accepted": "受け付けました",
   "status_running": "実行中",
+  "progress_saved": "進捗を保存済み",
+  "waited_for_reply": "応答待ちで中断",
   "status_unconfirmed": "結果は未確認です",
   "status_succeeded": "完了",
   "status_failed": "失敗",

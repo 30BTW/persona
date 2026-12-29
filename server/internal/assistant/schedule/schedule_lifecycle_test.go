@@ -9,6 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -244,6 +245,23 @@ func TestRunHistoryMixedVersions(t *testing.T) {
 		if got := Counted(full[0]); got != tc.countedOK {
 			t.Fatalf("%s Counted=%v, want %v", tc.phase, got, tc.countedOK)
 		}
+	}
+}
+
+func TestHistoryProjectsOnlyCommittedProgress(t *testing.T) {
+	r := ScheduleRun{ID: "wait", Phase: assistantwire.ScheduleUnconfirmed, WaitingAtExit: true,
+		StateClaim: runStateClaim{Bound: true, Base: 4}}
+	rows := historyResponse([]ScheduleRun{r})["run_states"].([]ScheduleRun)
+	if rows[0].ProgressSaved || !rows[0].WaitingAtExit {
+		t.Fatal("binding an existing note is not a save")
+	}
+	r.StateClaim.Saved = 5
+	if !r.settle(ScheduleRun{Phase: assistantwire.ScheduleSucceeded}, RunOK, "") {
+		t.Fatal("expected late settlement")
+	}
+	final := historyResponse([]ScheduleRun{r})["runs"].([]ScheduleRun)
+	if !final[0].ProgressSaved || final[0].WaitingAtExit || final[0].StateClaim != (runStateClaim{}) {
+		t.Fatal("the settled row must retain only the public save indicator")
 	}
 }
 
