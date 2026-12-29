@@ -821,10 +821,10 @@ func (t *lineParenTracker) insideBeforeHasBusinessLabel(start int) bool {
 		return t.lastOpenInsideHasLabel
 	}
 	const maxBytes = 512
-	has := looksLikeBusinessLabelBounded(t.line[contentStart:start], maxBytes)
-	if has || start-contentStart >= maxBytes {
+	has := looksLikeBusinessLabelTailBounded(t.line[contentStart:start], maxBytes)
+	if has {
 		t.lastOpenInsideDecided = true
-		t.lastOpenInsideHasLabel = has
+		t.lastOpenInsideHasLabel = true
 	}
 	return has
 }
@@ -1038,7 +1038,9 @@ func hasParenthesizedBusinessLabelLine(tracker *lineParenTracker, start, end int
 			}
 			innerStart := p + openSz
 			if closePos := tracker.findCloseFrom(innerStart, closeChar); closePos > innerStart {
-				if looksLikeBusinessLabelBounded(s[innerStart:closePos], 512) {
+				inner := s[innerStart:closePos]
+				if looksLikeBusinessLabelBounded(inner, 512) ||
+					(len(inner) > 512 && looksLikeBusinessLabelTailBounded(inner, 512)) {
 					return true
 				}
 			}
@@ -1082,23 +1084,71 @@ func looksLikeBusinessLabelBounded(text string, maxBytes int) bool {
 		trimmed = trimmed[:cut]
 	}
 	hanCount := 0
-	for _, r := range trimmed {
+	for i := 0; i < len(trimmed); {
+		c := trimmed[i]
+		if c < utf8.RuneSelf {
+			if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) {
+				i++
+				continue
+			}
+			j := i + 1
+			for j < len(trimmed) {
+				d := trimmed[j]
+				if !((d >= 'a' && d <= 'z') || (d >= 'A' && d <= 'Z') || (d >= '0' && d <= '9')) {
+					break
+				}
+				j++
+			}
+			word := trimmed[i:j]
+			if len(word) >= 3 && !isGenericIDTagASCII(word) && !isAllDigits(word) {
+				return true
+			}
+			i = j
+			continue
+		}
+		r, sz := utf8.DecodeRuneInString(trimmed[i:])
 		if unicode.Is(unicode.Han, r) {
 			hanCount++
 			if hanCount >= 2 {
 				return true
 			}
 		}
-	}
-	low := asciiLower(trimmed)
-	for _, w := range strings.FieldsFunc(low, func(r rune) bool {
-		return !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9'))
-	}) {
-		if len(w) >= 3 && !isGenericIDTag(w) && !isAllDigits(w) {
-			return true
-		}
+		i += sz
 	}
 	return false
+}
+
+// tailRuneAligned returns the last maxBytes bytes of s without splitting a
+// UTF-8 rune or an ASCII word at the left edge.
+func tailRuneAligned(s string, maxBytes int) string {
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return s
+	}
+	start := len(s) - maxBytes
+	for start < len(s) && !utf8.RuneStart(s[start]) {
+		start++
+	}
+	// A cut inside a generic tag such as "number" could leave a non-generic
+	// fragment ("umber") that looks like a business label. Backtrack at most
+	// the longest generic tag length so the full word is judged.
+	for back := 0; start > 0 && back < 6 && isASCIIAlnum(s[start-1]); back++ {
+		start--
+	}
+	return s[start:]
+}
+
+func isASCIIAlnum(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+}
+
+// looksLikeBusinessLabelTailBounded checks the bounded window adjacent to the
+// end of text, so a business label right before an ID is not lost behind a
+// long leading tag.
+func looksLikeBusinessLabelTailBounded(text string, maxBytes int) bool {
+	if maxBytes > 0 && len(text) > maxBytes {
+		text = tailRuneAligned(text, maxBytes)
+	}
+	return looksLikeBusinessLabelBounded(text, 0)
 }
 
 func tailLabelHasBusinessName(prefix string) bool {
@@ -1123,12 +1173,38 @@ func tailLabelHasBusinessName(prefix string) bool {
 	return looksLikeBusinessLabelBounded(strings.TrimSpace(phrase), 256)
 }
 
-func isGenericIDTag(word string) bool {
-	switch word {
-	case "id", "ids", "no", "num", "number", "ref", "code", "key", "uid", "gid", "tid", "pid", "cid", "oid":
-		return true
+func isGenericIDTagASCII(word string) bool {
+	switch len(word) {
+	case 2:
+		return asciiEqualFoldWord(word, "id") || asciiEqualFoldWord(word, "no")
+	case 3:
+		return asciiEqualFoldWord(word, "ids") || asciiEqualFoldWord(word, "num") ||
+			asciiEqualFoldWord(word, "ref") || asciiEqualFoldWord(word, "key") ||
+			asciiEqualFoldWord(word, "uid") || asciiEqualFoldWord(word, "gid") ||
+			asciiEqualFoldWord(word, "tid") || asciiEqualFoldWord(word, "pid") ||
+			asciiEqualFoldWord(word, "cid") || asciiEqualFoldWord(word, "oid")
+	case 4:
+		return asciiEqualFoldWord(word, "code")
+	case 6:
+		return asciiEqualFoldWord(word, "number")
 	}
 	return false
+}
+
+func asciiEqualFoldWord(word, lowerTarget string) bool {
+	if len(word) != len(lowerTarget) {
+		return false
+	}
+	for i := 0; i < len(word); i++ {
+		c := word[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != lowerTarget[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // --- Rule 2 helpers: undefined internal codenames ---

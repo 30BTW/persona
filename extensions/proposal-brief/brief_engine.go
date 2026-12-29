@@ -834,8 +834,13 @@ func hasInventedLongNumericID(candidate, rawBody, allowedContext string) bool {
 func hasInventedURL(candidate, allowedContext string) bool {
 	allowed := make(map[string]struct{})
 	addAllowed := func(text string) {
-		for _, u := range extractHTTPURLs(text) {
+		for _, u := range extractFullHTTPURLs(text) {
 			if norm := normalizeGroundedURL(u); norm != "" {
+				allowed[norm] = struct{}{}
+			}
+		}
+		for _, dest := range extractCandidateLinkDestinations(text) {
+			if norm, ok := groundedLinkDestinationURL(dest); ok {
 				allowed[norm] = struct{}{}
 			}
 		}
@@ -845,15 +850,22 @@ func hasInventedURL(candidate, allowedContext string) bool {
 		addAllowed(decodedCtx)
 	}
 
-	checkText := func(text string) bool {
-		for _, u := range extractHTTPURLs(text) {
+	decodedCand := html.UnescapeString(candidate)
+	checkText := func(text string, decoded bool) bool {
+		for _, u := range extractFullHTTPURLs(text) {
 			norm := normalizeGroundedURL(u)
 			if norm == "" {
 				continue
 			}
-			if _, ok := allowed[norm]; !ok {
-				return true
+			if _, ok := allowed[norm]; ok {
+				continue
 			}
+			// A raw token can contain an HTML entity (for example "&amp;"),
+			// so its decoded form is evaluated before rejecting.
+			if !decoded && strings.ContainsRune(u, '&') && decodedCand != candidate {
+				continue
+			}
+			return true
 		}
 		for _, dest := range extractCandidateLinkDestinations(text) {
 			if isDisallowedLinkDestination(dest, allowed) {
@@ -863,14 +875,96 @@ func hasInventedURL(candidate, allowedContext string) bool {
 		return false
 	}
 
-	if checkText(candidate) {
+	if checkText(candidate, false) {
 		return true
 	}
-	decodedCand := html.UnescapeString(candidate)
-	if decodedCand != candidate && checkText(decodedCand) {
+	if decodedCand != candidate && checkText(decodedCand, true) {
 		return true
 	}
 	return hasStandaloneDangerousScheme(decodedCand)
+}
+
+// groundedLinkDestinationURL returns the normalized URL a candidate link
+// destination is compared against, mirroring isDisallowedLinkDestination's
+// preprocessing. Clean http(s) destinations only.
+func groundedLinkDestinationURL(rawDest string) (string, bool) {
+	dest := strings.TrimSpace(rawDest)
+	if len(dest) >= 2 && dest[0] == '<' && dest[len(dest)-1] == '>' {
+		dest = strings.TrimSpace(dest[1 : len(dest)-1])
+	}
+	unescaped := strings.TrimSpace(html.UnescapeString(dest))
+	if unescaped == "" {
+		return "", false
+	}
+	compact := stripAllWhitespaceAndInvisible(unescaped)
+	lowCompact := asciiLower(compact)
+	if hasDangerousSchemePrefix(lowCompact) || strings.HasPrefix(lowCompact, "//") {
+		return "", false
+	}
+	if !strings.HasPrefix(lowCompact, "http://") && !strings.HasPrefix(lowCompact, "https://") {
+		return "", false
+	}
+	if compact != unescaped {
+		return "", false
+	}
+	norm := normalizeGroundedURL(unescaped)
+	if norm == "" {
+		return "", false
+	}
+	return norm, true
+}
+
+// extractFullHTTPURLs returns complete http(s) URL forms from source text,
+// keeping balanced parentheses and internal commas or semicolons that
+// extractHTTPURLs truncates at, so grounded links cited in full by candidates
+// stay allowed.
+func extractFullHTTPURLs(s string) []string {
+	var out []string
+	n := len(s)
+	for i := 0; i < n; {
+		if (i == 0 || !isASCIIAlphaByte(s[i-1])) &&
+			((n-i >= 8 && strings.EqualFold(s[i:i+8], "https://")) ||
+				(n-i >= 7 && strings.EqualFold(s[i:i+7], "http://"))) {
+			start := i
+			depth := 0
+			for i < n {
+				r, sz := utf8.DecodeRuneInString(s[i:])
+				if r == '(' {
+					depth++
+					i += sz
+					continue
+				}
+				if r == ')' {
+					if depth == 0 {
+						break
+					}
+					depth--
+					i += sz
+					continue
+				}
+				if isFullURLTerminatorRune(r) {
+					break
+				}
+				i += sz
+			}
+			out = append(out, strings.TrimRight(s[start:i], ".,;:!?)"))
+			continue
+		}
+		i++
+	}
+	return out
+}
+
+func isFullURLTerminatorRune(r rune) bool {
+	if unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || isLineOrParagraphSeparator(r) {
+		return true
+	}
+	switch r {
+	case '<', '>', '"', '\'', '[', ']', '{', '}', '`',
+		'。', '，', '、', '；', '：', '！', '？', '（', '）', '【', '】', '《', '》', '「', '」':
+		return true
+	}
+	return false
 }
 
 func isDisallowedLinkDestination(rawDest string, allowed map[string]struct{}) bool {
@@ -928,62 +1022,110 @@ func hasStandaloneDangerousScheme(decoded string) bool {
 		}
 		return r
 	}, normalizeLF(decoded)))
-	for _, scheme := range []string{"javascript:", "vbscript:", "file:/", `file:\`} {
-		if containsSchemeAtBoundary(cleaned, scheme) {
-			return true
-		}
+	if containsObfuscatedScheme(cleaned, "javascript:", nil) ||
+		containsObfuscatedScheme(cleaned, "vbscript:", nil) {
+		return true
 	}
-	return containsDataURIScheme(cleaned)
+	if containsObfuscatedScheme(cleaned, "file:", func(rest string) bool {
+		return len(rest) > 0 && (rest[0] == '/' || rest[0] == '\\')
+	}) {
+		return true
+	}
+	if containsObfuscatedScheme(cleaned, "data:", isDataURIPayload) {
+		return true
+	}
+	return containsObfuscatedScheme(cleaned, "about:", isAboutURIPayload)
 }
 
-func containsSchemeAtBoundary(lower, scheme string) bool {
-	for offset := 0; offset < len(lower); {
-		rel := strings.Index(lower[offset:], scheme)
-		if rel < 0 {
-			return false
+// isSchemeIgnorable reports runes that can sit inside an obfuscated scheme
+// token: ASCII whitespace and control characters, format characters and
+// Unicode line/paragraph separators.
+func isSchemeIgnorable(r rune) bool {
+	return unicode.IsSpace(r) || unicode.IsControl(r) ||
+		unicode.Is(unicode.Cf, r) || isLineOrParagraphSeparator(r)
+}
+
+// matchSchemeAt matches the lowercase scheme (ending in ':') starting at start,
+// allowing ignorable runes between its characters and before the colon. It
+// returns the byte offset just after the colon.
+func matchSchemeAt(lower string, start int, scheme string) (int, bool) {
+	pos := start
+	for i := 0; i < len(scheme); i++ {
+		if i > 0 {
+			for pos < len(lower) {
+				r, sz := utf8.DecodeRuneInString(lower[pos:])
+				if !isSchemeIgnorable(r) {
+					break
+				}
+				pos += sz
+			}
 		}
-		start := offset + rel
-		if start == 0 || !isASCIIIdentChar(lower[start-1]) {
+		if pos >= len(lower) || lower[pos] != scheme[i] {
+			return 0, false
+		}
+		pos++
+	}
+	return pos, true
+}
+
+// containsObfuscatedScheme finds scheme at a non-identifier boundary, ignoring
+// ignorable runes inserted inside the scheme token. payloadOK validates the
+// text immediately after the colon; nil accepts any payload.
+func containsObfuscatedScheme(lower, scheme string, payloadOK func(rest string) bool) bool {
+	if scheme == "" {
+		return false
+	}
+	first := scheme[0]
+	for i := 0; i < len(lower); i++ {
+		if lower[i] != first || (i > 0 && isASCIIIdentChar(lower[i-1])) {
+			continue
+		}
+		end, ok := matchSchemeAt(lower, i, scheme)
+		if !ok {
+			continue
+		}
+		if payloadOK == nil || payloadOK(lower[end:]) {
 			return true
 		}
-		offset = start + len(scheme)
 	}
 	return false
 }
 
-// containsDataURIScheme detects RFC 2397 data: URIs (data:[mediatype][;base64],...)
-// without flagging ordinary prose labels like "data: 100 rows".
-func containsDataURIScheme(lower string) bool {
-	const prefix = "data:"
-	for offset := 0; offset < len(lower); {
-		rel := strings.Index(lower[offset:], prefix)
-		if rel < 0 {
-			return false
+// isDataURIPayload detects RFC 2397 data: URI payloads
+// (data:[mediatype][;base64],...) without flagging prose labels like
+// "data: 100 rows".
+func isDataURIPayload(rest string) bool {
+	if rest == "" {
+		return false
+	}
+	if rest[0] == ',' || rest[0] == ';' {
+		return true
+	}
+	i := 0
+	for i < len(rest) && isMIMETokenChar(rest[i]) {
+		i++
+	}
+	if i > 0 && i < len(rest) && rest[i] == '/' {
+		j := i + 1
+		for j < len(rest) && isMIMETokenChar(rest[j]) {
+			j++
 		}
-		start := offset + rel
-		after := start + len(prefix)
-		if (start == 0 || !isASCIIIdentChar(lower[start-1])) && after < len(lower) {
-			rest := lower[after:]
-			if rest[0] == ',' || rest[0] == ';' {
-				return true
-			}
-			i := 0
-			for i < len(rest) && isMIMETokenChar(rest[i]) {
-				i++
-			}
-			if i > 0 && i < len(rest) && rest[i] == '/' {
-				j := i + 1
-				for j < len(rest) && isMIMETokenChar(rest[j]) {
-					j++
-				}
-				if j > i+1 && j < len(rest) && (rest[j] == ',' || rest[j] == ';') {
-					return true
-				}
-			}
+		if j > i+1 && j < len(rest) && (rest[j] == ',' || rest[j] == ';') {
+			return true
 		}
-		offset = after
 	}
 	return false
+}
+
+// isAboutURIPayload detects an about: URI with an immediately attached
+// non-whitespace payload such as about:blank or about:srcdoc, while ordinary
+// prose like "about: the plan" stays allowed.
+func isAboutURIPayload(rest string) bool {
+	if rest == "" {
+		return false
+	}
+	r, _ := utf8.DecodeRuneInString(rest)
+	return !isSchemeIgnorable(r)
 }
 
 func isMIMETokenChar(c byte) bool {
