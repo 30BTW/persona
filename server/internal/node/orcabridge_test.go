@@ -146,7 +146,7 @@ func TestOrcaBridgeCodexChat(t *testing.T) {
 		More    *bool        `json:"more"`
 	}
 	call("session.items", `{"turns":2,"fold_work":true}`, &page)
-	if len(page.Items) != 3 || page.Items[1].Fold == nil || page.Items[2].Text != "The port is 8080 now." || page.History != "orca:ep-1.items3" || page.ToSeq != 6 {
+	if len(page.Items) != 3 || page.Items[1].Fold == nil || page.Items[2].Text != "The port is 8080 now." || page.History != "orca:ep-1.items4" || page.ToSeq != 6 {
 		t.Fatalf("the chat %+v", page)
 	}
 	fold := page.Items[1].Fold
@@ -169,7 +169,7 @@ func TestOrcaBridgeCodexChat(t *testing.T) {
 	if sends := o.Fake.Params("agentSession.send"); len(sends) != 1 || sends[0]["envelope"].(map[string]any)["sessionId"] != orcaisotest.CodexID {
 		t.Fatalf("sends %v", sends)
 	}
-	call("session.watch", `{"since_seq":2,"history":"orca:ep-1.items3"}`, &struct{}{})
+	call("session.watch", `{"since_seq":2,"history":"orca:ep-1.items4"}`, &struct{}{})
 	waitFor(t, "what the hub missed", func() bool { hub.mu.Lock(); defer hub.mu.Unlock(); return len(hub.items) > 0 })
 	if n.runtimes.resetWatches(); (orcaBridgeLocal{runtime: n.runtimeHost}).Watched(orcaisotest.CodexID) {
 		t.Fatal("the chat is open without a hub")

@@ -1,5 +1,12 @@
 # Lessons: Claude Code, Codex, and herdr
 
+## A submitted Orca row can move after handover (#48621)
+
+A single quoted answer had one accepted send and one delivered prompt, yet its journal row changed position twice.
+A fresh page showed only the last position. The live chat kept both visible positions as separate turns and marked
+the first one unanswered. Test a read between handovers and replay the catch-up over it. Keep the row identity
+and block index stable across moves so independent answers with identical words stay distinct.
+
 ## A waiting Orca chat can have no blocking requests (#48553)
 
 Check the main agent's state alongside the journal. A Codex asynchronous question leaves the turn running and

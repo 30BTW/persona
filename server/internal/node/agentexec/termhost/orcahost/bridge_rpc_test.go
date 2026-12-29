@@ -207,7 +207,7 @@ func TestOrcaBridgeItemsBeforeTranscriptDecodeAsSpan(t *testing.T) {
 	if err := json.Unmarshal(raw, &page); err != nil {
 		t.Fatalf("hub can't read %s: %v", raw, err)
 	}
-	if len(page.Items) != 0 || page.History != "orca:ep-1.items3" || page.ToSeq == nil || *page.ToSeq != 0 {
+	if len(page.Items) != 0 || page.History != "orca:ep-1.items4" || page.ToSeq == nil || *page.ToSeq != 0 {
 		t.Fatalf("page %s", raw)
 	}
 }

@@ -196,11 +196,53 @@ func TestAMessageShowsOnceWhileOrcaMovesIt(t *testing.T) {
 	}
 	send := func(message string) int { return c.j.Submit(message, said("user", "Message "+message)) }
 	step("Orca holds the message", send, "m1")
-	step("the agent gets it", c.j.HandOver, "m1", "3#0")
+	step("the agent gets it", c.j.HandOver, "m1", "orca-msg-bTE#0")
 	step("and answers", func(string) int { return c.j.Write("a1", said("assistant", "Yes?")) }, "", "4#0")
 	step("the turn ends", c.j.Accept, "m1")
 	step("one more while the agent starts", send, "m2")
-	step("the agent fails to start", c.j.Reject, "m2", "7#0")
+	step("the agent fails to start", c.j.Reject, "m2", "orca-msg-bTI#0")
+}
+
+// A single answer can be handed over twice before acceptance (#48621). Both positions can reach an open chat.
+func TestOrcaAsyncQuestionReplyMovesAgain(t *testing.T) {
+	c := watchedChat(t)
+	c.j.Write("question", asyncMessage("How to travel?"))
+	c.opens(orcaWatchParams{})
+	const quote = "> How to travel?\n\nTrain"
+	c.j.Submit("answer", said("user", quote))
+	c.j.HandOver("answer")
+	c.look()
+	first := c.page(`{"turns":2}`)
+	if len(first.Items) != 2 || first.Items[1].Text != quote {
+		t.Fatalf("answer missing at first handover: %v", kindsOf(first.Items))
+	}
+	c.j.HandOver("answer")
+	c.look()
+	c.showsAsOpenedNow("second handover")
+	c.j.Accept("answer")
+	c.j.Write("work", called("timetable", "shell", `{"command":"date"}`, "running"))
+	c.j.Write("reply", said("assistant", "There is a morning train."))
+	c.look()
+	c.showsAsOpenedNow("work and reply")
+	got := c.app.shows()
+	if len(got) != 4 || got[1].Seq != 4 || got[1].ID != first.Items[1].ID || got[1].Text != quote ||
+		got[2].Kind != proto.KindToolUse || got[3].Text != "There is a morning train." {
+		t.Fatalf("live chat: %v", kindsOf(got))
+	}
+	var reconnect openApp
+	reconnect.take(first)
+	replay := c.page(`{"after_seq":%d}`, first.ToSeq)
+	reconnect.catchUp(replay)
+	reconnect.catchUp(replay)
+	same(t, "reconnect and replay", reconnect.shows(), got)
+
+	c.j.Submit("another", said("user", quote))
+	c.j.HandOver("another")
+	c.look()
+	c.showsAsOpenedNow("an independent answer with the same words")
+	if items := c.app.shows(); len(items) != 5 || items[4].Text != quote || items[4].ID == got[1].ID {
+		t.Fatalf("independent answers: %v", kindsOf(items))
+	}
 }
 
 // While a reply is written, the line that asks for a page is words until it is whole. An app that has those words, from a
@@ -295,7 +337,7 @@ func TestARewoundChatIsReadAnew(t *testing.T) {
 	c.j.Rewind("u2", "ep-2")
 	c.b.look(t.Context(), c.o, c.now)
 	pushes := c.node.take()
-	if len(pushes) != 1 || pushes[0].History != "orca:ep-2.items3" || len(pushes[0].Items) != 0 || pushes[0].FromSeq == nil || *pushes[0].FromSeq != 2 || pushes[0].ToSeq != 2 {
+	if len(pushes) != 1 || pushes[0].History != "orca:ep-2.items4" || len(pushes[0].Items) != 0 || pushes[0].FromSeq == nil || *pushes[0].FromSeq != 2 || pushes[0].ToSeq != 2 {
 		t.Fatalf("the rewind: %+v", pushes)
 	}
 	c.app, c.from = openApp{}, 2
@@ -316,15 +358,16 @@ func TestAWatchGoesOnFromWhereTheHubWas(t *testing.T) {
 		want    []string
 		history string // what the apps are told is another chat's record now
 	}{
-		{"from there, with what is around it", orcaWatchParams{SinceSeq: 1, History: "orca:ep-1.items3"}, []string{"1#0", "2#0", "3#0"}, ""},
+		{"from there, with what is around it", orcaWatchParams{SinceSeq: 1, History: "orca:ep-1.items4"}, []string{"1#0", "2#0", "3#0"}, ""},
 		{"a hub that does not say which history", orcaWatchParams{SinceSeq: 2}, []string{"1#0", "2#0", "3#0"}, ""},
-		{"nothing since", orcaWatchParams{SinceSeq: 3, History: "orca:ep-1.items3"}, []string{}, ""},
+		{"nothing since", orcaWatchParams{SinceSeq: 3, History: "orca:ep-1.items4"}, []string{}, ""},
 		{"nothing before", orcaWatchParams{}, []string{}, ""},
-		{"nothing before, of this history", orcaWatchParams{History: "orca:ep-1.items3"}, []string{}, ""},
-		{"rewound since", orcaWatchParams{SinceSeq: 2, History: "orca:ep-0.items3"}, []string{}, "orca:ep-1.items3"},
-		{"pages from before itemsVersion", orcaWatchParams{SinceSeq: 2, History: "orca:ep-1"}, []string{}, "orca:ep-1.items3"},
-		{"a transcript before", orcaWatchParams{History: "123-abc-0"}, []string{}, "orca:ep-1.items3"},
-		{"past the end", orcaWatchParams{SinceSeq: 9}, []string{}, "orca:ep-1.items3"},
+		{"nothing before, of this history", orcaWatchParams{History: "orca:ep-1.items4"}, []string{}, ""},
+		{"rewound since", orcaWatchParams{SinceSeq: 2, History: "orca:ep-0.items4"}, []string{}, "orca:ep-1.items4"},
+		{"old position-based message ids", orcaWatchParams{SinceSeq: 2, History: "orca:ep-1.items3"}, []string{}, "orca:ep-1.items4"},
+		{"pages from before itemsVersion", orcaWatchParams{SinceSeq: 2, History: "orca:ep-1"}, []string{}, "orca:ep-1.items4"},
+		{"a transcript before", orcaWatchParams{History: "123-abc-0"}, []string{}, "orca:ep-1.items4"},
+		{"past the end", orcaWatchParams{SinceSeq: 9}, []string{}, "orca:ep-1.items4"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := watchedChat(t)
@@ -458,7 +501,7 @@ func TestAChatOpenedAgainIsReadByTheApp(t *testing.T) {
 	for i := range 5 {
 		c.j.Write(fmt.Sprintf("b%d", i), said("assistant", "Something else"))
 	}
-	c.opens(orcaWatchParams{SinceSeq: 2, History: "orca:ep-1.items3"})
+	c.opens(orcaWatchParams{SinceSeq: 2, History: "orca:ep-1.items4"})
 	if pushes, _ := c.look(); len(pushes) != 0 {
 		t.Fatalf("what the app reads itself is pushed: %+v", pushes)
 	}

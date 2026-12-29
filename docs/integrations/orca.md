@@ -511,8 +511,11 @@ A chat whose content is Orca's journal (below) follows the same rules: `rowInput
 `agentSession.history` gives a chat's journal in pages of at most 200 rows (`orcart/history.go`, the rows in `orcart/journalwire`). The bridge makes Persona's items of them in
 `server/internal/node/agentexec/termhost/orcahost`. The shapes were read from live chats of 1.4.322 and are the same in the bundles since 1.4.277. A field whose shape is new reads as empty.
 
-- **Pages** (`bridge_items.go`). A row's `sequence` is the journal event that first wrote it. Writing the row again (a call that ends, a reply that grows) is a later event and does not
-  move it; only the row of a message somebody sends moves, once ("An open chat" below). So an item is `<seq>#<index>` in its row's place, a call `n` and its result `n+1`, and `history` is the journal's epoch (`orca:<epoch>.items3`, versioned so apps reload pages held from before envelopes, quiet ends and user pictures were read), which a rewind or a cleared context changes.
+- **Pages** (`bridge_items.go`). The journal places a row at a `sequence`. A growing reply or a call that ends keeps its place and item IDs
+  (`<seq>#<index>`, a call at `n` and its result at `n+1`). A submitted user message can move several times. Its items use
+  `orca-msg-<key>#<index>`, with the URL-safe base64 encoding of the row ID after `orca:` and the index within the row. A move updates
+  the position and timestamp. Reading a whole message, opening a picture and verifying a rewind all use that same identity.
+  The history token `orca:<epoch>.items4` makes clients reload cached position-based IDs. A rewind or cleared context changes the epoch.
   - Back: `turns` goes back to whole questions, at most 2,000 rows; `limit` counts items. A page never starts inside a row, nor between a change and the call that made it,
     however long ago that began.
     The newest page may end on a thought Orca has only begun to write. It stays out of the fold (`transcript.FoldWorkLatest`): it comes again as it grows, and an app takes a fold away
@@ -574,8 +577,9 @@ what is new, with the same `after_seq` page an app gets that asks. So an open ch
   repeated. A place in another history (rewound, cleared) gets one empty push with the new `history`: the apps read the chat anew.
 - **An app that opens a chat others have open** reads its newest page after the others were told what it holds. Else the step that ended last would be pushed after the page, into a fold.
 - **A message somebody sends moves.** Orca writes its row at the event of the send, and gives it a new `sequence` when the agent gets it: about 15 ms later while the agent runs, seconds later when it has to start. An
-  end without that (stopped first, the agent failed to start, Orca restarted) gives it its place as well. An item is known by its place, so a page leaves the row out until then (`orcart/held.go`, from the page's
-  `submissions`). Until then the app that sent the message shows its own copy, and one that waited in the chat's queue stays in the row's list. A stop puts such a one back in the queue
+  end without that (stopped first, the agent failed to start, Orca restarted) gives it a place as well. A page leaves the row out while Orca holds it (`orcart/held.go`, from the page's
+  `submissions`). After handover the bridge shows it immediately. A later handover of the same answer updates the existing bubble (#48621).
+  While Orca holds the message, the app that sent it shows its own copy, and one that waited in the chat's queue stays in the row's list. A stop puts such a one back in the queue
   (`rejected`, with its `queuedMessageId`) and leaves its row behind; it gets another when it goes again, so no page has the first.
 - **A read can fail for a moment** while a chat goes on (`agent_session_journal_unreadable`). The client makes a read once more after 0.1 s, a write never.
 - **What a row does not show any more is taken back.** The journal has the first piece of a reply while the model writes it, so the line that asks for a page (`::orca-visual`, "Inline visuals" below) can be there by half, as

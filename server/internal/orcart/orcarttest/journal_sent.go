@@ -6,9 +6,8 @@ import (
 )
 
 // A message somebody sends, as Orca 1.4.322 keeps it in a chat's journal (seen on an isolated runtime with a stand-in
-// agent, #41424): its row is there at once, but its place is only the send's (Submit). The event with which the agent
-// gets it (HandOver), or the one that says it never will (Reject: stopped first, an agent that failed to start, Orca
-// restarted), moves the row to its own place, which it keeps. What becomes of the message then (Accept) touches the row
+// agent, #41424): its row is there at once, but its place is only the send's (Submit). Each handover (there can be
+// more than one in 1.4.324, #48621) or a rejection moves the row to that event. Accept touches the row
 // and changes nothing in it. A user row's revision stays 0. A page says of every message among its rows how far it is
 // (submissions).
 
@@ -43,7 +42,7 @@ func (j *Journal) settle(message, state string, given bool) int {
 	i := slices.IndexFunc(j.rows, func(r *journalRow) bool { return r.sent != nil && r.sent.message == message })
 	row := j.rows[i]
 	j.events = append(j.events, row)
-	if at := len(j.events); row.sent.at == 0 && row.sent.state == "pending" {
+	if at := len(j.events); row.sent.state == "pending" && (given || state == "rejected" || row.sent.at == 0) {
 		row.sequence = at // the row moves behind everything written meanwhile
 		j.rows = append(slices.Delete(j.rows, i, i+1), row)
 	}

@@ -20,11 +20,10 @@ import (
 // before its transcript exists): Orca's own journal (agentSession.history), as session.items pages
 // (docs/integrations/runtimes.md "Content"). What the rows become is journal_items.go's; here is which rows a page has.
 //
-// Two numbers count in one sequence. A row's place (an item's seq) is the event that first wrote it, and stays: a page
-// back from a place, or a stretch between two, goes by it. The journal's end (to_seq) is its last event, and a row is
-// written again by later ones: a call when it ends, a reply while it grows. So a catch-up (after_seq) holds every row an
-// event touched since, each once and as it is now, rows from before that place among them; the apps put an item in the
-// place of the one with its id. history is the journal's epoch, which a rewind changes.
+// Two numbers count in one sequence. A row's place (an item's seq) is the event that placed it, which can change
+// during message delivery. A page back from a place, or a stretch between two, goes by it. The journal's end (to_seq)
+// is its last event. A catch-up (after_seq) holds every row an event touched since, each once in its current place,
+// including a call that ended or a reply that grew. Apps replace items by id. A rewind changes the history.
 
 // orcaHistory starts the history of a chat whose content is Orca's journal; the journal's epoch follows.
 const orcaHistory = "orca:"
@@ -534,8 +533,27 @@ func (j *chatJournal) stretch(ctx context.Context, from, through int64) (*itemsP
 
 // item answers session.item: one item whole, whose text a page cut.
 func (b *Bridge) item(ctx context.Context, orca, id string) (any, error) {
+	return b.wholeItem(ctx, orca, id, nil)
+}
+
+// wholeItem resolves both text and lazy pictures against the same row and block numbering as a page.
+func (b *Bridge) wholeItem(ctx context.Context, orca, id string, images map[string]orcart.JournalBlock) (any, error) {
 	gone := &rpc.Error{Code: "not_found", Message: "no item " + id}
 	place, _, _ := strings.Cut(id, "#")
+	if key, ok := strings.CutPrefix(place, sentItemPrefix); ok {
+		raw, err := base64.RawURLEncoding.DecodeString(key)
+		if err != nil || len(raw) == 0 {
+			return nil, gone
+		}
+		row, err := b.sentRow(ctx, orca, "orca:"+string(raw))
+		if err != nil {
+			return nil, orcaWriteErr(err)
+		}
+		if row == nil {
+			return nil, gone
+		}
+		return wholeBlock([]orcart.JournalItem{*row}, row.Sequence, id, images)
+	}
 	seq, err := strconv.ParseInt(place, 10, 64)
 	if err != nil || seq <= 0 {
 		return nil, gone
@@ -571,13 +589,43 @@ func (b *Bridge) item(ctx context.Context, orca, id string) (any, error) {
 			rows[i] = *whole
 		}
 	}
-	items := chatItems(rows, itemOptions{whole: true, shown: func(row orcart.JournalItem) bool { return row.Sequence == seq }})
+	return wholeBlock(rows, seq, id, images)
+}
+
+// sentRow reads a submitted message by identity even if it moved since the app read the page. Older runtimes
+// without agentSession.item can still serve it from history. Keep only one page at a time.
+func (b *Bridge) sentRow(ctx context.Context, orca, id string) (*orcart.JournalItem, error) {
+	row, err := b.c.JournalRow(ctx, orca, id)
+	if !orcart.IsCode(err, "method_not_found") && !orcart.IsCode(err, "method_not_supported") {
+		return row, err
+	}
+	j := &chatJournal{c: b.c, orca: orca}
+	for direction, at := "tail", int64(0); ; {
+		page, err := j.read(ctx, direction, at, journalRows)
+		if err != nil {
+			return nil, err
+		}
+		for i := range page.Items {
+			if page.Items[i].ItemID == id {
+				return &page.Items[i], nil
+			}
+		}
+		next := firstPlace(page)
+		if !page.HasOlder || next <= 0 || at > 0 && next >= at {
+			return nil, nil
+		}
+		direction, at = "before", next
+	}
+}
+
+func wholeBlock(rows []orcart.JournalItem, seq int64, id string, images map[string]orcart.JournalBlock) (any, error) {
+	items := chatItems(rows, itemOptions{whole: true, images: images, shown: func(row orcart.JournalItem) bool { return row.Sequence == seq }})
 	for _, it := range items {
 		if it.ID == id {
 			return it, nil
 		}
 	}
-	return nil, gone
+	return nil, &rpc.Error{Code: "not_found", Message: "no item " + id}
 }
 
 // maxJournalImageBytes bounds decoded inline data: URLs served by session.image, matching orca.Pictures.
@@ -587,38 +635,10 @@ const maxJournalImageBytes = 32 << 20
 // b.local.Pictures, or decodes an inline data:image/...;base64 URL. Remote URLs and missing files return not_found.
 func (b *Bridge) image(ctx context.Context, orca, id string) (*proto.Image, error) {
 	gone := &rpc.Error{Code: "not_found", Message: "no image " + id}
-	place, _, _ := strings.Cut(id, "#")
-	seq, err := strconv.ParseInt(place, 10, 64)
-	if err != nil || seq <= 0 {
-		return nil, gone
-	}
-	j := &chatJournal{c: b.c, orca: orca}
-	if _, err := j.read(ctx, "tail", 0, 1); err != nil {
-		return nil, orcaWriteErr(err)
-	}
-	rows, _, err := j.forward(ctx, seq-1, min(seq, j.live), rangeItems)
-	if err != nil {
-		return nil, orcaWriteErr(err)
-	}
-	for i, row := range rows {
-		if !row.Shortened || row.Sequence != seq {
-			continue
-		}
-		whole, err := b.c.JournalRow(ctx, orca, row.ItemID)
-		switch {
-		case orcart.IsCode(err, "method_not_found") || orcart.IsCode(err, "method_not_supported"):
-		case err != nil:
-			return nil, orcaWriteErr(err)
-		case whole != nil:
-			rows[i] = *whole
-		}
-	}
 	images := map[string]orcart.JournalBlock{}
-	chatItems(rows, itemOptions{
-		whole:  true,
-		images: images,
-		shown:  func(row orcart.JournalItem) bool { return row.Sequence == seq },
-	})
+	if _, err := b.wholeItem(ctx, orca, id, images); err != nil {
+		return nil, err
+	}
 	block, ok := images[id]
 	if !ok {
 		return nil, gone

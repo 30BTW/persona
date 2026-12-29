@@ -2,6 +2,7 @@ package orcahost
 
 import (
 	"cmp"
+	"encoding/base64"
 	"fmt"
 	"slices"
 	"strings"
@@ -18,13 +19,25 @@ import (
 // background work and Orca's notes people care about (journal_notes.go). Turns, prompts (cards) and Orca's own
 // bookkeeping make no item, and neither do the rows a subagent wrote: they are not the chat's own conversation.
 //
-// An item is "<seq>#<n>": the row's sequence, which a later revision of the row keeps, and its place among the row's
-// items. A row always gives the same items the same numbers (a call is n, its result n+1), so what a client merges by
-// id is one call and its one result, however often the row was written again in between.
+// Most items use "<seq>#<n>". A call is n and its result n+1, however often the row is revised. A submitted
+// message can move even after the first handover. Its row id survives those moves (#48621).
 
 // itemsVersion is raised when rows an app may hold become other items, so that it reads its pages again: .items2 read
-// Orca's envelopes and NO_REPLY quiet ends; .items3 adds user pictures (image-ref) as lazy KindImage items.
-const itemsVersion = ".items3"
+// Orca's envelopes and NO_REPLY quiet ends, .items3 added user pictures and .items4 identifies submitted messages by row.
+const itemsVersion = ".items4"
+
+const sentItemPrefix = "orca-msg-"
+
+// Orca names a submitted row "orca:<escaped clientMessageId>". Keep that identity separate from its current
+// position and encode the opaque part for use in item URLs. The suffix counts items within this row alone.
+func journalItemID(row *orcart.JournalItem, block int) string {
+	if row.Body.Kind == journalwire.KindMessage && row.Body.Role == journalwire.RoleUser {
+		if key, ok := strings.CutPrefix(row.ItemID, "orca:"); ok && key != "" {
+			return fmt.Sprintf("%s%s#%d", sentItemPrefix, base64.RawURLEncoding.EncodeToString([]byte(key)), block)
+		}
+	}
+	return fmt.Sprintf("%d#%d", row.Sequence, int(row.SequenceIndex)*rowItemsMost+block)
+}
 
 // rowItemsMost keeps the numbers of rows written together (one sequence) apart: more than any row gives.
 const rowItemsMost = 10_000
@@ -95,12 +108,12 @@ type itemWriter struct {
 }
 
 func (w *itemWriter) add(it proto.Item) {
-	n := int(w.row.SequenceIndex)*rowItemsMost + w.n
+	n := w.n
 	w.n++
 	if w.muted {
 		return
 	}
-	it.ID, it.Seq = fmt.Sprintf("%d#%d", w.row.Sequence, n), int(w.row.Sequence)
+	it.ID, it.Seq = journalItemID(&w.row, n), int(w.row.Sequence)
 	if it.TS.IsZero() {
 		it.TS = w.observed()
 	}

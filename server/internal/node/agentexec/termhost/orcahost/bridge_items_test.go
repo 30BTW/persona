@@ -140,7 +140,7 @@ func TestCatchUpBringsRowsWrittenAgain(t *testing.T) {
 	var app reader
 	first := c.page(`{"turns":2}`)
 	app.take(first)
-	if first.ToSeq != 93 || first.History != "orca:ep-1.items3" || first.HasMore == nil || *first.HasMore || first.FromSeq != nil || first.MoreAfter ||
+	if first.ToSeq != 93 || first.History != "orca:ep-1.items4" || first.HasMore == nil || *first.HasMore || first.FromSeq != nil || first.MoreAfter ||
 		first.CommittedToSeq == nil || *first.CommittedToSeq != first.ToSeq {
 		t.Fatalf("newest page %+v", first)
 	}
@@ -525,7 +525,7 @@ func TestStretchOpensAFold(t *testing.T) {
 		}
 		folds++
 		got := c.page(`{"from_seq":%d,"through_seq":%d}`, it.Seq, it.Fold.ThroughSeq)
-		if got.More == nil || *got.More || got.History != "orca:ep-1.items3" {
+		if got.More == nil || *got.More || got.History != "orca:ep-1.items4" {
 			t.Fatalf("stretch %+v", got)
 		}
 		same(t, "a fold", got.Items, slices.DeleteFunc(slices.Clone(whole), func(w proto.Item) bool { return w.Seq < it.Seq || w.Seq > it.Fold.ThroughSeq }))
@@ -650,12 +650,12 @@ func TestRewoundChatIsAnotherHistory(t *testing.T) {
 		return c.j.History(p)
 	})
 	page := c.page(`{"turns":30}`)
-	if !rewound || page.History != "orca:ep-2.items3" || page.History == before.History {
+	if !rewound || page.History != "orca:ep-2.items4" || page.History == before.History {
 		t.Fatalf("history %q after %q", page.History, before.History)
 	}
 	want := c.all()
 	same(t, "the rewound chat", page.Items, want[len(want)-30*7:])
-	if gone := c.page(`{"after_seq":%d}`, before.ToSeq); len(gone.Items) != 0 || gone.ToSeq >= before.ToSeq || gone.History != "orca:ep-2.items3" {
+	if gone := c.page(`{"after_seq":%d}`, before.ToSeq); len(gone.Items) != 0 || gone.ToSeq >= before.ToSeq || gone.History != "orca:ep-2.items4" {
 		t.Fatalf("a catch-up from the old history %+v", gone)
 	}
 }
@@ -705,6 +705,44 @@ func TestItemWhole(t *testing.T) {
 	c.fake.Lack("agentSession.item") // an Orca before 1.4.272
 	if got := item("1#1"); got.Text != long[:16<<10]+transcript.ClipNote(len(long)) {
 		t.Errorf("without agentSession.item: %d bytes, ending %q", len(got.Text), got.Text[len(got.Text)-60:])
+	}
+}
+
+func TestOrcaSubmittedBlocksFollowTheirRow(t *testing.T) {
+	c := newPagedChat(t)
+	const message = "choice / #1"
+	long := strings.Repeat("Train ", 5000)
+	c.j.Submit(message, body{"kind": "message", "role": "user", "blocks": []any{
+		body{"type": "text", "text": long},
+		body{"type": "image-ref", "url": "data:image/png;base64,AQID"},
+	}})
+	c.j.HandOver(message)
+	page := c.page(`{"turns":1}`)
+	if len(page.Items) != 2 || page.Items[0].ID == page.Items[1].ID || page.Items[0].FullSize == 0 {
+		t.Fatalf("expected clipped text and a separate picture, got %d items", len(page.Items))
+	}
+	text, picture := page.Items[0].ID, page.Items[1].ID
+	seq := c.j.HandOver(message)
+	c.j.Accept(message)
+	c.j.Submit("other", said("user", long))
+	c.j.HandOver("other")
+	rows := rowsOf(t, c.j)
+	if !orcaShows(text, page.History, rows[0], "ep-1") || orcaShows(text, page.History, rows[1], "ep-1") {
+		t.Fatal("rewind must match the original row after a move, even with identical words")
+	}
+	for _, legacy := range []bool{false, true} {
+		if legacy {
+			c.fake.Lack("agentSession.item")
+			c.j.Short(1)
+		}
+		it, err := c.b.item(t.Context(), pagedID, text)
+		if err != nil || it.(proto.Item).Text != long || it.(proto.Item).Seq != seq {
+			t.Fatalf("whole text after a move (legacy %v): %v", legacy, err)
+		}
+		img, err := c.b.image(t.Context(), pagedID, picture)
+		if err != nil || img.Data != "AQID" {
+			t.Fatalf("picture after a move (legacy %v): %v", legacy, err)
+		}
 	}
 }
 

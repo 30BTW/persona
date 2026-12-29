@@ -21,7 +21,7 @@ import (
 //     event Orca has forgotten (reset);
 //   - an output or a patch past 16 KiB is cut on a page (truncated, and the row shortened) and whole in
 //     agentSession.item;
-//   - the row of a message somebody sends is the one that moves, once (journal_sent.go).
+//   - the row of a message somebody sends can move again during delivery (journal_sent.go).
 //
 // A tool call and a file change are rows of their own (kind "tool-call", "diff"), never blocks of a message.
 type Journal struct {

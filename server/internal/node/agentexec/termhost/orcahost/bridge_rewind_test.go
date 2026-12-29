@@ -40,7 +40,7 @@ func TestOrcaRewindHitsNoLookAlike(t *testing.T) {
 	o.Fake.Handle("agentSession.rewind", func(map[string]any) any { return map[string]any{"ok": true, "value": map[string]any{}} })
 	b := listingBridge(t, o.Fake)
 	for _, tc := range []struct{ item, history, hits string }{
-		{"", "", "u-3"}, {"7#10000", "orca:ep-1.items3", "u-3"}, {"7#0", "orca:ep-1.items3", ""}, {"2#0", "orca:ep-1.items3", ""}, {"7#10000", "orca:ep-0.items3", ""},
+		{"", "", "u-3"}, {"7#10000", "orca:ep-1.items4", "u-3"}, {"7#0", "orca:ep-1.items4", ""}, {"2#0", "orca:ep-1.items4", ""}, {"7#10000", "orca:ep-0.items4", ""},
 		{"7#10000", "orca:ep-1", ""},                                        // a page from before itemsVersion is stale
 		{"5e0f7c1a-0000-4000-8000-000000000001#0", "a transcript's", "u-3"}, // a Claude chat's own
 	} {

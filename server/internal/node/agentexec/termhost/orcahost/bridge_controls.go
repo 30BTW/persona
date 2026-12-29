@@ -343,6 +343,11 @@ func orcaShows(item, history string, row orcart.JournalItem, epoch string) bool 
 		return false
 	}
 	place, nth, _ := strings.Cut(item, "#")
+	if strings.HasPrefix(place, sentItemPrefix) {
+		return slices.ContainsFunc(chatItems([]orcart.JournalItem{row}, itemOptions{}), func(it proto.Item) bool {
+			return it.ID == item
+		})
+	}
 	sequence, err := strconv.ParseInt(place, 10, 64)
 	n, err2 := strconv.ParseInt(nth, 10, 64)
 	return err != nil || err2 != nil || sequence == row.Sequence && n/rowItemsMost == row.SequenceIndex
