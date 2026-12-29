@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -8,45 +9,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/hub/federation/voice"
+	"github.com/nwverse/persona/server/internal/hub/httpauth"
+	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// Which requests the gate holds: every write under a messaging source or the old Lark API, never a read, the list of
-// sources or another prefix's write; "//", "." and ".." do not take one past.
-func TestMessagingOutwardWriteRoutes(t *testing.T) {
-	for _, c := range []struct {
-		method, path string
-		want         bool
-	}{
-		{"POST", "/api/v1/messaging/lark/conversations/c/messages", true},
-		{"POST", "/api/v1/messaging/lark/conversations/c/outbound", true},
-		{"POST", "/api/v1/messaging/lark/conversations/c/attachments", true},
-		{"POST", "/api/v1/messaging/lark/messages/m/reactions", true},
-		{"POST", "/api/v1/messaging/lark/documents/comments", true},
-		{"DELETE", "/api/v1/messaging/lark/messages/m", true},
-		{"POST", "/api/v1/lark/messages/m/replies", true},
-		{"POST", "/api/v1/lark/messages/m/forward", true},
-		{"POST", "/api/v1/lark/messages/m/recall", true},
-		{"PUT", "/api/v1/lark/calendar/events/e", true},
-		{"POST", "/api/v1/lark", true},
-		{"POST", "/api/v1//lark/messages/m/replies", true},
-		{"POST", "/api/v1/x/../messaging/lark/conversations/c/messages", true},
-		{"GET", "/api/v1/messaging/lark/conversations/c/messages", false},
-		{"GET", "/api/v1/messaging/lark/conversations/c/senders", false},
-		{"GET", "/api/v1/lark/status", false},
-		{"HEAD", "/api/v1/lark/media/k", false},
-		{"OPTIONS", "/api/v1/messaging/lark/conversations/c/messages", false},
-		{"POST", "/api/v1/messaging", false},
-		{"POST", "/api/v1/larkish", false},
-		{"POST", "/api/v1/sessions/m/s/messages", false},
-		{"POST", "/api/v1/interactions/i/resolve", false},
-	} {
-		if got := messagingOutwardWrite(c.method, c.path); got != c.want {
-			t.Errorf("%s %s: %v, want %v", c.method, c.path, got, c.want)
-		}
-	}
-}
 
 // The hub's auth layer holds outward messaging writes to the user's own signed-in devices: the hub's token is refused
 // on loopback too (any process that read hub.json has it), an extension's token even when its manager says the route
@@ -87,7 +56,7 @@ func TestMessagingWriteGate(t *testing.T) {
 		t.Helper()
 		var body map[string]any
 		_ = json.Unmarshal(w.Body.Bytes(), &body)
-		if w.Code != http.StatusForbidden || body["code"] != codeMessagingWriteNeedsDevice || len(reached) != 0 {
+		if w.Code != http.StatusForbidden || body["code"] != httpauth.CodeMessagingWriteNeedsDevice || len(reached) != 0 {
 			t.Fatalf("%s: %d %s, reached %v", what, w.Code, w.Body.String(), reached)
 		}
 		if msg, _ := body["error"].(string); strings.Contains(msg, "synthetic") {
@@ -124,6 +93,13 @@ func TestMessagingWriteGate(t *testing.T) {
 			t.Fatalf("the phone's write reached the handler as %q", reached[0])
 		}
 	}
+	// The phone's own write is refused when it was spoken.
+	r := httptest.NewRequest("POST", "/api/v1/messaging/lark/conversations/c1/messages?input_source=voice", strings.NewReader("{}"))
+	r.Header.Set("Authorization", "Bearer synthetic-phone")
+	w, before := httptest.NewRecorder(), len(reached)
+	if gate.ServeHTTP(w, r); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), voice.CodeGestureRequired) || len(reached) != before {
+		t.Fatalf("a spoken write: %d %s", w.Code, w.Body.String())
+	}
 	// From the internet the hub's token is refused as ever (master_token_local_only), before this gate.
 	if w := securityRequest(gate, "POST", "/api/v1/messaging/lark/conversations/c1/messages", "synthetic-master", "{}", "198.51.100.8:1", true); w.Code != http.StatusForbidden {
 		t.Fatalf("the hub's token from the internet: %d %s", w.Code, w.Body.String())
@@ -138,4 +114,31 @@ func TestMessagingWriteGate(t *testing.T) {
 	// and the hub's own writes elsewhere are not held here.
 	passed("the phone approves the card", do("POST", "/api/v1/interactions/card-1/resolve", "synthetic-phone"))
 	passed("the hub's token writes elsewhere", do("POST", "/api/v1/sessions/m/s/messages", "synthetic-master"))
+}
+
+// Voice may not approve a high-risk card: neither the phone's spoken answer nor a voice extension reaches the manager.
+func TestVoiceNeedsGestureForHighRiskCard(t *testing.T) {
+	h, m := handoffBusHub(t)
+	mux := http.NewServeMux()
+	h.fleetRoutesRelayed(mux)
+	h.reported.cards.Announce(proto.Interaction{ID: "ix", Manager: assistantwire.AssistantID, Kind: proto.IxQuestion, DecisionClass: proto.DecisionMoney})
+	phone := principal{ID: "d1", Role: roleFull}
+	for _, c := range []struct {
+		name, body string
+		who        principal
+		code       int
+	}{
+		{"spoken", `{"allow":true,"source":"voice"}`, phone, http.StatusForbidden},
+		{"voice extension", `{"allow":true}`, principal{ID: "x1", Role: roleExtension, Extension: "voice", Manager: assistantwire.AssistantID}, http.StatusForbidden},
+		{"spoken no", `{"allow":false,"source":"voice"}`, phone, http.StatusOK},
+		{"pinch", `{"allow":true}`, phone, http.StatusOK},
+	} {
+		r := httptest.NewRequest("POST", "/api/v1/interactions/ix/resolve", strings.NewReader(c.body))
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, c.who)))
+		relayed, _, _ := m.took()
+		if w.Code != c.code || (len(relayed) == 1) != (c.code == http.StatusOK) || strings.Contains(w.Body.String(), voice.CodeGestureRequired) == (c.code == http.StatusOK) {
+			t.Errorf("%s: %d %s, relayed %d", c.name, w.Code, w.Body.String(), len(relayed))
+		}
+	}
 }

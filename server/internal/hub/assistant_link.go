@@ -144,7 +144,7 @@ func (h *Hub) assistantRoutesRelayed(api *http.ServeMux) {
 		if pattern == assistantwire.RouteOutboundAdaptTone || pattern == assistantwire.RouteOutboundDocBrief {
 			api.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 				if !userDeviceWrite(principalOf(r.Context())) {
-					writeErrCode(w, http.StatusForbidden, codeMessagingWriteNeedsDevice, errMessagingWriteNeedsDevice)
+					writeErrCode(w, http.StatusForbidden, httpauth.CodeMessagingWriteNeedsDevice, httpauth.ErrMessagingWriteNeedsDevice)
 					return
 				}
 				h.forwardOwned(w, r, h.byRequest)

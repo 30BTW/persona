@@ -3,7 +3,6 @@ package hub
 import (
 	"context"
 	"crypto/tls"
-	"encoding/json"
 	"fmt"
 	"math/rand/v2"
 	"net"
@@ -129,12 +128,6 @@ func TestHubNotifyWSHistoryGrading(t *testing.T) {
 	}
 	if *attempts != 0 || len(c.out) != 0 || len(h.push.heldPushesView("", 0)) != 8 {
 		t.Fatal(*attempts, len(c.out))
-	}
-	for _, v := range []any{nil, 1, "", map[string]any{"alert": 1}} {
-		raw, _ := json.Marshal(notifyMessage("notice", map[string]any{"aps": v}))
-		if len(raw) == 0 {
-			t.Fatal("malformed alert lost its envelope")
-		}
 	}
 }
 

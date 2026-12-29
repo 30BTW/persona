@@ -1063,13 +1063,9 @@ fun localizedPairingError(rawCode: String): String {
 
 @Composable
 fun localizedVoiceError(rawCode: String?): String = when (rawCode) {
-    "record_audio_permission_required" -> stringResource(R.string.spacepro_voice_error_permission_required)
-    "record_audio_permission_denied" -> stringResource(R.string.spacepro_voice_error_permission_denied)
-    "audio_record_init_failed" -> stringResource(R.string.spacepro_voice_error_mic_init)
-    "audio_record_failed" -> stringResource(R.string.spacepro_voice_error_mic_read)
     null, "" -> stringResource(R.string.spacepro_voice_error_generic)
     else -> if (rawCode.all { it.isLowerCase() || it.isDigit() || it == '_' }) {
-        stringResource(R.string.spacepro_voice_error_generic)
+        stringResource(persona.spacepro.voice.voiceErrorTextRes(rawCode))
     } else {
         rawCode
     }

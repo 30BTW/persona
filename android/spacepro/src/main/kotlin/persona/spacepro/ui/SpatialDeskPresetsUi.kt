@@ -511,7 +511,7 @@ private fun customPresetSummary(preset: SpatialCustomDeskPreset): String {
 }
 
 @Composable
-private fun PresetActionPill(
+internal fun PresetActionPill(
     label: String,
     primary: Boolean,
     danger: Boolean = false,

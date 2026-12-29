@@ -1,5 +1,6 @@
 package persona.spacepro.state
 
+import persona.core.contracts.AgentState
 import persona.core.contracts.Interaction
 import persona.core.contracts.Machine
 import persona.core.contracts.Session
@@ -279,5 +280,55 @@ enum class GlanceLoad { Normal, Raised, High;
             percent >= 75 -> Raised
             else -> Normal
         }
+    }
+}
+
+/** What the side micro anchor's status dot shows (one state at a time, highest urgency wins). */
+enum class MicroAnchorAgentState { Disconnected, Pending, Working, Idle }
+
+/**
+ * The anchor's microphone indicator. [Live] is only shown after an actual non-silent audio frame arrived: requesting
+ * the microphone (or receiving silence while the stream holds it) stays [Silenced].
+ */
+enum class MicroAnchorMicState { Off, Live, Silenced }
+
+/** Projection for the resident side micro anchor (160 x 48 dp): pending count, agent state and real audio state. */
+data class MicroAnchorState(
+    val connected: Boolean,
+    val pendingCount: Int,
+    val agentState: MicroAnchorAgentState,
+    val micState: MicroAnchorMicState,
+)
+
+object MicroAnchorProjection {
+    /**
+     * Builds the anchor projection from the cockpit state. [listening] is whether capture was requested; [receivedAudibleFrame]
+     * must be true only when the engine reported a non-silent frame, so a stream that holds the microphone never lights up.
+     */
+    fun from(
+        state: SpatialUiState,
+        listening: Boolean = false,
+        receivedAudibleFrame: Boolean = false,
+    ): MicroAnchorState {
+        val connected = state.workspaceMode != WorkspaceMode.Unpaired
+        val pendingCount = if (connected) state.needsYouCount else 0
+        val working = connected && state.sessions.any { it.foldedState == AgentState.Working }
+        val agentState = when {
+            !connected -> MicroAnchorAgentState.Disconnected
+            pendingCount > 0 -> MicroAnchorAgentState.Pending
+            working -> MicroAnchorAgentState.Working
+            else -> MicroAnchorAgentState.Idle
+        }
+        val micState = when {
+            !listening -> MicroAnchorMicState.Off
+            receivedAudibleFrame -> MicroAnchorMicState.Live
+            else -> MicroAnchorMicState.Silenced
+        }
+        return MicroAnchorState(
+            connected = connected,
+            pendingCount = pendingCount,
+            agentState = agentState,
+            micState = micState,
+        )
     }
 }

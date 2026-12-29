@@ -3,6 +3,7 @@ package persona.spacepro.state
 import android.content.Context
 import android.net.Network
 import android.view.View
+import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -44,11 +45,11 @@ import persona.core.contracts.api.KnowledgeKind
 import persona.core.contracts.api.MessageTransport
 import persona.core.contracts.api.ResolveOutcome
 import persona.core.contracts.api.ReviewApi
-import persona.core.contracts.api.SshHostKey
-import persona.core.contracts.api.TasksApi
 import persona.core.contracts.api.SessionGitMergeMethod
 import persona.core.contracts.api.SessionGitStashEntry
 import persona.core.contracts.api.SessionGitStashOp
+import persona.core.contracts.api.SshHostKey
+import persona.core.contracts.api.TasksApi
 import persona.core.contracts.api.TerminalSize
 import persona.core.contracts.api.TerminalTransport
 import persona.core.contracts.api.UsageDay
@@ -56,7 +57,10 @@ import persona.core.domain.answer.AnswerAction
 import persona.core.domain.answer.AnswerDraft
 import persona.core.hub.HubWebViewAuth
 import persona.core.hub.PairedHub
+import persona.spacepro.headset.AndroidHeadsetLocalActionBackend
+import persona.spacepro.headset.HeadsetLocalActionRegistry
 import persona.spacepro.hooks.PicoOsHooks
+import persona.spacepro.hooks.SpatialResidentWindowHooks
 import persona.spacepro.i18n.SpatialLocale
 import persona.spacepro.pairing.ParsedPairingInput
 import persona.spacepro.pairing.QrPairingScanActivity
@@ -68,7 +72,10 @@ import persona.spacepro.tunnel.SpaceProSshTunnel
 import persona.spacepro.tunnel.SpaceProTunnelStore
 import persona.spacepro.tunnel.SshTunnelForm
 import persona.spacepro.ui.NativeSpatialWorkbenchDestinations
-import java.io.File
+import persona.spacepro.ui.PopupItem
+import persona.spacepro.voice.ResidentCuePlayer
+import persona.spacepro.voice.VoiceCues
+import persona.spacepro.voice.androidResidentWakeDevice
 
 /**
  * Facade state holder coordinating Persona's native PICO Space Pro multi-window cockpit.
@@ -1103,6 +1110,36 @@ class SpatialAppController(
         activeScopeLocked = { runtime.hubCoroutineScope },
     )
 
+    /** The resident headset assistant: side anchor, pop-up cards, command bar, wear state and headset tools. */
+    internal val residentAssistant: SpatialResidentAssistantCoordinator = SpatialResidentAssistantCoordinator(
+        scope = CoroutineScope(scope.coroutineContext + Dispatchers.IO.limitedParallelism(1)),
+        uiState = _state,
+        host = ResidentHost(),
+        windows = SpatialResidentWindowHooks,
+    )
+
+    private inner class ResidentHost : SpatialResidentHost {
+        override fun hubGen(): Long = synchronized(runtime.hubStorageLock) { runtime.lifecycleGen }
+        override fun startVoice(context: Context, handsFreeAutoStop: Boolean): Boolean =
+            dictationCoordinator.tryStartVoiceListening(context, handsFreeAutoStop)
+        override fun stopVoiceAndSend() = dictationCoordinator.stopVoiceListening(autoSend = true)
+        override fun cancelVoice() = dictationCoordinator.cancelOrbVoiceListeningOnly()
+        override fun dispatchPrompt(text: String, hubGen: Long?): Boolean = dispatchVoicePrompt(text, hubGen)
+        override fun resolve(interaction: Interaction, action: AnswerAction, hubGen: Long, spoken: Boolean) =
+            approvalCoordinator.resolveInteraction(interaction, action, AnswerDraft(), hubGen, spoken)
+        override suspend fun fetchPending(hubGen: Long): List<Interaction>? =
+            connectionCoordinator.fetchPendingInteractions(hubGen)
+        override fun reconnectHub() = connectionCoordinator.reconnectHub()
+        override fun openOverview(context: Context) = openOrRecallOverviewWindow(context)
+        override fun openPendingWork(context: Context, item: PopupItem?) {
+            if (item == null || item.sessionId.isBlank()) {
+                reviewNextNeedsYou()
+            } else {
+                openAgentInSubwindow(SessionKey(item.machineId, item.sessionId))
+            }
+        }
+    }
+
     private val dictationCoordinator: SpatialDictationCoordinator = SpatialDictationCoordinator(
         scope = scope,
         state = _state,
@@ -1126,6 +1163,9 @@ class SpatialAppController(
             messageSendCoordinator.sendMessage(key, text, expectedHubGen, allowedPhotoIds)
         },
         onDispatchVoicePrompt = { prompt, expectedHubGen -> dispatchVoicePrompt(prompt, expectedHubGen) },
+        onVoiceUtterance = { sentence, expectedHubGen -> residentAssistant.onVoiceUtterance(sentence, expectedHubGen) },
+        micSituationProvider = { context -> residentAssistant.micSituation(context) },
+        bargeIn = residentAssistant.bargeIn,
         onInterruptSession = ::interruptSession,
         onDictationReleasedLocked = { key -> messageSendCoordinator.flushDeferredRestoresLocked(key) },
         onComposerDraftMutatedLocked = { key, draft -> messageSendCoordinator.onComposerEditedLocked(key, draft) },
@@ -1412,6 +1452,7 @@ class SpatialAppController(
             messageSendCoordinator.onMessageDeliveredOrKeptLocked(key, clientMsgId)
         },
         currentLayoutVersionLocked = { runtime.presetLayoutVersion },
+        popupRouter = residentAssistant.router,
     )
 
     internal val companionWindowsCoordinator: SpatialCompanionWindowsCoordinator = SpatialCompanionWindowsCoordinator(
@@ -1517,9 +1558,39 @@ class SpatialAppController(
             )
         },
         onRefreshSessionReview = ::refreshSessionReview,
+        residentLink = residentAssistant,
     )
 
     // ---- Bootstrap & Cockpit Navigation ----
+
+    /**
+     * Gives the resident assistant the device. Nothing here opens the microphone or a window by itself: the wake word
+     * starts listening only once the headset is worn and the side anchor is visible.
+     */
+    fun attachResidentAssistant(context: Context) {
+        val app = context.applicationContext
+        val cues = ResidentCuePlayer(scope, residentAssistant.bargeIn)
+        residentAssistant.cueStopper = cues::stop
+        residentAssistant.attachDevice(
+            SpatialResidentDevice(
+                context = app,
+                registry = HeadsetLocalActionRegistry(AndroidHeadsetLocalActionBackend(app)),
+                supportedTools = AndroidHeadsetLocalActionBackend.SUPPORTED_TOOLS,
+                prefs = SpatialResidentPrefsStore(app),
+                playCue = cues::play,
+                wake = androidResidentWakeDevice(
+                    context = app,
+                    scope = scope,
+                    bargeIn = residentAssistant.bargeIn,
+                    hub = { runtime.currentHubDictationConfig { true } },
+                    fallbackCue = { cues.play(VoiceCues.LOCAL_CONFIRM) },
+                ),
+                text = { id, args ->
+                    SpatialLocale.wrapBaseContext(app, _state.value.selectedLanguageTag).getString(id, *args)
+                },
+            ),
+        )
+    }
 
     fun bootstrap(context: Context) {
         val app = context.applicationContext
@@ -4468,8 +4539,10 @@ class SpatialAppController(
     // ---- Connection, Pairing, Demo, SSH Tunnel & WebView Auth ----
 
     fun reconnectHub() = connectionCoordinator.reconnectHub()
-    fun onAppForegroundChanged(foreground: Boolean, wake: Boolean) =
+    fun onAppForegroundChanged(foreground: Boolean, wake: Boolean) {
         connectionCoordinator.onAppForegroundChanged(foreground, wake)
+        residentAssistant.onForegroundChanged(foreground)
+    }
     fun refreshSystemNetwork(lostNetwork: Network? = null) =
         connectionCoordinator.refreshSystemNetwork(lostNetwork)
     fun setSystemNetworkCallbackRegistered(registered: Boolean) =

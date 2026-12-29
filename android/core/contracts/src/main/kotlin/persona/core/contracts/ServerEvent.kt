@@ -288,6 +288,8 @@ data class NotifyEvent(
     @SerialName("delivery_id") val deliveryId: String? = null,
     /** An optional hub-validated app path this push opens (e.g. `/reviews/2026-W49`, #19485); absent on older hubs. */
     val link: String? = null,
+    /** The to-do whose decision this notice asks for; absent for every other notice and on older hubs. */
+    @SerialName("todo_id") val todoId: String? = null,
 ) : ServerEvent
 
 /**

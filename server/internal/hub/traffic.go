@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/hub/extterminal/socketflow"
+	"github.com/nwverse/persona/server/internal/hub/pushburst"
 	"github.com/nwverse/persona/server/internal/hubhealth"
 	"github.com/nwverse/persona/server/internal/sessionlist"
 )
@@ -333,7 +334,7 @@ func (p *Pusher) notePush(d Device, payload map[string]any, kind, route, action 
 	if p.traffic == nil {
 		return
 	}
-	event := trafficPushEvent(payload, kind)
+	event := pushburst.TrafficEvent(payload, kind)
 	source := "app"
 	if strings.HasPrefix(event, "liveactivity") {
 		source = "liveactivity"
@@ -341,35 +342,6 @@ func (p *Pusher) notePush(d Device, payload map[string]any, kind, route, action 
 		source = "widget"
 	}
 	p.traffic(trafficKey{minute: time.Now(), identity: trafficIdentity(d.CredentialID), registration: trafficIdentity(d.DeviceID), platform: trafficPlatform(d.Kind), source: source, platformBasis: "push-registration", sourceBasis: "push-kind", route: route, event: event, action: action, status: status}, bytes, elapsed)
-}
-
-// Classify the payload before asynchronous delivery releases it.
-func trafficPushEvent(payload map[string]any, kind string) string {
-	event := kind
-	if kind == "liveactivity" {
-		aps, _ := payload["aps"].(map[string]any)
-		name, _ := aps["event"].(string)
-		switch name {
-		case "start", "update", "end":
-			event += "_" + name
-		default:
-			event += "_unknown"
-		}
-	}
-	if kind == "background" {
-		wake, _ := payload["persona_wake"].(string)
-		switch {
-		case payload["resolved_interaction_ids"] != nil:
-			event += "_withdraw"
-		case payload["extension_widget"] != nil || strings.HasPrefix(wake, "widget"):
-			event += "_widget"
-		case payload["persona_wake"] != nil:
-			event += "_wake"
-		default:
-			event += "_other"
-		}
-	}
-	return event
 }
 
 func (p *Pusher) noteRelayResult(d Device, payload map[string]any, kind string, err error, gone bool, bytes int64, elapsed time.Duration) {

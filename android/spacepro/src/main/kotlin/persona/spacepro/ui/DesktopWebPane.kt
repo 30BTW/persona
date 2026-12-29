@@ -313,7 +313,7 @@ private fun DemoWebView(
                 )
             },
             actions = object : SpaceProJsBridge.Actions {
-                override fun openVoiceOrb() = PicoOsHooks.openVoiceOrbWindow(context)
+                override fun openVoiceOrb() { val _ = PicoOsHooks.openVoiceOrbWindow(context) }
                 override fun openQrPairing() = QrPairingScanActivity.launch(context)
                 override fun openConnectionSetup() = currentController.openManualPairingSettings()
                 override fun openAgentWindow(machineId: String, sessionId: String) {
@@ -485,7 +485,7 @@ private fun HubDesktopWebView(
                     )
                 },
                 actions = object : SpaceProJsBridge.Actions {
-                    override fun openVoiceOrb() = PicoOsHooks.openVoiceOrbWindow(context)
+                    override fun openVoiceOrb() { val _ = PicoOsHooks.openVoiceOrbWindow(context) }
                     override fun openQrPairing() = QrPairingScanActivity.launch(context)
                     override fun openConnectionSetup() = currentController.openManualPairingSettings()
                     override fun openAgentWindow(machineId: String, sessionId: String) {

@@ -3,9 +3,7 @@ package hub
 import (
 	"context"
 	"encoding/json"
-	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -249,23 +247,6 @@ func newPusher(dir string, store Store, logf func(string, ...any)) *Pusher {
 	return p
 }
 
-// validRelayURL: an https URL (the phone's build config; the hub sends the grant and Live Activity contents there),
-// or http to this machine (the end-to-end script's local relay).
-func validRelayURL(s string) bool {
-	u, err := url.Parse(s)
-	if err != nil || u.Host == "" || u.RawQuery != "" {
-		return false
-	}
-	switch u.Scheme {
-	case "https":
-		return true
-	case "http":
-		ip := net.ParseIP(u.Hostname())
-		return u.Hostname() == "localhost" || (ip != nil && ip.IsLoopback())
-	}
-	return false
-}
-
 func (p *Pusher) isRevoked(credential string) bool {
 	return p != nil && credential != "" && p.revoked != nil && p.revoked(credential)
 }
@@ -284,7 +265,7 @@ func (p *Pusher) registerContext(ctx context.Context, d Device) error {
 		return pushapp.ErrCredentialRevoked
 	}
 	d.RelayURL = strings.TrimRight(d.RelayURL, "/")
-	if d.RelayURL != "" && !validRelayURL(d.RelayURL) {
+	if d.RelayURL != "" && !push.ValidRelayURL(d.RelayURL) {
 		p.logf("device %s: ignoring relay url %q", d.Name, d.RelayURL)
 		d.RelayURL, d.RelayGrant = "", ""
 	}

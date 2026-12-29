@@ -137,6 +137,8 @@ internal class SpatialConnectionCoordinator(
     private val onFinalizeCancelVoice: (Long) -> Unit,
     private val onEnsureTerminalPreview: (SessionKey, Long?, Boolean) -> Unit,
     private val onRefreshSessionReview: (SessionKey) -> Unit,
+    /** The headset link of one hub connection; null in tests that do not exercise the resident assistant. */
+    private val residentLink: SpatialResidentHubLink? = null,
 ) {
     private val pairing = PairingJobs(runtime.hubStorageLock)
     private val disconnectCoalescer = DisconnectPersistenceCoalescer()
@@ -470,6 +472,25 @@ internal class SpatialConnectionCoordinator(
     internal fun advanceLifecycleGenForTest(): Long = synchronized(runtime.hubStorageLock) {
         runtime.lifecycleGen += 1L
         runtime.lifecycleGen
+    }
+
+    /** One small read over the existing connection: proves it still works and brings the pending cards up to date. */
+    suspend fun fetchPendingInteractions(expectedHubGen: Long): List<Interaction>? {
+        val transport = synchronized(runtime.hubStorageLock) {
+            runtime.activeChatTransport.takeIf { runtime.lifecycleGen == expectedHubGen }
+        } ?: return null
+        val pending = try {
+            transport.interactions()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return null
+        }
+        synchronized(runtime.hubStorageLock) {
+            if (runtime.lifecycleGen != expectedHubGen) return null
+            state.update { it.withPendingInteractions(pending) }
+        }
+        return pending
     }
 
     /**
@@ -2143,8 +2164,9 @@ internal class SpatialConnectionCoordinator(
             deviceId = deviceId,
             // R21-P1-7 / R34-P1-2: Subscribe to hub `managers` roster pushes and `extension_operations` lifecycle
             // events so remote default-manager changes or remote uninstalls immediately invalidate local trust authority!
-            clientFeatures = setOf("managers", "extension_operations"),
+            clientFeatures = setOf("managers", "extension_operations", SpatialResidentFrames.PRESENCE_FEATURE),
             tunnels = sshTunnel.tunnelsFor(hubId, activeAddress),
+            deviceFormFactor = SpatialResidentFrames.FORM_FACTOR,
         )
         lateinit var chatTransport: HubChatTransport
         lateinit var messageTransport: HttpMessageTransport
@@ -2154,6 +2176,7 @@ internal class SpatialConnectionCoordinator(
             config = config,
             initialNetwork = lastKnownNetwork,
             onReady = { conn ->
+                residentLink?.onSocketReady(conn, hubGen)
                 // Reset any stale prior-socket grants ONCE while preserving terminals already subscribed on this
                 // exact socket generation, and immediately resubscribe remaining tracked terminals BEFORE HTTP
                 // hydration starts so slow HTTP calls or the 8s onReady timeout never strand terminal streams.
@@ -2205,7 +2228,7 @@ internal class SpatialConnectionCoordinator(
                         machineManagementCoordinator?.markSocketReadyLocked(hubGen, conn, readySockGen)
                     }
                 }
-                refreshLiveSnapshot(
+                val refreshed = refreshLiveSnapshot(
                     hubGen = hubGen,
                     connection = conn,
                     hubScope = hubScope,
@@ -2215,10 +2238,12 @@ internal class SpatialConnectionCoordinator(
                     terminalTransport = terminalTransport,
                     inboxTransport = inboxTransport,
                 )
+                if (refreshed) residentLink?.onSnapshotReady(hubGen)
             },
             connectOnCreation = false,
             ways = sshTunnel.ways,
         )
+        residentLink?.onConnectionCreated(connection, deviceId, hubGen, childScope)
         chatTransport = HubChatTransport(connection)
         messageTransport = HttpMessageTransport(hubScope, connection, childScope)
         terminalTransport = HubTerminalTransport(connection)

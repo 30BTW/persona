@@ -23,6 +23,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/hub/federation"
+	"github.com/nwverse/persona/server/internal/hub/federation/voice/voicetest"
 	"github.com/nwverse/persona/server/internal/hubedge"
 )
 
@@ -238,85 +239,11 @@ func (fb *configurableVoiceBackend) nonHealthPaths() []string {
 	return out
 }
 
-func hasRunningVoiceExtension(body []byte, key string) bool {
-	var top map[string]json.RawMessage
-	if json.Unmarshal(body, &top) != nil {
-		return false
-	}
-	var items []struct {
-		ID     string `json:"id"`
-		Kind   string `json:"kind"`
-		Status string `json:"status"`
-	}
-	if json.Unmarshal(top[key], &items) != nil {
-		return false
-	}
-	for _, item := range items {
-		if item.ID == "voice" && item.Kind == "voice" && item.Status == "running" {
-			return true
-		}
-	}
-	return false
-}
-
-func TestHasRunningVoiceExtension(t *testing.T) {
-	tests := []struct {
-		name string
-		key  string
-		body string
-		want bool
-	}{
-		{
-			name: "other_extension_running_while_voice_starting",
-			key:  "extensions",
-			body: `{"extensions":[{"id":"cache-monitor","kind":"ui","status":"running"},{"id":"voice","kind":"voice","status":"starting"}]}`,
-			want: false,
-		},
-		{
-			name: "voice_running_in_extensions",
-			key:  "extensions",
-			body: `{"extensions":[{"id":"cache-monitor","kind":"ui","status":"running"},{"id":"voice","kind":"voice","status":"running"}]}`,
-			want: true,
-		},
-		{
-			name: "wrong_kind",
-			key:  "extensions",
-			body: `{"extensions":[{"id":"voice","kind":"other","status":"running"}]}`,
-			want: false,
-		},
-		{
-			name: "legacy_plugins_key",
-			key:  "plugins",
-			body: `{"plugins":[{"id":"voice","kind":"voice","status":"running"}]}`,
-			want: true,
-		},
-		{
-			name: "mismatched_key",
-			key:  "extensions",
-			body: `{"plugins":[{"id":"voice","kind":"voice","status":"running"}]}`,
-			want: false,
-		},
-		{
-			name: "invalid_json",
-			key:  "extensions",
-			body: `{not-json`,
-			want: false,
-		},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := hasRunningVoiceExtension([]byte(tc.body), tc.key); got != tc.want {
-				t.Fatalf("hasRunningVoiceExtension(%s, %q) = %v, want %v", tc.body, tc.key, got, tc.want)
-			}
-		})
-	}
-}
-
 func waitLocalVoiceReady(t *testing.T, hub *voiceMeshHub, token string) {
 	t.Helper()
 	eventually(t, 15*time.Second, hub.h.hubName()+" local voice extension running", func() bool {
 		st, b := hub.do(t, http.MethodGet, "/api/v1/extensions", token, "")
-		return st == http.StatusOK && hasRunningVoiceExtension(b, "extensions")
+		return st == http.StatusOK && voicetest.HasRunningExtension(b, "extensions", "voice", "voice")
 	})
 }
 
@@ -555,7 +482,7 @@ func TestMemberVoiceFallbackWhenCenterUnreachable(t *testing.T) {
 		}
 		b := readVoiceTestBody(t, resp)
 		resp.Body.Close()
-		if resp.StatusCode != http.StatusOK || !hasRunningVoiceExtension(b, tc.key) {
+		if resp.StatusCode != http.StatusOK || !voicetest.HasRunningExtension(b, tc.key, "voice", "voice") {
 			t.Errorf("GET %s during outage = %d %s, want 200 with running voice", tc.path, resp.StatusCode, b)
 		}
 	}
@@ -658,7 +585,7 @@ func TestMemberVoiceFallbackWhenCenterVoiceUnavailable(t *testing.T) {
 		}
 		b := readVoiceTestBody(t, resp)
 		resp.Body.Close()
-		if resp.StatusCode != http.StatusOK || !hasRunningVoiceExtension(b, "extensions") {
+		if resp.StatusCode != http.StatusOK || !voicetest.HasRunningExtension(b, "extensions", "voice", "voice") {
 			t.Errorf("GET /api/v1/extensions = %d %s, want running local voice supplemented", resp.StatusCode, b)
 		}
 
@@ -920,7 +847,7 @@ func TestMemberVoiceFallbackWhenCenterVoiceUnavailable(t *testing.T) {
 		}
 		listBody := readVoiceTestBody(t, listResp)
 		listResp.Body.Close()
-		if hasRunningVoiceExtension(listBody, "extensions") {
+		if voicetest.HasRunningExtension(listBody, "extensions", "voice", "voice") {
 			t.Fatalf("real extension list reports running voice although the manager has none: %s", listBody)
 		}
 

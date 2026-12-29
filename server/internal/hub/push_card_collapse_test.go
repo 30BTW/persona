@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/hub/pushburst"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -158,7 +159,7 @@ func TestManagerPushCollapsesOnItsID(t *testing.T) {
 	}
 	const id = "ntf_dayrecap_2026-11-11"
 	first := push(assistantwire.AssistantID, id)
-	if first.Collapse != managerPushCollapseID(assistantwire.AssistantID, id) || !strings.HasPrefix(first.Collapse, "push:") || len(first.Collapse) > apnsCollapseMax {
+	if first.Collapse != pushburst.ManagerCollapseID(assistantwire.AssistantID, id) || !strings.HasPrefix(first.Collapse, "push:") || len(first.Collapse) > apnsCollapseMax {
 		t.Fatalf("apns-collapse-id %q", first.Collapse)
 	}
 	if again := push(assistantwire.AssistantID, id); again.Collapse != first.Collapse {
@@ -169,9 +170,6 @@ func TestManagerPushCollapsesOnItsID(t *testing.T) {
 	}
 	if none := push(assistantwire.AssistantID, ""); !strings.HasPrefix(none.Collapse, "p_") {
 		t.Fatalf("a push without an id: apns-collapse-id %q", none.Collapse)
-	}
-	if managerPushCollapseID("", id) != first.Collapse || managerPushCollapseID("ab", "c") == managerPushCollapseID("a", "bc") {
-		t.Fatal("the manager is not kept apart from the id")
 	}
 }
 

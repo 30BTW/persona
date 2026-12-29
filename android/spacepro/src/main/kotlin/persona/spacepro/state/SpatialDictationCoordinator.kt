@@ -14,9 +14,12 @@ import persona.spacepro.photo.PhotoMessage
 import persona.spacepro.photo.SendGate
 import persona.spacepro.platform.LaunchActivity
 import persona.spacepro.ui.SpatialDictationHold
+import persona.spacepro.voice.BargeInController
+import persona.spacepro.voice.MicSituation
 import persona.spacepro.voice.ImeVoiceTriggerOutcome
 import persona.spacepro.voice.PicoImeVoiceBridge
 import persona.spacepro.voice.SpaceProVoiceEngine
+import persona.spacepro.voice.defaultMicSituation
 
 internal sealed interface CockpitDictationShortcutAction {
     data class Start(val sessionKey: SessionKey) : CockpitDictationShortcutAction
@@ -88,6 +91,10 @@ internal class SpatialDictationCoordinator(
     private val onInterruptSession: (SessionKey) -> Unit,
     private val onDictationReleasedLocked: (SessionKey) -> Unit = {},
     private val onComposerDraftMutatedLocked: (SessionKey, String) -> Unit = { _, _ -> },
+    /** Something the user said, as opposed to a prompt button: it may answer a card or be a local command first. */
+    private val onVoiceUtterance: (String, Long?) -> Boolean = onDispatchVoicePrompt,
+    private val micSituationProvider: (Context) -> MicSituation = ::defaultMicSituation,
+    private val bargeIn: BargeInController? = null,
 ) {
     private val _voiceMeter = MutableStateFlow(VoiceMeterFrame.Silent)
     val voiceMeter: StateFlow<VoiceMeterFrame> = _voiceMeter.asStateFlow()
@@ -137,9 +144,11 @@ internal class SpatialDictationCoordinator(
                     }
                 }
                 if (sendGen != null) {
-                    val _ = onDispatchVoicePrompt(transcript, sendGen)
+                    val _ = onVoiceUtterance(transcript, sendGen)
                 }
             },
+            micSituationProvider = micSituationProvider,
+            bargeIn = bargeIn,
         )
     }
 
@@ -805,6 +814,15 @@ internal class SpatialDictationCoordinator(
     }
 
     fun startVoiceListening(context: Context, canStartLocked: (() -> Boolean)? = null) {
+        val _ = tryStartVoiceListening(context, canStartLocked = canStartLocked)
+    }
+
+    /** Whether this call now owns the microphone session; false when inline dictation or a newer start holds it. */
+    fun tryStartVoiceListening(
+        context: Context,
+        handsFreeAutoStop: Boolean = false,
+        canStartLocked: (() -> Boolean)? = null,
+    ): Boolean {
         val hubGen = currentHubGen()
         var priorCutoff = 0L
         var mintedToken = 0L
@@ -846,7 +864,7 @@ internal class SpatialDictationCoordinator(
                 }
             }
         }
-        if (!staged || mintedToken == 0L) return
+        if (!staged || mintedToken == 0L) return false
         val app = context.applicationContext
         setAppContext(app)
         if (priorCutoff > 0L) {
@@ -860,17 +878,20 @@ internal class SpatialDictationCoordinator(
                     activeDictationToken == token && !activeCaptureIsInline
                 }
         }
-        if (!tokenStillValid()) return
+        if (!tokenStillValid()) return false
         voiceEngine.start(
             context = app,
             languageTag = state.value.selectedLanguageTag,
             captureToken = token,
             permissionRequestId = permReqId,
             isStillValid = tokenStillValid,
+            handsFreeAutoStop = handsFreeAutoStop,
         )
         if (!tokenStillValid()) {
             voiceEngine.cancelIfToken(token, clearFinalTranscript = true)
+            return false
         }
+        return true
     }
 
     fun stopVoiceListening(autoSend: Boolean = false, expectedOrbToken: Long? = null) {
@@ -1257,7 +1278,7 @@ internal class SpatialDictationCoordinator(
         }
         voiceEngine.cancelIfToken(capturedToken, clearFinalTranscript = true)
         if (staleHub || transcript.isEmpty()) return
-        val _ = onDispatchVoicePrompt(transcript, sendGen)
+        val _ = onVoiceUtterance(transcript, sendGen)
     }
 
     fun interruptVoiceOrAssistant() {
@@ -1266,6 +1287,7 @@ internal class SpatialDictationCoordinator(
         onInterruptSession(assistantKey)
     }
 
+    /** Ends an Orb or push-to-talk capture; inline dictation in a conversation is never touched. */
     fun cancelOrbVoiceListeningOnly(expectedToken: Long? = null) {
         val capturedToken = synchronized(dictationLock) {
             if (activeCaptureIsInline || activeDictationToken == 0L ||

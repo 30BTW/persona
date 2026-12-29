@@ -336,6 +336,7 @@
         "android/spacepro/src/main/kotlin/persona/spacepro/ui/SpatialAgentLifecycleUi.kt",
         "android/spacepro/src/main/kotlin/persona/spacepro/ui/SpatialAgentModesUi.kt",
         "android/spacepro/src/main/kotlin/persona/spacepro/ui/SpatialPermissionAndItemsUi.kt",
+        "android/spacepro/src/main/kotlin/persona/spacepro/ui/SpatialPopupCardRouter.kt",
         "android/spacepro/src/main/kotlin/persona/spacepro/Main.kt",
         "android/spacepro/src/main/kotlin/persona/spacepro/photo/PhotoMessage.kt",
         "android/spacepro/src/main/kotlin/persona/spacepro/state/SpatialMessageSendCoordinator.kt",

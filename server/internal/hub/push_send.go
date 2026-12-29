@@ -250,7 +250,7 @@ func (p *Pusher) sendLiveActivityThen(d Device, token string, payload map[string
 		return done
 	}
 	body, _ := json.Marshal(payload)
-	event := trafficPushEvent(payload, "liveactivity")
+	event := pushburst.TrafficEvent(payload, "liveactivity")
 	if p.relayed(d) {
 		aps, _ := payload["aps"].(map[string]any)
 		p.notePush(d, nil, event, "relay", "attempt", 0, int64(len(body)), 0)
@@ -434,7 +434,7 @@ func (p *Pusher) sendBuiltWithTracked(meta pushTrackMeta, build localized, colla
 			byLang[key] = b
 		}
 		payload, body := b.payload, b.body
-		event := trafficPushEvent(payload, pushType)
+		event := pushburst.TrafficEvent(payload, pushType)
 		if p.relayed(d) {
 			sealed, err := p.sealFor(d, payload)
 			if err != nil {

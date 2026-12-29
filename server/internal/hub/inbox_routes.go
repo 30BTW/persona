@@ -40,7 +40,7 @@ func (h *Hub) inboxRoutesRelayed(api *http.ServeMux) {
 		if pattern == "GET /api/v1/inbox/{id}/senders" {
 			api.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 				if !userDeviceWrite(principalOf(r.Context())) {
-					writeErrCode(w, http.StatusForbidden, codeMessagingWriteNeedsDevice, errMessagingWriteNeedsDevice)
+					writeErrCode(w, http.StatusForbidden, httpauth.CodeMessagingWriteNeedsDevice, httpauth.ErrMessagingWriteNeedsDevice)
 					return
 				}
 				relay(w, r)
@@ -188,7 +188,7 @@ func nonDeviceMayUseSelectedSender(w http.ResponseWriter, r *http.Request) bool 
 		if answerOnly(r) {
 			writeErr(w, http.StatusForbidden, i18n.ErrEnglish("inbox-errors.reply_text_only"))
 		} else {
-			writeErrCode(w, http.StatusForbidden, codeMessagingWriteNeedsDevice, errMessagingWriteNeedsDevice)
+			writeErrCode(w, http.StatusForbidden, httpauth.CodeMessagingWriteNeedsDevice, httpauth.ErrMessagingWriteNeedsDevice)
 		}
 		return false
 	}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apns"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/hub/pushburst"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -229,7 +230,7 @@ func TestAnAssistantCardsPushIsRememberedForDays(t *testing.T) {
 // interaction's push, and the card's end takes it back the same way.
 func TestWithdrawTakesBackAPushStandingForACard(t *testing.T) {
 	h, f, open := withdrawHub(t, "withdraw")
-	h.notifyDoneUnder("", "assistant", "m1", "笔记本", "s1", "A plan waits for Start", "修登录崩溃", pushWants{}, managerPushCollapseID("", "plan:plan_x"), "",
+	h.notifyDoneUnder("", "assistant", "m1", "笔记本", "s1", "A plan waits for Start", "修登录崩溃", pushWants{}, pushburst.ManagerCollapseID("", "plan:plan_x"), "",
 		pushPolicy{level: "P0", cardID: "plan_x"})
 	got := f.wait(t, 1)
 	if p := open(got[0]); p["interaction_id"] != "plan_x" || p["card_id"] != "plan_x" {

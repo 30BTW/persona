@@ -6,6 +6,11 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <uses-feature
         android:name="android.hardware.vr.headtracking"
@@ -160,6 +165,31 @@
                 <action android:name="android.app.appfunctions.AppFunctionService" />
             </intent-filter>
         </service>
+
+        <!--
+          Resident hub connection service for the headset. It declares specialUse only and never microphone:
+          microphone capture is attached on demand only while the person is speaking and removed afterwards.
+        -->
+        <service
+            android:name=".platform.SpatialHubService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps the Persona hub connection and wear lifecycle ready on the headset while it is worn." />
+        </service>
+
+        <!-- Starts only the specialUse connection service after boot or package replacement (no microphone).
+             Off until the person turns on "Connect at startup" (SpatialBootReceiver.setEnabled). -->
+        <receiver
+            android:name=".platform.SpatialBootReceiver"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <!-- Hands the camera app a content:// URI to write the capture into (PhotoCaptureActivity.AUTHORITY_SUFFIX). -->
         <provider

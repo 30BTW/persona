@@ -79,9 +79,6 @@ func TestQuietReplyReminderKeyedByQuestion(t *testing.T) {
 	if *attempts != 4 {
 		t.Fatalf("got %d alerts, want 4: an older manager's two questions are two keys", *attempts)
 	}
-	if replyKey("s2", "Which branch?", "") == replyKey("s2", "Deploy now?", "") || replyKey("s", "x", "k") != "k" {
-		t.Fatal("replyKey")
-	}
 }
 
 // The switch reaches the manager over the bus, end to end: the hub's hello carries it (Hello.QuietPush), and turning

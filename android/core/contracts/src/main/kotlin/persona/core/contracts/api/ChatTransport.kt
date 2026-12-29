@@ -38,6 +38,16 @@ interface ChatTransport {
     /** Answers the exact displayed occurrence; older delegated transports retain their ID-only fallback. */
     suspend fun resolveOccurrence(interaction: Interaction, resolution: Resolution, handoffCard: Boolean = false): ResolveOutcome =
         resolveOutcome(interaction.id, resolution, handoffCard)
+    /**
+     * [resolveOccurrence] for an answer that was spoken. The hub refuses spoken approvals of cards that need a gesture, so
+     * a transport that cannot mark the answer as spoken must not deliver an approval at all.
+     */
+    suspend fun resolveSpokenOccurrence(interaction: Interaction, resolution: Resolution): ResolveOutcome {
+        if (resolution.allow == true || resolution.approve == true) {
+            throw UnsupportedOperationException("Spoken approvals unavailable")
+        }
+        return resolveOccurrence(interaction, resolution)
+    }
     /** [secretRunEnv] selects the env feature instead of the hand-off feature, only when [handoffCard] is true. */
     suspend fun resolveOutcome(id: String, resolution: Resolution, handoffCard: Boolean, secretRunEnv: Boolean): ResolveOutcome =
         resolveOutcome(id, resolution, handoffCard)

@@ -10,6 +10,8 @@ class PersonaSpatialApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Before bootstrap: restoring the saved hub opens the connection the resident assistant attaches to.
+        SpatialAppController.shared.attachResidentAssistant(applicationContext)
         SpatialAppController.shared.bootstrap(applicationContext)
         connectivityMonitor = SpatialSystemConnectivityMonitor(
             application = this,

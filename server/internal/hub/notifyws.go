@@ -4,11 +4,14 @@ import (
 	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	pushapp "github.com/nwverse/persona/server/internal/hub/push/app"
+	"github.com/nwverse/persona/server/internal/hub/push/headsetalert"
 	"github.com/nwverse/persona/server/internal/hub/pushburst"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -81,14 +84,14 @@ func (h *Hub) notifyDoneUnder(owner, kind, machineID, machine, sessionID, title,
 		h.emitToExtensions(owner, "agent.finished", map[string]any{"machine_id": machineID, "machine": machine, "session_id": sessionID, "title": title})
 	}
 	policy.manager, policy.machineID, policy.sessionID, policy.title, policy.body = owner, machineID, sessionID, title, text
-	out := h.notifyAcrossTransports(owner, kind, build, policy, collapseID, card, wants)
+	out := h.notifyAcrossTransports(owner, kind, build, policy, collapseID, card, wants, alertScope{})
 	if policy.scheduledBriefing && out.held == "" {
 		out.gradingBasis = assistantwire.GradingBasisScheduledBriefing
 	}
 	return out
 }
 
-func (h *Hub) notifyAcrossTransports(owner, kind string, build localized, policy pushPolicy, collapse, card string, wants pushWants) pushOutcome {
+func (h *Hub) notifyAcrossTransports(owner, kind string, build localized, policy pushPolicy, collapse, card string, wants pushWants, to alertScope) pushOutcome {
 	var sent func(Device)
 	if card != "" {
 		sent = func(d Device) {
@@ -98,41 +101,24 @@ func (h *Hub) notifyAcrossTransports(owner, kind string, build localized, policy
 		}
 	}
 	fn, quiet := wants.fn(), wants.quiet()
-	selected, reachable, held, tracker, burstRes := h.push.sendFromPolicyTracked(owner, policy, build, collapse, fn, quiet, nil, sent, true, h.pushZeroAccepted)
-	return h.finishNotify(owner, kind, build, fn, quiet, selected, reachable, held, tracker, burstRes, policy.cardLog)
+	selected, reachable, held, tracker, burstRes := h.push.sendFromPolicyTracked(owner, policy, build, collapse, fn, quiet, to.push(nil), sent, true, h.pushZeroAccepted)
+	return h.finishNotify(owner, kind, build, fn, quiet, selected, reachable, held, tracker, burstRes, policy.cardLog, to)
 }
 
-func (h *Hub) finishNotify(owner, kind string, build localized, fn func(NotifyPrefs) bool, quiet quietRule, selected, reachable int, held string, tracker *pushDeliveryTracker, burstRes pushburst.Reservation, log pushapp.CardLog, features ...string) pushOutcome {
+func (h *Hub) finishNotify(owner, kind string, build localized, fn func(NotifyPrefs) bool, quiet quietRule, selected, reachable int, held string, tracker *pushDeliveryTracker, burstRes pushburst.Reservation, log pushapp.CardLog, to alertScope, features ...string) pushOutcome {
 	var ws wsReach
 	if held == "" {
-		ws = h.notifyWSLogged(owner, kind, build, fn, quiet, log, features...)
+		ws = h.notifyWSLogged(owner, kind, build, fn, quiet, log, to, features...)
 		h.push.settleDelivery(tracker, burstRes, ws.liveDelivered, selected+ws.selected > 0)
 	}
 	return pushOutcome{devices: selected + ws.selected, reachable: reachable + ws.reachable, kept: ws.kept, held: held}
 }
 
-// managerPushCollapseID namespaces repeat notices by manager, independently of cards and other push kinds.
-func managerPushCollapseID(manager, id string) string {
-	if id == "" {
-		return ""
-	}
-	return pushburst.CollapseID("push", cmp.Or(manager, assistantwire.AssistantID), id)
-}
-
 func (h *Hub) notifyReplyFor(owner, notificationID, machineID, machine, sessionID, title, text, key string) pushOutcome {
 	build := func(l i18n.Lang) map[string]any { return donePayloadIn(l, machineID, machine, sessionID, title, text) }
 	wants := pushWants{Kind: "input"}
-	policy := pushPolicy{kind: assistantwire.NotifyReply, level: assistantwire.LevelP0, relatedKey: replyKey(sessionID, text, key), notificationID: notificationID, title: title, body: text, gateClass: assistantwire.PushGateUrgent}
-	return h.notifyAcrossTransports(owner, "reply", build, policy, "", "", wants)
-}
-
-// replyKey deduplicates retries without suppressing a different question in the same session.
-func replyKey(sessionID, text, given string) string {
-	if given = strings.TrimSpace(given); given != "" {
-		return given
-	}
-	sum := sha256.Sum256([]byte(sessionID + "\x00" + strings.TrimSpace(text)))
-	return "reply:" + sessionID + ":" + hex.EncodeToString(sum[:8])
+	policy := pushPolicy{kind: assistantwire.NotifyReply, level: assistantwire.LevelP0, relatedKey: pushburst.ReplyKey(sessionID, text, key), notificationID: notificationID, title: title, body: text, gateClass: assistantwire.PushGateUrgent}
+	return h.notifyAcrossTransports(owner, "reply", build, policy, "", "", wants, alertScope{})
 }
 
 func (h *Hub) notifyDecideFor(owner, notificationID, machineID, machine, sessionID, title, text string, todo assistantwire.NotifyTodo, relatedKey string) (out pushOutcome) {
@@ -163,7 +149,9 @@ func (h *Hub) notifyDecideFor(owner, notificationID, machineID, machine, session
 	wants := pushWants{Kind: "input"}
 	sum := sha256.Sum256([]byte("todo_decide\x00" + todo.ID))
 	policy := pushPolicy{kind: assistantwire.NotifyDecide, level: assistantwire.LevelP0, relatedKey: key, notificationID: notificationID, title: title, body: text, gateClass: assistantwire.PushGateDecision}
-	return h.notifyAcrossTransports(owner, "assistant", build, policy, "td_"+hex.EncodeToString(sum[:12]), card, wants)
+	return h.headsetFirst(owner, "assistant", cmp.Or(card, notificationID, key), time.Time{}, time.Time{}, build, policy, wants.fn(), wants.quiet(), nil, func(to alertScope) pushOutcome {
+		return h.notifyAcrossTransports(owner, "assistant", build, policy, "td_"+hex.EncodeToString(sum[:12]), card, wants, to)
+	})
 }
 
 func (h *Hub) notifyInteractionFor(owner, notificationID string, ix proto.Interaction, machine string, linkCovered bool, level, key, depth, track string, gateClass assistantwire.PushGateClass) (out pushOutcome) {
@@ -219,14 +207,71 @@ func (h *Hub) notifyInteractionFor(owner, notificationID string, ix proto.Intera
 		}
 	}
 	policy := pushPolicy{cardLog: h.cardLog(owner, assistantwire.InteractionOccurrence(ix.ID, ix.CreatedAt)), kind: assistantwire.NotifyInput, level: level, relatedKey: key, notificationID: notificationID, title: summary, depth: depth, track: track, gateClass: gateClass}
-	selected, reachable, held, tracker, burstRes := h.push.sendCardTracked(owner, policy, build, ix.ID, fn, quiet, only, true, h.pushZeroAccepted)
-	claim.Settle(selected > 0)
-	return h.finishNotify(owner, "interaction", build, fn, quiet, selected, reachable, held, tracker, burstRes, policy.cardLog, features...)
+	return h.headsetFirst(owner, "interaction", ix.ID, ix.CreatedAt, ix.ExpiresAt, build, policy, fn, quiet, features, func(to alertScope) pushOutcome {
+		selected, reachable, held, tracker, burstRes := h.push.sendCardTracked(owner, policy, build, ix.ID, fn, quiet, to.push(only), true, h.pushZeroAccepted)
+		claim.Settle(selected > 0)
+		return h.finishNotify(owner, "interaction", build, fn, quiet, selected, reachable, held, tracker, burstRes, policy.cardLog, to, features...)
+	})
+}
+
+// alertScope narrows an alert to the worn headset, or to everything but it. The zero value is everyone, a headset nobody
+// wears excepted.
+type alertScope struct{ only, without *client }
+
+func (to alertScope) socket(c, worn *client) bool {
+	switch {
+	case to.only != nil:
+		return c == to.only
+	case c.isHeadset():
+		return c == worn && to.without == nil
+	}
+	return to.without == nil || c.device == "" || c.device != to.without.device
+}
+
+// device reports whether the alert may go to a device without its socket, which ids name.
+func (to alertScope) device(ids ...string) bool {
+	return to.only == nil && (to.without == nil || !slices.ContainsFunc(ids, func(id string) bool {
+		return id != "" && (id == to.without.device || id == to.without.pushDevice)
+	}))
+}
+
+func (to alertScope) push(only func(Device) bool) func(Device) bool {
+	if to.without == nil {
+		return only
+	}
+	return func(d Device) bool {
+		return (only == nil || only(d)) && to.device(d.Credential, d.CredentialID, d.DeviceID)
+	}
+}
+
+// headsetFirst offers a card to the headset the owner wears (hub/push/headsetalert). ring is the ordinary alert: now when no
+// headset takes the card, and to everything but the headset when it does not show the card in time or is taken off.
+func (h *Hub) headsetFirst(owner, kind, id string, createdAt, expiresAt time.Time, build localized, policy pushPolicy, fn func(NotifyPrefs) bool, quiet quietRule, features []string, ring func(alertScope) pushOutcome) pushOutcome {
+	var ws wsReach
+	show := func(worn *client) bool {
+		ws = h.notifyWSLogged(owner, kind, build, fn, quiet, policy.cardLog, alertScope{only: worn}, features...)
+		return ws.selected > 0
+	}
+	if h.reported.headsets.Offer(id, createdAt, expiresAt, show, h.tellAlertLease, func(worn *client) { ring(alertScope{without: worn}) }) {
+		return pushOutcome{devices: ws.selected, reachable: ws.reachable}
+	}
+	return ring(alertScope{})
+}
+
+// tellAlertLease queues an alert_lease for the desktops, which mute their banner by it, and the clients that know it.
+func (h *Hub) tellAlertLease(b []byte) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for c := range h.clients {
+		if c.desktop || c.has(headsetalert.Feature) {
+			queue(c, b)
+		}
+	}
 }
 
 // notifyWSFrom applies per-device preferences to sockets, offline rings and Web Push.
 func (h *Hub) notifyWSFrom(manager, kind string, build localized, wants func(NotifyPrefs) bool, rule quietRule, required ...string) wsReach {
-	return h.notifyWSLogged(manager, kind, build, wants, rule, pushapp.CardLog{}, required...)
+	return h.notifyWSLogged(manager, kind, build, wants, rule, pushapp.CardLog{}, alertScope{}, required...)
 }
 
 func (h *Hub) cardLog(owner, key string) pushapp.CardLog {
@@ -236,7 +281,7 @@ func (h *Hub) cardLog(owner, key string) pushapp.CardLog {
 	return h.push.cardWrites.Log(owner, key)
 }
 
-func (h *Hub) notifyWSLogged(manager, kind string, build localized, wants func(NotifyPrefs) bool, rule quietRule, log pushapp.CardLog, required ...string) wsReach {
+func (h *Hub) notifyWSLogged(manager, kind string, build localized, wants func(NotifyPrefs) bool, rule quietRule, log pushapp.CardLog, to alertScope, required ...string) wsReach {
 	msgIn, msgFor := pushburst.Messages(kind, build)
 	// Read desktop state before acquiring the socket registry lock.
 	wants = alertWanted(wants, h.desktopOnline())
@@ -261,6 +306,7 @@ func (h *Hub) notifyWSLogged(manager, kind string, build localized, wants func(N
 	socket := log.Sockets()
 	defer socket.Save()
 	web := h.push.webPusher()
+	worn := h.reported.headsets.Worn()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	capability := ""
@@ -269,14 +315,15 @@ func (h *Hub) notifyWSLogged(manager, kind string, build localized, wants func(N
 	}
 	replaySockets := map[string]bool{}
 	for c := range h.clients {
-		if c.takesNotify(capability) && c.has(proto.FeatureNotifyReplay) {
+		if c.takesNotify(capability) && c.has(proto.FeatureNotifyReplay) && to.socket(c, worn) {
 			replaySockets[c.device] = true
 		}
 	}
 	pending := h.notifyRingCandidates(capability, replaySockets)
+	maps.DeleteFunc(pending, func(device string, _ ringedNotify) bool { return !to.device(device) })
 	live := map[string]bool{} // devices whose ws_notify socket accepted this event
 	for c := range h.clients {
-		if !c.takesNotify(capability) {
+		if !c.takesNotify(capability) || !to.socket(c, worn) {
 			continue
 		}
 		event := pending[c.device]
@@ -327,7 +374,7 @@ func (h *Hub) notifyWSLogged(manager, kind string, build localized, wants func(N
 	}
 	reach.liveDelivered = len(live) != 0
 	for _, s := range browsers {
-		if open[s.Device] || s.Credential != "" && open[credentialKey(s.Credential)] || !webSubHasFeatures(s.Features, required) {
+		if open[s.Device] || s.Credential != "" && open[credentialKey(s.Credential)] || !webSubHasFeatures(s.Features, required) || !to.device(s.Device, s.Credential) {
 			continue
 		}
 		reach.reachable++
@@ -446,8 +493,4 @@ func (h *Hub) notifyWSForCredentials(kind string, build localized, allowed map[s
 		reach.liveDelivered = true
 	}
 	return reach
-}
-
-func notifyMessage(kind string, payload map[string]any) map[string]any {
-	return pushburst.NotifyMessage(kind, payload)
 }

@@ -66,6 +66,18 @@ class ResolveOpIdTest {
         assertEquals(card.createdAt, occurrence)
     }
 
+    @Test fun onlyASpokenAnswerIsMarkedAsVoiceInput() = runTest {
+        val sources = mutableListOf<String?>()
+        val transport = HubChatTransport({ path, _, _, headers ->
+            sources += headers["X-Persona-Input-Source"]
+            ok(path)
+        }, awaitOnline = { true }, clockMillis = { testScheduler.currentTime })
+        val card = Interaction(id = "ix", createdAt = "2026-11-24T01:02:03.123456789Z")
+        transport.resolveSpokenOccurrence(card, Resolution(allow = false))
+        transport.resolveOccurrence(card, Resolution(allow = true))
+        assertEquals(listOf("voice", null), sources)
+    }
+
     @Test fun codexDeliveryFieldsDecodeFromCardsAndClosureEvents() {
         val card = JsonCodec.decodeFromString<Interaction>(
             """{"id":"question","kind":"question","can_queue_answer":true,"answer_delivery":"queued","answer_queued_at":"2026-12-21T04:10:14Z","answer_wait_reason":"claude_hook_unavailable","can_interrupt_answer":true}""",

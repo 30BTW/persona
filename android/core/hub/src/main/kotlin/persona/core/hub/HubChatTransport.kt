@@ -238,9 +238,14 @@ class HubChatTransport internal constructor(
             secretRunEnv = interaction.secretRun?.delivery == "env", createdAt = interaction.createdAt,
             canQueueAnswer = interaction.canQueueAnswer == true)
 
+    override suspend fun resolveSpokenOccurrence(interaction: Interaction, resolution: Resolution): ResolveOutcome =
+        resolveOutcome(interaction.id, resolution, handoffCard = false,
+            secretRunEnv = interaction.secretRun?.delivery == "env", createdAt = interaction.createdAt,
+            canQueueAnswer = interaction.canQueueAnswer == true, spoken = true)
+
     private suspend fun resolveOutcome(
         id: String, resolution: Resolution, handoffCard: Boolean, secretRunEnv: Boolean, createdAt: String?,
-        canQueueAnswer: Boolean = false,
+        canQueueAnswer: Boolean = false, spoken: Boolean = false,
     ): ResolveOutcome {
         val path = api("interactions", id, "resolve")
         val body = JsonCodec.encodeToString(resolution)
@@ -249,7 +254,8 @@ class HubChatTransport internal constructor(
                 mapOf("X-Persona-Features" to if (secretRunEnv) "secret_run_env" else "secret_handoff")
             } else emptyMap()) +
             (if (createdAt != null) mapOf("X-Persona-Interaction-Created-At" to createdAt) else emptyMap()) +
-            (if (canQueueAnswer) mapOf("Prefer" to "respond-async") else emptyMap())
+            (if (canQueueAnswer) mapOf("Prefer" to "respond-async") else emptyMap()) +
+            (if (spoken) mapOf("X-Persona-Input-Source" to "voice") else emptyMap())
         val deadline = clockMillis() + resolveRetryMillis
         while (true) {
             try {

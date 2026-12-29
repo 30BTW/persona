@@ -1,5 +1,7 @@
 package persona.spacepro.state
 
+import java.time.Instant
+import java.time.ZoneId
 import java.util.TimeZone
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -21,6 +23,9 @@ internal data class NotificationRouteChangeImpact(
     val affectedLowDistraction: Boolean,
     val affectedQuietSave: Boolean,
 )
+
+/** Why a resident spatial popup is held back and only the micro anchor updates for now. */
+enum class PopupSuppression { None, QuietHours, LowDistraction }
 
 /**
  * Generation- and route-fenced coordinator for Persona Server notification preferences,
@@ -74,6 +79,15 @@ internal class SpatialNotificationsCoordinator(
         cancelJobLocked()
         resetStateAfterCancelLocked()
     }
+
+    /**
+     * Popup suppression for the resident spatial anchor at [now] (quiet hours win over low-distraction mode). Reads the
+     * last authoritative notification settings already in state; never starts network work.
+     */
+    fun popupSuppressionAt(
+        now: Instant,
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): PopupSuppression = popupSuppression(runtime.state.value.serverSettings, now, zone)
 
     /** Caller MUST hold `runtime.hubStorageLock`. Finalizes route-change state after fences are already advanced. */
     fun applyRouteChangeAfterFencesLocked(hubGen: Long): NotificationRouteChangeImpact {
@@ -797,6 +811,45 @@ internal class SpatialNotificationsCoordinator(
             } else {
                 job.cancel()
             }
+        }
+    }
+
+    companion object {
+        /**
+         * Whether [now] falls inside [quiet]'s window. Start and end are "HH:MM" in [quiet]'s IANA zone (falling back to
+         * [zone]); empty times use the web defaults, a window may cross midnight, and start == end is no window.
+         */
+        fun isQuietHoursActive(
+            quiet: QuietHours?,
+            now: Instant,
+            zone: ZoneId = ZoneId.systemDefault(),
+        ): Boolean {
+            if (quiet == null || !quiet.enabled) return false
+            val start = QuietHours.minutes(quiet.start.ifBlank { QuietHours.DEFAULT_START }) ?: return false
+            val end = QuietHours.minutes(quiet.end.ifBlank { QuietHours.DEFAULT_END }) ?: return false
+            if (start == end) return false
+            val effectiveZone = quiet.tz
+                ?.takeIf { it.isNotBlank() }
+                ?.let { runCatching { ZoneId.of(it) }.getOrNull() }
+                ?: zone
+            val local = now.atZone(effectiveZone).toLocalTime()
+            val minute = local.hour * 60 + local.minute
+            return if (start < end) {
+                minute in start until end
+            } else {
+                minute >= start || minute < end
+            }
+        }
+
+        /** Quiet hours first, then low-distraction mode; [PopupSuppression.None] lets a card pop normally. */
+        fun popupSuppression(
+            settings: SpatialServerSettingsState,
+            now: Instant,
+            zone: ZoneId = ZoneId.systemDefault(),
+        ): PopupSuppression = when {
+            isQuietHoursActive(settings.devicePrefs?.quiet, now, zone) -> PopupSuppression.QuietHours
+            settings.lowDistractionEnabled -> PopupSuppression.LowDistraction
+            else -> PopupSuppression.None
         }
     }
 }

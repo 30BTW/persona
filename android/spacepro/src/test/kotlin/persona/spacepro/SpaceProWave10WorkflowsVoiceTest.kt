@@ -183,7 +183,7 @@ class SpaceProWave10WorkflowsVoiceTest {
     fun voiceEngineAbandonsAudioFocusExactlyOnceOnStopAndCancel() = runTest {
         val abandonedTokens = mutableListOf<Any>()
         val fakeBridge = object : VoiceAudioFocusBridge {
-            override fun requestExclusiveVoiceFocus(context: Context, onFocusLost: () -> Unit): Any = "tok"
+            override fun requestDuckingVoiceFocus(context: Context, onFocusLost: () -> Unit): Any = "tok"
             override fun abandonFocus(context: Context, token: Any) {
                 abandonedTokens += token
             }

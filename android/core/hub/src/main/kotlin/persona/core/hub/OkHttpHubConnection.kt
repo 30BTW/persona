@@ -86,6 +86,8 @@ data class HubConnectionConfig(
     val os: JsonObject? = null,
     val requiredFeatures: Set<String> = emptySet(),
     val clientFeatures: Set<String> = emptySet(),
+    /** What kind of device this is (`xr`), only for clients the hub treats differently from a phone. */
+    val deviceFormFactor: String? = null,
     val heartbeatPolicy: HeartbeatPolicy = HeartbeatPolicy(),
     /** How long a drop keeps showing Online and how fast a restarting hub is retried (#1574). */
     val reconnectPolicy: ReconnectPolicy = ReconnectPolicy(),
@@ -1795,6 +1797,7 @@ class OkHttpHubConnection(
         put("client_protocol", HubCompat.ClientProtocol)
         put("min_hub_protocol", HubCompat.MinHubProtocol)
         config.deviceId?.let { put("device_id", it) }
+        config.deviceFormFactor?.let { put("device_form_factor", it) }
         config.build?.let { put("build", it) }
         config.os?.let { put("os", it) }
         // The language the app shows (docs/protocol/i18n.md "Protocol"): this socket's notices, and the user's language.

@@ -15,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/hub/httpauth"
 )
 
 // The hub's part of the inbox, which is the manager's (the assistant's items, the extensions' sources): it relays the
@@ -35,7 +36,7 @@ func TestInboxRoutesWithoutTheManager(t *testing.T) {
 		}
 	}
 	// GET /api/v1/inbox/{id}/senders requires a registered full user device: master token gets 403, phone gets 503 offline.
-	if code, out := call(t, mux, "GET", "/api/v1/inbox/x/senders", h.cfg.Token, ""); code != http.StatusForbidden || out["code"] != codeMessagingWriteNeedsDevice {
+	if code, out := call(t, mux, "GET", "/api/v1/inbox/x/senders", h.cfg.Token, ""); code != http.StatusForbidden || out["code"] != httpauth.CodeMessagingWriteNeedsDevice {
 		t.Fatalf("/api/v1/inbox/x/senders with master token: %d %v", code, out)
 	}
 	if code, out := call(t, mux, "GET", "/api/v1/inbox/x/senders", "synthetic-phone", ""); code != http.StatusServiceUnavailable || out["code"] != "assistant_offline" {

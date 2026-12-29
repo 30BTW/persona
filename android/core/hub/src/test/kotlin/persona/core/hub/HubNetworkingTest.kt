@@ -89,11 +89,20 @@ class HubNetworkingTest {
                     failure { plaintext.health(Endpoint("http://example.com/", "lan")) }.kind)
             }
             val config = HubConnectionConfig("test-hub", fingerprint(certificate), UUID.randomUUID().toString(), listOf(endpoint), "test")
+            OkHttpHubConnection(
+                config.copy(clientFeatures = setOf("xr_presence_v1"), deviceFormFactor = "xr"), HubNetwork("headset"),
+            ).use {
+                val hello = withTimeout(5000) { hellos.receive() }
+                assertEquals("xr", (hello.getValue("device_form_factor").jsonPrimitive.content).zhAny())
+                assertTrue("xr_presence_v1" in hello.getValue("features").jsonArray.map { it.jsonPrimitive.content })
+            }
+            while (hellos.tryReceive().isSuccess) Unit
             OkHttpHubConnection(config, HubNetwork("first")).use { connection ->
                 val first = withTimeout(5000) { hellos.receive() }
                 assertEquals("android", (first.getValue("platform").jsonPrimitive.content).zhAny())
                 assertEquals(setOf("endpoints", "ws_notify", "app_ping", "elicitation", "approval_mirrors", AgentMessageHoldFeature, "tool_views", "persona_contracts_v1", CountsViewFeature, SessionLiveFeature, TodoSendStateFeature, "features_changed"),
                     first.getValue("features").jsonArray.map { it.jsonPrimitive.content }.toSet())
+                assertFalse("device_form_factor" in first)
                 assertEquals(20, first.getValue("heartbeat").jsonObject.getValue("interval").jsonPrimitive.int)
                 withTimeout(5000) { connection.state.first { it == ConnectionState.Online } }
                 assertEquals(fingerprint(certificate), connection.diagnostics.value.fingerprint)

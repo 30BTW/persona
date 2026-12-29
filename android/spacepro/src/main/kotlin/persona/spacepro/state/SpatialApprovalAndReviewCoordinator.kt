@@ -407,6 +407,7 @@ internal class SpatialApprovalAndReviewCoordinator(
         action: AnswerAction,
         draft: AnswerDraft = AnswerDraft(),
         expectedHubGen: Long? = null,
+        spoken: Boolean = false,
     ) {
         val hasReviewedNonBlankPlan = !interaction.plan.isNullOrBlank() && interaction.id in state.value.reviewedPlanIds
         val context = AnswerContext(
@@ -451,7 +452,11 @@ internal class SpatialApprovalAndReviewCoordinator(
                         )
                 }
                 if (blocked) return@launch
-                val outcome = transport.resolveOccurrence(interaction, resolution)
+                val outcome = if (spoken) {
+                    transport.resolveSpokenOccurrence(interaction, resolution)
+                } else {
+                    transport.resolveOccurrence(interaction, resolution)
+                }
                 if (form != null) {
                     synchronized(hubStorageLock) {
                         if (currentGenLocked() != hubGen || activeHubScopeLocked() !== hubScope) return@launch

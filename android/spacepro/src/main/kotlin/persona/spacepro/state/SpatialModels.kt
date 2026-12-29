@@ -277,6 +277,10 @@ data class VoiceOrbState(
     val inputRouteLabel: String = "",
     val captureToken: Long = 0L,
     val stateSeq: Long = 0L,
+    /** True once this capture delivered a real, non-zero frame; the UI must not claim to hear anything before that. */
+    val audibleFrameReceived: Boolean = false,
+    /** Another recording, such as a streamed computer's call, uses the microphone at the same time. */
+    val micShared: Boolean = false,
     /** The standalone orb keeps the conversation selected when its microphone opened, even across window recreation. */
     val orbRecipient: SessionKey? = null,
 ) {

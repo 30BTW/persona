@@ -1482,6 +1482,7 @@ private fun CockpitContent(
                                     }
                                 },
                                 onOpenVoiceOrb = { PicoOsHooks.openVoiceOrbWindow(context) },
+                                residentSection = { SpatialResidentAssistantSection(controller.residentAssistant) },
                                 sshTunnel = sshTunnel,
                                 sshActions = sshActions,
                                 deskPresetsActions = deskPresetsActions,

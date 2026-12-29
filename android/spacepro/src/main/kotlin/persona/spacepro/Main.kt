@@ -16,11 +16,17 @@ import com.pico.spatial.ui.platform.resize.ContainerResizeType
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import persona.spacepro.hooks.PicoOsHooks
+import persona.spacepro.hooks.SpatialResidentWindowHooks
 import persona.spacepro.state.SpatialAppController
+import persona.spacepro.ui.CommandBarWindow
 import persona.spacepro.ui.DetachedAgentWindow
 import persona.spacepro.ui.MainCockpitWindow
+import persona.spacepro.ui.MicroAnchorWindow
 import persona.spacepro.ui.OverviewGlanceWindow
+import persona.spacepro.ui.PopupCardWindow
 import persona.spacepro.ui.RemoteScreenWindow
+import persona.spacepro.ui.SPATIAL_COMMAND_BAR_HEIGHT_DP
+import persona.spacepro.ui.SPATIAL_COMMAND_BAR_WIDTH_DP
 import persona.spacepro.ui.SpatialWindowTheme
 import persona.spacepro.ui.VoiceOrbVolumeWindow
 
@@ -29,6 +35,9 @@ const val AGENT_WINDOW_ID = "persona_agent_window"
 const val REMOTE_SCREEN_WINDOW_ID = "persona_remote_screen_window"
 const val VOICE_ORB_WINDOW_ID = "persona_voice_orb_window"
 const val OVERVIEW_WINDOW_ID = "persona_overview_window"
+const val MICRO_ANCHOR_WINDOW_ID = "persona_micro_anchor_window"
+const val POPUP_CARD_WINDOW_ID = "persona_popup_card_window"
+const val COMMAND_BAR_WINDOW_ID = "persona_command_bar_window"
 
 /**
  * Multi-container Spatial Compose entry point for Persona on PICO Space Pro (PICO OS 6 / BOM 6.3.4).
@@ -151,6 +160,47 @@ fun personaSpatialApp(scope: SpatialAppScope) = with(scope) {
                 modifier = Modifier.windowConstraints(minWidth = 380.dp, minHeight = 520.dp),
             )
         }
+    }
+
+    residentWindows(controller)
+}
+
+/** The three small windows of the resident assistant; [SpatialResidentWindowHooks] opens and closes them. */
+private fun SpatialAppScope.residentWindows(controller: SpatialAppController) {
+    WindowContainer(
+        id = MICRO_ANCHOR_WINDOW_ID,
+        resizeType = ContainerResizeType.ContentSize,
+        // The bar itself, its enlarged touch target and room for the undo strip below it.
+        defaultSize = WindowContainerSize(width = 184.dp, height = 112.dp),
+        form = Form.Planar,
+        worldScale = WorldScale.Dynamic,
+        enableMaterialBackground = false,
+        placement = SpatialResidentWindowHooks::anchorPlacement,
+    ) {
+        ScopedSpatialTheme(controller) { MicroAnchorWindow(controller) }
+    }
+
+    WindowContainer(
+        id = POPUP_CARD_WINDOW_ID,
+        resizeType = ContainerResizeType.ContentSize,
+        defaultSize = WindowContainerSize(width = 520.dp, height = 300.dp),
+        form = Form.Planar,
+        worldScale = WorldScale.Dynamic,
+        enableMaterialBackground = true,
+        placement = SpatialResidentWindowHooks::cardPlacement,
+    ) {
+        ScopedSpatialTheme(controller) { PopupCardWindow(controller) }
+    }
+
+    WindowContainer(
+        id = COMMAND_BAR_WINDOW_ID,
+        resizeType = ContainerResizeType.ContentSize,
+        defaultSize = WindowContainerSize(width = SPATIAL_COMMAND_BAR_WIDTH_DP.dp, height = SPATIAL_COMMAND_BAR_HEIGHT_DP.dp),
+        form = Form.Planar,
+        worldScale = WorldScale.Dynamic,
+        enableMaterialBackground = false,
+    ) {
+        ScopedSpatialTheme(controller) { CommandBarWindow(controller) }
     }
 }
 

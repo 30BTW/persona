@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/hub/federation/voice"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -41,6 +42,8 @@ type interactionRoutesDeps struct {
 	// for direct handler calls).
 	Principal func(r *http.Request) Principal
 
+	// Spoken reports whether voice made the request, whose body is body.
+	Spoken func(r *http.Request, body []byte) bool
 	// HandoffGate validates a hand-off/secret-run card answer and returns the request carrying
 	// the approver, or false after answering the refusal.
 	HandoffGate func(w http.ResponseWriter, r *http.Request, id string, res proto.Resolution) (*http.Request, bool)
@@ -127,6 +130,10 @@ func RegisterInteractionRoutes(api *http.ServeMux, d InteractionRoutesDeps) {
 		var res proto.Resolution
 		if err := json.Unmarshal(body, &res); err != nil {
 			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		if ix, pending := d.PendingInteraction(r.PathValue("id")); voice.NeedsGesture(ix, pending, res) && d.Spoken(r, body) {
+			writeErrCode(w, http.StatusForbidden, voice.CodeGestureRequired, voice.ErrGestureRequired)
 			return
 		}
 		r, ok := d.HandoffGate(w, r, r.PathValue("id"), res) // who may approve a hand-off card (secret_handoff.go)

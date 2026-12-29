@@ -38,3 +38,8 @@ func (h *Hub) withVerifiedVoiceOrigin(r *http.Request) *http.Request {
 	}
 	return r
 }
+
+// spoken reports whether voice made p's request: it is marked so, or a voice extension sent it.
+func (h *Hub) spoken(p principal, r *http.Request, body []byte) bool {
+	return p.Role == roleExtension && voice.IsExtension(h.extReportOf(p.Manager), p.Extension) || voice.Spoken(r, body)
+}

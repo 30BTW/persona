@@ -3,6 +3,7 @@ package hub
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/coder/websocket"
@@ -371,4 +373,81 @@ func (h *Hub) notifyInteraction(owner string, ix proto.Interaction, machine stri
 
 func (h *Hub) notifyInteractionAt(owner string, ix proto.Interaction, machine string, linkCovered bool, level, key string) {
 	h.notifyInteractionFor(owner, "", ix, machine, linkCovered, level, key, "", "", "")
+}
+
+// A card reaches the worn headset first, over the Space Pro client's own frames, byte for byte as
+// SpatialResidentAssistantTest expects them. The phone and the Mac wait for its receipt; the timing is hub/push/headsetalert's.
+func TestXRHeadsetFirst(t *testing.T) {
+	const (
+		wearing = `{"type":"wearing_state","state":"on_head","can_present":true,"seq":1800000000000,"ttl_ms":45000,"source":"screen"}`
+		shown   = `{"type":"interaction_seen","interaction_id":"card-1","created_at":"2026-12-29T08:00:00.123456789Z","surface":"headset_card","engagement":"shown"}`
+		card    = "notify card-1 card"
+	)
+	ix := proto.Interaction{ID: "card-1", MachineID: "box", SessionID: "s1", Kind: proto.IxPermission, ToolName: "Bash", Summary: "run",
+		CreatedAt: time.Date(2026, 12, 29, 8, 0, 0, 123456789, time.UTC)}
+	for _, tc := range []struct {
+		name  string
+		left  time.Duration // until the card expires
+		act   func(h *Hub, headset *client)
+		wait  time.Duration
+		phone bool
+		mac   string
+	}{
+		{"shown", time.Hour, func(h *Hub, c *client) { h.onClientMessage(t.Context(), c, []byte(shown)) }, 14 * time.Second, false, "held true"},
+		{"shown but left alone", time.Hour, func(h *Hub, c *client) { h.onClientMessage(t.Context(), c, []byte(shown)) }, 15 * time.Second, true, "held true, released false, " + card},
+		{"never shown", time.Hour, func(*Hub, *client) {}, 2 * time.Second, true, "released false, " + card},
+		{"disconnected", time.Hour, (*Hub).dropClient, 0, true, "released false, " + card},
+		{"resolved", time.Hour, func(h *Hub, _ *client) { h.broadcastInteractionResolved(ix, proto.NewInteractionResolvedEvent(ix)) }, time.Minute, false, "ended false, interaction_resolved card-1"},
+		{"about to expire", 30 * time.Second, func(*Hub, *client) {}, 0, true, card},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h, sink, stop := localFleetLoop(t)
+				stop()
+				disablePushGradingForTest(t, h.push)
+				connect := func(device, form string) *client {
+					c := &client{device: device, role: roleFull, desktop: form == "mac", out: make(chan []byte, 32)}
+					addTestClient(h, c)
+					h.onClientMessage(t.Context(), c, []byte(`{"type":"client_hello","features":["ws_notify","xr_presence_v1"],"device_form_factor":"`+form+`"}`))
+					return c
+				}
+				headset, phone, mac := connect("headset", "xr"), connect("phone", "phone"), connect("mac", "mac")
+				defer h.reported.headsets.Gone(headset)
+				h.onClientMessage(t.Context(), headset, []byte(wearing))
+				got := func(c *client) string {
+					var frames []string
+					synctest.Wait()
+					for len(c.out) > 0 {
+						var m map[string]any
+						requireNoError(t, json.Unmarshal(<-c.out, &m))
+						switch m["type"] {
+						case "client_hello_ack":
+						case "alert_lease":
+							frames = append(frames, fmt.Sprint(m["phase"], " ", m["mute_mac_banner"]))
+						case "notify":
+							frames = append(frames, fmt.Sprint("notify ", m["interaction_id"], " ", m["proactive_surface"]))
+						default:
+							frames = append(frames, fmt.Sprint(m["type"], " ", m["id"]))
+						}
+					}
+					return strings.Join(frames, ", ")
+				}
+				ix.ExpiresAt = time.Now().Add(tc.left)
+				h.notifyInteraction(assistantwire.AssistantID, ix, "box", false)
+				requireEqual(t, got(headset), card, "the headset")
+				if tc.left >= time.Minute {
+					requireEqual(t, len(phone.out)-1+len(mac.out)-1+sink.count("phone", "alert", ""), 0, "alerts before the receipt")
+				}
+				tc.act(h, headset)
+				<-time.After(tc.wait)
+				requireEqual(t, got(mac), tc.mac, "the Mac")
+				requireEqual(t, strings.Contains(got(phone), card), tc.phone, "the phone's socket")
+				requireEqual(t, sink.count("phone", "alert", "") > 0, tc.phone, "the phone's push")
+				if tc.name == "shown" { // a to-do that waits for the owner goes the same way
+					h.notifyDecide(assistantwire.AssistantID, "box", "box", "s2", "Decide", "Do it?", assistantwire.NotifyTodo{ID: "td_1", AskedAt: time.Now()})
+					requireEqual(t, got(headset) != "" && got(phone) == "" && sink.count("phone", "alert", "") == 0, true, "the to-do is on the headset alone")
+				}
+			})
+		})
+	}
 }
