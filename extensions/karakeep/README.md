@@ -41,8 +41,9 @@ or mirrored in this version.
   pages or repeated cursors.
 - On the bookmarks page, popular tags from the loaded list are shown as bounded quick filters
   (a segmented control on UI version 2+, buttons on older apps). Selecting a tag filters the
-  current list, shows the active tag with its match count, and offers **Clear tag filter**; the
-  filter survives opening a bookmark and returning to the list.
+  current list, shows the active tag with its match count on the current page, and offers
+  **Clear tag filter**; the filter survives opening a bookmark and returning to the list. Tags
+  carrying credential material are omitted from the quick filters.
 - On a bookmark with visible highlights or a personal note, the detail page offers **Show
   Markdown highlights and notes** / **Hide Markdown highlights and notes**. The export contains
   the bookmark title, a safe HTTPS link, the optional personal note, each whole highlight as a

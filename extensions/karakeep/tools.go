@@ -65,9 +65,6 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		ctx = context.Background()
 	}
 	c, _, _ := a.deps()
-	if c.base == "" || c.token == "" {
-		return "", errNotConfigured
-	}
 	switch name {
 	case "karakeep_tags":
 		return a.callTagsTool(ctx, c, raw)

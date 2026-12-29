@@ -93,9 +93,6 @@ func decodeTagsArgs(raw json.RawMessage) (tagsArgs, error) {
 }
 
 func (a *app) callTagsTool(ctx context.Context, c *client, raw json.RawMessage) (string, error) {
-	if c == nil || c.base == "" || c.token == "" {
-		return "", errNotConfigured
-	}
 	in, err := decodeTagsArgs(raw)
 	if err != nil {
 		return "", err
@@ -127,6 +124,9 @@ func (a *app) callTagsTool(ctx context.Context, c *client, raw json.RawMessage) 
 	}
 	favouritedOnly := in.FavouritedOnly.set && in.FavouritedOnly.val
 	includeArchived := in.IncludeArchived.set && in.IncludeArchived.val
+	if c == nil || c.base == "" || c.token == "" {
+		return "", errNotConfigured
+	}
 	scan, err := scanTagBookmarks(ctx, c, pages)
 	a.recordFor(c, err)
 	if err != nil {

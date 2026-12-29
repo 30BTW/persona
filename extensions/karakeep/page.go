@@ -232,6 +232,11 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		// Changing the filter resets the cursor so the filtered list starts
 		// from the first page instead of following the previous next cursor.
 		st.Mode, st.Cursor, st.Tag, st.ShowMarkdown = "list", "", clean, false
+	case "clear-tag":
+		if st.Mode != "" && st.Mode != "list" {
+			return nil, errors.New("tag filter is only available in the list view")
+		}
+		st.Mode, st.Cursor, st.Tag, st.ShowMarkdown = "list", "", "", false
 	case "markdown":
 		if st.Mode != "detail" || validID(st.BookmarkID) != nil {
 			return nil, errors.New("bookmark is required")
@@ -358,18 +363,26 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		if st.DraftID == "" {
 			st.DraftID = randomID()
 		}
-		clean := pageState{Mode: "detail", Query: st.Query, BookmarkID: st.BookmarkID, DraftID: st.DraftID, Tag: st.Tag, ShowMarkdown: st.ShowMarkdown}
+		stateTag := ""
+		if st.Tag != "" && redactSecrets(cleanInlineText(st.Tag), c.token) == cleanInlineText(st.Tag) {
+			stateTag = st.Tag
+		}
+		clean := pageState{Mode: "detail", Query: st.Query, BookmarkID: st.BookmarkID, DraftID: st.DraftID, Tag: stateTag, ShowMarkdown: st.ShowMarkdown}
 		if _, err := encodeBoundedState(clean); err != nil {
 			return nil, err
 		}
-		return detailView(r, clean, item, highlights), nil
+		return detailViewWithToken(r, clean, item, highlights, c.token), nil
 	}
 	page, err := c.bookmarks(ctx, st.Query, st.Cursor, pageLimit)
 	a.recordFor(c, err)
 	if err != nil {
 		return nil, err
 	}
-	listState := pageState{Mode: st.Mode, Query: st.Query, Cursor: st.Cursor, Tag: st.Tag}
+	stateTag := ""
+	if st.Tag != "" && redactSecrets(cleanInlineText(st.Tag), c.token) == cleanInlineText(st.Tag) {
+		stateTag = st.Tag
+	}
+	listState := pageState{Mode: st.Mode, Query: st.Query, Cursor: st.Cursor, Tag: stateTag}
 	stateStr := encodeState(listState)
 	v := &wire.View{Title: t.bookmarks, State: stateStr, Search: &wire.Search{Placeholder: t.search, Value: st.Query, Action: wire.Action{ID: "search"}}}
 	section := wire.Section{Items: []wire.Component{{
@@ -397,8 +410,8 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 			section.Items = append(section.Items, wire.Component{
 				Type:     wire.ComponentRow,
 				Key:      key,
-				Title:    clipText(item.displayTitle(), 2000),
-				Subtitle: clipText(sanitizeSingleLine(item.kind()), 2000),
+				Title:    clipText(redactSecrets(cleanInlineText(item.displayTitle()), c.token), 2000),
+				Subtitle: clipText(redactSecrets(cleanInlineText(item.kind()), c.token), 2000),
 				Action:   &wire.Action{ID: "detail", Values: map[string]string{"id": item.ID}},
 			})
 			displayed++
@@ -417,13 +430,15 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	}
 	if page.NextCursor != nil && *page.NextCursor != "" && validCursor(*page.NextCursor) == nil {
 		nextState := pageState{Mode: listState.Mode, Query: listState.Query, Cursor: *page.NextCursor, Tag: listState.Tag}
-		if nextStateStr := encodeState(nextState); nextStateStr != "" && len(nextStateStr) <= wire.StateMost {
+		// Only offer Load more when the complete next state, including its
+		// cursor, fits the wire limit; a degraded state would drop the cursor.
+		if nextStateStr, err := encodeBoundedState(nextState); err == nil {
 			v.State = nextStateStr
 			section.More = &wire.More{Title: t.more, Action: wire.Action{ID: "more"}}
 		}
 	}
 	v.Sections = []wire.Section{section}
-	if tagSection := listTagSection(r, t, loaded, st.Tag, displayed); tagSection != nil {
+	if tagSection := listTagSection(r, t, loaded, st.Tag, displayed, c.token); tagSection != nil {
 		v.Sections = append(v.Sections, *tagSection)
 	}
 	return v, nil
@@ -434,13 +449,21 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 // when every choice title fits the segmented 12-character limit; older apps
 // and labels that would be truncated get buttons instead. The section is
 // appended after the bookmark list so the list stays the first section.
-func listTagSection(r *ext.UIRequest, t *texts, loaded []bookmark, active string, matched int) *wire.Section {
+func listTagSection(r *ext.UIRequest, t *texts, loaded []bookmark, active string, matched int, token string) *wire.Section {
 	var popular []tagStat
+	var popularTitles []string
 	for _, ts := range aggregateTags(loaded) {
 		if utf8.RuneCountInString(ts.Name) > maxTagRunes {
 			continue
 		}
+		clean := cleanInlineText(ts.Name)
+		// Tags carrying credential material are never offered as quick filters,
+		// so neither raw nor reversible secret values reach the client.
+		if redactSecrets(clean, token) != clean {
+			continue
+		}
 		popular = append(popular, ts)
+		popularTitles = append(popularTitles, redactSecrets(clean, token))
 		if len(popular) >= maxQuickTags {
 			break
 		}
@@ -448,26 +471,29 @@ func listTagSection(r *ext.UIRequest, t *texts, loaded []bookmark, active string
 	if len(popular) == 0 && active == "" {
 		return nil
 	}
+	activeClean := cleanInlineText(active)
+	activeSecret := active != "" && redactSecrets(activeClean, token) != activeClean
+	activeDisplay := clipText(redactSecrets(activeClean, token), maxTagRunes)
 	sec := &wire.Section{Title: t.tagFilter}
 	if active != "" {
 		sec.Items = append(sec.Items, wire.Component{
 			Type: wire.ComponentText, Style: wire.TextStyleSecondary,
-			Text: clipText(fmt.Sprintf(t.activeTag, clipText(active, maxTagRunes), matched), 1800),
+			Text: clipText(fmt.Sprintf(t.activeTag, activeDisplay, matched), 1800),
 		})
 	}
 	if len(popular) > 0 {
 		activeValue := tagAllValue
-		if active != "" {
+		if active != "" && !activeSecret {
 			activeValue = active
 		}
 		// Segmented choice titles are limited to 12 characters. Fall back to
-		// buttons when any label would be truncated, so two long tags never
-		// render as the same clipped choice.
-		segmented := r != nil && r.UIVersion >= minSegmentedUIVersion &&
-			utf8.RuneCountInString(t.allTags) <= 12 && utf8.RuneCountInString(active) <= 12
+		// buttons when any displayed label would be truncated or the active
+		// tag carries a secret, so no secret value reaches a choice.
+		segmented := r != nil && r.UIVersion >= minSegmentedUIVersion && !activeSecret &&
+			utf8.RuneCountInString(t.allTags) <= 12 && utf8.RuneCountInString(activeDisplay) <= 12
 		if segmented {
-			for _, ts := range popular {
-				if utf8.RuneCountInString(ts.Name) > 12 {
+			for _, title := range popularTitles {
+				if utf8.RuneCountInString(title) > 12 {
 					segmented = false
 					break
 				}
@@ -476,7 +502,7 @@ func listTagSection(r *ext.UIRequest, t *texts, loaded []bookmark, active string
 		if segmented {
 			choices := []wire.Choice{{Value: tagAllValue, Title: t.allTags}}
 			activeIn := active == ""
-			for _, ts := range popular {
+			for i, ts := range popular {
 				if len(choices) >= 5 {
 					break
 				}
@@ -485,26 +511,26 @@ func listTagSection(r *ext.UIRequest, t *texts, loaded []bookmark, active string
 					value = active
 					activeIn = true
 				}
-				choices = append(choices, wire.Choice{Value: value, Title: ts.Name})
+				choices = append(choices, wire.Choice{Value: value, Title: popularTitles[i]})
 			}
 			if active != "" && !activeIn {
 				if len(choices) >= 5 {
 					choices = choices[:4]
 				}
-				choices = append(choices, wire.Choice{Value: activeValue, Title: active})
+				choices = append(choices, wire.Choice{Value: activeValue, Title: activeDisplay})
 			}
 			sec.Items = append(sec.Items, wire.Component{Type: wire.ComponentSegmented, Name: "tag", Choices: choices, Value: activeValue, Action: &wire.Action{ID: "tag"}})
 		} else {
-			for _, ts := range popular {
+			for i, ts := range popular {
 				sec.Items = append(sec.Items, wire.Component{
-					Type: wire.ComponentButton, Title: clipText(ts.Name, 200),
+					Type: wire.ComponentButton, Title: clipText(popularTitles[i], 200),
 					Action: &wire.Action{ID: tagActionPrefix + ts.Name, Values: map[string]string{"tag": ts.Name}},
 				})
 			}
 		}
 	}
 	if active != "" {
-		sec.Items = append(sec.Items, wire.Component{Type: wire.ComponentButton, Title: t.clearTag, Action: &wire.Action{ID: "tag", Values: map[string]string{"tag": ""}}})
+		sec.Items = append(sec.Items, wire.Component{Type: wire.ComponentButton, Title: t.clearTag, Action: &wire.Action{ID: "clear-tag"}})
 	}
 	return sec
 }
@@ -614,7 +640,11 @@ type markdownExport struct {
 // characters are removed, and highlight blocks are added only when the whole
 // block fits within maxMarkdownBytes and maxMarkdownRunes.
 func buildMarkdownExport(item bookmark, highlights []highlight, t *texts) markdownExport {
-	title := strings.TrimSpace(cleanInlineText(item.displayTitle()))
+	return buildMarkdownExportWithToken(item, highlights, t, "")
+}
+
+func buildMarkdownExportWithToken(item bookmark, highlights []highlight, t *texts, token string) markdownExport {
+	title := strings.TrimSpace(cleanInlineText(redactSecretsMultiline(item.displayTitle(), token)))
 	if title == "" {
 		title = t.bookmarks
 	}
@@ -630,7 +660,7 @@ func buildMarkdownExport(item bookmark, highlights []highlight, t *texts) markdo
 		}
 	}
 	noteWritten := false
-	note := strings.TrimSpace(cleanMultilineText(item.Note))
+	note := strings.TrimSpace(cleanMultilineText(redactSecretsMultiline(item.Note, token)))
 	if note != "" {
 		const prefix, suffix = "Note: ", "\n\n"
 		remainingBytes := maxMarkdownBytes - b.Len() - len(prefix) - len(suffix)
@@ -646,8 +676,8 @@ func buildMarkdownExport(item bookmark, highlights []highlight, t *texts) markdo
 	}
 	var blocks []string
 	for _, h := range highlights {
-		content := strings.TrimSpace(cleanMultilineText(h.Text))
-		note := strings.TrimSpace(cleanInlineText(h.Note))
+		content := strings.TrimSpace(cleanMultilineText(redactSecretsMultiline(h.Text, token)))
+		note := strings.TrimSpace(cleanInlineText(redactSecretsMultiline(h.Note, token)))
 		if content == "" && note == "" {
 			continue
 		}
@@ -747,20 +777,24 @@ func markdownComponent(r *ext.UIRequest, text string) wire.Component {
 }
 
 func detailView(r *ext.UIRequest, st pageState, item bookmark, highlights []highlight) *wire.View {
+	return detailViewWithToken(r, st, item, highlights, "")
+}
+
+func detailViewWithToken(r *ext.UIRequest, st pageState, item bookmark, highlights []highlight, token string) *wire.View {
 	locale := ""
 	if r != nil {
 		locale = r.Locale
 	}
 	t := textsFor(locale)
 	own := ownHighlights(item, st.BookmarkID, highlights)
-	md := buildMarkdownExport(item, own, t)
+	md := buildMarkdownExportWithToken(item, own, t, token)
 	if !md.HasContent {
 		st.ShowMarkdown = false
 	}
 	items := []wire.Component{}
-	title := clipText(item.displayTitle(), 2000)
+	title := clipText(redactSecrets(cleanInlineText(item.displayTitle()), token), 2000)
 	confirmTitle := clipText(sanitizeSingleLine(title), 1800)
-	if kind := clipText(sanitizeSingleLine(item.kind()), 2000); kind != "" {
+	if kind := clipText(redactSecrets(cleanInlineText(item.kind()), token), 2000); kind != "" {
 		items = append(items, wire.Component{Type: wire.ComponentText, Text: kind, Style: wire.TextStyleSecondary})
 	}
 	if link, ok := normalizedHTTPSLink(item.link()); ok {
@@ -786,19 +820,19 @@ func detailView(r *ext.UIRequest, st pageState, item bookmark, highlights []high
 		v.Sections = append(v.Sections, wire.Section{Title: t.markdownTitle, Items: mdItems})
 		used += len(mdItems)
 	}
-	if note := capComponents(textComponents(sanitizeMultilineText(item.Note)), maxNoteItems); len(note) > 0 {
+	if note := capComponents(textComponents(sanitizeMultilineText(redactSecretsMultiline(item.Note, token))), maxNoteItems); len(note) > 0 {
 		used += len(note)
 		v.Sections = append(v.Sections, wire.Section{Title: t.note, Items: note})
 	}
-	if body := capComponents(textComponents(sanitizeMultilineText(item.Content.Text)), maxTextItems); len(body) > 0 {
+	if body := capComponents(textComponents(sanitizeMultilineText(redactSecretsMultiline(item.Content.Text, token))), maxTextItems); len(body) > 0 {
 		used += len(body)
 		v.Sections = append(v.Sections, wire.Section{Title: t.text, Items: body})
 	}
 	section := wire.Section{Title: t.highlights}
 	highlightBudget := maxViewItems - used
 	for _, h := range own {
-		section.Items = append(section.Items, textComponents(sanitizeMultilineText(h.Text))...)
-		section.Items = append(section.Items, textComponents(sanitizeMultilineText(h.Note))...)
+		section.Items = append(section.Items, textComponents(sanitizeMultilineText(redactSecretsMultiline(h.Text, token)))...)
+		section.Items = append(section.Items, textComponents(sanitizeMultilineText(redactSecretsMultiline(h.Note, token)))...)
 		if len(section.Items) > highlightBudget {
 			break
 		}

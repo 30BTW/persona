@@ -1,11 +1,13 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/wire"
 )
 
@@ -565,5 +567,178 @@ func TestDetailControlOnlyHighlightsResetMarkdownState(t *testing.T) {
 	}
 	if findComponent(v, func(c wire.Component) bool { return c.Action != nil && c.Action.ID == "markdown" }) != nil || markdownSection(v) != nil {
 		t.Fatalf("invisible highlights exposed markdown export: %+v", v.Sections)
+	}
+}
+
+func TestDetailMarkdownExportRedactsSecretsAndKeepsLines(t *testing.T) {
+	secret := bookmark{
+		ID:    "bm-secret",
+		Title: "",
+		Note:  "Line one " + testKey + "\nLine two\nAuthorization: Bearer topsecret",
+		Content: bookmarkContent{
+			Type: "link",
+			URL:  "https://user:pass@example.com/private",
+			Text: "Body",
+		},
+	}
+	hs := []highlight{{
+		ID:         "h1",
+		BookmarkID: "bm-secret",
+		Text:       "Quote " + testKey + "\nSecond quote line https://user:other@example.com/x",
+		Note:       "Highlight note Authorization: Basic dXNlcjpwYXNz",
+	}}
+	f := newTaggedKarakeep(t, map[string]bookmarkPage{"": {Bookmarks: []bookmark{secret}}})
+	f.setHighlights("bm-secret", hs)
+	a := f.app()
+	v, err := a.page(t.Context(), uiRequest("en", 6), pageState{Mode: "detail", BookmarkID: "bm-secret", DraftID: "d1", ShowMarkdown: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wire.CheckView(v); err != nil {
+		t.Fatal(err)
+	}
+	text, comp := markdownExportText(v)
+	if comp == nil {
+		t.Fatal("markdown export missing")
+	}
+	for _, leak := range []string{testKey, "user:pass", "user:other", "topsecret", "dXNlcjpwYXNz"} {
+		if strings.Contains(text, leak) {
+			t.Fatalf("markdown export leaks %q:\n%s", leak, text)
+		}
+		raw, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), leak) {
+			t.Fatalf("detail view leaks %q: %s", leak, raw)
+		}
+	}
+	for _, want := range []string{
+		"# https://[REDACTED]@example.com/private",
+		"Note: Line one [REDACTED]\nLine two\nAuthorization: [REDACTED]",
+		"> Quote [REDACTED]",
+		"> Second quote line https://[REDACTED]@example.com/x",
+		"Note: Highlight note Authorization: [REDACTED]",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("redacted markdown export missing %q:\n%s", want, text)
+		}
+	}
+}
+
+func TestListTagDisplayRedactsSecrets(t *testing.T) {
+	secretTag := "Bearer " + testKey
+	shortSecret := testKey
+	f := newTaggedKarakeep(t, map[string]bookmarkPage{
+		"": {Bookmarks: []bookmark{
+			pageTestBookmark("bm-1", []string{"reading", secretTag, shortSecret}, false, false),
+			pageTestBookmark("bm-2", []string{"reading", secretTag, shortSecret}, false, false),
+		}},
+	})
+	a := f.app()
+	for _, version := range []int{1, 2, 6} {
+		r := uiRequest("en", version)
+		v, err := a.page(t.Context(), r, pageState{Mode: "list"})
+		if err != nil {
+			t.Fatalf("v%d: %v", version, err)
+		}
+		if err := wire.CheckView(v); err != nil {
+			t.Fatalf("v%d: %v", version, err)
+		}
+		// Secret tags are skipped from quick filters; only the safe tag remains.
+		if findComponent(v, func(c wire.Component) bool {
+			return strings.Contains(c.Title, "Bearer") || strings.Contains(c.Text, "Bearer")
+		}) != nil {
+			t.Fatalf("v%d secret tag rendered in quick filter: %+v", version, v.Sections)
+		}
+		if version == 1 {
+			if findComponent(v, func(c wire.Component) bool {
+				return c.Type == wire.ComponentButton && c.Title == "reading" && c.Action != nil && c.Action.ID == tagActionPrefix+"reading"
+			}) == nil {
+				t.Fatalf("v1 safe tag button missing: %+v", v.Sections)
+			}
+		} else {
+			seg := findComponent(v, func(c wire.Component) bool { return c.Type == wire.ComponentSegmented })
+			if seg == nil || len(seg.Choices) != 2 || seg.Choices[1].Title != "reading" || seg.Choices[1].Value != "reading" {
+				t.Fatalf("v%d segmented choices = %+v", version, seg)
+			}
+		}
+		for _, s := range v.Sections {
+			for _, item := range s.Items {
+				for _, field := range []string{item.Title, item.Text, item.Subtitle, item.Detail} {
+					if strings.Contains(field, testKey) {
+						t.Fatalf("v%d display leaks secret: %q", version, field)
+					}
+				}
+				for _, ch := range item.Choices {
+					if strings.Contains(ch.Title, testKey) || strings.Contains(ch.Value, testKey) {
+						t.Fatalf("v%d choice leaks secret: %+v", version, ch)
+					}
+				}
+			}
+		}
+		raw, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), testKey) {
+			t.Fatalf("v%d list view leaks secret: %s", version, raw)
+		}
+
+		// An active tag carrying a secret shows redacted copy, omits the raw
+		// value from state and offers no secret choice value.
+		for _, activeTag := range []string{secretTag, shortSecret} {
+			av, err := a.page(t.Context(), r, pageState{Mode: "list", Tag: activeTag})
+			if err != nil {
+				t.Fatalf("v%d active %q: %v", version, activeTag, err)
+			}
+			if err := wire.CheckView(av); err != nil {
+				t.Fatalf("v%d active %q: %v", version, activeTag, err)
+			}
+			if got := len(rowKeys(av.Sections[0])); got != 2 {
+				t.Fatalf("v%d active %q rows = %d, want 2", version, activeTag, got)
+			}
+			active := findComponent(av, func(c wire.Component) bool {
+				return c.Type == wire.ComponentText && strings.Contains(c.Text, "[REDACTED]") && strings.Contains(c.Text, "on this page")
+			})
+			if active == nil || strings.Contains(active.Text, testKey) {
+				t.Fatalf("v%d active %q tag text not redacted: %+v", version, activeTag, av.Sections)
+			}
+			if findComponent(av, func(c wire.Component) bool { return c.Type == wire.ComponentSegmented }) != nil {
+				t.Fatalf("v%d active %q used segmented with a secret tag: %+v", version, activeTag, av.Sections)
+			}
+			raw, err := json.Marshal(av)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(raw), testKey) {
+				t.Fatalf("v%d active %q view leaks secret: %s", version, activeTag, raw)
+			}
+			st, err := readState(&ext.UIRequest{UIParams: wire.UIParams{State: av.State}})
+			if err != nil {
+				t.Fatalf("v%d active %q state: %v", version, activeTag, err)
+			}
+			if st.Tag != "" {
+				t.Fatalf("v%d active %q wrote raw tag into state: %+v", version, activeTag, st)
+			}
+			// The dedicated clear action still clears the secret filter.
+			res, err := a.action(t.Context(), withAction(uiRequest("en", version), "clear-tag", pageState{Mode: "list", Tag: activeTag}))
+			if err != nil || res.View == nil {
+				t.Fatalf("v%d clear secret tag: %v", version, err)
+			}
+			if err := wire.CheckView(res.View); err != nil {
+				t.Fatal(err)
+			}
+			if got := len(rowKeys(res.View.Sections[0])); got != 2 {
+				t.Fatalf("v%d clear secret tag rows = %d, want 2", version, got)
+			}
+			raw, err = json.Marshal(res.View)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(raw), testKey) {
+				t.Fatalf("v%d clear secret tag view leaks secret: %s", version, raw)
+			}
+		}
 	}
 }

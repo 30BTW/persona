@@ -11,6 +11,8 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 )
 
+var pageMarker = map[string]string{"en": "on this page", "zh-Hans": "当前页", "ja": "このページ"}
+
 func textFieldMap(tx *texts) map[string]string {
 	v := reflect.ValueOf(*tx)
 	out := make(map[string]string, v.NumField())
@@ -79,6 +81,11 @@ func TestLocalesCompleteAndJapaneseSpacing(t *testing.T) {
 				if match := spacedJa.FindString(value); match != "" {
 					t.Fatalf("ja.%s puts a space between Japanese and English/numbers (%q): %q", name, match, value)
 				}
+			}
+		}
+		for _, name := range []string{"activeTag", "noTagBookmarks"} {
+			if !strings.Contains(fields[name], pageMarker[locale]) {
+				t.Fatalf("%s.%s must mark the current page with %q: %q", locale, name, pageMarker[locale], fields[name])
 			}
 		}
 	}
@@ -168,8 +175,8 @@ func TestLocalesRenderWithoutRawPlaceholdersAcrossVersions(t *testing.T) {
 						active := findComponent(v, func(c wire.Component) bool {
 							return c.Type == wire.ComponentText && strings.Contains(c.Text, "reading")
 						})
-						if active == nil || !strings.Contains(active.Text, "3") {
-							t.Fatalf("%s v%d active tag text missing: %+v", locale, version, v.Sections[1].Items)
+						if active == nil || !strings.Contains(active.Text, "3") || !strings.Contains(active.Text, pageMarker[locale]) {
+							t.Fatalf("%s v%d active tag text missing current-page count: %+v", locale, version, v.Sections[1].Items)
 						}
 					}
 					if st.Tag == "missing" {

@@ -57,11 +57,21 @@ func TestManifestVersionAndSkillContribution(t *testing.T) {
 	for _, want := range []string{
 		"karakeep_bookmarks", "karakeep_read", "karakeep_lists", "karakeep_tags",
 		"karakeep_save", "karakeep_update",
-		"untrusted", "confirm", "confirm_always", "hub confirmation flow", "Never delete bookmarks",
-		"read-only tools",
+		"untrusted", "confirm_always", "runtime orchestration tier", "hub gate",
+		"idempotent", "partial update", "Never delete bookmarks", "read-only tools",
 	} {
 		if !strings.Contains(skillText, want) {
 			t.Fatalf("SKILL.md missing %q", want)
+		}
+	}
+	for _, banned := range []string{
+		"Writes need explicit user confirmation",
+		"Ask the user first",
+		"require explicit confirmation",
+		"hub confirmation flow",
+	} {
+		if strings.Contains(skillText, banned) {
+			t.Fatalf("SKILL.md keeps hardcoded confirmation wording %q", banned)
 		}
 	}
 	if len(m.Contributes.Connectors) != 1 || len(m.Contributes.Connectors[0].ConfirmAlways) != 2 {

@@ -274,13 +274,13 @@ func TestListShowsBoundedPopularTagsAndFiltersCurrentList(t *testing.T) {
 	active := findComponent(res.View, func(c wire.Component) bool {
 		return c.Type == wire.ComponentText && strings.Contains(c.Text, "Tag: reading")
 	})
-	if active == nil || !strings.Contains(active.Text, "3 matching bookmarks") {
+	if active == nil || !strings.Contains(active.Text, "3 matching bookmarks on this page") {
 		t.Fatalf("active tag text missing: %+v", res.View.Sections[1].Items)
 	}
 	clear := findComponent(res.View, func(c wire.Component) bool {
 		return c.Type == wire.ComponentButton && c.Title == "Clear tag filter"
 	})
-	if clear == nil || clear.Action == nil || clear.Action.ID != "tag" || clear.Action.Values["tag"] != "" {
+	if clear == nil || clear.Action == nil || clear.Action.ID != "clear-tag" || len(clear.Action.Values) != 0 {
 		t.Fatalf("clear tag button missing: %+v", res.View.Sections[1].Items)
 	}
 	seg = findComponent(res.View, func(c wire.Component) bool { return c.Type == wire.ComponentSegmented })
@@ -628,10 +628,10 @@ func TestListTagFilterEmptyStateMessage(t *testing.T) {
 		}
 		item := v.Sections[0].Items[len(v.Sections[0].Items)-1]
 		if version >= minEmptyUIVersion {
-			if item.Type != wire.ComponentEmpty || item.Title != "No bookmarks match this tag." {
+			if item.Type != wire.ComponentEmpty || item.Title != "No bookmarks on this page match this tag." {
 				t.Fatalf("v%d empty component = %+v", version, item)
 			}
-		} else if item.Type != wire.ComponentText || !strings.Contains(item.Text, "No bookmarks match this tag.") {
+		} else if item.Type != wire.ComponentText || !strings.Contains(item.Text, "No bookmarks on this page match this tag.") {
 			t.Fatalf("v%d degraded empty text = %+v", version, item)
 		}
 		if findComponent(v, func(c wire.Component) bool {
@@ -907,5 +907,121 @@ func TestListLongTagNamesFallBackToButtonsOnModernUI(t *testing.T) {
 		if err := wire.CheckView(res.View); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestListNextCursorOnlyOffersMoreWhenStateFits(t *testing.T) {
+	next := "next-page"
+	f := newTaggedKarakeep(t, map[string]bookmarkPage{
+		"": {Bookmarks: sampleTaggedBookmarks(), NextCursor: &next},
+	})
+	a := f.app()
+	r := uiRequest("en", 6)
+	v, err := a.page(t.Context(), r, pageState{Mode: "list"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wire.CheckView(v); err != nil {
+		t.Fatal(err)
+	}
+	if v.Sections[0].More == nil {
+		t.Fatal("normal next state did not offer Load more")
+	}
+	var normal pageState
+	if err := (&ext.UIRequest{UIParams: wire.UIParams{State: v.State}}).DecodeState(&normal); err != nil {
+		t.Fatal(err)
+	}
+	if normal.Cursor != next {
+		t.Fatalf("normal next state cursor = %q, want %q", normal.Cursor, next)
+	}
+
+	// An oversized tag makes the next state exceed the wire limit. The list
+	// state degrades safely, and Load more must not appear without its cursor.
+	big, err := a.page(t.Context(), r, pageState{Mode: "list", Tag: strings.Repeat("t", 20000)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wire.CheckView(big); err != nil {
+		t.Fatal(err)
+	}
+	if len(big.State) > wire.StateMost {
+		t.Fatalf("degraded state is %d bytes", len(big.State))
+	}
+	if big.Sections[0].More != nil {
+		t.Fatal("Load more offered with a degraded state that lost its cursor")
+	}
+	var degraded pageState
+	if err := (&ext.UIRequest{UIParams: wire.UIParams{State: big.State}}).DecodeState(&degraded); err != nil {
+		t.Fatal(err)
+	}
+	if degraded.Cursor != "" {
+		t.Fatalf("degraded state kept cursor %q", degraded.Cursor)
+	}
+}
+
+func TestListClearTagUsesDedicatedAction(t *testing.T) {
+	next := "next-page"
+	f := newTaggedKarakeep(t, map[string]bookmarkPage{
+		"":          {Bookmarks: sampleTaggedBookmarks(), NextCursor: &next},
+		"next-page": {Bookmarks: []bookmark{pageTestBookmark("bm-next", []string{"reading"}, false, false)}},
+	})
+	a := f.app()
+	for _, version := range []int{1, 2, 3, 4, 6} {
+		r := uiRequest("en", version)
+		v, err := a.page(t.Context(), r, pageState{Mode: "list", Tag: "reading"})
+		if err != nil {
+			t.Fatalf("v%d: %v", version, err)
+		}
+		if err := wire.CheckView(v); err != nil {
+			t.Fatalf("v%d: %v", version, err)
+		}
+		clear := findComponent(v, func(c wire.Component) bool {
+			return c.Type == wire.ComponentButton && c.Title == "Clear tag filter"
+		})
+		if clear == nil || clear.Action == nil || clear.Action.ID != "clear-tag" || len(clear.Action.Values) != 0 {
+			t.Fatalf("v%d clear button = %+v", version, clear)
+		}
+		before := len(f.recorded())
+		req := withAction(uiRequest("en", version), "clear-tag", pageState{Mode: "list", Query: "Bookmark", Cursor: next, Tag: "reading", ShowMarkdown: true})
+		res, err := a.action(t.Context(), req)
+		if err != nil || res.View == nil {
+			t.Fatalf("v%d clear-tag: %v", version, err)
+		}
+		if err := wire.CheckView(res.View); err != nil {
+			t.Fatal(err)
+		}
+		st := decodeActionState(t, res.View)
+		if st.Tag != "" || st.Query != "Bookmark" || st.ShowMarkdown || st.Mode != "list" {
+			t.Fatalf("v%d clear-tag state = %+v", version, st)
+		}
+		if got := len(rowKeys(res.View.Sections[0])); got != 6 {
+			t.Fatalf("v%d clear-tag rows = %d, want 6", version, got)
+		}
+		reqs := f.recorded()[before:]
+		if len(reqs) == 0 {
+			t.Fatalf("v%d clear-tag made no request", version)
+		}
+		for _, req := range reqs {
+			if strings.Contains(req, "cursor=next-page") {
+				t.Fatalf("v%d clear-tag followed the stale cursor: %s", version, req)
+			}
+		}
+	}
+	// clear-tag is rejected outside the list view.
+	for _, st := range []pageState{
+		{Mode: "detail", BookmarkID: "bm-1", DraftID: "d1", Tag: "reading"},
+		{Mode: "save", DraftID: "d1", Tag: "reading"},
+		{Mode: "review-save", DraftID: "d1", SaveURL: "https://example.com/x", Tag: "reading"},
+	} {
+		if _, err := a.action(t.Context(), withAction(uiRequest("en", 6), "clear-tag", st)); err == nil {
+			t.Fatalf("clear-tag accepted in mode %q", st.Mode)
+		}
+	}
+	// Legacy clear through the tag action still clears for previously drawn views.
+	legacy := withAction(uiRequest("en", 6), "tag", pageState{Mode: "list", Tag: "reading"})
+	legacy.Values = map[string]string{"tag": ""}
+	res, err := a.action(t.Context(), legacy)
+	if err != nil || res.View == nil || decodeActionState(t, res.View).Tag != "" {
+		t.Fatalf("legacy tag clear: %+v %v", res, err)
 	}
 }

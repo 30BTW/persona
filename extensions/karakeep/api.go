@@ -177,7 +177,9 @@ func redactURLUserinfo(text string) string {
 	return b.String()
 }
 
-func redactSecrets(text, token string) string {
+// redactSecretPatterns replaces the API token, proxy credentials, auth headers
+// and URL userinfo with [REDACTED] while preserving line breaks.
+func redactSecretPatterns(text, token string) string {
 	secretSet := map[string]struct{}{}
 	addSecretVariants(secretSet, token)
 	for _, key := range proxyEnvVars {
@@ -202,7 +204,20 @@ func redactSecrets(text, token string) string {
 	text = bearerSecretRe.ReplaceAllString(text, "Bearer [REDACTED]")
 	text = basicSecretRe.ReplaceAllString(text, "Basic [REDACTED]")
 	text = redactURLUserinfo(text)
-	return sanitizeSingleLine(text)
+	// A replaced token inside a header or bearer value ends with its own "]",
+	// which the patterns above may leave doubled.
+	text = strings.ReplaceAll(text, "[REDACTED]]", "[REDACTED]")
+	return text
+}
+
+func redactSecrets(text, token string) string {
+	return sanitizeSingleLine(redactSecretPatterns(text, token))
+}
+
+// redactSecretsMultiline redacts the same secrets as redactSecrets while
+// keeping line breaks, so multiline notes and highlights stay readable.
+func redactSecretsMultiline(text, token string) string {
+	return redactSecretPatterns(text, token)
 }
 
 func sanitizeTransportError(ctx context.Context, err error, token string) error {

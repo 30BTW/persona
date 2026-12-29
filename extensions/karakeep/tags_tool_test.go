@@ -826,3 +826,25 @@ func TestTagsTagURLsAreSafeAndOutputStaysWithinByteLimit(t *testing.T) {
 		t.Fatalf("clipped tag output should end with an ellipsis: %q", out[max(0, len(out)-20):])
 	}
 }
+
+func TestTagsUnconfiguredKeepsValidationAndUnknownToolErrors(t *testing.T) {
+	a := newApp()
+	if _, err := a.callTool(t.Context(), "no_such_tool", json.RawMessage(`{}`)); err == nil || errors.Is(err, errNotConfigured) || !strings.Contains(err.Error(), "no tool no_such_tool") {
+		t.Fatalf("unknown tool on unconfigured app = %v", err)
+	}
+	if _, err := a.callTool(t.Context(), "karakeep_read", json.RawMessage(`{"id":".."}`)); err == nil || errors.Is(err, errNotConfigured) || !strings.Contains(err.Error(), "invalid bookmark ID") {
+		t.Fatalf("invalid ID on unconfigured app = %v", err)
+	}
+	for _, raw := range []string{`{"tag":""}`, `{"tag":null}`, `{"pages":0}`, `{"limit":51}`, `{"unknown":1}`, `{"tag":5}`} {
+		_, err := a.callTool(t.Context(), "karakeep_tags", json.RawMessage(raw))
+		if err == nil || errors.Is(err, errNotConfigured) {
+			t.Fatalf("invalid arguments %s on unconfigured app = %v", raw, err)
+		}
+	}
+	if _, err := a.callTool(t.Context(), "karakeep_tags", json.RawMessage(`{}`)); !errors.Is(err, errNotConfigured) {
+		t.Fatalf("valid unconfigured call = %v", err)
+	}
+	if _, err := a.callTool(t.Context(), "karakeep_lists", nil); !errors.Is(err, errNotConfigured) {
+		t.Fatalf("karakeep_lists unconfigured = %v", err)
+	}
+}
