@@ -61,6 +61,51 @@ struct ChatScrollRecoveryTests {
         #expect(plan == .anchorRow("row-42"))
     }
 
+    // MARK: - Content-offset adjustment during work updates
+
+    @Test func contentOffsetAdjustmentStaysDisabledAtTheNewestEdge() {
+        #expect(ChatListRebuildRestore.disablesContentOffsetAdjustment(
+            follows: true, nearNewest: true, edgeIsNewest: true, userPositioned: false,
+            holding: false, jumping: false
+        ))
+        #expect(ChatListRebuildRestore.disablesContentOffsetAdjustment(
+            follows: true, nearNewest: false, edgeIsNewest: true, userPositioned: false,
+            holding: false, jumping: false
+        ), "the exact-edge behavior does not depend on a fresh near geometry report")
+    }
+
+    @Test func aNearUserGlanceGetsOffsetProtectionWithoutAStoredEdge() {
+        // A 40–70 pt glance is still following and near the newest end, but the user's scroll position has no
+        // `.top` edge. Replacing work rows must not get automatic UIKit offset compensation in that state.
+        #expect(ChatListRebuildRestore.disablesContentOffsetAdjustment(
+            follows: true, nearNewest: true, edgeIsNewest: false, userPositioned: true,
+            holding: false, jumping: false
+        ))
+    }
+
+    @Test func contentOffsetProtectionIsStrictlyScoped() {
+        #expect(!ChatListRebuildRestore.disablesContentOffsetAdjustment(
+            follows: true, nearNewest: false, edgeIsNewest: false, userPositioned: true,
+            holding: false, jumping: false
+        ), "a distant user position keeps the existing behavior")
+        #expect(!ChatListRebuildRestore.disablesContentOffsetAdjustment(
+            follows: false, nearNewest: true, edgeIsNewest: false, userPositioned: true,
+            holding: false, jumping: false
+        ), "reading or a finger on the list is unchanged")
+        #expect(!ChatListRebuildRestore.disablesContentOffsetAdjustment(
+            follows: true, nearNewest: true, edgeIsNewest: false, userPositioned: true,
+            holding: true, jumping: false
+        ), "a held work row keeps its pin")
+        #expect(!ChatListRebuildRestore.disablesContentOffsetAdjustment(
+            follows: true, nearNewest: true, edgeIsNewest: false, userPositioned: true,
+            holding: false, jumping: true
+        ), "a programmatic jump keeps its run")
+        #expect(!ChatListRebuildRestore.disablesContentOffsetAdjustment(
+            follows: true, nearNewest: true, edgeIsNewest: false, userPositioned: false,
+            holding: false, jumping: false
+        ), "an unrelated programmatic point or row position is not treated as a glance")
+    }
+
     // MARK: - Bug 2: Upward paging stuck on folded Background reports
 
     @Test func olderPagingResetsAfterUserDragsAgainPastBackgroundReportsBurst() {

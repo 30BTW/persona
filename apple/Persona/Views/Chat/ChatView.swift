@@ -5513,7 +5513,16 @@ struct ChatView: View {
             if !scratch.presentationActive { transaction.disablesAnimations = true }
             // The flipped list already has an exact edge to follow. Keeping a replaced row by its estimated
             // height lets SwiftUI offset that edge when a live reply becomes several measured transcript rows.
-            if follow.follows, position.edge == .top, !pin.holding, !jumpRun.running {
+            // A short user glance near the newest end has no `.top` edge, but needs the same protection while
+            // work rows and their background-built replacements update.
+            if ChatListRebuildRestore.disablesContentOffsetAdjustment(
+                follows: follow.follows,
+                nearNewest: follow.near,
+                edgeIsNewest: position.edge == .top,
+                userPositioned: position.isPositionedByUser,
+                holding: pin.holding,
+                jumping: jumpRun.running
+            ) {
                 transaction.scrollContentOffsetAdjustmentBehavior = .disabled
             }
         }

@@ -8,6 +8,20 @@ public nonisolated enum ChatListRebuildRestore {
     public static let snapTolerance: CGFloat = 5
     public static let directOffsetRestoreFloor: CGFloat = 400
 
+    /// Whether a content-size transaction must not let UIKit compensate the content offset. The exact newest edge is
+    /// already handled by `ChatView`; a near, user-positioned glance has no stored `.top` edge of its own.
+    public static func disablesContentOffsetAdjustment(
+        follows: Bool,
+        nearNewest: Bool,
+        edgeIsNewest: Bool,
+        userPositioned: Bool,
+        holding: Bool,
+        jumping: Bool
+    ) -> Bool {
+        guard follows, !holding, !jumping else { return false }
+        return edgeIsNewest || (nearNewest && userPositioned)
+    }
+
     public enum Plan: Equatable, Sendable {
         case snapToNewest
         case directOffset(gap: CGFloat, fallbackAnchorID: String?)
