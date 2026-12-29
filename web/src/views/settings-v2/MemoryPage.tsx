@@ -326,6 +326,7 @@ function MemoryPageInner({
           <AboutMeEditor
             notesSaves={notesSaves}
             info={info}
+            readOnly={readOnly}
             onSaved={(notes) => {
               bumpProfileMutation();
               setInfo((cur) => (cur ? { ...cur, notes, notes_effective: notes.trim() } : cur));
@@ -490,13 +491,14 @@ function MemoryPageInner({
         onSettingsChanged={() => setQualityVersion((version) => version + 1)}
       />
 
-      {!hideDirections && <DirectionNotes deps={directionNotes} onOpenPermissions={onOpenPermissions} />}
+      {!hideDirections && <DirectionNotes deps={directionNotes} readOnly={readOnly} onOpenPermissions={onOpenPermissions} />}
 
       {openEntry && (
         <MemoryDialog
           scopedApi={scopedApi}
           key={openEntry.file.name}
           entry={openEntry}
+          readOnly={readOnly}
           onClose={() => setOpen(null)}
           onChanged={() => void loadMemory()}
         />
@@ -509,30 +511,47 @@ function MemoryPageInner({
 function AboutMeEditor({
   notesSaves,
   info,
+  readOnly = false,
   onSaved,
 }: {
   notesSaves: ReturnType<typeof aboutMeSaves>;
   info: MemoryProfileState;
+  readOnly?: boolean;
   onSaved: (notes: string) => void;
 }) {
   const original = info.notes ?? info.notes_effective ?? "";
-  const [text, setText] = useState(() => notesSaves.pending?.value ?? notesSaves.saved ?? original);
-  const [base, setBase] = useState(() => notesSaves.saved ?? original);
+  const [text, setText] = useState(() => (readOnly ? original : notesSaves.pending?.value ?? notesSaves.saved ?? original));
+  const [base, setBase] = useState(() => (readOnly ? original : notesSaves.saved ?? original));
   const [busy, setBusy] = useState(false);
   const changed = text !== base;
   const latest = useRef({ text, changed });
   latest.current = { text, changed };
+  const readOnlyRef = useRef(readOnly);
+  readOnlyRef.current = readOnly;
   const editor = useRef({ generation: 0, mounted: false });
   const onSavedRef = useRef(onSaved);
   onSavedRef.current = onSaved;
 
   const acknowledge = useCallback(
     async (value: string, promise: Promise<boolean>, quiet: boolean, notify = true) => {
+      if (readOnlyRef.current) return;
       const generation = editor.current.generation;
       if (editor.current.mounted) setBusy(true);
       const current = () => notesSaves.current(generation) && (quiet || editor.current.mounted);
       try {
-        if (!(await promise) || !current()) return;
+        const ok = await promise;
+        if (!current() || readOnlyRef.current) return;
+        if (!ok) {
+          if (notify || latest.current.text === value) {
+            toast(
+              t("settings-assistantsettings.about_save_failed", {
+                error: t("settings-assistantsettings.memory_read_only"),
+              }),
+              "error",
+            );
+          }
+          return;
+        }
         if (editor.current.mounted) {
           setBase(value);
           onSavedRef.current(value);
@@ -542,7 +561,7 @@ function AboutMeEditor({
           toast(t(quiet ? "settings-assistantsettings.about_saved" : "settings-assistantsettings.saved_new_chats"), "ok");
         }
       } catch (e) {
-        if (current() && (notify || latest.current.text === value)) {
+        if (current() && !readOnlyRef.current && (notify || latest.current.text === value)) {
           toast(t("settings-assistantsettings.about_save_failed", { error: plainErrorText(e) }), "error");
         }
       } finally {
@@ -553,23 +572,28 @@ function AboutMeEditor({
   );
 
   const save = useCallback(
-    (value = text, quiet = false) => acknowledge(value, notesSaves.save(value), quiet),
+    (value = text, quiet = false) => {
+      if (readOnlyRef.current) return Promise.resolve();
+      return acknowledge(value, notesSaves.save(value), quiet);
+    },
     [acknowledge, notesSaves, text],
   );
 
   useEffect(() => {
     editor.current = { generation: notesSaves.attach(), mounted: true };
-    const pending = notesSaves.pending;
-    if (pending) {
-      void acknowledge(pending.value, pending.promise, true, false);
-    } else if (notesSaves.saved !== undefined) {
-      setBase(notesSaves.saved);
-      onSavedRef.current(notesSaves.saved);
+    if (!readOnlyRef.current) {
+      const pending = notesSaves.pending;
+      if (pending) {
+        void acknowledge(pending.value, pending.promise, true, false);
+      } else if (notesSaves.saved !== undefined) {
+        setBase(notesSaves.saved);
+        onSavedRef.current(notesSaves.saved);
+      }
     }
     return () => {
       editor.current.mounted = false;
       const { text: value, changed: dirty } = latest.current;
-      if (dirty || (notesSaves.pending && notesSaves.pending.value !== value)) {
+      if (!readOnlyRef.current && (dirty || (notesSaves.pending && notesSaves.pending.value !== value))) {
         void acknowledge(value, notesSaves.save(value), true);
       }
       notesSaves.detach();
@@ -582,9 +606,12 @@ function AboutMeEditor({
         className={cx(textareaClass, "min-h-32")}
         rows={5}
         value={text}
+        disabled={readOnly}
         aria-label={t("settings-assistantsettings.about_me")}
         placeholder={t("settings-assistantsettings.about_placeholder")}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => {
+          if (!readOnlyRef.current) setText(e.target.value);
+        }}
       />
       <div className="mt-2.5 flex flex-wrap items-center gap-2.5">
         <p className="min-w-0 flex-1 text-submeta leading-snug text-ink-3">
@@ -593,11 +620,17 @@ function AboutMeEditor({
         </p>
         <div className="flex shrink-0 items-center gap-2">
           {changed && (
-            <Button tone="quiet" disabled={busy} onClick={() => setText(base)}>
+            <Button
+              tone="quiet"
+              disabled={busy || readOnly}
+              onClick={() => {
+                if (!readOnlyRef.current) setText(base);
+              }}
+            >
               {t("settings-assistantsettings.revert")}
             </Button>
           )}
-          <Button tone="primary" busy={busy} disabled={!changed} onClick={() => void save()}>
+          <Button tone="primary" busy={busy} disabled={readOnly || !changed} onClick={() => void save()}>
             {t("common.save")}
           </Button>
         </div>

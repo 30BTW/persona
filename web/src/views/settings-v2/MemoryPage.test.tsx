@@ -6,6 +6,7 @@ import { initI18n, t } from "../../i18n";
 import { setToken } from "../../lib/api";
 import { setRosterDefault } from "../../lib/manager-choice";
 import { DEFAULT_MEMORY_QUALITY_SETTINGS } from "../../lib/memory-quality";
+import { Toasts } from "../../ui/atoms";
 import { MemoryPage } from "./MemoryPage";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -1369,5 +1370,368 @@ describe("MemoryPage", () => {
     expect(custom.textContent).toBe("12 KB");
     expect(select.textContent).not.toContain("12288");
     expect(select.value).toBe("12288");
+  });
+
+  it("locks About me, Direction notes, and MemoryDialog read-only on a cross-manager GET with zero writes and no leave-page PUT", async () => {
+    const writes: Array<{ method: string; url: string }> = [];
+    vi.stubGlobal("fetch", vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (method !== "GET") {
+        writes.push({ method, url });
+        return json({ manager: "other-manager" });
+      }
+      if (url.endsWith("/assistant/memory/dreams/proposals")) return json({ proposals: [], regression_count: 0 });
+      if (url.endsWith("/assistant/memory/dreams")) return json({ current: { state: "waiting" }, history: [] });
+      if (url.endsWith("/assistant/memory/settings")) return json({ ...DEFAULT_MEMORY_QUALITY_SETTINGS });
+      if (url.endsWith("/assistant/memory/quality-report")) return json({ enabled: false });
+      if (url.includes("/assistant/memory?view=cards")) {
+        return json({
+          files: [{
+            name: "card.md",
+            content: "",
+            card: { title: "Cross-manager card", category: "user", body: "Keep private", revision: "rev-1", edit_metadata: true },
+          }],
+        });
+      }
+      if (url.endsWith("/assistant/leaders")) {
+        return json({
+          leaders: [{ id: "dir_1", name: "Ops", notes: "Existing direction note", auto_review_policy: "on_demand" }],
+        });
+      }
+      if (url.endsWith("/assistant/directions/pin_err")) {
+        return json({ error: "temporary direction read error" }, 500);
+      }
+      if (url.endsWith("/assistant")) {
+        return json({
+          manager: "other-manager",
+          notes: "Other assistant notes",
+          memory_dreaming: false,
+          memory_extension_standing_bytes: 4096,
+          task_lessons: false,
+          memory_turn_display: false,
+          main: "main-1",
+          pinned_conversations: [{ conversation_id: "pin_err", machine_id: "hub" }],
+          conversations: [{ session_id: "pin_err", machine_id: "hub", title: "Pinned ops", status: "idle", assistant: true }],
+        });
+      }
+      return json({});
+    }));
+
+    await renderMemory();
+
+    // 1. AboutMeEditor is read-only.
+    const aboutGroup = memoryGroup("knows");
+    const aboutBox = aboutGroup.querySelector<HTMLTextAreaElement>("textarea")!;
+    const aboutSave = [...aboutGroup.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent === t("common.save"),
+    )!;
+    expect(aboutBox.value).toBe("Other assistant notes");
+    expect(aboutBox.disabled).toBe(true);
+    expect(aboutSave.disabled).toBe(true);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(aboutBox, "Blocked edit");
+      aboutBox.dispatchEvent(new Event("input", { bubbles: true }));
+      aboutSave.click();
+    });
+    await flush();
+    expect(aboutBox.value).toBe("Other assistant notes");
+
+    // 2. DirectionNotes shows existing notes and read errors while disabling all write controls.
+    const dirRow = host.querySelector<HTMLElement>('[data-direction="dir_1"]')!;
+    const dirBox = dirRow.querySelector<HTMLTextAreaElement>("textarea")!;
+    const dirSave = [...dirRow.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent === t("common.save"),
+    )!;
+    const dirPolicy = dirRow.querySelector<HTMLSelectElement>("select")!;
+    expect(dirBox.value).toBe("Existing direction note");
+    expect(dirBox.disabled).toBe(true);
+    expect(dirSave.disabled).toBe(true);
+    expect(dirPolicy.disabled).toBe(true);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(dirBox, "Blocked dir edit");
+      dirBox.dispatchEvent(new Event("input", { bubbles: true }));
+      dirSave.click();
+      dirPolicy.value = "off";
+      dirPolicy.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flush();
+    expect(dirBox.value).toBe("Existing direction note");
+    const loadErr = host.querySelector('[data-direction-load-error="pin_err"]');
+    expect(loadErr?.textContent).toContain("temporary direction read error");
+
+    // 3. MemoryDialog opens for reading only: hides Edit/Delete and shows read-only hint.
+    const cardBtn = [...memoryGroup("memory-files").querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("Cross-manager card"),
+    )!;
+    await act(async () => cardBtn.click());
+    await flush();
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(dialog.textContent).toContain("Keep private");
+    expect(dialog.textContent).toContain(t("settings-assistantsettings.memory_read_only"));
+    const dialogButtons = [...dialog.querySelectorAll<HTMLButtonElement>("button")].map((b) => b.textContent?.trim());
+    expect(dialogButtons).not.toContain(t("settings-assistantsettings.edit"));
+    expect(dialogButtons).not.toContain(t("settings-assistantsettings.delete"));
+    expect(dialog.querySelector("[data-dialog-footer]")).toBeNull();
+    const closeBtn = dialog.querySelector<HTMLButtonElement>(`button[aria-label="${t("ui-atoms.close")}"]`)!;
+    await act(async () => closeBtn.click());
+    await flush();
+
+    // 4. Unmounting sends zero leave-page PUTs or other mutations.
+    await act(async () => root.unmount());
+    await flush();
+    expect(writes).toEqual([]);
+  });
+
+  it("blocks leave-page auto-save when a read-only remount sees an earlier pending save", async () => {
+    let profileManager = "assistant";
+    let profileNotes = "Initial notes";
+    const puts: Array<Record<string, unknown>> = [];
+    let releaseFirstPut!: (response: Response) => void;
+
+    vi.stubGlobal("fetch", vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.endsWith("/assistant/memory/dreams/proposals")) return json({ proposals: [], regression_count: 0 });
+      if (url.endsWith("/assistant/memory/dreams")) return json({ current: { state: "waiting" }, history: [] });
+      if (url.endsWith("/assistant/memory/settings")) return json({ ...DEFAULT_MEMORY_QUALITY_SETTINGS });
+      if (url.endsWith("/assistant/memory/quality-report")) return json({ enabled: false });
+      if (url.includes("/assistant/memory?view=cards")) return json({ files: [] });
+      if (url.endsWith("/assistant/leaders")) return json({ leaders: [] });
+      if (url.endsWith("/assistant") && method === "PUT") {
+        puts.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+        return new Promise<Response>((resolve) => { releaseFirstPut = resolve; });
+      }
+      if (url.endsWith("/assistant")) {
+        return json({ manager: profileManager, notes: profileNotes });
+      }
+      return json({});
+    }));
+
+    await renderMemory();
+    const box = memoryGroup("knows").querySelector<HTMLTextAreaElement>("textarea")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, "Pending draft");
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const saveBtn = [...memoryGroup("knows").querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent === t("common.save"),
+    )!;
+    await act(async () => saveBtn.click());
+    await flush();
+    expect(puts).toHaveLength(1);
+
+    await act(async () => root.render(null));
+    await flush();
+
+    profileManager = "other-manager";
+    profileNotes = "Other assistant notes";
+    await renderMemory();
+    const readOnlyBox = memoryGroup("knows").querySelector<HTMLTextAreaElement>("textarea")!;
+    const readOnlySave = [...memoryGroup("knows").querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent === t("common.save"),
+    )!;
+    expect(readOnlyBox.value).toBe("Other assistant notes");
+    expect(readOnlyBox.disabled).toBe(true);
+    expect(readOnlySave.disabled).toBe(true);
+
+    await act(async () => root.unmount());
+    await flush();
+    expect(puts).toHaveLength(1);
+
+    await act(async () => {
+      releaseFirstPut(json({ manager: "other-manager", notes: "Pending draft" }));
+      await Promise.resolve();
+    });
+    await flush();
+    expect(puts).toHaveLength(1);
+  });
+
+  it("reports about_save_failed on a cross-manager PUT reply, keeps the draft, and lets Save retry", async () => {
+    let putManager = "other-manager";
+    const puts: Array<Record<string, unknown>> = [];
+
+    vi.stubGlobal("fetch", vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.endsWith("/assistant/memory/dreams/proposals")) return json({ proposals: [], regression_count: 0 });
+      if (url.endsWith("/assistant/memory/dreams")) return json({ current: { state: "waiting" }, history: [] });
+      if (url.endsWith("/assistant/memory/settings")) return json({ ...DEFAULT_MEMORY_QUALITY_SETTINGS });
+      if (url.endsWith("/assistant/memory/quality-report")) return json({ enabled: false });
+      if (url.includes("/assistant/memory?view=cards")) return json({ files: [] });
+      if (url.endsWith("/assistant/leaders")) return json({ leaders: [] });
+      if (url.endsWith("/assistant") && method === "PUT") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        puts.push(body);
+        return json({ manager: putManager, notes: body.notes });
+      }
+      if (url.endsWith("/assistant")) {
+        return json({ manager: "assistant", notes: "Initial notes" });
+      }
+      return json({});
+    }));
+
+    history.replaceState(null, "", "/settings?tab=memory");
+    await act(async () => {
+      root.render(
+        <>
+          <MemoryPage manager="assistant" onOpenPermissions={() => {}} />
+          <Toasts />
+        </>,
+      );
+    });
+    await flush(15);
+    for (const close of document.querySelectorAll<HTMLButtonElement>(`[aria-live="polite"] button[aria-label="${t("ui-atoms.close")}"]`)) {
+      await act(async () => close.click());
+    }
+    await flush();
+
+    const aboutGroup = memoryGroup("knows");
+    const box = aboutGroup.querySelector<HTMLTextAreaElement>("textarea")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, "Draft to preserve");
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const findAboutBtn = (label: string) =>
+      [...aboutGroup.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === label);
+
+    await act(async () => findAboutBtn(t("common.save"))!.click());
+    await flush(15);
+
+    expect(puts).toEqual([{ notes: "Draft to preserve" }]);
+    const toastRegion = document.querySelector('[aria-live="polite"]')!;
+    const expectedError = t("settings-assistantsettings.about_save_failed", {
+      error: t("settings-assistantsettings.memory_read_only"),
+    });
+    expect(toastRegion.textContent).toContain(expectedError);
+    expect(toastRegion.textContent).not.toContain(t("settings-assistantsettings.saved_new_chats"));
+    expect(toastRegion.textContent).not.toContain(t("settings-assistantsettings.about_saved"));
+    expect(box.value).toBe("Draft to preserve");
+    expect(findAboutBtn(t("settings-assistantsettings.revert"))).toBeDefined();
+    expect(findAboutBtn(t("common.save"))!.disabled).toBe(false);
+
+    // Retry succeeds once the hub replies with the matching manager.
+    putManager = "assistant";
+    await act(async () => findAboutBtn(t("common.save"))!.click());
+    await flush(15);
+    expect(puts).toEqual([{ notes: "Draft to preserve" }, { notes: "Draft to preserve" }]);
+    expect(box.value).toBe("Draft to preserve");
+    expect(findAboutBtn(t("settings-assistantsettings.revert"))).toBeUndefined();
+    expect(findAboutBtn(t("common.save"))!.disabled).toBe(true);
+    expect(toastRegion.textContent).toContain(t("settings-assistantsettings.saved_new_chats"));
+
+    for (const close of document.querySelectorAll<HTMLButtonElement>(`[aria-live="polite"] button[aria-label="${t("ui-atoms.close")}"]`)) {
+      await act(async () => close.click());
+    }
+  });
+
+  it("keeps legacy responses without manager, matching manager, and profile load errors editable", async () => {
+    for (const mode of ["legacy-no-manager", "matching-manager", "profile-error"] as const) {
+      const writes: Array<{ method: string; url: string; body: Record<string, unknown> }> = [];
+      let serverNotes = "Original notes";
+
+      vi.stubGlobal("fetch", vi.fn<typeof globalThis.fetch>(async (input, init) => {
+        const url = String(input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+        if (method !== "GET") writes.push({ method, url, body });
+        if (url.endsWith("/assistant/memory/dreams/proposals")) return json({ proposals: [], regression_count: 0 });
+        if (url.endsWith("/assistant/memory/dreams")) return json({ current: { state: "waiting" }, history: [] });
+        if (url.endsWith("/assistant/memory/settings")) return json({ ...DEFAULT_MEMORY_QUALITY_SETTINGS });
+        if (url.endsWith("/assistant/memory/quality-report")) return json({ enabled: false });
+        if (url.includes("/assistant/memory?view=cards")) {
+          return json({
+            files: [{
+              name: "card.md",
+              content: "",
+              card: { title: "Editable card", category: "user", body: "Editable body", revision: "rev-1", edit_metadata: true },
+            }],
+          });
+        }
+        if (url.endsWith("/assistant/leaders")) {
+          return json({
+            leaders: [{ id: "dir_1", name: "Ops", notes: "Dir note", auto_review_policy: "on_demand" }],
+          });
+        }
+        if (url.endsWith("/assistant/directions/dir_1/notes") && method === "PUT") {
+          return json({ notes: String(body.notes ?? "") });
+        }
+        if (url.endsWith("/assistant/directions/dir_1/auto-review-policy") && method === "PUT") {
+          return json({ auto_review_policy: String(body.auto_review_policy ?? "") });
+        }
+        if (url.endsWith("/assistant") && method === "PUT") {
+          serverNotes = String(body.notes ?? "");
+          return json(mode === "legacy-no-manager" ? { notes: serverNotes } : { manager: "assistant", notes: serverNotes });
+        }
+        if (url.endsWith("/assistant")) {
+          if (mode === "profile-error") return json({ user_message: "temporary hub failure" }, 503);
+          return json(mode === "legacy-no-manager" ? { notes: serverNotes } : { manager: "assistant", notes: serverNotes });
+        }
+        return json({});
+      }));
+
+      setToken(`synthetic-${mode}`);
+      await renderMemory();
+
+      if (mode === "profile-error") {
+        expect(memoryGroup("knows").querySelector('[role="alert"]')?.textContent).toContain("temporary hub failure");
+        expect(memoryGroup("knows").querySelector("textarea")).toBeNull();
+      } else {
+        const aboutBox = memoryGroup("knows").querySelector<HTMLTextAreaElement>("textarea")!;
+        expect(aboutBox.disabled, mode).toBe(false);
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(aboutBox, `Saved ${mode}`);
+          aboutBox.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        const aboutSave = [...memoryGroup("knows").querySelectorAll<HTMLButtonElement>("button")].find(
+          (b) => b.textContent === t("common.save"),
+        )!;
+        expect(aboutSave.disabled, mode).toBe(false);
+        await act(async () => aboutSave.click());
+        await flush();
+        expect(writes.some((w) => w.method === "PUT" && w.url.endsWith("/assistant")), mode).toBe(true);
+        expect(aboutSave.disabled, mode).toBe(true);
+      }
+
+      // DirectionNotes stays editable in all three modes.
+      const dirRow = host.querySelector<HTMLElement>('[data-direction="dir_1"]')!;
+      const dirBox = dirRow.querySelector<HTMLTextAreaElement>("textarea")!;
+      const dirPolicy = dirRow.querySelector<HTMLSelectElement>("select")!;
+      expect(dirBox.disabled, mode).toBe(false);
+      expect(dirPolicy.disabled, mode).toBe(false);
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(dirBox, `Dir ${mode}`);
+        dirBox.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      const dirSave = [...dirRow.querySelectorAll<HTMLButtonElement>("button")].find(
+        (b) => b.textContent === t("common.save"),
+      )!;
+      await act(async () => dirSave.click());
+      await act(async () => {
+        dirPolicy.value = "off";
+        dirPolicy.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      await flush();
+      expect(writes.some((w) => w.url.endsWith("/assistant/directions/dir_1/notes")), mode).toBe(true);
+      expect(writes.some((w) => w.url.endsWith("/assistant/directions/dir_1/auto-review-policy")), mode).toBe(true);
+
+      // MemoryDialog keeps Edit and Delete available in all three modes.
+      const cardBtn = [...memoryGroup("memory-files").querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+        b.textContent?.includes("Editable card"),
+      )!;
+      await act(async () => cardBtn.click());
+      await flush();
+      const dialog = document.querySelector('[role="dialog"]')!;
+      const dialogButtons = [...dialog.querySelectorAll<HTMLButtonElement>("button")].map((b) => b.textContent?.trim());
+      expect(dialogButtons, mode).toContain(t("settings-assistantsettings.edit"));
+      expect(dialogButtons, mode).toContain(t("settings-assistantsettings.delete"));
+      expect(dialog.textContent, mode).not.toContain(t("settings-assistantsettings.memory_read_only"));
+      const closeBtn = dialog.querySelector<HTMLButtonElement>(`button[aria-label="${t("ui-atoms.close")}"]`)!;
+      await act(async () => closeBtn.click());
+      await flush();
+
+      await act(async () => root.unmount());
+      root = createRoot(host);
+    }
   });
 });

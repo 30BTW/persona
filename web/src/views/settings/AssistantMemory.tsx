@@ -55,9 +55,10 @@ export function MemoryRow({ e, onOpen }: { e: MemoryEntry; onOpen: () => void })
   );
 }
 
-export function MemoryDialog({ scopedApi, entry, onClose, onChanged }: {
+export function MemoryDialog({ scopedApi, entry, readOnly = false, onClose, onChanged }: {
   scopedApi: typeof api;
   entry: MemoryEntry;
+  readOnly?: boolean;
   onClose: () => void;
   onChanged: () => void;
 }) {
@@ -67,6 +68,8 @@ export function MemoryDialog({ scopedApi, entry, onClose, onChanged }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const mountedRef = useRef(true);
+  const readOnlyRef = useRef(readOnly);
+  readOnlyRef.current = readOnly;
   const busyRef = useRef(false);
   const draftRef = useRef<MemoryDraft | null>(null);
   draftRef.current = draft;
@@ -79,6 +82,18 @@ export function MemoryDialog({ scopedApi, entry, onClose, onChanged }: {
       busyRef.current = false;
     };
   }, []);
+  useEffect(() => {
+    if (!readOnly) return;
+    setConfirm(false);
+    if (draftRef.current !== null) {
+      if (pendingEntryRef.current !== null) {
+        setSaved(pendingEntryRef.current);
+        pendingEntryRef.current = null;
+      }
+      setDraft(null);
+      setError("");
+    }
+  }, [readOnly]);
   useEffect(() => {
     if (sameMemoryEntry(entry, lastEntryRef.current)) return;
     lastEntryRef.current = entry;
@@ -96,7 +111,7 @@ export function MemoryDialog({ scopedApi, entry, onClose, onChanged }: {
   const path = `/assistant/memory/${enc(saved.file.name)}`;
 
   const save = async () => {
-    if (!draft || !editable || busy || busyRef.current || !changed || !draft.title.trim()) return;
+    if (readOnlyRef.current || !draft || !editable || busy || busyRef.current || !changed || !draft.title.trim()) return;
     busyRef.current = true;
     setBusy(true);
     setError("");
@@ -126,7 +141,7 @@ export function MemoryDialog({ scopedApi, entry, onClose, onChanged }: {
   };
 
   const remove = async () => {
-    if (busy || busyRef.current) return;
+    if (readOnlyRef.current || busy || busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
     setError("");
@@ -154,45 +169,48 @@ export function MemoryDialog({ scopedApi, entry, onClose, onChanged }: {
     setError("");
   };
 
-  const footer = draft ? (
+  const activeDraft = readOnly ? null : draft;
+  const confirming = !readOnly && confirm;
+
+  const footer = readOnly ? undefined : activeDraft ? (
     <>
       <Button tone="quiet" disabled={busy} onClick={cancelDraft}>{t("common.cancel")}</Button>
-      <Button tone="primary" busy={busy} disabled={!changed || !draft.title.trim()} onClick={() => void save()}>{t("common.save")}</Button>
+      <Button tone="primary" busy={busy} disabled={readOnly || !changed || !activeDraft.title.trim()} onClick={() => void save()}>{t("common.save")}</Button>
     </>
-  ) : confirm ? (
+  ) : confirming ? (
     <>
       <Button tone="quiet" disabled={busy} onClick={() => { setConfirm(false); setError(""); }}>{t("common.cancel")}</Button>
-      <Button tone="danger" busy={busy} onClick={() => void remove()}>{t("settings-assistantsettings.delete")}</Button>
+      <Button tone="danger" busy={busy} disabled={readOnly} onClick={() => void remove()}>{t("settings-assistantsettings.delete")}</Button>
     </>
   ) : (
     <>
-      <Button tone="quiet" icon="trash" className="mr-auto text-red enabled:hover:text-red" onClick={() => setConfirm(true)}>{t("settings-assistantsettings.delete")}</Button>
-      {editable && <Button tone="secondary" icon="pencil" onClick={() => setDraft(current)}>{t("settings-assistantsettings.edit")}</Button>}
+      <Button tone="quiet" icon="trash" className="mr-auto text-red enabled:hover:text-red" onClick={() => { if (!readOnlyRef.current) setConfirm(true); }}>{t("settings-assistantsettings.delete")}</Button>
+      {editable && <Button tone="secondary" icon="pencil" onClick={() => { if (!readOnlyRef.current) setDraft(current); }}>{t("settings-assistantsettings.edit")}</Button>}
     </>
   );
 
   return (
-    <Dialog open onClose={() => !busy && !busyRef.current && onClose()} title={confirm ? t("settings-assistantsettings.memory_delete_title") : saved.title} width={600} footer={footer}>
+    <Dialog open onClose={() => !busy && !busyRef.current && onClose()} title={confirming ? t("settings-assistantsettings.memory_delete_title") : saved.title} width={600} footer={footer}>
       {error && <p role="alert" className="mb-3 text-meta text-red">{error}</p>}
-      {draft ? (
+      {activeDraft ? (
         <div className="grid gap-3">
           <Field label={t("settings-assistantsettings.memory_title")}>
-            <input className={inputClass} value={draft.title} maxLength={200} required autoFocus={editMetadata}
-              disabled={busy || !editMetadata} onChange={(event) => setDraft({ ...draft, title: event.target.value })} />
+            <input className={inputClass} value={activeDraft.title} maxLength={200} required autoFocus={editMetadata}
+              disabled={busy || readOnly || !editMetadata} onChange={(event) => { if (!readOnlyRef.current) setDraft({ ...activeDraft, title: event.target.value }); }} />
           </Field>
           <Field label={t("settings-assistantsettings.memory_category")}>
-            <select className={inputClass} value={draft.category} disabled={busy || !editMetadata}
-              onChange={(event) => setDraft({ ...draft, category: event.target.value })}>
+            <select className={inputClass} value={activeDraft.category} disabled={busy || readOnly || !editMetadata}
+              onChange={(event) => { if (!readOnlyRef.current) setDraft({ ...activeDraft, category: event.target.value }); }}>
               {!categories.includes(current.category) && <option value={current.category}>{categoryLabel(current.category)}</option>}
               {categories.map((option) => <option key={option} value={option}>{categoryLabel(option)}</option>)}
             </select>
           </Field>
           <Field label={t("settings-assistantsettings.memory_content")}>
-            <textarea className={textareaClass} rows={8} value={draft.body} autoFocus={!editMetadata}
-              disabled={busy} onChange={(event) => setDraft({ ...draft, body: event.target.value })} />
+            <textarea className={textareaClass} rows={8} value={activeDraft.body} autoFocus={!editMetadata}
+              disabled={busy || readOnly} onChange={(event) => { if (!readOnlyRef.current) setDraft({ ...activeDraft, body: event.target.value }); }} />
           </Field>
         </div>
-      ) : confirm ? (
+      ) : confirming ? (
         <p className="text-meta text-ink-2">{t("settings-assistantsettings.delete_confirm", { title: saved.title })}</p>
       ) : (
         <div className="space-y-3">
@@ -204,7 +222,7 @@ export function MemoryDialog({ scopedApi, entry, onClose, onChanged }: {
           <div className="max-h-[50vh] overflow-y-auto whitespace-pre-wrap break-words rounded-control bg-field p-3 text-body leading-relaxed text-ink">
             {saved.body || t("settings-assistantsettings.empty_body")}
           </div>
-          {!editable && <p className="text-label text-ink-3">{t("settings-assistantsettings.memory_read_only")}</p>}
+          {(readOnly || !editable) && <p className="text-label text-ink-3">{t("settings-assistantsettings.memory_read_only")}</p>}
         </div>
       )}
     </Dialog>

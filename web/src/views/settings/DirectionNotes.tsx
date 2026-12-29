@@ -125,7 +125,15 @@ export function directionNotesDeps(scoped: typeof api = api): DirectionNotesDeps
   };
 }
 
-export function DirectionNotes({ deps, onOpenPermissions }: { deps: DirectionNotesDeps; onOpenPermissions?: () => void }) {
+export function DirectionNotes({
+  deps,
+  onOpenPermissions,
+  readOnly = false,
+}: {
+  deps: DirectionNotesDeps;
+  onOpenPermissions?: () => void;
+  readOnly?: boolean;
+}) {
   const [state, setState] = useState<{ deps: DirectionNotesDeps; list: DirectionNotesEntry[] | null; error: string }>({
     deps,
     list: null,
@@ -155,13 +163,23 @@ export function DirectionNotes({ deps, onOpenPermissions }: { deps: DirectionNot
           {error ? t("settings-directionnotes.load_failed", { error }) : t("settings-directionnotes.empty")}
         </p>
       ) : (
-        list.map((d) => <DirectionNotesRow key={d.id} entry={d} deps={deps} onRetryAll={() => setReloadTick((n) => n + 1)} />)
+        list.map((d) => <DirectionNotesRow key={d.id} entry={d} deps={deps} readOnly={readOnly} onRetryAll={() => setReloadTick((n) => n + 1)} />)
       )}
     </Group>
   );
 }
 
-function DirectionNotesRow({ entry, deps, onRetryAll }: { entry: DirectionNotesEntry; deps: DirectionNotesDeps; onRetryAll: () => void }) {
+function DirectionNotesRow({
+  entry,
+  deps,
+  readOnly = false,
+  onRetryAll,
+}: {
+  entry: DirectionNotesEntry;
+  deps: DirectionNotesDeps;
+  readOnly?: boolean;
+  onRetryAll: () => void;
+}) {
   const [current, setCurrent] = useState(entry);
   const name = current.name?.trim() || current.title?.trim() || current.id;
   const [base, setBase] = useState(current.notes ?? "");
@@ -172,6 +190,8 @@ function DirectionNotesRow({ entry, deps, onRetryAll }: { entry: DirectionNotesE
   const [policy, setPolicy] = useState<DirectionAutoReviewPolicy>(current.auto_review_policy ?? "");
   const [policyBusy, setPolicyBusy] = useState(false);
   const mountedRef = useRef(true);
+  const readOnlyRef = useRef(readOnly);
+  readOnlyRef.current = readOnly;
   const depsRef = useRef(deps);
   depsRef.current = deps;
   const textRef = useRef(text);
@@ -219,7 +239,7 @@ function DirectionNotesRow({ entry, deps, onRetryAll }: { entry: DirectionNotesE
   };
   const changePolicy = async (next: DirectionAutoReviewPolicy) => {
     const savePolicy = depsRef.current.savePolicy;
-    if (!savePolicy || policyBusyRef.current || next === policyRef.current) return;
+    if (readOnlyRef.current || !savePolicy || policyBusyRef.current || next === policyRef.current) return;
     const activeDeps = depsRef.current;
     const prev = policyRef.current;
     const seq = ++policySeqRef.current;
@@ -247,7 +267,7 @@ function DirectionNotesRow({ entry, deps, onRetryAll }: { entry: DirectionNotesE
   };
   const save = async () => {
     const submitted = textRef.current;
-    if (loadError || busyRef.current || submitted === base || [...submitted].length > DIRECTION_NOTES_MAX) return;
+    if (readOnlyRef.current || loadError || busyRef.current || submitted === base || [...submitted].length > DIRECTION_NOTES_MAX) return;
     const activeDeps = depsRef.current;
     const seq = ++saveSeqRef.current;
     busyRef.current = true;
@@ -295,9 +315,11 @@ function DirectionNotesRow({ entry, deps, onRetryAll }: { entry: DirectionNotesE
             className={cx(textareaClass, "min-h-20")}
             rows={4}
             value={text}
+            disabled={readOnly}
             aria-label={t("settings-directionnotes.title") + " · " + name}
             placeholder={t("settings-directionnotes.placeholder")}
             onChange={(e) => {
+              if (readOnlyRef.current) return;
               const next = e.target.value;
               textRef.current = next;
               setText(next);
@@ -307,8 +329,8 @@ function DirectionNotesRow({ entry, deps, onRetryAll }: { entry: DirectionNotesE
             <span className={cx("min-w-0 flex-1 text-submeta tabular-nums", over ? "text-red" : "text-ink-3")}>
               {changed || over ? t("settings-directionnotes.count", { count: [...text].length, max: DIRECTION_NOTES_MAX }) : ""}
             </span>
-            {changed && <Button tone="quiet" disabled={busy} onClick={() => { if (busyRef.current) return; textRef.current = base; setText(base); }}>{t("settings-assistantsettings.revert")}</Button>}
-            <Button tone="primary" busy={busy} disabled={busy || !changed || over} onClick={() => void save()}>{t("common.save")}</Button>
+            {changed && <Button tone="quiet" disabled={busy || readOnly} onClick={() => { if (readOnlyRef.current || busyRef.current) return; textRef.current = base; setText(base); }}>{t("settings-assistantsettings.revert")}</Button>}
+            <Button tone="primary" busy={busy} disabled={busy || readOnly || !changed || over} onClick={() => void save()}>{t("common.save")}</Button>
           </div>
           {deps.savePolicy && (
             <div className="mt-2 flex items-center gap-3">
@@ -317,7 +339,7 @@ function DirectionNotesRow({ entry, deps, onRetryAll }: { entry: DirectionNotesE
                 className={settingsFieldClass}
                 aria-label={t("settings-directionnotes.auto_review_policy") + " · " + name}
                 value={policy}
-                disabled={policyBusy}
+                disabled={policyBusy || readOnly}
                 onChange={(e) => void changePolicy(e.target.value as DirectionAutoReviewPolicy)}
               >
                 <option value="">{t("settings-directionnotes.policy_inherit")}</option>
