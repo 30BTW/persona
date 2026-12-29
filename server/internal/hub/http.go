@@ -2753,11 +2753,15 @@ func (h *Hub) onClientMessage(ctx context.Context, c *client, data []byte) {
 		if cli && len(tools) == 0 {
 			// Only a script-driven simulator gets runtime CLI access.
 			h.mu.Lock()
+			wasPhone := c.phone
 			c.runtimeCLI, c.sim, c.name, c.since = true, simulator, msg.DeviceName, time.Now()
 			c.phone, c.phonePhysical, c.phoneToolNames = false, false, nil
 			h.ext.phoneReady.Drop(c, c.device, c.since)
 			h.mu.Unlock()
 			h.noteClientAppSimulator(c, simulator)
+			if wasPhone {
+				h.devicesChanged()
+			}
 			return
 		}
 		deviceID := cmp.Or(msg.DeviceID, c.device, "legacy")

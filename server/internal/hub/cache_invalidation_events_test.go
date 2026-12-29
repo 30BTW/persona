@@ -123,4 +123,49 @@ func TestCacheInvalidationEventsOnHubMutations(t *testing.T) {
 	drain(phoneEvents)
 	h.managersChanged()
 	await(phoneEvents, "fleet.phone_tools_changed after managersChanged")
+
+	// 7. Re-registering an active phone as runtime-CLI-only clears live phone presence
+	// and must invalidate devicelist so phone_online does not stay stale.
+	drain(deviceEvents)
+	demoted := &client{role: roleFull, device: "cred-demote", done: make(chan struct{})}
+	h.mu.Lock()
+	h.clients[demoted] = struct{}{}
+	h.mu.Unlock()
+	t.Cleanup(func() {
+		h.mu.Lock()
+		delete(h.clients, demoted)
+		h.mu.Unlock()
+	})
+	registerPhoneMsg, err := json.Marshal(map[string]any{
+		"type":        "register_phone",
+		"device_id":   "phone-demote",
+		"device_name": "Test Phone",
+		"platform":    "ios",
+		"tools":       []proto.Tool{{Name: "phone_notify"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.onClientMessage(ctx, demoted, registerPhoneMsg)
+	await(deviceEvents, "fleet.devices_changed after register_phone")
+	if h.phoneClient() == nil {
+		t.Fatal("phoneClient() = nil after register_phone; want non-nil")
+	}
+
+	drain(deviceEvents)
+	demoteMsg, err := json.Marshal(map[string]any{
+		"type":        "register_phone",
+		"device_id":   "phone-demote",
+		"device_name": "Test Phone",
+		"platform":    "ios",
+		"tools":       []proto.Tool{{Name: runtimeCLITool}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.onClientMessage(ctx, demoted, demoteMsg)
+	await(deviceEvents, "fleet.devices_changed after runtime-CLI-only demotion")
+	if h.phoneClient() != nil {
+		t.Fatal("phoneClient() != nil after runtime-CLI-only demotion; want nil")
+	}
 }
