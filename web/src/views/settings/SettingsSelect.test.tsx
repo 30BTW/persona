@@ -188,4 +188,22 @@ describe("SettingsSelect", () => {
     act(() => items[1]!.click());
     expect(onChange).toHaveBeenCalledWith("m2");
   });
+
+  it("passes optional title attribute to the trigger button", () => {
+    act(() => {
+      root.render(
+        <SettingsSelect
+          value="a"
+          options={OPTIONS}
+          onChange={() => {}}
+          disabled
+          title="Read-only because revision is missing"
+          ariaLabel="Titled"
+        />,
+      );
+    });
+
+    const trigger = host.querySelector<HTMLButtonElement>("[data-settings-select]")!;
+    expect(trigger.title).toBe("Read-only because revision is missing");
+  });
 });

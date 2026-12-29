@@ -12,6 +12,7 @@ import { getAssistantModules, isAssistantModulesUnsupported, isModuleSavedEnable
 import { patchAssistant } from "../../lib/store";
 import { noteTranslationOff } from "../../lib/translation-switch";
 import { Switch } from "../../ui/atoms";
+import { SettingsSelect, type SettingsSelectOption } from "../../views/settings/SettingsSelect";
 
 type AssistantProfile = Record<string, unknown> & {
   auto_supervision_mode?: string;
@@ -198,16 +199,26 @@ function PurposeModelSelect({ p, providers, disabled, ariaLabel, onPick }: {
   }
   const inherited = modelSummary(p, providers);
   const noRevision = !Number.isFinite(p.revision);
+  const selectOptions: SettingsSelectOption[] = [
+    {
+      value: "",
+      label: inherited
+        ? t("background-ai.model_follow_inherited", { model: inherited })
+        : t("background-ai.model_follow_default"),
+    },
+    ...options,
+  ];
 
   return (
-    <select
-      aria-label={ariaLabel}
+    <SettingsSelect
+      ariaLabel={ariaLabel}
       value={value}
+      options={selectOptions}
       disabled={disabled || noRevision}
       title={noRevision ? t("background-ai.model_revision_readonly") : undefined}
-      className="h-9 max-w-full min-w-0 flex-1 rounded-control border border-line bg-inset px-2 text-meta text-ink outline-none disabled:opacity-50 sm:w-60 sm:flex-none"
-      onChange={(event) => {
-        const raw = event.target.value;
+      align="left"
+      className="min-w-0 max-w-full flex-1 sm:w-60 sm:flex-none"
+      onChange={(raw) => {
         if (!raw) {
           onPick(null);
           return;
@@ -215,12 +226,7 @@ function PurposeModelSelect({ p, providers, disabled, ariaLabel, onPick }: {
         const [nextProvider, nextModel] = JSON.parse(raw) as [string, string];
         onPick({ provider: nextProvider, model: nextModel });
       }}
-    >
-      <option value="">{inherited
-        ? t("background-ai.model_follow_inherited", { model: inherited })
-        : t("background-ai.model_follow_default")}</option>
-      {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-    </select>
+    />
   );
 }
 
@@ -687,17 +693,17 @@ export function BackgroundAiPage() {
                               {externalManaged ? <span className="text-submeta text-ink-3">{t("background-ai.external_managed")}</span> : null}
                               {profileManaged && !known ? <span className="text-submeta text-ink-3">{t("background-ai.no_editable_switch")}</span> : null}
                               {profileManaged && known && cap.switchKind === "supervision" ? (
-                                <label className="flex items-center gap-2 text-submeta text-ink-3">
-                                  <span>{t("background-ai.supervision_mode")}</span>
-                                  <select
-                                    aria-label={t("background-ai.supervision_mode_aria", { title: capTitle })}
+                                <label className="flex min-w-0 flex-1 items-center gap-2 text-submeta text-ink-3 sm:flex-none">
+                                  <span className="shrink-0">{t("background-ai.supervision_mode")}</span>
+                                  <SettingsSelect
+                                    ariaLabel={t("background-ai.supervision_mode_aria", { title: capTitle })}
                                     value={supervisionMode}
+                                    options={visibleModes.map((mode) => ({ value: mode, label: t(`background-ai.supervision_mode_${mode}`) }))}
                                     disabled={saving}
-                                    onChange={(event) => void saveSetting(cap, cap.switchKey, event.target.value)}
-                                    className="h-9 rounded-control border border-line bg-inset px-2 text-meta text-ink outline-none disabled:opacity-50"
-                                  >
-                                    {visibleModes.map((mode) => <option key={mode} value={mode}>{t(`background-ai.supervision_mode_${mode}`)}</option>)}
-                                  </select>
+                                    align="left"
+                                    className="min-w-0 max-w-full flex-1 sm:w-44 sm:flex-none"
+                                    onChange={(nextMode) => void saveSetting(cap, cap.switchKey, nextMode)}
+                                  />
                                 </label>
                               ) : null}
                               {profileManaged && known && cap.switchKind !== "supervision" ? (

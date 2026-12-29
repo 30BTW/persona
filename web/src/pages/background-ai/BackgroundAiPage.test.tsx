@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { initI18n } from "../../i18n";
+import { initI18n, t } from "../../i18n";
 import { CLIENT_PROTOCOL, MIN_HUB_PROTOCOL, resetClientCompatRefusal, setToken } from "../../lib/api";
 import { MANAGER_HEADER } from "../../lib/manager-choice";
 import { BackgroundAiPage } from "./BackgroundAiPage";
@@ -27,6 +27,18 @@ async function waitForCondition(check: () => boolean, attempts = 25): Promise<vo
     await act(async () => { await Promise.resolve(); });
   }
   expect(check()).toBe(true);
+}
+
+function settingsSelect(container: HTMLElement, ariaLabel: string): HTMLButtonElement | null {
+  return container.querySelector<HTMLButtonElement>(`button[data-settings-select][aria-label="${ariaLabel}"]`);
+}
+
+async function pickSettingsSelectOption(trigger: HTMLButtonElement, label: string): Promise<void> {
+  await act(async () => { trigger.click(); });
+  const items = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')];
+  const item = items.find((candidate) => candidate.textContent?.trim() === label);
+  expect(item, `SettingsSelect option "${label}"`).toBeDefined();
+  await act(async () => { item!.click(); });
 }
 
 beforeEach(async () => {
@@ -226,26 +238,21 @@ describe("BackgroundAiPage transport", () => {
     const container = document.createElement("div");
     document.body.appendChild(container);
     const root = createRoot(container);
-    const selectOf = () => container.querySelector<HTMLSelectElement>('select[aria-label="Inbox triage and decisions model"]');
+    const selectOf = () => settingsSelect(container, "Inbox triage and decisions model");
     try {
       managerMock.current = "mgr-a";
       await act(async () => { root.render(createElement(BackgroundAiPage)); });
-      await waitForCondition(() => selectOf()?.value === JSON.stringify(["prov-a", "model-a1"]));
+      await waitForCondition(() => selectOf()?.dataset.value === JSON.stringify(["prov-a", "model-a1"]));
 
       // Start model change on mgr-a and keep PATCH in flight.
-      await act(async () => {
-        const el = selectOf()!;
-        const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
-        setter.call(el, JSON.stringify(["prov-a", "model-a2"]));
-        el.dispatchEvent(new Event("change", { bubbles: true }));
-      });
+      await pickSettingsSelectOption(selectOf()!, "Provider A / Model A2");
       await patchStarted;
       expect(patchManagerHeader).toBe("mgr-a");
 
       // Switch to mgr-b while mgr-a's PATCH is still pending.
       managerMock.current = "mgr-b";
       await act(async () => { root.render(createElement(BackgroundAiPage)); });
-      await waitForCondition(() => selectOf()?.value === JSON.stringify(["prov-b", "model-b1"]));
+      await waitForCondition(() => selectOf()?.dataset.value === JSON.stringify(["prov-b", "model-b1"]));
       expect(selectOf()!.disabled).toBe(false);
 
       // Late resolution from mgr-a must NOT overwrite mgr-b's purpose/model.
@@ -256,7 +263,7 @@ describe("BackgroundAiPage transport", () => {
         }));
       });
       await waitForCondition(() => selectOf() !== null);
-      expect(selectOf()!.value).toBe(JSON.stringify(["prov-b", "model-b1"]));
+      expect(selectOf()!.dataset.value).toBe(JSON.stringify(["prov-b", "model-b1"]));
     } finally {
       await act(async () => root.unmount());
       container.remove();
@@ -292,21 +299,16 @@ describe("BackgroundAiPage transport", () => {
     const container = document.createElement("div");
     document.body.appendChild(container);
     const root = createRoot(container);
-    const selectOf = () => container.querySelector<HTMLSelectElement>('select[aria-label="Inbox triage and decisions model"]');
-    const triggerChange = async (value: string) => {
-      await act(async () => {
-        const el = selectOf()!;
-        const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
-        setter.call(el, value);
-        el.dispatchEvent(new Event("change", { bubbles: true }));
-      });
+    const selectOf = () => settingsSelect(container, "Inbox triage and decisions model");
+    const triggerChange = async (label: string) => {
+      await pickSettingsSelectOption(selectOf()!, label);
     };
     try {
       managerMock.current = "mgr-a";
       await act(async () => { root.render(createElement(BackgroundAiPage)); });
       await waitForCondition(() => selectOf() !== null);
 
-      await triggerChange(JSON.stringify(["prov-a", "model-a2"]));
+      await triggerChange("Provider A / Model A2");
       await waitForCondition(() => container.textContent?.includes("mgr-a-model-boom") === true);
 
       // Switching to mgr-b must clear mgr-a's model error.
@@ -316,7 +318,7 @@ describe("BackgroundAiPage transport", () => {
       expect(container.textContent).not.toContain("mgr-a-model-boom");
 
       // Start an in-flight failure on mgr-b, switch to mgr-c, then let mgr-b fail: must not leak onto mgr-c.
-      await triggerChange(JSON.stringify(["prov-a", "model-a2"]));
+      await triggerChange("Provider A / Model A2");
       await waitForCondition(() => patchCount === 2);
       managerMock.current = "mgr-c";
       await act(async () => { root.render(createElement(BackgroundAiPage)); });
@@ -495,7 +497,7 @@ describe("BackgroundAiPage transport", () => {
     document.body.appendChild(container);
     const root = createRoot(container);
     const triageSwitch = () => container.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Inbox triage and decisions switch"]');
-    const modelSelect = () => container.querySelector<HTMLSelectElement>('select[aria-label="Inbox triage and decisions model"]');
+    const modelSelect = () => settingsSelect(container, "Inbox triage and decisions model");
     try {
       setToken("token-a");
       managerMock.current = "mgr-a";
@@ -503,12 +505,15 @@ describe("BackgroundAiPage transport", () => {
       await waitForCondition(() => triageSwitch() !== null && modelSelect() !== null);
 
       // Start both a switch PUT and a model PATCH under token-a and leave them pending.
-      await act(async () => { triageSwitch()!.click(); });
+      // Open the model menu first while not busy, then trigger switch PUT and pick the option
+      // in the same act() so both saves stay in flight together (just like concurrent clicks).
+      await act(async () => { modelSelect()!.click(); });
+      const items = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')];
+      const modelA2 = items.find((candidate) => candidate.textContent?.trim() === "Provider A / Model A2")!;
+      expect(modelA2).toBeDefined();
       await act(async () => {
-        const el = modelSelect()!;
-        const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
-        setter.call(el, JSON.stringify(["prov-a", "model-a2"]));
-        el.dispatchEvent(new Event("change", { bubbles: true }));
+        triageSwitch()!.click();
+        modelA2.click();
       });
       await waitForCondition(() => tokenAPutStarted && tokenAPatchStarted);
       expect(triageSwitch()!.disabled).toBe(true);
@@ -519,7 +524,7 @@ describe("BackgroundAiPage transport", () => {
         localStorage.setItem("persona.token", "token-b");
         window.dispatchEvent(new StorageEvent("storage", { key: "persona.token", newValue: "token-b" }));
       });
-      await waitForCondition(() => modelSelect()?.value === JSON.stringify(["prov-b", "model-b1"]));
+      await waitForCondition(() => modelSelect()?.dataset.value === JSON.stringify(["prov-b", "model-b1"]));
 
       // Stale token-a saves finish after credential swap: controls must NOT remain stuck busy or receive stale data/errors.
       await act(async () => {
@@ -533,8 +538,114 @@ describe("BackgroundAiPage transport", () => {
       expect(triageSwitch()!.disabled).toBe(false);
       expect(modelSelect()!.disabled).toBe(false);
       expect(triageSwitch()!.getAttribute("aria-checked")).toBe("true");
-      expect(modelSelect()!.value).toBe(JSON.stringify(["prov-b", "model-b1"]));
+      expect(modelSelect()!.dataset.value).toBe(JSON.stringify(["prov-b", "model-b1"]));
       expect(container.textContent).not.toContain("token-a-put-boom");
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+    }
+  });
+
+  it("uses SettingsSelect for model and supervision mode, simplifies follow-default copy, and preserves no-revision title and reset", async () => {
+    const reply = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+    const providers = [
+      { id: "prov-a", name: "Provider A", kind: "api", models: [{ id: "model-a1", name: "Model A1" }] },
+    ];
+    const writes: [string, string, unknown][] = [];
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async (url, init) => {
+      const u = String(url);
+      if (init?.method === "PUT" && u.endsWith("/api/v1/assistant")) {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        writes.push(["PUT", u, body]);
+        return reply({ auto_supervision_mode: body.auto_supervision_mode });
+      }
+      if (init?.method === "PATCH" && u.includes("/model-config/purposes/inbox.triage")) {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        writes.push(["PATCH", u, body]);
+        return reply({
+          purpose: {
+            id: "inbox.triage",
+            kind: "api",
+            revision: 2,
+            fields: ["provider", "model"],
+            effective: { provider: "prov-a", model: "model-a1" },
+          },
+          providers,
+        });
+      }
+      if (u.endsWith("/api/v1/model-config")) {
+        return reply({
+          purposes: [
+            {
+              id: "inbox.triage",
+              kind: "api",
+              revision: 1,
+              fields: ["provider", "model"],
+              override: { provider: "prov-a", model: "model-a1" },
+              effective: { provider: "prov-a", model: "model-a1" },
+            },
+            {
+              id: "assistant.supervise",
+              kind: "api",
+              fields: ["provider", "model"],
+            },
+          ],
+          providers,
+        });
+      }
+      if (u.endsWith("/api/v1/assistant")) return reply({ inbox_triage_enabled: true, auto_supervision_mode: "all" });
+      if (u.endsWith("/api/v1/assistant/modules")) return reply({ enabled: [], disabled: [], opt_in: [], loaded: [], restart_required: false });
+      return reply({});
+    }));
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => { root.render(createElement(BackgroundAiPage)); });
+      await waitForCondition(() => settingsSelect(container, "Supervision and orchestration supervision mode") !== null);
+
+      // Zero native <select> elements remain on BackgroundAiPage.
+      expect(container.querySelectorAll("select")).toHaveLength(0);
+
+      // Purpose without revision stays disabled with the explanatory title and simplified Follow default label.
+      const readonlyModel = settingsSelect(container, "Supervision and orchestration model")!;
+      expect(readonlyModel.disabled).toBe(true);
+      expect(readonlyModel.title).toBe("This purpose has no revision, so it cannot be saved yet");
+      expect(readonlyModel.textContent).toBe("Follow default (Not set)");
+
+      // Picking "Follow default (...)" resets the override by sending null to onPick (resetPatch).
+      const triageModel = settingsSelect(container, "Inbox triage and decisions model")!;
+      expect(triageModel.disabled).toBe(false);
+      expect(triageModel.title).toBe("");
+      await pickSettingsSelectOption(triageModel, "Follow default (Provider A · model-a1)");
+      await waitForCondition(() => triageModel.dataset.value === "");
+      expect(triageModel.textContent).toBe("Follow default (Provider A · model-a1)");
+
+      // Supervision mode SettingsSelect updates auto_supervision_mode via PUT /assistant.
+      const modeSelect = settingsSelect(container, "Supervision and orchestration supervision mode")!;
+      expect(modeSelect.dataset.value).toBe("all");
+      await pickSettingsSelectOption(modeSelect, "Report outcomes only");
+      await waitForCondition(() => modeSelect.dataset.value === "outcomes");
+
+      expect(writes).toEqual([
+        ["PATCH", expect.stringContaining("/model-config/purposes/inbox.triage"), { revision: 1, provider: null, model: null }],
+        ["PUT", expect.stringContaining("/api/v1/assistant"), { auto_supervision_mode: "outcomes" }],
+      ]);
+
+      // Verify zh-Hans and ja follow-default labels (both model_follow_default and model_follow_inherited).
+      expect(t("background-ai.model_follow_default")).toBe("Follow default");
+
+      await act(async () => { await initI18n("zh-Hans"); root.render(createElement(BackgroundAiPage)); });
+      expect(t("background-ai.model_follow_default")).toBe("跟随默认");
+      expect(settingsSelect(container, "收件箱分诊与裁决模型")!.textContent).toBe("跟随默认（Provider A · model-a1）");
+      expect(settingsSelect(container, "督办与编排模型")!.textContent).toBe("跟随默认（未配置）");
+
+      await act(async () => { await initI18n("ja"); root.render(createElement(BackgroundAiPage)); });
+      expect(t("background-ai.model_follow_default")).toBe("デフォルトに従う");
+      expect(settingsSelect(container, "受信トレイのトリアージと判断モデル")!.textContent).toBe("デフォルトに従う（Provider A · model-a1）");
+      expect(settingsSelect(container, "監督とオーケストレーションモデル")!.textContent).toBe("デフォルトに従う（未設定）");
     } finally {
       await act(async () => root.unmount());
       container.remove();

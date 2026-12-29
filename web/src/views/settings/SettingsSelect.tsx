@@ -27,6 +27,7 @@ export function SettingsSelect<T extends string = string>({
   options,
   onChange,
   disabled,
+  title,
   ariaLabel,
   className,
   fullWidth,
@@ -42,6 +43,7 @@ export function SettingsSelect<T extends string = string>({
   options: readonly SettingsSelectOption<T>[];
   onChange: (value: T) => void;
   disabled?: boolean;
+  title?: string;
   ariaLabel: string;
   className?: string;
   fullWidth?: boolean;
@@ -90,6 +92,7 @@ export function SettingsSelect<T extends string = string>({
         data-testid={testId}
         data-settings-select=""
         data-value={value}
+        title={title}
         disabled={isDisabled}
         onClick={(e) => {
           if (isDisabled) return;
