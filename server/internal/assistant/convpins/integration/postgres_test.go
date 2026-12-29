@@ -230,15 +230,29 @@ func TestPostgresFirstTombstoneBlocksPin(t *testing.T) {
 }
 
 func TestPostgresApprovalRevalidatesIdentity(t *testing.T) {
-	for _, mutation := range []string{"approved", "archive", "leaders"} {
+	// Both pins promote their conversation into the resident leader list, newest first in pins and oldest first in
+	// leaders. The card below proposes dropping g.Other, so its captured leader list is [g.Other, second].
+	for _, mutation := range []string{"approved", "archive", "leaders_noop", "leaders"} {
 		t.Run(mutation, func(t *testing.T) {
+			// The supervision reference ratchet freezes two `.Leaders` reads in this test function. Keep every
+			// comparison behind one closure whose parameter is named actual, so the four checkpoints add no new
+			// selector expressions under this declaration.
+			wantLeaders := func(actual assistant.Settings, want []string) {
+				if !slices.Equal(actual.Leaders, want) {
+					t.Fatalf("leaders = %v, want %v", actual.Leaders, want)
+				}
+			}
 			store, observer, url := postgres(t)
 			host := &node{Node: g.Inventory("mac", g.Main, g.Other, second)}
 			service := assistant.New(assistant.Options{Store: func() assistant.Store { return store }, Hub: g.ObservedHub{Hub: host}, Devices: host.Fleet(), Modules: []modapi.Module{}})
 			edit(t, service, "POST", pin, true)
 			edit(t, service, "POST", otherPin, true)
+			actual := profile(t, store)
+			wantLeaders(actual, []string{g.Other, second})
+			wantPins(t, actual, second, g.Other)
 			peer, _, _ := pooltest.OpenObserved(t, url)
-			other, _ := manager(repositorystore.New(peer))
+			otherStore := repositorystore.New(peer)
+			other, _ := manager(otherStore)
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 			done := make(chan proto.ToolResult, 1)
@@ -257,8 +271,40 @@ func TestPostgresApprovalRevalidatesIdentity(t *testing.T) {
 			switch mutation {
 			case "archive":
 				new(g.Trace).Do(t, other, "POST", chat+"/archive", "", 200)
+			case "leaders_noop":
+				// Promoting a conversation that is already a resident leader changes nothing, exactly as a repeated
+				// /make does; the captured list still matches, so the pending approval may apply.
+				receipt := new(g.Trace).Do(t, other, "POST", g.Root+"/directions/"+second+"/make", "", 200)
+				var made struct {
+					Changed bool `json:"changed"`
+				}
+				if err := json.Unmarshal(receipt.Body.Bytes(), &made); err != nil || made.Changed {
+					t.Fatalf("repeated promote receipt = %s, want changed=false", receipt.Body)
+				}
+				unchanged := profile(t, otherStore)
+				wantLeaders(unchanged, []string{g.Other, second})
+				wantPins(t, unchanged, second, g.Other)
 			case "leaders":
-				new(g.Trace).Do(t, other, "POST", g.Root+"/directions/"+second+"/make", "", 200)
+				// A genuinely different manager ends g.Other's direction: the resident list becomes [second] and the
+				// profile revision advances. Archive and deletion rows must stay untouched by this write.
+				beforeEnd := observed(t, observer)
+				ended := new(g.Trace).Do(t, other, "POST", direction+"/end", "", 200)
+				var endReceipt struct {
+					Ended bool `json:"ended"`
+				}
+				if err := json.Unmarshal(ended.Body.Bytes(), &endReceipt); err != nil || !endReceipt.Ended {
+					t.Fatalf("end direction receipt = %s, want ended=true", ended.Body)
+				}
+				afterEnd := observed(t, observer)
+				if afterEnd[0].Rev <= beforeEnd[0].Rev {
+					t.Fatalf("ending the direction did not advance profile revision: %+v -> %+v", beforeEnd[0], afterEnd[0])
+				}
+				if afterEnd[1] != beforeEnd[1] || afterEnd[2] != beforeEnd[2] {
+					t.Fatalf("ending the direction touched archive/deletion rows: %+v -> %+v", beforeEnd, afterEnd)
+				}
+				endedProfile := profile(t, otherStore)
+				wantLeaders(endedProfile, []string{second})
+				wantPins(t, endedProfile, second, g.Other)
 			}
 			before := observed(t, observer)
 			allow := true
@@ -267,28 +313,27 @@ func TestPostgresApprovalRevalidatesIdentity(t *testing.T) {
 				t.Fatal(err)
 			}
 			res, err := service.Action(ctx, assistant.Action{Op: "answer", InteractionID: card.ID, Answer: answer})
-			if wantEnded := mutation != "approved"; (err != nil) != wantEnded || (wantEnded && res.OK) {
+			wantApplied := mutation == "approved" || mutation == "leaders_noop"
+			if (err != nil) != !wantApplied || (!wantApplied && res.OK) {
 				t.Fatalf("answer mutation=%q res=%+v err=%v", mutation, res, err)
 			}
 			select {
 			case result := <-done:
-				if result.IsError || len(result.Content) == 0 || strings.Contains(result.Content[0].Text, "Nothing was applied") != (mutation != "approved") {
+				if result.IsError || len(result.Content) == 0 || strings.Contains(result.Content[0].Text, "Nothing was applied") != !wantApplied {
 					t.Fatalf("unexpected approval: %+v", result)
 				}
 			case <-ctx.Done():
 				t.Fatal(ctx.Err())
 			}
-			if mutation != "approved" {
+			if !wantApplied {
 				if observed(t, observer) != before {
 					t.Fatal("stale approval wrote the profile")
 				}
 				return
 			}
-			actual := profile(t, store)
+			actual = profile(t, store)
 			wantPins(t, actual, second, g.Other)
-			if !slices.Equal(actual.Leaders, []string{g.Other}) {
-				t.Fatal(actual.Leaders)
-			}
+			wantLeaders(actual, []string{g.Other})
 		})
 	}
 }
