@@ -50,7 +50,7 @@ type retentionLedger struct {
 }
 
 // lineKey is a line's key in the ledger: a hash of its minute, sender and text as Line.Format writes them (with its
-// continuation lines, without the last "\n"), its attachments folded as MergeMessages compares them (dupKey).
+// continuation lines, without the last "\n"), its attachments folded by dupKey.
 func lineKey(msg string) string {
 	sum := sha256.Sum256([]byte(dupKey(msg)))
 	return hex.EncodeToString(sum[:12])
@@ -121,7 +121,7 @@ func (l *retentionLedger) ruleOf(day, key string) string {
 }
 
 // note records that the line with key was written on day by rule. existed: a line with the same key was in the day
-// already (an identical message, or a duplicate MergeMessages dropped): the entry becomes the union of both rules, so
+// already (an identical message or a replay): the entry becomes the union of both rules, so
 // neither line is kept shorter than its own rule says. It reports whether the ledger changed.
 func (l *retentionLedger) note(day, key, rule string, existed bool) bool {
 	cur, has := l.Lines[day][key]
@@ -230,26 +230,6 @@ func (s *Store) applyLedger(id, usual string, notes []ledgerNote) *ledgerUpdate 
 		delta:  archiveDelta[map[string]map[string]string]{Gen: lv.gen, Entries: entries},
 		create: !ok,
 	}
-}
-
-func (s *Store) writeLedgerDeltaBaseline(id string, update *ledgerUpdate) error {
-	l, ok, err := s.readLedger(id)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		l = retentionLedger{Version: 1, Rule: update.rule}
-	}
-	for day, rules := range update.delta.Entries {
-		if l.Lines == nil {
-			l.Lines = map[string]map[string]string{}
-		}
-		if l.Lines[day] == nil {
-			l.Lines[day] = map[string]string{}
-		}
-		maps.Copy(l.Lines[day], rules)
-	}
-	return s.writeLedgerBaseline(id, l)
 }
 
 // dayLine is one line of a day file as pruning sees it: a message (its row and continuation rows) or a loose row (a

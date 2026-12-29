@@ -167,7 +167,7 @@ func TestMergeDayLongContinuationAllocatesItsSize(t *testing.T) {
 	day := longDay(5000)
 	l := Line{At: time.Date(2026, 10, 20, 9, 45, 0, 0, time.Local), Sender: "C", Text: "late"}
 	var out string
-	n := allocated(func() { out, _ = mergeDayLines(day, []Line{l}, time.Local, true) })
+	n := allocated(func() { out = mergeDayLines(day, []Line{l}, time.Local) })
 	if n > uint64(40*len(day)) {
 		t.Fatalf("merging one line into a %d-byte day allocated %d bytes", len(day), n)
 	}

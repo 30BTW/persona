@@ -167,7 +167,7 @@ func TestArchiveDeltaPruneReplacesBaselines(t *testing.T) {
 }
 
 func TestArchiveDeltaLedgerMergeAndRezone(t *testing.T) {
-	s, _ := replayStore(t)
+	s, e := selEngine(t, receiptSelection())
 	if _, err := s.Rezone(time.UTC); err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +175,7 @@ func TestArchiveDeltaLedgerMergeAndRezone(t *testing.T) {
 	if err := s.PutChat(c); err != nil {
 		t.Fatal(err)
 	}
-	at := time.Date(2026, 12, 1, 23, 30, 0, 0, time.UTC)
+	at := time.Now().UTC().Truncate(24 * time.Hour).Add(-30 * time.Minute)
 	first := Line{At: at, Sender: "Example", Text: "First message"}
 	second := Line{At: at.Add(time.Minute), Sender: "Example", Text: "Second message"}
 	if err := s.AppendMessages(c, []Line{first}); err != nil {
@@ -188,15 +188,15 @@ func TestArchiveDeltaLedgerMergeAndRezone(t *testing.T) {
 	day := at.Format("2006-01-02")
 	logPath := s.path(KindChat, c.ID, retentionLog)
 	writeDeltaFixture(t, logPath, 6, map[string]map[string]string{day: {key(first, time.UTC): RuleMentions}})
-	if n, err := s.mergeMessages(c, []ingestLine{{Line: second, rule: RuleMine}}, true, RuleGroup); n != 1 || err != nil {
+	page := []SourceMessage{{At: second.At, SenderName: second.Sender, Text: second.Text}}
+	if n, err := e.WriteHistory(t.Context(), c, page, HistoryWrite{NearMine: func(SourceMessage) bool { return true }}); n != 1 || err != nil {
 		t.Fatalf("history merge: %d, %v", n, err)
 	}
-	assertDeltaRemoved(t, s, c.ID, retentionLog)
 	l, ok, err := s.readLedger(c.ID)
-	if err != nil || !ok || l.Gen != 7 || l.Lines[day][key(first, time.UTC)] != RuleMentions || l.Lines[day][key(second, time.UTC)] != RuleMine {
+	if err != nil || !ok || l.Gen != 6 || l.Lines[day][key(first, time.UTC)] != RuleMentions || l.Lines[day][key(second, time.UTC)] != RuleMine {
 		t.Fatalf("merged ledger: %+v, present %v, %v", l, ok, err)
 	}
-	writeDeltaFixture(t, logPath, 7, map[string]map[string]string{day: {key(first, time.UTC): RuleMine}})
+	appendDeltaFixture(t, logPath, 6, map[string]map[string]string{day: {key(first, time.UTC): RuleMine}})
 	zone := mergeZone(t)
 	if _, err := s.Rezone(zone); err != nil {
 		t.Fatal(err)
@@ -204,7 +204,7 @@ func TestArchiveDeltaLedgerMergeAndRezone(t *testing.T) {
 	assertDeltaRemoved(t, s, c.ID, retentionLog)
 	movedDay := at.In(zone).Format("2006-01-02")
 	l, ok, err = s.readLedger(c.ID)
-	if err != nil || !ok || l.Gen != 9 || len(l.Lines) != 1 || l.Lines[movedDay][key(first, zone)] != RuleMine || l.Lines[movedDay][key(second, zone)] != RuleMine {
+	if err != nil || !ok || l.Gen != 8 || len(l.Lines) != 1 || l.Lines[movedDay][key(first, zone)] != RuleMine || l.Lines[movedDay][key(second, zone)] != RuleMine {
 		t.Fatalf("rezoned ledger: %+v, present %v, %v", l, ok, err)
 	}
 }

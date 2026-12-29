@@ -148,7 +148,7 @@ func TestIngestRecoversEveryWriteBoundary(t *testing.T) {
 						if err := s.AppendMessages(c, []Line{{At: at, Text: "uncommitted"}}); err == nil {
 							t.Fatal("append accepted during pending recovery")
 						}
-						if _, err := s.MergeMessages(c, []Line{{At: at, Text: "uncommitted"}}); err == nil {
+						if _, err := e.WriteHistory(t.Context(), c, []SourceMessage{{At: at, Text: "uncommitted"}}, HistoryWrite{}); err == nil {
 							t.Fatal("history merge accepted during pending recovery")
 						}
 						if _, err := OpenReadOnly(s.Dir); err == nil {

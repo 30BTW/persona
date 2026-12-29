@@ -54,6 +54,18 @@ func checkKept(t testing.TB, before, after string, extra int) {
 	}
 }
 
+// Exercise anonymous history deduplication and late insertion on raw day fixtures.
+func mergeDay(text string, lines []Line, zone *time.Location) (string, int) {
+	have := dayKeys(strings.Split(text, "\n"))
+	var fresh []Line
+	for _, l := range lines {
+		if !l.repeatedInDay(have, zone) {
+			fresh = append(fresh, l)
+		}
+	}
+	return mergeDayLines(text, fresh, zone), len(fresh)
+}
+
 func TestMergeDayTargeted(t *testing.T) {
 	zone := mergeZone(t)
 	at := func(hhmm string) time.Time {
@@ -276,18 +288,9 @@ func isSortedDay(text string) bool {
 	return true
 }
 
-// TestMergeMessagesFiles goes through the store: day files made or merged into, atomically, with the permissions
-// AppendMessages writes; the original lines of every day kept.
-func TestMergeMessagesFiles(t *testing.T) {
-	zone := mergeZone(t)
-	st, err := NewStore(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.Rezone(zone); err != nil {
-		t.Fatal(err)
-	}
-	c := &Chat{ID: "lark-g", Name: "群"}
+func TestWriteHistoryDayFiles(t *testing.T) {
+	st, e, zone := histStore(t)
+	c := &Chat{ID: "lark-g", Source: "lark", SourceID: "g", Name: "群"}
 	d1 := time.Date(2026, 7, 15, 9, 0, 0, 0, zone)
 	if err := st.AppendMessages(c, []Line{{At: d1, Sender: "张三", Text: "早"}, {At: d1.Add(2 * time.Hour), Sender: "李四", Text: "午"}}); err != nil {
 		t.Fatal(err)
@@ -299,12 +302,12 @@ func TestMergeMessagesFiles(t *testing.T) {
 	if err := os.WriteFile(p1, before, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	batch := []Line{
-		{At: d1.Add(time.Hour), Sender: "我", Text: "十点"},
-		{At: d1, Sender: "张三", Text: "早"}, // there already
-		{At: d1.AddDate(0, 0, -1), Sender: "王五", Text: "前一天"},
+	batch := []SourceMessage{
+		{At: d1.Add(time.Hour), SenderName: "我", Text: "十点"},
+		{At: d1, SenderName: "张三", Text: "早"}, // there already
+		{At: d1.AddDate(0, 0, -1), SenderName: "王五", Text: "前一天"},
 	}
-	n, err := st.MergeMessages(c, batch)
+	n, err := e.WriteHistory(t.Context(), c, batch, HistoryWrite{})
 	if err != nil || n != 2 {
 		t.Fatalf("merged %d %v", n, err)
 	}
@@ -325,7 +328,7 @@ func TestMergeMessagesFiles(t *testing.T) {
 	if left, _ := filepath.Glob(st.Path(KindChat, c.ID, "messages", "*.tmp")); len(left) > 0 {
 		t.Fatalf("temporary files left: %v", left)
 	}
-	if n, err := st.MergeMessages(c, batch); n != 0 || err != nil {
+	if n, err := e.WriteHistory(t.Context(), c, batch, HistoryWrite{}); n != 0 || err != nil {
 		t.Fatalf("again: %d %v", n, err)
 	}
 	if again, _ := os.ReadFile(p1); string(again) != string(after) {

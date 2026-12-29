@@ -311,7 +311,7 @@ func (e *Engine) WriteHistory(ctx context.Context, c *Chat, msgs []SourceMessage
 		if err != nil {
 			return 0, err
 		}
-		lines, delta, err := e.Store.historyLines(cur, page, rv)
+		lines, duplicates, delta, err := e.Store.historyLines(cur, page, rv)
 		if err != nil {
 			return 0, err
 		}
@@ -341,14 +341,16 @@ func (e *Engine) WriteHistory(ctx context.Context, c *Chat, msgs []SourceMessage
 		if selecting {
 			cur.Rule = usual
 		}
-		if err := e.Store.commitIngest(cur, lines, delta, selecting, usual); err != nil {
+		if err := e.Store.commitIngest(cur, lines, delta, selecting, usual, duplicates...); err != nil {
 			return 0, err
 		}
-		updated := cur.LastAt
-		if updated.IsZero() && len(lines) > 0 { // only history so far: the newest line it has
-			updated = lines[len(lines)-1].At
+		if added > 0 {
+			updated := cur.LastAt
+			if updated.IsZero() { // only history so far: the newest line it has
+				updated = lines[len(lines)-1].At
+			}
+			e.index(KindChat, cur.ID, cur.Name, cur.Tagging, cur.OneLine, updated)
 		}
-		e.index(KindChat, cur.ID, cur.Name, cur.Tagging, cur.OneLine, updated)
 		*c = *cur
 		return added, nil
 	}
@@ -365,9 +367,9 @@ type historyLine struct {
 
 // Under chatMu, share daily ingestion's first-write-wins identity. Only
 // anonymous or pre-receipt lines need the original rendered-line comparison.
-func (s *Store) historyLines(c *Chat, page []historyLine, rv receiptView) ([]ingestLine, archiveDelta[messageReceiptEntries], error) {
+func (s *Store) historyLines(c *Chat, page []historyLine, rv receiptView) ([]ingestLine, []ingestLine, archiveDelta[messageReceiptEntries], error) {
 	delta := archiveDelta[messageReceiptEntries]{Gen: rv.gen, Entries: messageReceiptEntries{IDs: map[string]time.Time{}, Lines: map[string]messageReceiptLine{}}}
-	var lines []ingestLine
+	var lines, duplicates []ingestLine
 	zone := s.Zone()
 	var day string
 	var have map[string]bool
@@ -375,10 +377,10 @@ func (s *Store) historyLines(c *Chat, page []historyLine, rv receiptView) ([]ing
 	for _, l := range page {
 		id := l.m.ID
 		if id != "" {
-			if _, ok := rv.lookupID(id); ok {
-				continue
-			}
-			if _, ok := delta.Entries.IDs[id]; ok {
+			_, stored := rv.lookupID(id)
+			_, repeated := delta.Entries.IDs[id]
+			if stored || repeated {
+				duplicates = append(duplicates, l.ingestLine)
 				continue
 			}
 		}
@@ -387,32 +389,30 @@ func (s *Store) historyLines(c *Chat, page []historyLine, rv receiptView) ([]ing
 			day = d
 			raw, err := os.ReadFile(s.path(KindChat, c.ID, "messages", day+".md"))
 			if err != nil && !os.IsNotExist(err) {
-				return nil, delta, err
+				return nil, nil, delta, err
 			}
 			have = dayKeys(strings.Split(string(raw), "\n"))
 		}
-		key := dupKey(strings.TrimSuffix(l.Format(zone), "\n"))
 		if id != "" {
 			hash := receiptLineHash(l.Line)
 			delta.Entries.IDs[id] = l.At
-			delta.Entries.Lines[id] = messageReceiptLine{Hash: hash, Mine: l.m.Mine}
-			if have[key] {
+			delta.Entries.Lines[id] = messageReceiptLine{Hash: hash, Mine: l.m.Mine, AuthorType: sourceArchivedAuthorType(l.m.AuthorType)}
+			if have[dupKey(strings.TrimSuffix(l.Format(zone), "\n"))] {
 				if identified == nil {
 					identified = rv.identifiedMinutes()
 				}
 				if !identified[receiptMinute(l.At, hash)] {
+					duplicates = append(duplicates, l.ingestLine)
 					continue
 				}
 			}
-		} else {
-			if have[key] {
-				continue
-			}
-			have[key] = true
+		} else if l.repeatedInDay(have, zone) {
+			duplicates = append(duplicates, l.ingestLine)
+			continue
 		}
 		lines = append(lines, l.ingestLine)
 	}
-	return lines, delta, nil
+	return lines, duplicates, delta, nil
 }
 
 func receiptMinute(at time.Time, hash string) string { return at.UTC().Format("200601021504") + hash }
