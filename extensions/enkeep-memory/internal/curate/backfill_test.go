@@ -128,7 +128,7 @@ func TestDailyWithSources(t *testing.T) {
 	for _, u := range units {
 		if u.Ref == "agents/m1/s1" {
 			found = true
-			if u.Meta.Code != "S3" || len(u.Lines) == 0 || u.Lines[0].Speaker != "我" {
+			if u.Meta.Code != "S3" || len(u.Lines) == 0 || u.Lines[0].Speaker != srcs.SpeakerUnverified {
 				t.Errorf("agent unit: %+v", u)
 			}
 		}

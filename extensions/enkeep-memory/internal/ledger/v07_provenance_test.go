@@ -16,7 +16,7 @@ import (
 const v07RuleText = "Always verify cider gravity readings before bottling"
 
 func v07Ev(day, src, ref, quote string) entry.Evidence {
-	ev := entry.Evidence{Source: src, Ref: ref, Day: day, Role: "user", Quote: quote}
+	ev := entry.Evidence{Source: src, Ref: ref, Day: day, Who: entry.WhoSelf, Role: "user", Authority: entry.AuthDirectSelfStatement, Quote: quote}
 	if src == entry.SrcAgent {
 		ev.SessionClass = entry.SessionDirectHuman
 	}
@@ -103,7 +103,8 @@ func TestMeetsSchemeAV07_PassesOnBoundClassAndKeepsStrictMethod(t *testing.T) {
 	s.Rules[r.ID] = r
 	ok, basis, why := s.MeetsSchemeA(r, st, "2026-11-30")
 	if !ok {
-		t.Fatalf("3 weeks / 3 scenes / 3 lines must pass, blocked by %q", why)
+		d := directRuleProvenanceWith(r, st, nil)
+		t.Fatalf("3 weeks / 3 scenes / 3 lines must pass, blocked by %q direct=%+v", why, d)
 	}
 	if basis.ISOWeeks != 3 || len(basis.SceneTypes) != 3 || basis.Method != PromotionMethod1107Strict {
 		t.Fatalf("basis = %+v", basis)

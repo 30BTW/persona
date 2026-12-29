@@ -3417,7 +3417,7 @@ func TestWireAlignUnalignedPositiveScopeUserAndSeedNoSendVsReadingWiden(t *testi
 
 	t.Run("reading_grade_limited_scope_unaligned_widens_and_emits", func(t *testing.T) {
 		ev := []entry.Evidence{{
-			Source: entry.SrcAgent, Ref: "agents/node-north/sess-read-1", Day: "2026-12-01",
+			Source: entry.SrcAssistant, Ref: "chats/synth-read-1", Day: "2026-12-01",
 			Workspace: "unmapped-read-proj",
 		}}
 		c := entry.NewClaims()
@@ -3426,8 +3426,8 @@ func TestWireAlignUnalignedPositiveScopeUserAndSeedNoSendVsReadingWiden(t *testi
 				Sc: []entry.ClaimScope{{K: entry.ScopeProject, N: "unmapped-read-proj"}},
 				Ss: entry.ClaimStated,
 			},
-			"", "", "agents/node-north/sess-read-1", "2026-12-01", false,
-			[]entry.ClaimCoord{{S: entry.SrcAgent, RK: "agents", Ws: "unmapped-read-proj"}},
+			"", "", "chats/synth-read-1", "2026-12-01", false,
+			[]entry.ClaimCoord{{S: entry.SrcAssistant, RK: "chats", Ws: "unmapped-read-proj"}},
 		)
 		if err != nil {
 			t.Fatalf("NewClaimObs: %v", err)

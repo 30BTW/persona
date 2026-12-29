@@ -277,6 +277,7 @@ func TestProposedRuleMeetingStandingEvidenceRemainsRecallOnly(t *testing.T) {
 		entry.ISOWeekOfDay("2026-12-01"),
 	}
 	r.HydratedSceneTypes = []string{entry.SceneAssistantChat, entry.SceneMultiWorkspace}
+	r.PromotionBasis = verifiedTestPromotionBasis()
 	s.Rules[r.ID] = r
 	if ok, _, reason := s.meetsSchemeA(r, nil, "2026-12-12", false); !ok {
 		t.Fatalf("test precondition failed: proposed rule does not meet standing evidence: %s", reason)
@@ -515,6 +516,8 @@ func TestHydrateRuleDeterministicPolarityBackfill(t *testing.T) {
 	restrictRule.EvidenceIDs = []string{"e-pol-1"}
 	neutralRule := recallTestRule("lr-pol-neutral", "Summarize amber-kiln progress in plain language.", "global", "")
 	neutralRule.EvidenceIDs = []string{"e-pol-1"}
+	restrictRule.Status = StatusActive
+	neutralRule.Status = StatusActive
 	ambiguousRule := recallTestRule("lr-pol-ambiguous", "Handle copper-loom credential rotation during batch maintenance.", "global", "")
 	ambiguousRule.EvidenceIDs = []string{"e-pol-1"}
 
@@ -540,7 +543,8 @@ func TestHydrateRuleDeterministicPolarityBackfill(t *testing.T) {
 		t.Fatalf("backfilled grant rule must stay withheld in Tier 0, got %+v", got)
 	}
 	if got := s.ClassifyVisibility(restrictRule, st, "2026-12-12", recallTestPolicy()); got.Tier != VisibilityTier1RecallActive {
-		t.Fatalf("backfilled restrict rule = %+v, want Tier 1 recall-active", got)
+		prov := decisionRuleProvenanceWith(restrictRule, st, nil)
+		t.Fatalf("backfilled restrict rule = %+v scope=%q text=%q prov=%+v explicit=%t", got, restrictRule.Scope, restrictRule.Text, prov, entry.IsExplicitCorrectionText(restrictRule.Text))
 	}
 	if got := s.ClassifyVisibility(neutralRule, st, "2026-12-12", recallTestPolicy()); got.Tier != VisibilityTier1RecallActive {
 		t.Fatalf("backfilled neutral rule = %+v, want Tier 1 recall-active", got)

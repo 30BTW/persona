@@ -1,7 +1,6 @@
 package ledger
 
 import (
-	"fmt"
 	"math"
 	"slices"
 	"sort"
@@ -536,51 +535,7 @@ func (s *State) meetsSchemeAV07With(r *LedgerRule, st *store.State, asOfDay stri
 }
 
 func (s *State) meetsSchemeAV07CoreWith(r *LedgerRule, st *store.State, asOfDay string, preserveCoreProfile bool, batch *exportBatchCtx, ignoreConflict bool) (bool, *PromotionBasis, string) {
-	if blocked, reason := s.isRuleBlockedBySafetyGatesCoreWith(r, st, preserveCoreProfile, batch, ignoreConflict); blocked {
-		return false, nil, reason
-	}
-	mc := ruleMemoryClassV06With(r, st, preserveCoreProfile, batch)
-	cb := s.circuitBreakerForWith(mc, r.Origin, asOfDay, batch)
-	minWeeks := SchemeAMinISOWeeks + cb.ISOWeeksBoost
-	minScenes := SchemeAMinSceneTypes + cb.SceneTypesBoost
-
-	if st == nil {
-		b := r.PromotionBasis
-		if b == nil || len(b.QuoteIDs) < SchemeAMinNonS6Quotes {
-			return false, nil, "no_non_s6_user_quote"
-		}
-		if b.ISOWeeks < minWeeks {
-			return false, nil, fmt.Sprintf("iso_weeks_%d_below_%d", b.ISOWeeks, minWeeks)
-		}
-		if len(b.SceneTypes) < minScenes {
-			return false, nil, fmt.Sprintf("scene_types_%d_below_%d", len(b.SceneTypes), minScenes)
-		}
-		cp := *b
-		cp.SceneTypes = slices.Clone(b.SceneTypes)
-		cp.QuoteIDs = slices.Clone(b.QuoteIDs)
-		return true, &cp, ""
-	}
-	prov := collectRuleProvenanceV07With(r, st, batch)
-	if prov.Quotes < SchemeAMinNonS6Quotes {
-		return false, nil, "no_non_s6_user_quote"
-	}
-	if len(prov.UserWeeks) < minWeeks {
-		return false, nil, fmt.Sprintf("iso_weeks_%d_below_%d", len(prov.UserWeeks), minWeeks)
-	}
-	if len(prov.SceneTypes) < minScenes {
-		return false, nil, fmt.Sprintf("scene_types_%d_below_%d", len(prov.SceneTypes), minScenes)
-	}
-	if !preserveCoreProfile && mc == entry.ClassWorkflowPolicy && asOfDay != "" && prov.LatestActivityDay != "" {
-		if age, ok := entry.AgeDays(prov.LatestActivityDay, asOfDay); ok && age >= WorkflowPolicyReviewDays {
-			return false, nil, "workflow_policy_expired"
-		}
-	}
-	return true, &PromotionBasis{
-		ISOWeeks:   len(prov.UserWeeks),
-		SceneTypes: slices.Clone(prov.SceneTypes),
-		QuoteIDs:   slices.Clone(prov.QuoteIDs),
-		Method:     PromotionMethod1107Strict, // the migrator records PromotionMethodOverviewSynth for carried-over rules
-	}, ""
+	return s.meetsSchemeACoreWith(r, st, asOfDay, preserveCoreProfile, batch, ignoreConflict)
 }
 
 // ViolationRouteV07 evaluates the violation route to [硬] on the correction leaves under roots: direct user lines

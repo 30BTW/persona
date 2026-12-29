@@ -59,54 +59,6 @@ func ruleProvenanceJSON(r *LedgerRule) json.RawMessage {
 	return raw
 }
 
-// ApplyProvenanceCacheJournal applies (reverse=false) or reverts (reverse=true) recorded rule
-// snapshots via CAS, counting and listing both conflicts and missing rule IDs.
-func ApplyProvenanceCacheJournal(ls *State, journal store.SessionBackfillJournal, reverse, dryRun bool) (applied, already, conflict, missing int, conflictIDs, missingIDs []string) {
-	if ls == nil {
-		return
-	}
-	for _, rc := range journal.RuleChanges {
-		r := ls.Rules[rc.ID]
-		if r == nil {
-			missing++
-			missingIDs = append(missingIDs, rc.ID)
-			continue
-		}
-		expect, target := rc.Before, rc.After
-		if reverse {
-			expect, target = rc.After, rc.Before
-		}
-		cur := ruleProvenanceJSON(r)
-		switch {
-		case store.JSONBytesEqual(cur, expect):
-			if !dryRun {
-				var snap ruleProvSnap
-				if json.Unmarshal(target, &snap) == nil {
-					r.HydratedWeeks, r.HydratedSceneTypes, r.PromotionBasis = snap.W, snap.S, snap.PB
-				}
-			}
-			applied++
-		case store.JSONBytesEqual(cur, target):
-			already++
-		default:
-			conflict++
-			conflictIDs = append(conflictIDs, rc.ID)
-		}
-	}
-	if !dryRun && conflict == 0 && journal.LedgerCacheFrom != journal.LedgerCacheTo {
-		from, to := journal.LedgerCacheFrom, journal.LedgerCacheTo
-		if reverse {
-			from, to = to, from
-		}
-		if ls.ProvenanceCacheVersion == from {
-			ls.ProvenanceCacheVersion = to
-		}
-	}
-	sort.Strings(conflictIDs)
-	sort.Strings(missingIDs)
-	return
-}
-
 func ruleTouchesAffected(r *LedgerRule, st *store.State, backingIdx *backingEntryIndex, changedSessions, affectedEntries map[string]bool) bool {
 	check := func(rawID string) bool {
 		b := BaseEntryID(rawID)

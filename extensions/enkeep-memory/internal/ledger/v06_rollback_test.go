@@ -26,7 +26,11 @@ func buildRollbackFixture() *State {
 		HydratedDays:       []string{"2026-10-05", "2026-10-14", "2026-10-22"},
 		HydratedWeeks:      []string{"2026-W41", "2026-W42", "2026-W43"},
 		HydratedSceneTypes: []string{entry.SceneAssistantChat, entry.SceneDecisionCard},
-		FirstSeen:          "2026-10-05", LastEvidenceAt: "2026-10-22",
+		PromotionBasis: &PromotionBasis{
+			ISOWeeks: 3, SceneTypes: []string{entry.SceneAssistantChat, entry.SceneDecisionCard},
+			QuoteIDs: []string{"i-a"}, Method: PromotionMethod1107Strict,
+		},
+		FirstSeen: "2026-10-05", LastEvidenceAt: "2026-10-22",
 	}
 	// A 0.5.4 evidence_auto active rule that v0.6 escalates to [硬] by repeated violations.
 	s.Rules["lr-hard-a"] = &LedgerRule{
@@ -36,7 +40,11 @@ func buildRollbackFixture() *State {
 		DistinctDays: []string{"2026-10-05", "2026-10-06"}, HydratedDays: []string{"2026-10-05", "2026-10-14", "2026-10-22"},
 		HydratedWeeks:      []string{"2026-W41", "2026-W42", "2026-W43"},
 		HydratedSceneTypes: []string{entry.SceneAssistantChat, entry.SceneHumanSession},
-		ViolationCount:     2, ViolationDays: []string{"2026-10-20", "2026-10-22"},
+		PromotionBasis: &PromotionBasis{
+			ISOWeeks: 3, SceneTypes: []string{entry.SceneAssistantChat, entry.SceneHumanSession},
+			QuoteIDs: []string{"i-h"},
+		},
+		ViolationCount: 2, ViolationDays: []string{"2026-10-20", "2026-10-22"},
 		ViolationEvents: []SightingEvent{{ID: "vh1", Day: "2026-10-20"}, {ID: "vh2", Day: "2026-10-22"}},
 		RecentViol14d:   2, FirstSeen: "2026-10-05", LastEvidenceAt: "2026-10-22", LastViolationAt: "2026-10-22",
 	}

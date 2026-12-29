@@ -45,7 +45,7 @@ func TestHistorySessionsAreRead(t *testing.T) {
 	if got := agentRefs(t, s, st, "2026-11-03"); !got["agents/m1/h1"] || len(got) != 1 {
 		t.Fatalf("listed: %v", got)
 	}
-	if text := strings.Join(dayLines(t, s, "agents/m1/h1", "2026-11-03"), "\n"); !strings.Contains(text, "我: build project-x") {
+	if text := strings.Join(dayLines(t, s, "agents/m1/h1", "2026-11-03"), "\n"); !strings.Contains(text, SpeakerUnverified+": build project-x") {
 		t.Fatalf("day:\n%s", text)
 	}
 	s.End(st, "2026-11-03", 1)

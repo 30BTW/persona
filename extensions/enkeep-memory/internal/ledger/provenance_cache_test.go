@@ -148,13 +148,6 @@ func TestSelectiveLedgerRecomputeMergedIntoAndPreservationM1(t *testing.T) {
 		t.Fatalf("expected 1 rule change for r-merged, got %+v", changes)
 	}
 
-	// Missing rule on rollback must be counted and listed (not silently skipped).
-	delete(ls.Rules, "r-merged")
-	_, _, _, miss, _, missIDs := ApplyProvenanceCacheJournal(ls, store.SessionBackfillJournal{RuleChanges: changes}, true, false)
-	if miss != 1 || !slices.Equal(missIDs, []string{"r-merged"}) {
-		t.Fatalf("missing rule rollback = (%d, %v), want (1, [r-merged])", miss, missIDs)
-	}
-
 	// R2-N2: @-suffixed ev.Ref matches changedSessions; retired MergedInto targeting cold/missing
 	// entry preserves original rule provenance instead of zeroing.
 	st.Entries["leaf-at"] = &entry.Entry{

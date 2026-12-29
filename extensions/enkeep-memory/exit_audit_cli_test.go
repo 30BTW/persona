@@ -561,6 +561,8 @@ func TestExitAuditWireAlignmentCategoriesAndGradeSeparation(t *testing.T) {
 		e.Evidence = []entry.Evidence{{
 			Source: entry.SrcAgent, Ref: "agents/node-north/sess-" + id, Day: "2026-12-05",
 			Workspace: proj, Space: "botanical",
+			Who: entry.WhoSelf, Role: "user", Authority: entry.AuthDirectSelfStatement,
+			SessionClass: entry.SessionDirectHuman,
 		}}
 		return e
 	}

@@ -2264,7 +2264,7 @@ func jsonString(s string) string {
 // decodeStateForRead decodes a state.json for an offline reader, streamed rather than read whole and its strings
 // interned. A split state gets its sidecars (evidence hydrated into the entries, or with lazyEvidence read on demand
 // by State.EntryEvidence); a single-file state the dirty recordings kb.changed recorded beside it. It writes nothing.
-func decodeStateForRead(path string, lazyEvidence bool) (*State, error) {
+func decodeStateForRead(path string, lazyEvidence, lazyLedgers bool) (*State, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -2282,7 +2282,7 @@ func decodeStateForRead(path string, lazyEvidence bool) (*State, error) {
 	if err := checkStateReaderVersion(dir, st); err != nil {
 		return nil, err
 	}
-	if err := attachSidecarsForRead(dir, st, lazyEvidence); err != nil {
+	if err := attachSidecarsForReadOptions(dir, st, lazyEvidence, lazyLedgers); err != nil {
 		return nil, err
 	}
 	st.InternStrings()
@@ -2298,7 +2298,18 @@ func decodeStateForRead(path string, lazyEvidence bool) (*State, error) {
 // back (hot wins) so the reader sees every entry and digest body. It writes nothing and replays no events: the state
 // is the directory's.
 func Load(path string) (*State, error) {
-	st, err := decodeStateForRead(path, false)
+	return loadStateForOfflineRead(path, false)
+}
+
+// LoadForEvidenceBackfill is Load without eagerly decoding large ledger
+// domains. Evidence and cold entries are still read in full, and nothing is
+// written; the backfill validator compares digest bodies from their segments.
+func LoadForEvidenceBackfill(path string) (*State, error) {
+	return loadStateForOfflineRead(path, true)
+}
+
+func loadStateForOfflineRead(path string, lazyLedgers bool) (*State, error) {
+	st, err := decodeStateForRead(path, false, lazyLedgers)
 	if err != nil {
 		return nil, err
 	}
@@ -2326,17 +2337,23 @@ func Load(path string) (*State, error) {
 // on-disk cold store (when present) for on-demand lookups. It creates no
 // directories and writes nothing to disk. A split state's evidence is hydrated.
 func LoadHotReadOnly(path string) (*State, error) {
-	return loadHotReadOnly(path, false)
+	return loadHotReadOnly(path, false, false)
+}
+
+// LoadHotReadOnlyForEvidenceBackfill leaves large ledger domains lazy so an offline snapshot missing
+// archived run-report bodies can still be planned; no files are opened for writing.
+func LoadHotReadOnlyForEvidenceBackfill(path string) (*State, error) {
+	return loadHotReadOnly(path, false, true)
 }
 
 // LoadHotReadOnlyLazyEvidence is LoadHotReadOnly leaving a split state's externalized evidence on disk: entries
 // carry their representative row and State.EntryEvidence reads the complete rows on demand.
 func LoadHotReadOnlyLazyEvidence(path string) (*State, error) {
-	return loadHotReadOnly(path, true)
+	return loadHotReadOnly(path, true, false)
 }
 
-func loadHotReadOnly(path string, lazyEvidence bool) (*State, error) {
-	st, err := decodeStateForRead(path, lazyEvidence)
+func loadHotReadOnly(path string, lazyEvidence, lazyLedgers bool) (*State, error) {
+	st, err := decodeStateForRead(path, lazyEvidence, lazyLedgers)
 	if err != nil {
 		return nil, err
 	}

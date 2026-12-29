@@ -162,8 +162,126 @@ type ClaimKey struct {
 	C  string       `json:"c,omitempty"`
 }
 
-// ClaimCoord is one distinct evidence coordinate of a group. A group's
-// coordinates are sorted by claimCoordSortKey.
+const ClaimOwnerVerified int8 = 1
+
+func ClaimOwnerProof(ev Evidence) int8 {
+	if !strings.HasPrefix(strings.ToLower(ev.Ref), "agents/") {
+		return 0
+	}
+	if IsVerifiedOwnerEvidenceResolved(ev, SessionQuoteHint{}, "", true) {
+		return ClaimOwnerVerified
+	}
+	return -1
+}
+
+// RefreshClaimOwnerProofs rewrites persisted agent-coordinate conclusions after
+// evidence backfill. Every evidence row at every unit pointing to the coordinate
+// must pass; missing evidence is unresolved (-1), never verified.
+func RefreshClaimOwnerProofs(c *Claims, evs []Evidence) bool {
+	if c == nil {
+		return false
+	}
+	byRef := map[string][]Evidence{}
+	for _, ev := range evs {
+		byRef[ev.Ref] = append(byRef[ev.Ref], ev)
+	}
+	changed := false
+	for gi := range c.G {
+		g := &c.G[gi]
+		groupChanged := false
+		for i := range g.P {
+			p := &g.P[i]
+			if !strings.EqualFold(strings.TrimSpace(p.RK), "agents") {
+				continue
+			}
+			refs := map[string]bool{}
+			for _, u := range g.U {
+				for _, x := range u.X {
+					if x.I == i && strings.HasPrefix(strings.ToLower(u.R), "agents/") {
+						refs[u.R] = true
+					}
+				}
+			}
+			if len(refs) == 0 && strings.HasPrefix(strings.ToLower(p.T), "agents/") {
+				refs[p.T] = true
+			}
+			next := int8(-1)
+			rows := 0
+			for ref := range refs {
+				for _, ev := range byRef[ref] {
+					rows++
+					if !IsVerifiedOwnerEvidenceResolved(ev, SessionQuoteHint{}, "", true) {
+						next = -1
+						goto done
+					}
+				}
+			}
+			if rows > 0 {
+				next = ClaimOwnerVerified
+			}
+		done:
+			if p.Ow != next {
+				p.Ow = next
+				changed = true
+				groupChanged = true
+			}
+		}
+		if groupChanged {
+			normalizeRefreshedClaimCoords(g)
+		}
+	}
+	return changed
+}
+
+// normalizeRefreshedClaimCoords restores coordinate ordering after Ow changes,
+// merges coordinates that became identical, and remaps unit day sets.
+func normalizeRefreshedClaimCoords(g *ClaimGroup) {
+	if len(g.P) == 0 {
+		return
+	}
+	old := g.P
+	order := make([]int, len(old))
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(i, j int) bool {
+		return claimCoordSortKey(old[order[i]]) < claimCoordSortKey(old[order[j]])
+	})
+	remap := make([]int, len(old))
+	next := make([]ClaimCoord, 0, len(old))
+	for _, oi := range order {
+		key := claimCoordSortKey(old[oi])
+		if len(next) > 0 && claimCoordSortKey(next[len(next)-1]) == key {
+			remap[oi] = len(next) - 1
+			continue
+		}
+		remap[oi] = len(next)
+		next = append(next, old[oi])
+	}
+	g.P = next
+	for ui := range g.U {
+		u := &g.U[ui]
+		days := make(map[int]claimDays, len(u.X))
+		for _, x := range u.X {
+			if x.I < 0 || x.I >= len(remap) {
+				continue
+			}
+			ni := remap[x.I]
+			days[ni] = days[ni].union(mustClaimDays(x.D))
+		}
+		idx := make([]int, 0, len(days))
+		for i := range days {
+			idx = append(idx, i)
+		}
+		sort.Ints(idx)
+		u.X = make([]ClaimUnitCoord, 0, len(idx))
+		for _, i := range idx {
+			u.X = append(u.X, ClaimUnitCoord{I: i, D: days[i].encode()})
+		}
+	}
+}
+
+// ClaimCoord is one evidence coordinate in a group; coordinates are sorted by claimCoordSortKey.
 type ClaimCoord struct {
 	S   string `json:"s,omitempty"`
 	RK  string `json:"rk,omitempty"`
@@ -174,6 +292,7 @@ type ClaimCoord struct {
 	Au  string `json:"au,omitempty"`
 	Ro  string `json:"ro,omitempty"`
 	Era string `json:"era,omitempty"`
+	Ow  int8   `json:"ow,omitempty"` // 1 verified owner, -1 unresolved/non-owner, 0 legacy unknown; used for agents/ coordinates
 }
 
 // ClaimUnit is one unit's share of a group.
@@ -719,12 +838,13 @@ func cleanClaimCoord(c ClaimCoord) ClaimCoord {
 		Au:  strings.TrimSpace(c.Au),
 		Ro:  strings.TrimSpace(c.Ro),
 		Era: strings.TrimSpace(c.Era),
+		Ow:  c.Ow,
 	}
 }
 
 // claimCoordSortKey orders a group's coordinates.
 func claimCoordSortKey(c ClaimCoord) string {
-	return strings.Join([]string{c.S, c.RK, c.T, c.Sp, c.Ws, c.Cls, c.Au, c.Ro, c.Era}, "\x1f")
+	return strings.Join([]string{c.S, c.RK, c.T, c.Sp, c.Ws, c.Cls, c.Au, c.Ro, c.Era, strconv.Itoa(int(c.Ow))}, "\x1f")
 }
 
 // --- Day sets ---
@@ -1860,6 +1980,7 @@ func LegacyClaimsWithEvidence(e *Entry, evs []Evidence, born string) (*Claims, e
 		row := cleanClaimCoord(ClaimCoord{
 			S: ev.Source, Sp: ev.Space, Ws: ev.Workspace,
 			Cls: string(ev.SessionClass), Au: string(ev.Authority), Ro: ev.Role, Era: ev.Era,
+			Ow: ClaimOwnerProof(ev),
 		})
 		row.RK = ClaimRefKind(ref)
 		if (row.Sp == "" && row.Ws == "") || k.R == ReachOneOff {

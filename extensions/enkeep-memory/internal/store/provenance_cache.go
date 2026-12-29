@@ -12,6 +12,40 @@ import (
 
 const CurrentProvenanceCacheVersion = 1
 
+// ProvenanceChange records before/after JSON snapshots of one modified entry or rule.
+type ProvenanceChange struct {
+	ID     string          `json:"id"`
+	Before json.RawMessage `json:"before"`
+	After  json.RawMessage `json:"after"`
+}
+
+func mergeUniqueSorted(dst, src []string) []string {
+	for _, s := range src {
+		if s != "" && !slices.Contains(dst, s) {
+			dst = append(dst, s)
+		}
+	}
+	sort.Strings(dst)
+	return dst
+}
+
+func countStateOwnerQuotes(st *State, lookup entry.SessionHintLookup) (defCounts, strictCounts entry.OwnerQuoteCounts) {
+	if st == nil {
+		return
+	}
+	st.ForEachEntryEvidence(
+		func(e *entry.Entry) bool { return e.Live() },
+		func(_ *entry.Entry, evs []entry.Evidence) {
+			for _, ev := range evs {
+				hint := entry.LookupSessionHint(lookup, ev.Ref)
+				defCounts.Add(entry.ClassifyOwnerQuote(ev, hint, entry.ProfileDefault))
+				strictCounts.Add(entry.ClassifyOwnerQuote(ev, hint, entry.ProfileStrict))
+			}
+		},
+	)
+	return
+}
+
 type ProvenanceCacheReport struct {
 	Skipped                  bool                   `json:"skipped,omitempty"`
 	VersionFrom              int                    `json:"version_from"`
@@ -28,26 +62,31 @@ type ProvenanceCacheReport struct {
 }
 
 func EnsureProvenanceCache(st *State) ProvenanceCacheReport {
-	rep, _, _ := ensureProvenanceCacheWithMutator(st, false, nil, nil)
+	rep, _, _ := ensureProvenanceCacheWithMutator(st, false, nil, nil, nil)
 	return rep
 }
 
 func RecomputeProvenanceCache(st *State) ProvenanceCacheReport {
-	rep, _, _ := ensureProvenanceCacheWithMutator(st, true, nil, nil)
+	rep, _, _ := ensureProvenanceCacheWithMutator(st, true, nil, nil, nil)
 	return rep
 }
 
 // RecomputeProvenanceCacheForSessions selectively recomputes ONLY entries touching changedSessions
 // (and aggregate ancestors), rolling up members and preserving unresolvable entries.
 func RecomputeProvenanceCacheForSessions(st *State, changedSessions map[string]bool) (ProvenanceCacheReport, []ProvenanceChange, map[string]bool) {
-	return ensureProvenanceCacheWithMutator(st, true, nil, changedSessions)
+	return ensureProvenanceCacheWithMutator(st, true, nil, changedSessions, nil)
+}
+
+// RecomputeProvenanceCacheForEntries selectively recomputes the supplied entries and their ancestors.
+func RecomputeProvenanceCacheForEntries(st *State, affectedEntries map[string]bool) (ProvenanceCacheReport, []ProvenanceChange, map[string]bool) {
+	return ensureProvenanceCacheWithMutator(st, true, nil, nil, affectedEntries)
 }
 
 func (s *Store) EnsureProvenanceCacheLocked() ProvenanceCacheReport {
 	if s == nil || s.S == nil {
 		return ProvenanceCacheReport{Skipped: true}
 	}
-	rep, _, _ := ensureProvenanceCacheWithMutator(s.S, false, func(id string) *entry.Entry { return s.MutateEntry(id) }, nil)
+	rep, _, _ := ensureProvenanceCacheWithMutator(s.S, false, func(id string) *entry.Entry { return s.MutateEntry(id) }, nil, nil)
 	return rep
 }
 
@@ -61,13 +100,6 @@ func entryProvenanceJSON(st *State, e *entry.Entry) json.RawMessage {
 	w, s := st.EntryObservedProvenance(e)
 	raw, _ := json.Marshal(entryProvSnap{W: w, S: s, M: st.MemberSummaryOf(e)})
 	return raw
-}
-
-func applyEntryProvenanceJSON(e *entry.Entry, raw json.RawMessage) {
-	var snap entryProvSnap
-	if json.Unmarshal(raw, &snap) == nil {
-		e.ObservedUserWeeks, e.ObservedSceneTypes, e.MemberSummary = snap.W, snap.S, snap.M
-	}
 }
 
 func AffectedEntriesForSessions(st *State, changed map[string]bool) map[string]bool {
@@ -95,6 +127,11 @@ func AffectedEntriesForSessions(st *State, changed map[string]bool) map[string]b
 			}
 		}
 	}
+	expandAffectedAncestors(st, affected)
+	return affected
+}
+
+func expandAffectedAncestors(st *State, affected map[string]bool) {
 	for hop := 0; hop < 6; hop++ {
 		added := false
 		for id, e := range st.Entries {
@@ -109,7 +146,6 @@ func AffectedEntriesForSessions(st *State, changed map[string]bool) map[string]b
 			break
 		}
 	}
-	return affected
 }
 
 func resolveMemberEntry(lookup func(string) *entry.Entry, id string) *entry.Entry {
@@ -124,14 +160,16 @@ func resolveMemberEntry(lookup func(string) *entry.Entry, id string) *entry.Entr
 	return e
 }
 
-func ensureProvenanceCacheWithMutator(st *State, force bool, mutate func(id string) *entry.Entry, changedSessions map[string]bool) (ProvenanceCacheReport, []ProvenanceChange, map[string]bool) {
+func ensureProvenanceCacheWithMutator(st *State, force bool, mutate func(id string) *entry.Entry, changedSessions, affectedEntries map[string]bool) (ProvenanceCacheReport, []ProvenanceChange, map[string]bool) {
 	var rep ProvenanceCacheReport
 	if st == nil {
 		rep.Skipped = true
 		return rep, nil, nil
 	}
 	rep.VersionFrom, rep.VersionTo = st.ProvenanceCacheVersion, st.ProvenanceCacheVersion
-	if (!force && st.ProvenanceCacheVersion >= CurrentProvenanceCacheVersion) || (changedSessions != nil && len(changedSessions) == 0) {
+	if (!force && st.ProvenanceCacheVersion >= CurrentProvenanceCacheVersion) ||
+		(changedSessions != nil && len(changedSessions) == 0) ||
+		(affectedEntries != nil && len(affectedEntries) == 0) {
 		rep.Skipped = true
 		return rep, nil, nil
 	}
@@ -139,6 +177,9 @@ func ensureProvenanceCacheWithMutator(st *State, force bool, mutate func(id stri
 	var affected map[string]bool
 	if changedSessions != nil {
 		affected = AffectedEntriesForSessions(st, changedSessions)
+	} else if affectedEntries != nil {
+		affected = affectedEntries
+		expandAffectedAncestors(st, affected)
 	}
 	hints := st.QuoteHintLookup()
 	ids := make([]string, 0, len(st.Entries))

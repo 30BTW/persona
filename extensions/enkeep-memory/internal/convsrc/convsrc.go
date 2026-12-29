@@ -62,7 +62,8 @@ const (
 
 // classifyTurn separates verified owner turns from definite non-owners and from human-role
 // turns whose sender is still unresolved. A channel human may be the owner speaking from a
-// channel, so it must not be persisted as another person or as automated dispatch.
+// channel, so it must not be persisted as another person or as automated dispatch. With no
+// per-message fields, conversation origin can establish a non-owner but never ownership.
 func (s *Source) classifyTurn(chat string, t Turn) turnAttribution {
 	o, sk := strings.ToLower(strings.TrimSpace(t.Origin)), strings.ToLower(strings.TrimSpace(t.SenderKind))
 	if o != "" || sk != "" {
@@ -87,7 +88,7 @@ func (s *Source) classifyTurn(chat string, t Turn) turnAttribution {
 		return turnUnverified
 	}
 	if UserOrigin(c.Origin) {
-		return turnOwner
+		return turnUnverified
 	}
 	return turnNotOwner
 }

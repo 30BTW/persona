@@ -57,9 +57,10 @@
 //	enkeep-memory state-digest-diff -before FILE -after FILE
 //	                                       compare two state-digest files and check zero-regression invariants
 //	                                       (loads both digest files into memory; same soft limit and env override)
-//	enkeep-memory session-backfill -state DIR [-rules FILE] [-journal FILE] [-rollback FILE] [-dry-run] [-observations FILE] [-json]
-//	                                       idempotent SeenSessions classification backfill and provenance-cache recompute
-//	                                       (content-free output; never modifies Entry.Evidence)
+//	enkeep-memory evidence-backfill -state DIR [-input FILE] [-apply] [-backup-root DIR] [-restore DIR] [-json]
+//	                                       validate by default; -apply writes with a whole-directory backup;
+//	                                       -restore atomically stages and restores a backup during the same stopped pass
+//	                                       (content-free output; owner rows are never rewritten)
 //	enkeep-memory backfill-cold-claims -state DIR [-dry-run | -check] [-force] [-json]
 //	                                       idempotent backfill of MemberSummary.ColdClaims on hot containers without
 //	                                       altering cold-tier partitioning (atomic state.json write only on change)
@@ -228,9 +229,9 @@ func main() {
 		}
 		return
 	}
-	if len(os.Args) > 1 && os.Args[1] == "session-backfill" {
-		if err := sessionBackfillCmd(os.Args[2:]); err != nil {
-			fmt.Fprintln(os.Stderr, "enkeep-memory session-backfill:", err)
+	if len(os.Args) > 1 && os.Args[1] == "evidence-backfill" {
+		if err := evidenceBackfillCmd(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "enkeep-memory evidence-backfill:", err)
 			os.Exit(1)
 		}
 		return

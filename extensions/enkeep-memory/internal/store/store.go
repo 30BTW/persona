@@ -517,11 +517,9 @@ type State struct {
 	ForgetEpoch             uint64            `json:"forget_epoch,omitempty"`
 	ForgottenSources        map[string]uint64 `json:"forgotten_sources,omitempty"`
 	AuthoritativeReadEpochs map[string]uint64 `json:"authoritative_read_epochs,omitempty"`
-	// Independent migration/cache versions (never bump State.Version):
-	// SessionBackfillVersion tracks historical SeenSessions backfill passes;
+	// Independent migration/cache version (never bump State.Version):
 	// ProvenanceCacheVersion tracks one-shot recomputation of
 	// Entry.ObservedUserWeeks, Entry.ObservedSceneTypes, and MemberSummary.
-	SessionBackfillVersion int `json:"session_backfill_version,omitempty"`
 	ProvenanceCacheVersion int `json:"provenance_cache_version,omitempty"`
 	DomainRelabelVersion   int `json:"domain_relabel_version,omitempty"`
 

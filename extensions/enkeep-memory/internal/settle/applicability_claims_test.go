@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/entry"
@@ -30,6 +31,13 @@ func buildClaims(t *testing.T, specs ...obsSpec) *entry.Claims {
 		if err != nil {
 			t.Fatalf("NewClaimObs: %v", err)
 		}
+		if strings.HasPrefix(o.R, "agents/") {
+			for i := range o.Rows {
+				if o.Rows[i].Ow == 0 {
+					o.Rows[i].Ow = entry.ClaimOwnerVerified
+				}
+			}
+		}
 		if _, err := c.Observe(o); err != nil {
 			t.Fatalf("Observe: %v", err)
 		}
@@ -46,7 +54,7 @@ func wsRow(ws string) entry.ClaimCoord {
 }
 
 func agentRow(ws string) entry.ClaimCoord {
-	return entry.ClaimCoord{S: "S3", Ws: ws, Cls: string(entry.SessionCodingAgent), Ro: "user"}
+	return entry.ClaimCoord{S: "S3", Ws: ws, Cls: string(entry.SessionCodingAgent), Ro: "user", Ow: entry.ClaimOwnerVerified}
 }
 
 func scGlobal() []entry.ClaimScope { return []entry.ClaimScope{{K: entry.ScopeGlobal}} }
@@ -498,12 +506,15 @@ func TestReadEntryClaimsFallsBackToLegacy(t *testing.T) {
 }
 
 func TestClaimGroupInputCarriesKeyFields(t *testing.T) {
+	row := agentRow("project-alpha")
+	row.Cls = string(entry.SessionDirectHuman)
+	row.Au = string(entry.AuthDirectSelfStatement)
 	c := buildClaims(t, obsSpec{
 		key: entry.ClaimKey{
 			Sc: []entry.ClaimScope{{K: entry.ScopeProject, N: "Project-Alpha"}}, Ss: entry.ClaimStated, D: true, R: entry.ReachProject,
 			To: []string{"worker"}, T: &entry.ClaimTime{F: "2027-01-01", U: "2027-02-01", Todo: "synth-todo-1", Lt: true, H: "weeks"},
 		},
-		unit: "agents/synth-a1", day: "2026-12-01", rows: []entry.ClaimCoord{agentRow("project-alpha")},
+		unit: "agents/synth-a1", day: "2026-12-01", rows: []entry.ClaimCoord{row},
 	})
 	in := ClaimGroupInput(c.G[0], ClaimsContext{ID: "synth-in", TodoClosed: map[string]string{"synth-todo-1": "2027-01-20"}})
 	if in.ID != "synth-in#"+c.G[0].ID {
@@ -2759,7 +2770,8 @@ func TestFoldLegacyEntriesWithoutCorrectionsMatchBaselineJSON(t *testing.T) {
 				ID: "synth-leg-agent", Count: 1, Origin: entry.Behavior,
 				Evidence: []entry.Evidence{{
 					Source: "S3", Ref: "agents/synth-leg-agent-1", Day: "2026-12-01",
-					SessionClass: entry.SessionCodingAgent, Role: "user",
+					Who: entry.WhoSelf, Authority: entry.AuthDirectSelfStatement,
+					SessionClass: entry.SessionDirectHuman, Role: "user",
 				}},
 			},
 			wantJSON:    `{"where":{"mode":"unstated","places":[{"kind":"task","id":"agents/synth-leg-agent-1","name":"agents/synth-leg-agent-1"}]},"who":{"mode":"unstated"},"when":{"mode":"unstated"}}`,

@@ -789,6 +789,7 @@ func TestV07Band0SecondaryGateAndFastCuePrecisionBreaker(t *testing.T) {
 					Day:       day,
 					N:         1,
 					Who:       entry.WhoSelf,
+					Role:      "user",
 					Authority: auth,
 					Quote:     text,
 				}},

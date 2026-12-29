@@ -21,7 +21,7 @@ func TestRuleMemoryClassV06PreservingCoreProfile(t *testing.T) {
 			Last:   "2026-12-01",
 			Evidence: []entry.Evidence{
 				{Source: entry.SrcAssistant, Ref: "chats/herb-1", Day: "2026-10-15", SessionClass: entry.SessionDirectHuman, Role: "user", Who: entry.WhoSelf, Quote: "Always check terrace herbarium moisture labels"},
-				{Source: entry.SrcAgent, Ref: "agents/herb-2", Day: "2026-11-05", SessionClass: entry.SessionCodingAgent, Role: "user", Who: entry.WhoSelf, Quote: "Always check terrace herbarium moisture labels"},
+				{Source: entry.SrcAgent, Ref: "agents/herb-2", Day: "2026-11-05", SessionClass: entry.SessionDirectHuman, Role: "user", Who: entry.WhoSelf, Quote: "Always check terrace herbarium moisture labels"},
 				{Source: entry.SrcAssistant, Ref: "chats/herb-3", Day: "2026-12-01", SessionClass: entry.SessionDirectHuman, Role: "user", Who: entry.WhoSelf, Quote: "Always check terrace herbarium moisture labels"},
 			},
 		},
@@ -156,7 +156,7 @@ func TestApplicabilityPreservesOldWorkflowPolicyFromQuietDecay(t *testing.T) {
 			Scopes:         []entry.Scope{{Kind: entry.ScopeGlobal}},
 			Evidence: []entry.Evidence{
 				{Source: entry.SrcAssistant, Ref: "chats/wf-1", Day: "2026-07-10", SessionClass: entry.SessionDirectHuman, Role: "user", Who: entry.WhoSelf, Quote: "Never skip rinsing glass beakers"},
-				{Source: entry.SrcAgent, Ref: "agents/wf-2", Day: "2026-08-01", SessionClass: entry.SessionCodingAgent, Role: "user", Who: entry.WhoSelf, Quote: "Never skip rinsing glass beakers"},
+				{Source: entry.SrcAgent, Ref: "agents/wf-2", Day: "2026-08-01", SessionClass: entry.SessionDirectHuman, Role: "user", Who: entry.WhoSelf, Quote: "Never skip rinsing glass beakers"},
 				{Source: entry.SrcAssistant, Ref: "chats/wf-3", Day: "2026-08-20", SessionClass: entry.SessionDirectHuman, Role: "user", Who: entry.WhoSelf, Quote: "Never skip rinsing glass beakers"},
 			},
 		},

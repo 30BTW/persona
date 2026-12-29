@@ -161,6 +161,7 @@ func (w *streamHasher) writeClaimGroupReading(g *ClaimGroupReading) {
 		w.writeStr(p.Au)
 		w.writeStr(p.Ro)
 		w.writeStr(p.Era)
+		w.writeInt(int(p.Ow))
 	}
 	w.writeInt(len(g.Group.U))
 	for i := range g.Group.U {
@@ -383,6 +384,7 @@ func hashClaimGroupReading(g ClaimGroupReading) uint64 {
 		f.writeStr(p.Au)
 		f.writeStr(p.Ro)
 		f.writeStr(p.Era)
+		f.writeInt(int(p.Ow))
 	}
 	f.writeInt(len(g.Group.U))
 	for i := range g.Group.U {

@@ -71,7 +71,7 @@ func TestHubAssistantRead(t *testing.T) {
 			switch {
 			case p.AfterSeq == nil:
 				return wire.AssistantMessagesResult{Messages: []wire.AssistantMessage{
-					{Seq: 1, At: at(17, 0), Role: "user", Text: "以后部署前先跑一遍冒烟测试"},
+					{Seq: 1, At: at(17, 0), Role: "user", Text: "以后部署前先跑一遍冒烟测试", Origin: "human_direct", SenderKind: "human"},
 					{Seq: 2, At: at(17, 1), Role: "assistant", Text: "好的。"},
 				}, NextSeq: &two}, nil
 			case *p.AfterSeq == 2:
@@ -79,7 +79,7 @@ func TestHubAssistantRead(t *testing.T) {
 			default:
 				return wire.AssistantMessagesResult{Messages: []wire.AssistantMessage{
 					{Seq: 4, At: at(17, 5), Role: "assistant", Text: "测试都过了。"},
-					{Seq: 5, At: at(17, 6), Role: "user", Text: strings.Repeat("贴", 2100)},
+					{Seq: 5, At: at(17, 6), Role: "user", Text: strings.Repeat("贴", 2100), Origin: "human_direct", SenderKind: "human"},
 				}}, nil
 			}
 		},

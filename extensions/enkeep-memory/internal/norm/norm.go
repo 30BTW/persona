@@ -206,6 +206,10 @@ func Parse(n int, text string) Line {
 // Me is the speaker name the knowledge base writes for the owner's own messages.
 const Me = "我"
 
+// UnverifiedSpeaker marks a human-role line whose sender cannot be established.
+// It is neither a verified owner nor proof of another speaker or automation.
+const UnverifiedSpeaker = "来源待核"
+
 // Tokens estimates the model tokens of a text: about 1.1 a CJK character and one per 3.5 other characters, the
 // conservative estimate for mixed Chinese and English text.
 func Tokens(s string) int {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -244,7 +245,15 @@ func (f *fastTestHub) Sessions(context.Context, time.Time) ([]hubapi.Session, er
 }
 
 func (f *fastTestHub) Items(_ context.Context, machine, session string, _ hubapi.ItemsQuery) ([]hubapi.Item, error) {
-	return f.items[machine+"/"+session], nil
+	items := slices.Clone(f.items[machine+"/"+session])
+	// Fast-path mechanics tests model verified human turns; missing-origin attribution is covered
+	// separately in the sources package.
+	for i := range items {
+		if items[i].Kind == hubapi.KindUser && items[i].Origin == "" && items[i].SenderKind == "" {
+			items[i].Origin = "human_direct"
+		}
+	}
+	return items, nil
 }
 
 // RunFast covers SessionDirectHuman S3 sessions for direct user decisions and

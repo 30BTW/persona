@@ -23,9 +23,9 @@ const v06FixtureToday = "2026-10-25"
 
 func v06Evidence() []entry.Evidence {
 	return []entry.Evidence{
-		{Source: entry.SrcAssistant, Ref: "chats/persona-1", Day: "2026-10-05", Role: "user", Authority: entry.AuthDirectSelfCorrection, Quote: "Check primary logs first"},
-		{Source: entry.SrcAsk, Ref: "asks/card-2", Day: "2026-10-14", Role: "user", Authority: entry.AuthDirectSelfStatement, Quote: "Verify logs before reporting"},
-		{Source: entry.SrcAgent, Ref: "agents/sess-3", Day: "2026-10-22", SessionClass: entry.SessionDirectHuman, Role: "user", Quote: "Check source records first"},
+		{Source: entry.SrcAssistant, Ref: "chats/persona-1", Day: "2026-10-05", Who: entry.WhoSelf, Role: "user", Authority: entry.AuthDirectSelfCorrection, Quote: "Check primary logs first"},
+		{Source: entry.SrcAsk, Ref: "asks/card-2", Day: "2026-10-14", Who: entry.WhoSelf, Role: "user", Authority: entry.AuthDirectSelfStatement, Quote: "Verify logs before reporting"},
+		{Source: entry.SrcAgent, Ref: "agents/sess-3", Day: "2026-10-22", Who: entry.WhoSelf, SessionClass: entry.SessionDirectHuman, Role: "user", Authority: entry.AuthDirectSelfStatement, Quote: "Check source records first"},
 	}
 }
 
@@ -75,7 +75,8 @@ func buildV06FixtureDir(t *testing.T) string {
 	ls.Rules["lr-prop-a"] = &ledger.LedgerRule{
 		ID: "lr-prop-a", Kind: ledger.KindRule, Scope: "global", Text: "Verify jar labels before stocking pantry shelves",
 		Status: ledger.StatusProposed, Origin: ledger.OriginExtracted, EvidenceIDs: []string{"i-a"}, EvidenceCount: 3,
-		DistinctDays: []string{"2026-10-05"}, FirstSeen: "2026-10-05", LastEvidenceAt: "2026-10-22",
+		PermissionPolarity: ledger.PermissionRestrictOrVerify,
+		DistinctDays:       []string{"2026-10-05"}, FirstSeen: "2026-10-05", LastEvidenceAt: "2026-10-22",
 	}
 	ls.Rules["lr-hard-a"] = &ledger.LedgerRule{
 		ID: "lr-hard-a", Kind: ledger.KindRule, Scope: "global", Text: "Never fake jam labels when the printer fails",
@@ -403,7 +404,8 @@ func TestStandingAutoPromoteSwitch(t *testing.T) {
 		s.Rules["lr-prop-a"] = &ledger.LedgerRule{
 			ID: "lr-prop-a", Kind: ledger.KindRule, Scope: "global", Text: "Verify jar labels before stocking pantry shelves",
 			Status: ledger.StatusProposed, Origin: ledger.OriginExtracted, EvidenceIDs: []string{"i-a"}, EvidenceCount: 3,
-			DistinctDays: []string{"2026-10-05"}, HydratedDays: []string{"2026-10-05", "2026-10-14", "2026-10-22"},
+			PromotionBasis: &ledger.PromotionBasis{ISOWeeks: 3, SceneTypes: []string{entry.SceneAssistantChat, entry.SceneDecisionCard}, QuoteIDs: []string{"i-a"}, Method: ledger.PromotionMethod1107Strict},
+			DistinctDays:   []string{"2026-10-05"}, HydratedDays: []string{"2026-10-05", "2026-10-14", "2026-10-22"},
 			HydratedWeeks:      []string{"2026-W41", "2026-W42", "2026-W43"},
 			HydratedSceneTypes: []string{entry.SceneAssistantChat, entry.SceneDecisionCard},
 			FirstSeen:          "2026-10-05", LastEvidenceAt: "2026-10-22",
@@ -414,6 +416,7 @@ func TestStandingAutoPromoteSwitch(t *testing.T) {
 			EvidenceCount: 4, DistinctDays: []string{"2026-10-05"}, HydratedDays: []string{"2026-10-05", "2026-10-14", "2026-10-22"},
 			HydratedWeeks:      []string{"2026-W41", "2026-W42", "2026-W43"},
 			HydratedSceneTypes: []string{entry.SceneAssistantChat, entry.SceneHumanSession},
+			PromotionBasis:     &ledger.PromotionBasis{ISOWeeks: 3, SceneTypes: []string{entry.SceneAssistantChat, entry.SceneHumanSession}, QuoteIDs: []string{"i-h"}, Method: ledger.PromotionMethod1107Strict},
 			ViolationCount:     2, ViolationDays: []string{"2026-10-20", "2026-10-22"},
 			ViolationEvents: []ledger.SightingEvent{{ID: "vh1", Day: "2026-10-20"}, {ID: "vh2", Day: "2026-10-22"}},
 			RecentViol14d:   2, FirstSeen: "2026-10-05", LastEvidenceAt: "2026-10-22", LastViolationAt: "2026-10-22",

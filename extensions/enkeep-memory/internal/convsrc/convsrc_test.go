@@ -79,7 +79,7 @@ func source(t *testing.T) (kbsrc.Source, string) {
 }
 
 // TestConversationDay: the user's turns are cleaned of injected blocks, commands and notifications are dropped,
-// the assistant's text is joined per turn without thinking or tool calls, and the lines parse as 我 / 助手.
+// the assistant's text is joined per turn without thinking or tool calls, and unresolved user turns are labelled unverified.
 func TestConversationDay(t *testing.T) {
 	src, _ := source(t)
 	ctx := context.Background()
@@ -101,10 +101,10 @@ func TestConversationDay(t *testing.T) {
 		t.Fatalf("messages: %+v", r.Messages)
 	}
 	want := []struct{ time, speaker, body string }{
-		{"09:00", "我", "以后浇花前先摸一下盆土，别直接浇水"},
+		{"09:00", "来源待核", "以后浇花前先摸一下盆土，别直接浇水"},
 		{"09:00", "助手", "好的，我先摸盆土。\n盆土都干了。"},
 		{"", "助手", ""}, // the long reply after a notification, head and tail only
-		{"09:06", "我", "果酱要放在最上层"},
+		{"09:06", "来源待核", "果酱要放在最上层"},
 	}
 	for i, w := range want {
 		if got[i].Speaker != w.speaker || (w.time != "" && got[i].Time != w.time) || (w.body != "" && got[i].Body != w.body) {
@@ -127,7 +127,7 @@ func TestConversationDay(t *testing.T) {
 		t.Fatalf("2026-11-06: %+v %v", r, err)
 	}
 	l := norm.Parse(1, r.Messages[0].Text)
-	if l.Time != "01:00" || l.Speaker != "我" || !strings.HasSuffix(l.Body, "…[疑似粘贴材料，略去 1900 字]…") || len([]rune(l.Body)) > 650 {
+	if l.Time != "01:00" || l.Speaker != "来源待核" || !strings.HasSuffix(l.Body, "…[疑似粘贴材料，略去 1900 字]…") || len([]rune(l.Body)) > 650 {
 		t.Errorf("pasted: %s %s %d runes", l.Time, l.Speaker, len([]rune(l.Body)))
 	}
 	if _, err := src.Day(ctx, "persona-0a1b2c3d", "2026-11-07"); err != kbsrc.ErrNotFound {

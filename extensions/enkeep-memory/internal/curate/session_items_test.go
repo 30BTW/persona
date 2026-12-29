@@ -45,6 +45,9 @@ func (h *itemsHub) ItemsPaged(_ context.Context, machine, session string, q huba
 	p := hubapi.ItemsPage{History: hist}
 	for _, it := range h.items {
 		if it.Seq > q.After {
+			if it.Kind == hubapi.KindUser && it.Origin == "" && it.SenderKind == "" {
+				it.Origin = "human_direct"
+			}
 			p.Items = append(p.Items, it)
 			p.RawBytes += 100
 		}

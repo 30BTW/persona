@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/norm"
 )
 
 const (
@@ -284,6 +286,11 @@ func isPersonaDispatchedHint(hint SessionQuoteHint) bool {
 
 // ResolveEvidenceSessionProvenance is the single source of truth for managed, revoked, and unverified status.
 func ResolveEvidenceSessionProvenance(ev Evidence, hint SessionQuoteHint) EvidenceSessionProvenance {
+	// A per-message unresolved-speaker mark is decisive: session metadata may neither promote
+	// that row to owner nor turn it into a definite non-owner/automated row.
+	if strings.TrimSpace(ev.Speaker) == norm.UnverifiedSpeaker {
+		return EvidenceSessionProvenance{Unverified: true}
+	}
 	if isPersonaDispatchedHint(hint) ||
 		isManagedSessionClass(hint.SessionClass) || ev.Authority == AuthAutomatedDispatch ||
 		isManagedSessionClass(ev.SessionClass) {
@@ -302,10 +309,9 @@ func ResolveEvidenceSessionProvenance(ev Evidence, hint SessionQuoteHint) Eviden
 	if hint.SessionClass == "" && strings.TrimSpace(hint.StickyBy) == ReasonRevokedUnverifiedLegacy {
 		return EvidenceSessionProvenance{Unverified: true}
 	}
+	// Only the evidence row's own class can fill the effective class. Session hints remain
+	// exclusion signals above, but must not promote an old row whose own class is empty.
 	cls := ev.SessionClass
-	if hint.SessionClass != "" {
-		cls = hint.SessionClass
-	}
 	if strings.TrimSpace(ev.Source) == SrcAgent && cls == "" && strings.Contains(strings.ToLower(strings.TrimSpace(ev.Ref)), "enkeep.ses_") {
 		return EvidenceSessionProvenance{LegacyEnkeep: true}
 	}

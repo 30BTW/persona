@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/norm"
 )
 
 // Required test #4: when local session-provenance-rules.json is missing or invalid,
@@ -142,7 +144,7 @@ func TestUnifiedEvidenceSessionProvenanceM4M5(t *testing.T) {
 		t.Fatalf("M5: revoked scene = %q, want empty", sc)
 	}
 
-	restoredEv := Evidence{Source: SrcAgent, Ref: "agents/host-a/enkeep.ses_restored", Day: "2026-12-20", Who: WhoSelf, Role: "user", SessionClass: "", Authority: AuthDirectSelfStatement}
+	restoredEv := Evidence{Source: SrcAgent, Ref: "agents/host-a/enkeep.ses_restored", Day: "2026-12-20", Who: WhoSelf, Role: "user", SessionClass: SessionDirectHuman, Authority: AuthDirectSelfStatement}
 	restoredHint := SessionQuoteHint{SessionClass: SessionDirectHuman, StickyBy: "legacy_personal_flow_space"}
 	if ch := ChannelOfWithHint(restoredEv, UnitMeta{}, restoredHint); ch == ChannelDerived {
 		t.Fatalf("M5: restored personal flow session stayed derived: %q", ch)
@@ -152,6 +154,28 @@ func TestUnifiedEvidenceSessionProvenanceM4M5(t *testing.T) {
 	}
 	if sc := SceneTypeOfEvidenceWithHint(restoredEv, restoredHint); sc != SceneHumanSession {
 		t.Fatalf("M5: restored scene = %q, want %q", sc, SceneHumanSession)
+	}
+
+	// A session hint alone must not promote an old row whose own class is empty.
+	hintOnly := restoredEv
+	hintOnly.SessionClass = ""
+	if p := ResolveEvidenceSessionProvenance(hintOnly, restoredHint); p.Class != "" || !p.LegacyEnkeep {
+		t.Fatalf("hint-only promotion: provenance = %+v, want empty class and legacy-unknown", p)
+	}
+
+	// An explicit unresolved per-message speaker wins over managed session metadata: it is
+	// neither owner nor automated/other.
+	unresolved := Evidence{
+		Source: SrcAgent, Ref: "agents/host-a/ses-mixed", Day: "2026-12-20",
+		Speaker: norm.UnverifiedSpeaker, Who: "", Role: "", Authority: "",
+		SessionClass: "", Quote: "Synthetic unresolved turn.",
+	}
+	managedHint := SessionQuoteHint{SessionClass: SessionDispatchedTask, ByPersona: true}
+	if p := ResolveEvidenceSessionProvenance(unresolved, managedHint); !p.Unverified || p.Managed {
+		t.Fatalf("unresolved speaker provenance = %+v, want Unverified only", p)
+	}
+	if got := ClassifyOwnerQuote(unresolved, managedHint, ProfileStrict); got != OwnerQuoteNotOwner {
+		t.Fatalf("unresolved speaker classification = %q, want not_owner", got)
 	}
 
 	// M-2: single-row non-owner / managed SessionClass ALWAYS wins over session-level direct_human

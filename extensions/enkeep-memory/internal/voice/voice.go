@@ -26,7 +26,7 @@ const (
 	AI = "助手"
 	// UnverifiedSpeaker marks a human-role turn whose sender cannot be established: it is neither
 	// verified as the owner nor proven to be another person or an automated sender.
-	UnverifiedSpeaker = "来源待核"
+	UnverifiedSpeaker = norm.UnverifiedSpeaker
 )
 
 // ghostMarks are the traces agents leave in text they write for a person. Case is ignored.

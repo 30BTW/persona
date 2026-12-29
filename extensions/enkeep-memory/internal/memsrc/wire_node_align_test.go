@@ -943,6 +943,7 @@ func TestHubPageWithPlaceIndexCacheIsolationAndAuditHelpers(t *testing.T) {
 		entry.ScopeProject, "orchard-wt",
 		[]entry.Evidence{{
 			Source: entry.SrcAgent, Ref: "agents/node-north/sess-1", Day: "2026-08-10", Workspace: "orchard-wt", Space: "botanical",
+			Who: entry.WhoSelf, Role: "user", Authority: entry.AuthDirectSelfStatement, SessionClass: entry.SessionDirectHuman,
 		}},
 	)
 	st := &store.State{Entries: map[string]*entry.Entry{e.ID: e}}

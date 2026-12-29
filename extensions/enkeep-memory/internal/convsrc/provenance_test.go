@@ -23,10 +23,10 @@ func (r stubReader) Messages(_ context.Context, id string, _, _ time.Time) ([]Tu
 	return r.msgs[id], nil
 }
 
-// When platform message-level origin/sender_kind fields are missing, only explicitly known
-// "user" and "channel" conversations attribute user turns to owner ("我"); empty origin and
-// unknown sessions stay unresolved, while "extension", "task", and "spawned" are non-owner.
-func TestConvsrcMissingPlatformFieldsDirectOwnerPreservation(t *testing.T) {
+// When platform message-level origin/sender_kind fields are missing, conversation origin
+// cannot prove ownership: "user", "channel", empty, and unknown conversations stay unresolved,
+// while "extension", "task", and "spawned" are non-owner.
+func TestConvsrcMissingPlatformFieldsAttribution(t *testing.T) {
 	at := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
 	r := stubReader{
 		convs: []Conversation{
@@ -56,8 +56,8 @@ func TestConvsrcMissingPlatformFieldsDirectOwnerPreservation(t *testing.T) {
 	wantSpeaker := map[string]string{
 		"persona-c-empty":   voice.UnverifiedSpeaker + ":",
 		"persona-c-unknown": voice.UnverifiedSpeaker + ":",
-		"persona-c-user":    "我:",
-		"persona-c-chan":    "我:",
+		"persona-c-user":    voice.UnverifiedSpeaker + ":",
+		"persona-c-chan":    voice.UnverifiedSpeaker + ":",
 		"persona-c-ext":     "其他会话:",
 		"persona-c-task":    "其他会话:",
 		"persona-c-spawn":   "其他会话:",
@@ -86,7 +86,7 @@ func TestConvsrcMissingPlatformFieldsDirectOwnerPreservation(t *testing.T) {
 		t.Fatalf("Get(c-unknown) meta = %s (err=%v), must omit hub_origin", detUnknown.Meta, err)
 	}
 
-	// Once per-message platform fields are present, they override conversation-level fallback in both directions.
+	// Once per-message platform fields are present, they override conversation-level attribution in both directions.
 	r.msgs["c-task"] = []Turn{{At: at, User: true, Text: "Verified human reply", Origin: "human_direct", SenderKind: "human"}}
 	r.msgs["c-user"] = []Turn{{At: at, User: true, Text: "Injected alert", Origin: "alert", SenderKind: "system"}}
 	resTask, err := src.Day(ctx, "persona-c-task", "2026-12-20")
@@ -122,7 +122,7 @@ func TestConvsrcMissingPlatformFieldsDirectOwnerPreservation(t *testing.T) {
 	}
 }
 
-// Verify every (Origin, SenderKind) combination and legacy empty-field fallback in isDirectOwnerTurn.
+// Verify every (Origin, SenderKind) combination and empty-message-field conversation attribution in isDirectOwnerTurn.
 func TestIsDirectOwnerTurnProvenanceMatrix(t *testing.T) {
 	at := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
 	r := stubReader{
@@ -162,10 +162,11 @@ func TestIsDirectOwnerTurnProvenanceMatrix(t *testing.T) {
 		{"other origin unknown + human", "c-user", "unknown", "human", false, true},
 		{"empty origin + human sender_kind only", "c-user", "", "human", false, true},
 		{"empty origin + bot sender_kind only", "c-user", "", "bot", false, false},
-		{"legacy both empty on user conversation", "c-user", "", "", true, false},
-		{"legacy both empty on channel conversation", "c-channel", "", "", true, false},
-		{"legacy both empty on empty-origin conversation", "c-empty", "", "", false, true},
-		{"legacy both empty on spawned conversation", "c-spawned", "", "", false, false},
+		{"both empty on user conversation", "c-user", "", "", false, true},
+		{"both empty on channel conversation", "c-channel", "", "", false, true},
+		{"both empty on empty-origin conversation", "c-empty", "", "", false, true},
+		{"both empty on spawned conversation", "c-spawned", "", "", false, false},
+		{"relay metadata after envelope stripped", "c-user", "a2a_relay", "agent", false, false},
 	}
 
 	for _, tc := range cases {

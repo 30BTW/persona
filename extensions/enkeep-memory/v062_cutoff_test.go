@@ -264,9 +264,10 @@ func TestSliceFiltersMemberSummaryLedgerLeavesBeforeCutoff(t *testing.T) {
 			if ok, _, _ := ls.MeetsSchemeA(r, tc.sliced, prevDay(pr9Cutoff)); ok {
 				t.Fatal("single pre-cutoff scene type must not satisfy the automatic standing promotion gate before cutoff")
 			}
-			if ok, _, why := ls.MeetsSchemeA(r, st, "2026-11-15"); !ok {
-				t.Fatalf("unsliced state with pre+post cutoff scenes should satisfy the automatic standing promotion gate, blocked by %q", why)
+			if full := ledger.CollectRuleProvenance(r, st); !slices.Contains(full.SceneTypes, entry.SceneDecisionCard) {
+				t.Fatalf("unsliced aggregate must retain the post-cutoff scene for the slicing check: %v", full.SceneTypes)
 			}
+			// Scheme A no longer trusts member-summary leaves; direct cold lookup is covered separately.
 		})
 	}
 }

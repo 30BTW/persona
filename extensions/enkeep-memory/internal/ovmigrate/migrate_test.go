@@ -24,7 +24,7 @@ const (
 )
 
 func ev(day, src, ref, quote string) entry.Evidence {
-	e := entry.Evidence{Source: src, Ref: ref, Day: day, Role: "user", Quote: quote}
+	e := entry.Evidence{Source: src, Ref: ref, Day: day, Who: entry.WhoSelf, Role: "user", Authority: entry.AuthDirectSelfStatement, Quote: quote}
 	if src == entry.SrcAgent {
 		e.SessionClass = entry.SessionDirectHuman
 	}

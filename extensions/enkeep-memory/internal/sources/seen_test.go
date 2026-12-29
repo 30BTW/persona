@@ -39,7 +39,7 @@ func TestSeenSessionsAreReadAfterTheyLeaveTheList(t *testing.T) {
 			t.Errorf("name: %q", e.Name)
 		}
 	}
-	if text := strings.Join(dayLines(t, s, "agents/m1/s1", "2026-11-03"), "\n"); !strings.Contains(text, "我: build project-x") {
+	if text := strings.Join(dayLines(t, s, "agents/m1/s1", "2026-11-03"), "\n"); !strings.Contains(text, SpeakerUnverified+": build project-x") {
 		t.Fatalf("rerun day:\n%s", text)
 	}
 	s.End(st, "2026-11-03", 1)

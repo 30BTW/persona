@@ -112,6 +112,8 @@ func TestWirePlaceImpactInvalidationAndNewEntryReadsLatestCoords(t *testing.T) {
 	}
 	mkEntryWithClaim := func(id, text string, sc entry.ClaimScope, evs []entry.Evidence) *entry.Entry {
 		for i := range evs {
+			evs[i].Who = entry.WhoSelf
+			evs[i].Role = "user"
 			evs[i].SessionClass = entry.SessionDirectHuman
 			evs[i].Authority = entry.AuthDirectSelfStatement
 		}
@@ -122,10 +124,11 @@ func TestWirePlaceImpactInvalidationAndNewEntryReadsLatestCoords(t *testing.T) {
 			Evidence: evs,
 		}
 		c := entry.NewClaims()
+		row := entry.ClaimCoord{S: evs[0].Source, RK: "chat", Ws: evs[0].Workspace, Ow: entry.ClaimOwnerProof(evs[0])}
 		if obs, err := entry.NewClaimObs(
 			entry.ClaimKey{Sc: []entry.ClaimScope{sc}, Ss: entry.ClaimStated},
 			"", "", evs[0].Ref, evs[0].Day, false,
-			[]entry.ClaimCoord{{S: evs[0].Source, RK: "chat", Ws: evs[0].Workspace}},
+			[]entry.ClaimCoord{row},
 		); err == nil && c.Apply(obs) == nil {
 			c.SetSeen(evs)
 			e.Claims = c

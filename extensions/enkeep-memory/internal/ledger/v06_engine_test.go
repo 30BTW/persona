@@ -27,6 +27,13 @@ func shadowPolicy() Policy {
 	return DefaultPolicy()
 }
 
+func verifiedTestPromotionBasis() *PromotionBasis {
+	return &PromotionBasis{
+		ISOWeeks: 3, SceneTypes: []string{entry.SceneAssistantChat, entry.SceneDecisionCard},
+		QuoteIDs: []string{"synthetic-verified-quote"}, Method: PromotionMethod1107Strict,
+	}
+}
+
 // Three-path (daily Record, HydrateFromEntry, weekly S12b Map) out-of-order replay
 // run twice in different permutations must remain 100% idempotent with zero double-counting,
 // abstract->members 1-hop penetration, zero pollution of legacy DistinctDays, and isolated re-hydration
@@ -343,6 +350,7 @@ func TestLegacyNonQualifyingActiveExcludedFromStandingAndHard(t *testing.T) {
 		HydratedDays:       []string{"2026-10-05", "2026-10-14", "2026-11-12"},
 		HydratedWeeks:      []string{"2026-W41", "2026-W42", "2026-W46"},
 		HydratedSceneTypes: []string{entry.SceneAssistantChat, entry.SceneDecisionCard},
+		PromotionBasis:     verifiedTestPromotionBasis(),
 		ViolationCount:     2,
 		ViolationDays:      []string{"2026-11-10", "2026-11-12"},
 		ViolationEvents:    []SightingEvent{{ID: "va", Day: "2026-11-10"}, {ID: "vb", Day: "2026-11-12"}},
@@ -527,6 +535,7 @@ func TestShadowModeAndLegacyTwoDayReplacement(t *testing.T) {
 			HydratedDays:       []string{"2026-10-05", "2026-10-14", "2026-10-22"},
 			HydratedWeeks:      []string{"2026-W41", "2026-W42", "2026-W43"},
 			HydratedSceneTypes: []string{entry.SceneAssistantChat, entry.SceneDecisionCard},
+			PromotionBasis:     verifiedTestPromotionBasis(),
 			FirstSeen:          "2026-10-05", LastEvidenceAt: "2026-10-22",
 		}
 		s.Rules["lr-hard-a"] = &LedgerRule{
@@ -536,6 +545,7 @@ func TestShadowModeAndLegacyTwoDayReplacement(t *testing.T) {
 			DistinctDays: []string{"2026-10-05"}, HydratedDays: []string{"2026-10-05", "2026-10-14", "2026-10-22"},
 			HydratedWeeks:      []string{"2026-W41", "2026-W42", "2026-W43"},
 			HydratedSceneTypes: []string{entry.SceneAssistantChat, entry.SceneHumanSession},
+			PromotionBasis:     verifiedTestPromotionBasis(),
 			ViolationCount:     2, ViolationDays: []string{"2026-10-20", "2026-10-22"},
 			ViolationEvents: []SightingEvent{{ID: "vh1", Day: "2026-10-20"}, {ID: "vh2", Day: "2026-10-22"}},
 			RecentViol14d:   2, FirstSeen: "2026-10-05", LastEvidenceAt: "2026-10-22", LastViolationAt: "2026-10-22",
@@ -549,6 +559,7 @@ func TestShadowModeAndLegacyTwoDayReplacement(t *testing.T) {
 			ViolationCount:     1, ViolationDays: []string{"2026-10-22"},
 			FirstSeen: "2026-10-22", LastEvidenceAt: "2026-10-22", LastViolationAt: "2026-10-22",
 		}
+		s.Rules["lr-hard-a"].PromotionBasis.Method = ""
 		return s
 	}
 
@@ -602,9 +613,9 @@ func TestS6BackflowThreeConditionGate(t *testing.T) {
 				Scopes: []entry.Scope{{Kind: entry.ScopeGlobal}},
 				Evidence: []entry.Evidence{
 					{Source: entry.SrcMemory, Ref: "memory/notes.md", Day: "2026-10-01", Quote: "no extra trellis"},
-					{Source: entry.SrcAssistant, Ref: "chats/p1", Day: "2026-10-05", Role: "user", Quote: "Do not add trellises I did not ask for"},
-					{Source: entry.SrcAsk, Ref: "asks/a1", Day: "2026-10-14", Role: "user", Quote: "Keep beds free of extra trellises"},
-					{Source: entry.SrcAgent, Ref: "agents/h1", Day: "2026-10-22", SessionClass: entry.SessionDirectHuman, Role: "user", Quote: "No unrequested trellises"},
+					{Source: entry.SrcAssistant, Ref: "chats/p1", Day: "2026-10-05", Who: entry.WhoSelf, Role: "user", Authority: entry.AuthDirectSelfStatement, Quote: "Do not add trellises I did not ask for"},
+					{Source: entry.SrcAsk, Ref: "asks/a1", Day: "2026-10-14", Who: entry.WhoSelf, Role: "user", Authority: entry.AuthDirectSelfStatement, Quote: "Keep beds free of extra trellises"},
+					{Source: entry.SrcAgent, Ref: "agents/h1", Day: "2026-10-22", SessionClass: entry.SessionDirectHuman, Who: entry.WhoSelf, Role: "user", Authority: entry.AuthDirectSelfStatement, Quote: "No unrequested trellises"},
 				},
 			},
 			"j-s6-no-quote": {
@@ -745,13 +756,26 @@ func TestColdStart_ZeroS6HotSlotImmediate(t *testing.T) {
 		t.Fatalf("2 ISO weeks must still stay proposed, got %q", r.Status)
 	}
 
-	ar3 := RecordWithPolicy(s, ObservationEvent{
-		EntryID: "e-cold-3", LedgerRef: r.ID, Rel: RelReinforce,
-		Day: "2026-10-22", Scene: "agents/h1", Source: entry.SrcAgent, SessionClass: entry.SessionDirectHuman,
-		Role: "user", Authority: entry.AuthDirectSelfStatement, Quote: "Always check oven heat",
-	}, "2026-10-22", pol)
-	if !ar3.Promoted || r.Status != StatusActive || !s.StandingQualified(r, nil, "2026-10-22", pol) {
-		t.Fatalf("expected natural standing promotion at 3 ISO weeks + 2 SceneTypes: ar3=%+v rule=%+v", ar3, r)
+	st := &store.State{Entries: map[string]*entry.Entry{}}
+	for _, spec := range []struct {
+		id, day, src, ref string
+		class             entry.SessionClass
+	}{
+		{"e-cold-1", "2026-10-05", entry.SrcAssistant, "chats/persona-1", ""},
+		{"e-cold-2", "2026-10-14", entry.SrcAsk, "asks/card-1", ""},
+		{"e-cold-3", "2026-10-22", entry.SrcAgent, "agents/h1", entry.SessionDirectHuman},
+	} {
+		st.Entries[spec.id] = &entry.Entry{ID: spec.id, Facet: entry.Interaction, Grain: entry.Action, Status: entry.Stable, MemoryClassV06: entry.ClassUniversalContract, Evidence: []entry.Evidence{{
+			Source: spec.src, Ref: spec.ref, Day: spec.day, SessionClass: spec.class,
+			Who: entry.WhoSelf, Role: "user", Authority: entry.AuthDirectSelfStatement, Quote: "Always check oven heat",
+		}}}
+	}
+	r.EvidenceIDs = append(r.EvidenceIDs, "e-cold-3")
+	_, promoted, _ := s.EvaluateAutoPromotionsBounded(st, "2026-10-22", pol, 5, 2)
+	if promoted != 1 || r.Status != StatusActive || !s.StandingQualified(r, st, "2026-10-22", pol) {
+		ok, basis, why := s.MeetsSchemeA(r, st, "2026-10-22")
+		d := directRuleProvenanceWith(r, st, nil)
+		t.Fatalf("expected verified evidence to promote at 3 ISO weeks + 2 SceneTypes: promoted=%d rule=%+v meets=(%t,%q,%+v) direct=%+v", promoted, r, ok, why, basis, d)
 	}
 }
 
@@ -844,6 +868,7 @@ func TestCircuitBreaker_TwoWithdrawalsIn14DaysRaisesThreshold(t *testing.T) {
 		Text: "Always verify cider gravity readings before bottling", EvidenceIDs: []string{"i-c1"},
 		HydratedWeeks:      []string{"2026-W44", "2026-W45", "2026-W46"},
 		HydratedSceneTypes: []string{entry.SceneAssistantChat, entry.SceneDecisionCard},
+		PromotionBasis:     verifiedTestPromotionBasis(),
 		FirstSeen:          "2026-10-28", LastEvidenceAt: "2026-11-12",
 	}
 	s.Rules[cand.ID] = cand
@@ -854,6 +879,8 @@ func TestCircuitBreaker_TwoWithdrawalsIn14DaysRaisesThreshold(t *testing.T) {
 	// Reaching 4 ISO weeks + 3 SceneTypes satisfies the raised threshold.
 	cand.HydratedWeeks = append(cand.HydratedWeeks, "2026-W43")
 	cand.HydratedSceneTypes = append(cand.HydratedSceneTypes, entry.SceneHumanSession)
+	cand.PromotionBasis.ISOWeeks = 4
+	cand.PromotionBasis.SceneTypes = append(cand.PromotionBasis.SceneTypes, entry.SceneHumanSession)
 	if ok, _, reason := s.MeetsSchemeA(cand, nil, "2026-11-15"); !ok {
 		t.Fatalf("4-week/3-scene rule should pass raised circuit-breaker threshold, blocked by %q", reason)
 	}
@@ -1076,6 +1103,7 @@ func TestWeeklyMapAutoPromotion_BoundedPerPassCapAndDeterministicOrder(t *testin
 			HydratedDays:       []string{firstSeen, "2026-04-06", "2026-04-13"},
 			HydratedWeeks:      []string{"2026-W13", "2026-W14", "2026-W15"},
 			HydratedSceneTypes: []string{entry.SceneAssistantChat, entry.SceneDecisionCard},
+			PromotionBasis:     verifiedTestPromotionBasis(),
 			ViolationCount:     len(violDays),
 			ViolationDays:      violDays,
 			ViolationEvents:    violEvents,
@@ -1263,6 +1291,7 @@ func TestEvaluateAutoPromotionsBounded_CountsShadowAndUpdatedAt(t *testing.T) {
 				HydratedDays:       []string{"2026-03-01", "2026-04-06", "2026-04-13"},
 				HydratedWeeks:      []string{"2026-W13", "2026-W14", "2026-W15"},
 				HydratedSceneTypes: []string{entry.SceneAssistantChat, entry.SceneDecisionCard},
+				PromotionBasis:     verifiedTestPromotionBasis(),
 				FirstSeen:          "2026-03-01",
 				LastEvidenceAt:     "2026-04-13",
 			}
@@ -1366,6 +1395,7 @@ func TestHardEscalation_OneTierPerPassShadowActiveParity(t *testing.T) {
 			HydratedDays:       []string{"2026-10-05", "2026-10-14", "2026-11-12"},
 			HydratedWeeks:      []string{"2026-W41", "2026-W42", "2026-W46"},
 			HydratedSceneTypes: []string{entry.SceneAssistantChat, entry.SceneDecisionCard},
+			PromotionBasis:     verifiedTestPromotionBasis(),
 			ViolationCount:     2,
 			ViolationDays:      []string{"2026-11-10", "2026-11-12"},
 			ViolationEvents:    []SightingEvent{{ID: "va", Day: "2026-11-10"}, {ID: "vb", Day: "2026-11-12"}},
@@ -1539,6 +1569,7 @@ func synthGardenHotState() *store.State {
 					Source:    entry.SrcAssistant,
 					Ref:       "chats/orchard-1",
 					Day:       "2026-10-05",
+					Who:       entry.WhoSelf,
 					Role:      "user",
 					Authority: entry.AuthDirectSelfStatement,
 					Quote:     "Please rinse the watering can before putting dried thyme away",
@@ -1561,6 +1592,7 @@ func synthGardenHotState() *store.State {
 					SessionClass: entry.SessionDirectHuman,
 					Ref:          "agents/greenhouse-2",
 					Day:          "2026-10-14",
+					Who:          entry.WhoSelf,
 					Role:         "user",
 					Authority:    entry.AuthDirectSelfStatement,
 					Quote:        "Make sure the watering can is rinsed before herb storage",
@@ -1582,6 +1614,7 @@ func synthGardenHotState() *store.State {
 					Source:    entry.SrcAssistant,
 					Ref:       "chats/orchard-3",
 					Day:       "2026-10-22",
+					Who:       entry.WhoSelf,
 					Role:      "user",
 					Authority: entry.AuthDirectSelfStatement,
 					Quote:     "Always rinse watering cans before storing dried herbs",
@@ -1643,6 +1676,41 @@ func synthGardenColdState() *store.State {
 	}
 }
 
+func synthGardenRealColdState(t *testing.T) *store.State {
+	t.Helper()
+	db, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.Lock()
+	st := synthGardenHotState()
+	for id, e := range st.Entries {
+		e.Updated = "2026-10-22T00:00:00Z"
+		if id != "j-cls-garden" {
+			e.Status = entry.Dormant
+		}
+		db.S.Entries[id] = e
+	}
+	db.S.ActiveDays = []string{"2026-10-05", "2026-10-14", "2026-10-22", "2026-11-10"}
+	if err := db.Save(); err != nil {
+		db.Unlock()
+		t.Fatal(err)
+	}
+	if err := db.Retier("2026-11-10"); err != nil {
+		db.Unlock()
+		t.Fatal(err)
+	}
+	proj := db.ReadProjection(time.Now())
+	db.Unlock()
+	t.Cleanup(func() { _ = db.Close() })
+	for _, id := range []string{"j-act-1", "j-act-2", "j-act-3"} {
+		if proj.Entries[id] != nil || proj.ColdStore() == nil {
+			t.Fatalf("%s was not projected as a cold leaf", id)
+		}
+	}
+	return proj
+}
+
 func TestClassBackedRulePassesWithHotAndColdLeaves(t *testing.T) {
 	const asOf = "2026-11-10"
 	pol := activePolicy()
@@ -1652,7 +1720,7 @@ func TestClassBackedRulePassesWithHotAndColdLeaves(t *testing.T) {
 		build func() *store.State
 	}{
 		{name: "all_hot", build: synthGardenHotState},
-		{name: "all_cold", build: synthGardenColdState},
+		{name: "all_cold", build: func() *store.State { return synthGardenRealColdState(t) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := tc.build()
@@ -2001,6 +2069,10 @@ func TestClassBackedRuleConsistentBetweenNilAndNonNilState(t *testing.T) {
 	if needsRehydration(r, st, st.Entries["j-cls-garden"]) {
 		t.Fatal("needsRehydration must be false after hydrating class leaves")
 	}
+	r.PromotionBasis = &PromotionBasis{
+		ISOWeeks: 3, SceneTypes: []string{entry.SceneAssistantChat, entry.SceneHumanSession},
+		QuoteIDs: []string{"j-act-1"}, Method: PromotionMethod1107Strict,
+	}
 
 	sBase := NewState()
 	sBase.Rules[r.ID] = r
@@ -2295,6 +2367,7 @@ func TestPerObservationPromotionRequiresThresholdCrossing(t *testing.T) {
 			Day:       "2026-10-22",
 			Scene:     "chats/orchard-3",
 			Source:    entry.SrcAssistant,
+			Who:       entry.WhoSelf,
 			Role:      "user",
 			Authority: entry.AuthDirectSelfStatement,
 			Quote:     "Always rinse watering cans before storing dried herbs",
@@ -2312,14 +2385,11 @@ func TestPerObservationPromotionRequiresThresholdCrossing(t *testing.T) {
 		e3.LedgerRef = rSt.ID
 		arSt := AccountFromEntryWithPolicy(sSt, st, &e3, RelReinforce, asOf, pol)
 
-		if !arNil.Promoted || rNil.Status != StatusActive {
-			t.Fatalf("nil-state threshold-crossing observation failed to promote: promoted=%t status=%q", arNil.Promoted, rNil.Status)
+		if arNil.Promoted || rNil.Status == StatusActive {
+			t.Fatalf("nil-state promotion must not use hydrated aggregate weeks: promoted=%t status=%q", arNil.Promoted, rNil.Status)
 		}
 		if !arSt.Promoted || rSt.Status != StatusActive {
 			t.Fatalf("live-state threshold-crossing observation failed to promote: promoted=%t status=%q", arSt.Promoted, rSt.Status)
-		}
-		if rNil.Status != rSt.Status || arNil.Promoted != arSt.Promoted {
-			t.Fatalf("nil vs live crossing parity mismatch: nil=(%t,%q) st=(%t,%q)", arNil.Promoted, rNil.Status, arSt.Promoted, rSt.Status)
 		}
 
 		// 3. Hard escalation: active rule with 1 recent violation crosses to 2 violations on both paths.
@@ -2427,6 +2497,7 @@ func TestClassBackedRuleColdTierRetierProjectionAndMap(t *testing.T) {
 				Source:    entry.SrcAssistant,
 				Ref:       "chats/orchard-1",
 				Day:       "2026-09-01",
+				Who:       entry.WhoSelf,
 				Role:      "user",
 				Authority: entry.AuthDirectSelfStatement,
 				Quote:     "Please rinse the watering can before putting dried thyme away",
@@ -2450,6 +2521,7 @@ func TestClassBackedRuleColdTierRetierProjectionAndMap(t *testing.T) {
 				SessionClass: entry.SessionDirectHuman,
 				Ref:          "agents/greenhouse-2",
 				Day:          "2026-09-10",
+				Who:          entry.WhoSelf,
 				Role:         "user",
 				Authority:    entry.AuthDirectSelfStatement,
 				Quote:        "Make sure the watering can is rinsed before herb storage",
@@ -2472,6 +2544,7 @@ func TestClassBackedRuleColdTierRetierProjectionAndMap(t *testing.T) {
 				Source:    entry.SrcAssistant,
 				Ref:       "chats/orchard-3",
 				Day:       "2026-09-18",
+				Who:       entry.WhoSelf,
 				Role:      "user",
 				Authority: entry.AuthDirectSelfStatement,
 				Quote:     "Always rinse watering cans before storing dried herbs",
@@ -2756,17 +2829,20 @@ func TestClassBackedRuleMissingColdSummaryPreservesCrossDomainFallback(t *testin
 			Last:   "2026-10-22",
 			Count:  3,
 			Evidence: []entry.Evidence{
-				{Source: entry.SrcAssistant, Ref: "chats/orchard-1", Day: "2026-10-05", Role: "user", Quote: "Rinse watering cans before storing thyme"},
-				{Source: entry.SrcAssistant, Ref: "chats/orchard-2", Day: "2026-10-14", Role: "user", Quote: "Wash cans before shelving rosemary"},
-				{Source: entry.SrcAssistant, Ref: "chats/orchard-3", Day: "2026-10-22", Role: "user", Quote: "Clean watering spouts before drying herbs"},
+				{Source: entry.SrcAssistant, Ref: "chats/orchard-1", Day: "2026-10-05", Who: entry.WhoSelf, Role: "user", Authority: entry.AuthDirectSelfStatement, Quote: "Rinse watering cans before storing thyme"},
+				{Source: entry.SrcAssistant, Ref: "chats/orchard-2", Day: "2026-10-14", Who: entry.WhoSelf, Role: "user", Authority: entry.AuthDirectSelfStatement, Quote: "Wash cans before shelving rosemary"},
+				{Source: entry.SrcAssistant, Ref: "chats/orchard-3", Day: "2026-10-22", Who: entry.WhoSelf, Role: "user", Authority: entry.AuthDirectSelfStatement, Quote: "Clean watering spouts before drying herbs"},
 			},
 		}
 	}
 
 	t.Run("missing_cold_summary", func(t *testing.T) {
+		work := makeWorkDirect()
+		work.Evidence[1].Source = entry.SrcAsk
+		work.Evidence[1].Ref = "asks/synthetic-card"
 		st := &store.State{
 			Entries: map[string]*entry.Entry{
-				"j-act-work": makeWorkDirect(),
+				"j-act-work": work,
 				"j-cls-life-coldmiss": {
 					ID:            "j-cls-life-coldmiss",
 					Facet:         entry.Interaction,
@@ -2788,6 +2864,10 @@ func TestClassBackedRuleMissingColdSummaryPreservesCrossDomainFallback(t *testin
 		s := NewState()
 		r := synthGardenRule("lr-cross-coldmiss", "j-act-work")
 		r.EvidenceIDs = []string{"j-act-work", "j-cls-life-coldmiss"}
+		r.PromotionBasis = &PromotionBasis{
+			ISOWeeks: 3, SceneTypes: []string{entry.SceneAssistantChat, entry.SceneDecisionCard},
+			QuoteIDs: []string{"j-act-work"}, Method: PromotionMethod1107Strict,
+		}
 		s.Rules[r.ID] = r
 
 		HydrateRule(r, st)

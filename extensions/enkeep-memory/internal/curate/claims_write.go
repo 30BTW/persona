@@ -173,6 +173,7 @@ func buildClaimObservationsForEvidence(e *entry.Entry, ev []entry.Evidence) (obs
 				Au:  string(ev.Authority),
 				Ro:  ev.Role,
 				Era: ev.Era,
+				Ow:  entry.ClaimOwnerProof(ev),
 			})
 		}
 		o, err := entry.NewClaimObs(raw, e.Situation, e.Exception, b.ref, b.day, chg, rows)

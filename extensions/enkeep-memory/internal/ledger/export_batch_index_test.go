@@ -730,7 +730,7 @@ func TestIndexedWriteAndFormatPathsEquivalence(t *testing.T) {
 		Evidence: []entry.Evidence{
 			{Source: entry.SrcChat, Ref: "chats/flat-1", Day: "2026-10-15", Who: entry.WhoSelf, Role: "user", Authority: entry.AuthDirectSelfStatement, Quote: "Rinse seed flats with warm water first"},
 			{Source: entry.SrcAsk, Ref: "asks/flat-2", Day: "2026-11-03", Who: entry.WhoSelf, Role: "user", Authority: entry.AuthDirectSelfStatement, Quote: "Always rinse seed flats before reuse"},
-			{Source: entry.SrcRecording, Ref: "recordings/flat-3", Day: "2026-11-18", Who: entry.WhoSelf, Role: "user", Authority: entry.AuthDirectSelfStatement, Quote: "Use warm water on seed flats"},
+			{Source: entry.SrcAgent, Ref: "agents/flat-3", Day: "2026-11-18", SessionClass: entry.SessionDirectHuman, Who: entry.WhoSelf, Role: "user", Authority: entry.AuthDirectSelfStatement, Quote: "Use warm water on seed flats"},
 			{Source: entry.SrcChat, Ref: "chats/flat-4", Day: "2026-12-08", Who: entry.WhoSelf, Role: "user", Authority: entry.AuthDirectSelfStatement, Quote: "Remember warm water rinse for flats"},
 		},
 	}

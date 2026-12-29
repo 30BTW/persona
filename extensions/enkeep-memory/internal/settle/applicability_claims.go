@@ -81,9 +81,7 @@ type ClaimsContext struct {
 	// lazy-evidence states validate c.Seen against the precomputed full-evidence
 	// digest without reading the evidence sidecar on disk.
 	ClaimsReadable func(*entry.Entry, *entry.Claims) (bool, string) `json:"-"`
-	// EntryEvidence, when non-nil, resolves full evidence rows on demand strictly
-	// when Claims is absent or unreadable and the legacy fallback runs (never called
-	// on the regular readable-Claims path).
+	// EntryEvidence optionally resolves full evidence rows when Claims is absent or unreadable.
 	EntryEvidence func(*entry.Entry) []entry.Evidence `json:"-"`
 	// EntrySelfFact, when non-nil, evaluates entry.SelfFact(e) in O(1) against lazy
 	// evidence metadata without reading the evidence sidecar on disk.
@@ -294,7 +292,23 @@ func claimSeedOnly(g entry.ClaimGroup) bool {
 // claimGroupDirect reports whether g carries direct-user standing for reading
 // purposes: a seed-only group never widens applicability via the direct flag.
 func claimGroupDirect(g entry.ClaimGroup) bool {
-	return g.K.D && !claimSeedOnly(g)
+	return g.K.D && !claimSeedOnly(g) && claimGroupPlaceActive(g)
+}
+
+func claimCoordCountsForPlace(p entry.ClaimCoord) bool {
+	return !strings.EqualFold(strings.TrimSpace(p.RK), "agents") || p.Ow == entry.ClaimOwnerVerified
+}
+
+func claimGroupPlaceActive(g entry.ClaimGroup) bool {
+	if len(g.P) == 0 || g.K.B != "" || claimSeedOnly(g) {
+		return true
+	}
+	for _, p := range g.P {
+		if claimCoordCountsForPlace(p) {
+			return true
+		}
+	}
+	return false
 }
 
 // ClaimGroupLegacyDefaultGlobal is the group's LegacyDefaultGlobal:
@@ -411,12 +425,14 @@ func claimGroupCorrections(g entry.ClaimGroup, cs []ClaimsCorrection) []Applicab
 	return out
 }
 
-// ClaimGroupInput builds the ComputeApplicability input of one group.
+// ClaimGroupInput builds one group's applicability input. Agent coordinates
+// participate only with Ow=1; unverified coordinates are omitted individually.
 func ClaimGroupInput(g entry.ClaimGroup, ctx ClaimsContext) ApplicabilityInput {
+	verifiedPlace := claimGroupPlaceActive(g)
 	in := ApplicabilityInput{
 		ID:                  ctx.ID + "#" + g.ID,
 		LegacyDefaultGlobal: ClaimGroupLegacyDefaultGlobal(g),
-		PersonFact:          ctx.PersonFact,
+		PersonFact:          ctx.PersonFact && verifiedPlace,
 		KnownProjects:       ctx.KnownProjects,
 		KnownProjectSet:     ctx.KnownProjectSet,
 		MainSpaceNames:      ctx.MainSpaceNames,
@@ -425,7 +441,13 @@ func ClaimGroupInput(g entry.ClaimGroup, ctx ClaimsContext) ApplicabilityInput {
 		Corrections:         claimGroupCorrections(g, ctx.Corrections),
 		Evidence:            make([]entry.Evidence, 0, len(g.P)),
 	}
+	if !verifiedPlace {
+		in.Reach = ""
+	}
 	for i, s := range g.K.Sc {
+		if !verifiedPlace {
+			break
+		}
 		name := s.N
 		if i < len(g.SN) && strings.TrimSpace(g.SN[i]) != "" {
 			name = g.SN[i]
@@ -455,6 +477,9 @@ func ClaimGroupInput(g entry.ClaimGroup, ctx ClaimsContext) ApplicabilityInput {
 		in.AddressedActors = append(in.AddressedActors, ActorRole(r))
 	}
 	for i, p := range g.P {
+		if !claimCoordCountsForPlace(p) {
+			continue
+		}
 		_, last := g.CoordDays(i)
 		in.Evidence = append(in.Evidence, entry.Evidence{
 			Source:       p.S,
@@ -788,6 +813,7 @@ func writeClaimGroupReadingKey(b *strings.Builder, g ClaimGroupReading) {
 		writeKeyStr(b, p.Au)
 		writeKeyStr(b, p.Ro)
 		writeKeyStr(b, p.Era)
+		writeKeyInt(b, int(p.Ow))
 	}
 	writeKeyInt(b, len(g.Group.U))
 	for _, u := range g.Group.U {

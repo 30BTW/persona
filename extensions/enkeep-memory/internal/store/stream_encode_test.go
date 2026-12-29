@@ -158,7 +158,6 @@ func buildFullSyntheticState() *State {
 		ForgetEpoch:             2,
 		ForgottenSources:        map[string]uint64{"orchard": 2},
 		AuthoritativeReadEpochs: map[string]uint64{"chats/garden-club@2026-11-28": 2},
-		SessionBackfillVersion:  1,
 		ProvenanceCacheVersion:  1,
 		DomainRelabelVersion:    1,
 	}
