@@ -890,7 +890,7 @@ func BuildMessageSendPreview(
 	draftSHA string,
 ) proto.ApprovalMessagePreview {
 	body := prepared.EditableText
-	bound, plain := outboundtext.EffectivePreviewMentions(channel, prepOptions, defaultSender, prepared.Bindings)
+	bound, plain := outboundtext.EffectivePreviewMentions(PrimaryOption(prepOptions, defaultSender), prepared.Bindings)
 	var mentions []string
 	for _, label := range MergeUniqueMentionLabels(bound, plain) {
 		if label = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(label), "@")); label != "" {
