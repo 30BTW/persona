@@ -212,7 +212,7 @@ func (a *app) status() map[string]any {
 	}
 	out["state"] = "ok"
 	if a.lastErr != nil {
-		out["error"] = clipText(sanitizeSingleLine(a.lastErr.Error()), 200)
+		out["error"] = clipText(redactSecrets(sanitizeSingleLine(a.lastErr.Error()), a.client.tokenID, a.client.tokenSecret), 200)
 		switch {
 		case errors.Is(a.lastErr, errToken):
 			out["state"] = "not_signed_in"

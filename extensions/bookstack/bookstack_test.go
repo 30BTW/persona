@@ -316,7 +316,11 @@ func TestBoundsAndNoConfig(t *testing.T) {
 		t.Fatal(a.status())
 	}
 	v, err := a.render(t.Context(), &ext.UIRequest{})
-	if err != nil || !strings.Contains(v.Sections[0].Items[0].Title, "instance URL") {
+	if err != nil || len(v.Sections) == 0 || len(v.Sections[0].Items) == 0 {
+		t.Fatalf("%v %+v", err, v)
+	}
+	missing := v.Sections[0].Items[0]
+	if missing.Type != wire.ComponentText || missing.Style != wire.TextStyleSecondary || !strings.Contains(missing.Text, "instance URL") {
 		t.Fatalf("%v %+v", err, v)
 	}
 }
