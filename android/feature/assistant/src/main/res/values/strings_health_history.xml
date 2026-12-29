@@ -3,9 +3,6 @@
 <resources>
     <string name="assistant_health_readonly_banner_title">Health is turned off</string>
     <string name="assistant_health_readonly_banner_body">Your saved health chats and records stay available here to read and export.</string>
-    <string name="assistant_health_extension_card_title">Health home</string>
-    <string name="assistant_health_extension_card_body">Open your Health dashboard for daily tracking, trends, and synced phone data.</string>
-    <string name="assistant_health_extension_card_action">Open Health</string>
     <string name="assistant_health_records_section">Saved records</string>
     <string name="assistant_health_records_dataset_intake">Intake</string>
     <string name="assistant_health_records_dataset_strength">Strength</string>

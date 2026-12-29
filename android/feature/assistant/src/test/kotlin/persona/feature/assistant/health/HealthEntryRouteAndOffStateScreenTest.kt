@@ -596,8 +596,11 @@ class HealthEntryRouteAndOffStateScreenTest {
             listOf(ExtensionUiRoute(extensionId = "health", uiId = "home", title = "Health", manager = null)),
             navigator.navigated,
         )
-        // Underlying HealthSpaceBody stays mounted with an explicit extension-home switcher card.
-        rule.onNodeWithTag("health-extension-home-card").assertExists()
+        // The extension route is the only Health-home entry on a migrated Manager; the legacy
+        // in-space switcher card was a duplicate and is retired (U-Android-2 prep), while the
+        // read-only history/export body remains mounted underneath for the fallback path.
+        rule.onAllNodesWithTag("health-extension-home-card").assertCountEquals(0)
+        rule.onNodeWithTag("health-space-body").assertExists()
     }
 
     @Test fun olderManagerWithoutHealthExtensionSlotFallsBackAutomaticallyToLegacyHealthHome() {

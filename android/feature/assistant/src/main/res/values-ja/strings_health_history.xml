@@ -3,9 +3,6 @@
 <resources>
     <string name="assistant_health_readonly_banner_title">ヘルスケアはオフです</string>
     <string name="assistant_health_readonly_banner_body">保存済みのヘルスケアのチャットと記録は、ここから閲覧・書き出しできます。</string>
-    <string name="assistant_health_extension_card_title">ヘルスケアホーム</string>
-    <string name="assistant_health_extension_card_body">日々の記録、傾向、同期したスマートフォンのヘルスケアデータを開きます。</string>
-    <string name="assistant_health_extension_card_action">ヘルスケアを開く</string>
     <string name="assistant_health_records_section">保存済みの記録</string>
     <string name="assistant_health_records_dataset_intake">摂取</string>
     <string name="assistant_health_records_dataset_strength">筋トレ</string>

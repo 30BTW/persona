@@ -3,9 +3,6 @@
 <resources>
     <string name="assistant_health_readonly_banner_title">健康功能已关闭</string>
     <string name="assistant_health_readonly_banner_body">你保存的健康对话和历史记录仍可在这里只读查看和导出。</string>
-    <string name="assistant_health_extension_card_title">健康主页</string>
-    <string name="assistant_health_extension_card_body">打开健康主页查看日常记录、趋势和已同步的手机健康数据。</string>
-    <string name="assistant_health_extension_card_action">打开健康</string>
     <string name="assistant_health_records_section">已保存记录</string>
     <string name="assistant_health_records_dataset_intake">摄入</string>
     <string name="assistant_health_records_dataset_strength">力量训练</string>

@@ -2020,9 +2020,6 @@ private fun AssistantMainBodyContent(
             historyApi = ctx.healthEntry.historyApi,
             unsupportedHistoryScopes = ctx.healthEntry.unsupportedHistoryScopes,
             contentPadding = padding,
-            onOpenExtensionHome = if (ctx.healthEntry.mode == persona.feature.assistant.health.HealthEntryRouteMode.ExtensionHome) ({
-                ctx.openHealthExtensionHome()
-            }) else null,
             chatRow = { index, total, session ->
                 ConversationRow(
                     session,
