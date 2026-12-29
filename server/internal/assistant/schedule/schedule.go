@@ -3055,12 +3055,20 @@ func (s *Component) SessionBusy(ctx context.Context, machine, id string) bool {
 // whether a conversation is on a turn or waits on the user reads this: sessionBusy and the watch of a sent turn.
 func (s *Component) ownSession(ctx context.Context, machine, id string) (proto.Session, bool) {
 	c, ok := s.host.Session(ctx, machine, id)
-	if ok && c.State == proto.StateNeedsYou {
+	if ok && c.State == proto.StateNeedsYou && !waitingOwnerInput(c) {
 		if state, only := s.stateWithoutManagerCards(machine, id); only {
 			c.State, c.PendingInteractions = state, 0
 		}
 	}
 	return c, ok
+}
+
+// Kept and held messages can wait without a logical delivery reason. Both the
+// fetched row and the fresh decorated row must be clear before dropping a wait.
+func waitingOwnerInput(row proto.Session) bool {
+	return row.Undelivered != nil && slices.ContainsFunc(*row.Undelivered, func(m proto.UndeliveredMessage) bool {
+		return m.State == proto.UndeliveredWaiting
+	})
 }
 
 // stateWithoutManagerCards reads the underlying row only if no synchronous question
@@ -3069,7 +3077,7 @@ func (s *Component) ownSession(ctx context.Context, machine, id string) (proto.S
 // owner's input that has not gone in still read needs_you or working.
 func (c *Component) stateWithoutManagerCards(machine, id string) (state string, only bool) {
 	d, ok := c.host.DecoratedSession(machine, id)
-	if !ok || d.PendingInteractions <= 0 || d.AwaitsReply || strings.TrimSpace(d.Asks) != "" ||
+	if !ok || d.PendingInteractions <= 0 || waitingOwnerInput(d) || d.AwaitsReply || strings.TrimSpace(d.Asks) != "" ||
 		d.Status == proto.StatusUnknown || d.Status == proto.StatusOffline || c.questions.OwnQuestionOut(machine, id) {
 		return "", false
 	}

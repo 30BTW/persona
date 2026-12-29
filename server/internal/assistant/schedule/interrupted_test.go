@@ -71,3 +71,17 @@ func TestInterruptedScheduleIgnoresOnlyManagerCard(t *testing.T) {
 		})
 	}
 }
+
+func TestSessionBusyPreservesWaitingInputUnderNonblockingCards(t *testing.T) {
+	msgs := []proto.UndeliveredMessage{{State: proto.UndeliveredFailed}, {State: proto.UndeliveredWaiting}}
+	h := &interruptedHost{row: proto.Session{Status: proto.StatusDone, State: proto.StateNeedsYou, PendingInteractions: 1, Undelivered: &msgs}}
+	waits := fakeWaits{managerCards: 1, managerOnly: true}
+	c := Component{host: h, cards: waits, questions: waits}
+	if !c.SessionBusy(t.Context(), "m", "s") {
+		t.Fatal("a scheduled turn could overtake the owner's waiting message without a logical reason")
+	}
+	msgs[1].State = proto.UndeliveredFailed
+	if c.SessionBusy(t.Context(), "m", "s") {
+		t.Fatal("messages already marked failed must not keep a scheduled turn waiting")
+	}
+}
