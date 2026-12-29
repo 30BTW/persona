@@ -6,7 +6,7 @@ import type { Item } from "../../lib/types";
 import type { ChatActions } from "./chat-actions";
 
 const mocks = vi.hoisted(() => ({
-  addStar: vi.fn<(input: StarInput, loadText?: () => Promise<string>) => Promise<void>>(async () => {}),
+  addStar: vi.fn<(input: StarInput, loadText?: () => Promise<string>, loaded?: Item) => Promise<void>>(async () => {}),
   removeStar: vi.fn(async () => true),
   fullItem: vi.fn(),
 }));
@@ -53,7 +53,7 @@ describe("buildTurnStarControl", () => {
     const add = control([other]);
     expect(add.starred).toBe(false);
     add.toggle();
-    await vi.waitFor(() => expect(mocks.addStar).toHaveBeenCalledWith(expect.objectContaining({ input_generation: item.input_generation }), undefined));
+    await vi.waitFor(() => expect(mocks.addStar).toHaveBeenCalledWith(expect.objectContaining({ input_generation: item.input_generation }), undefined, item));
     const remove = control([item.input_generation!, other]);
     expect(remove.starred).toBe(true);
     remove.toggle();

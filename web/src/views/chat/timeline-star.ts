@@ -240,7 +240,7 @@ export function buildTurnStarControl({
         if (pending) return;
         void Promise.all([import("../../lib/starred"), import("./star-user-text")]).then(
           ([{ addStar }, { starUserText }]) => {
-            void addStar(loadedTarget.input, starUserText(loadedTarget.origin));
+            void addStar(loadedTarget.input, starUserText(loadedTarget.origin), loadedTarget.origin?.userInputs?.[0]);
           },
         );
       },

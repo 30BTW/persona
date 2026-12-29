@@ -4,6 +4,7 @@ import { toast } from "../ui/atoms";
 import { api, ApiError, credentialOwner, errorText, fullItem, getToken, subscribeCredentialOwner } from "./api";
 import { chosenManager, defaultKnown, onDefaultManager, onManagerChoice, shownManager, stampedHeaders } from "./manager-choice";
 import { numericInputID, setStarredRows, starKey, starProof, type Star, type StarInput, type StarSource } from "./starred-rows";
+import type { Item } from "./types";
 import { starSnapshot } from "./star-snapshot";
 import { setStarredSummary } from "./starred-summary";
 import { onHubEvent } from "./store";
@@ -202,8 +203,8 @@ export async function checkStarSource(star: Star): Promise<"verified" | "unavail
   }
 }
 
-export async function addStar(input: StarInput, loadText?: () => Promise<string>): Promise<void> {
-  const key = starKey(input);
+export async function addStar(input: StarInput, loadText?: () => Promise<string>, loaded?: Item): Promise<void> {
+  const key = starKey(input, loaded);
   if (pending.has(key) || !knowsManager() || !getToken()) return;
   const owner = request();
   pending.set(key, "add");

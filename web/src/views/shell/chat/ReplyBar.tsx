@@ -399,7 +399,7 @@ export function StarAvailability({ origin, chat, report }: { origin: StarOrigin;
 }
 
 export function StarBadge({ origin }: { origin: StarOrigin }) {
-  const mark = useStarMark(starSource(origin, useChatActions()));
+  const mark = useStarMark(starSource(origin, useChatActions()), origin.userInputs?.[0]);
   if (!mark.id && !mark.pending) return null;
   return (
     <span className="pointer-events-none absolute -top-2 right-0 z-10 inline-flex items-center rounded-full bg-surface p-0.5 text-accent-ink" role="status"
@@ -411,7 +411,7 @@ export function StarBadge({ origin }: { origin: StarOrigin }) {
 
 /** Corner badge cluster showing pinned anchor and/or global star side by side without overlapping. */
 export function MessageMarks({ star, pin }: { star?: StarOrigin; pin?: MessagePinSource }) {
-  const starMark = useStarMark(starSource(star, useChatActions()));
+  const starMark = useStarMark(starSource(star, useChatActions()), star?.userInputs?.[0]);
   const pinned = usePinState(pin) === "pinned";
   const showStar = Boolean(star && (starMark.id || starMark.pending));
   if (!pinned && !showStar) return null;
@@ -511,7 +511,7 @@ function sideReadAction(
 function useStarAction(origin: StarOrigin | undefined, text: string, ts: string | undefined, isUser: boolean, load: (() => Promise<string>) | undefined): Action[] {
   const chat = useChatActions();
   const source = starSource(origin, chat);
-  const mark = useStarMark(source);
+  const mark = useStarMark(source, origin?.userInputs?.[0]);
   const allowed = useCanStar();
   if (!chat || !source || !allowed || !text.trim()) return [];
   return [
@@ -527,7 +527,7 @@ function useStarAction(origin: StarOrigin | undefined, text: string, ts: string 
             title: chat.title, speaker: isUser ? "" : chat.speaker,
             seq: typeof seq === "number" && Number.isSafeInteger(seq) && seq > 0 ? seq : undefined,
             written_at: ts && Number.isFinite(Date.parse(ts)) ? new Date(ts).toISOString() : undefined, text,
-          }, load ?? starUserText(origin));
+          }, load ?? starUserText(origin), origin?.userInputs?.[0]);
         }
       },
     },

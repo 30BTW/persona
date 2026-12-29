@@ -25,6 +25,8 @@ cannot distinguish another prompt from an append. The 4,000-code-point snapshot 
 the displayed content only. Keep an unverified snapshot and never use a missing time as the epoch (#48781).
 Test a cached preview against a newer full read in both directions. An existing token must match, while
 an older compact star needs its own original time before the client can mark a numeric block (#48859).
+When an undated item has no generation, the loaded object can still own its pending Star feedback.
+Replace it with an identical row while the request is open and check that the spinner stays behind (#48930).
 
 ## A submitted Orca row can move after handover (#48621)
 
