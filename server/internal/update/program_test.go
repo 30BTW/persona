@@ -73,3 +73,36 @@ func TestProgramOfMatchesTheCommandDirectory(t *testing.T) {
 		t.Fatalf("server/cmd/%s/main.go: %v", nodeproto.ProgramPersonaNode, err)
 	}
 }
+
+func TestResidentBinaryMatchesHubBuild(t *testing.T) {
+	const number = 202612010900
+	dev := updatetest.VersionedProgram(t, "personad", "", "", "v2\nchannel dev, build 202612010900")
+	release := updatetest.VersionedProgram(t, "personad", "", "", "v2\nchannel release, build 202612010900")
+	for _, tc := range []struct {
+		name, path, version, channel string
+		build                        int64
+		accept                       bool
+	}{
+		{"matching dev", dev, "v2", Dev, number, true},
+		{"wrong version", dev, "v1", Dev, number, false},
+		{"wrong build", dev, "v2", Dev, number - 1, false},
+		{"release on dev", release, "v2", Dev, number, false},
+		{"dev on release", dev, "v2", Release, number, false},
+		{"matching release", release, "v2", Release, number, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hub := Build{Version: tc.version, Channel: tc.channel, Number: tc.build}
+			err := CheckResidentBinary(t.Context(), tc.path, "personad", hub)
+			if (err == nil) != tc.accept {
+				t.Fatalf("CheckResidentBinary returned %v, want acceptance %t", err, tc.accept)
+			}
+		})
+	}
+	m := &Manifest{Version: "v2", Build: number}
+	if err := CheckBinary(t.Context(), dev, m); err == nil {
+		t.Fatal("release verification accepted a dev binary")
+	}
+	if err := CheckBinary(t.Context(), release, m); err != nil {
+		t.Fatal(err)
+	}
+}

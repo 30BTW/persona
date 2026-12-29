@@ -60,7 +60,7 @@ func TestStuckResidentGetsAnotherIdleRestartAfterTheReceiptGap(t *testing.T) {
 		t.Fatal(err)
 	}
 	service := systemServices()
-	want := &update.Manifest{Version: "v2", Build: build}
+	want := update.Build{Version: "v2", Number: build, Channel: update.Release}
 	if err := syncLocalNode(t.Context(), root, service, want); err != nil {
 		t.Fatal(err)
 	}

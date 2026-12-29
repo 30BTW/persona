@@ -10,10 +10,10 @@ import (
 
 // Other platforms' managed nodes converge over their resident update RPC.
 // There is no resident exec and no SIGHUP to repeat.
-func syncLocalNode(context.Context, string, serviceFinder, *update.Manifest) error { return nil }
+func syncLocalNode(context.Context, string, serviceFinder, update.Build) error { return nil }
 
-func retryLocalNode(context.Context, string, serviceFinder, *update.Manifest) (residentHandover, error) {
+func retryLocalNode(context.Context, string, serviceFinder, update.Build) (residentHandover, error) {
 	return residentHandover{}, nil
 }
 
-func startResidentHandoverWatchLoop(context.Context, string, int64, func(string, ...any)) {}
+func startResidentHandoverWatchLoop(context.Context, update.Build, func(string, ...any)) {}

@@ -18,17 +18,17 @@ import (
 	"github.com/nwverse/persona/server/internal/update"
 )
 
-func syncLocalNode(ctx context.Context, root string, services serviceFinder, want *update.Manifest) error {
+func syncLocalNode(ctx context.Context, root string, services serviceFinder, want update.Build) error {
 	_, err := syncLocalNodeMode(ctx, root, services, want, false)
 	return err
 }
 
-func retryLocalNode(ctx context.Context, root string, services serviceFinder, want *update.Manifest) (residentHandover, error) {
+func retryLocalNode(ctx context.Context, root string, services serviceFinder, want update.Build) (residentHandover, error) {
 	return syncLocalNodeMode(ctx, root, services, want, true)
 }
 
-func syncLocalNodeMode(ctx context.Context, root string, services serviceFinder, want *update.Manifest, repeat bool) (residentHandover, error) {
-	if want.Version == "" || want.Build <= 0 {
+func syncLocalNodeMode(ctx context.Context, root string, services serviceFinder, want update.Build, repeat bool) (residentHandover, error) {
+	if want.Version == "" || want.Number <= 0 {
 		return residentHandover{}, nil
 	}
 	binDir := resolvedPath(filepath.Join(root, "bin"))
@@ -96,7 +96,7 @@ func activeMainPID(ctx context.Context, user bool, name string) int {
 	return pid
 }
 
-func reloadResidentPID(ctx context.Context, root, target, program string, pid int, proc *os.Process, want *update.Manifest, repeat bool) (residentHandover, error) {
+func reloadResidentPID(ctx context.Context, root, target, program string, pid int, proc *os.Process, want update.Build, repeat bool) (residentHandover, error) {
 	start := procinfo.StartMark(pid)
 	if start == "" {
 		return residentHandover{}, nil

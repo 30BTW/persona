@@ -84,5 +84,6 @@
   "state_error": ": {error}",
   "state_offline": "unreachable",
   "state_refused": "the other hub refuses this hub’s credentials",
-  "state_rtt": " ({ms} ms)"
+  "state_rtt": " ({ms} ms)",
+  "switch_node_deferred": "The local node was not notified immediately. The serving hub will notify it during the next scheduled check."
 }

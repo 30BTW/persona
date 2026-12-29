@@ -186,7 +186,7 @@ func Hub(ctx context.Context, build update.Build, args []string) error {
 		}
 		return upgrade.ServeHubPreflight(ctx, os.Stdin, os.Stdout, build.Number)
 	case "switch":
-		return runHubSwitch(rest)
+		return runHubSwitch(rest, build)
 	case "publish-packages": // deploy.sh passes its verified build directory
 		if len(rest) != 1 {
 			return usageError("hub publish-packages requires one staging directory")
@@ -200,7 +200,7 @@ func Hub(ctx context.Context, build update.Build, args []string) error {
 		if len(rest) != 0 {
 			return noArguments(sub)
 		}
-		return hub.SyncLocalNode(ctx, build.Version, build.Number)
+		return hub.SyncLocalNode(ctx, build)
 	case "doctor":
 		if len(rest) != 0 {
 			return noArguments("doctor")

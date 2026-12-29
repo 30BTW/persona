@@ -84,5 +84,6 @@
   "state_error": "：{error}",
   "state_offline": "接続できません",
   "state_refused": "相手のハブがこのハブの認証情報を受け付けません",
-  "state_rtt": "（{ms} ms）"
+  "state_rtt": "（{ms} ms）",
+  "switch_node_deferred": "このコンピュータのノードへの即時通知を見送りました。稼働中のハブが次の定期チェックで通知します。"
 }

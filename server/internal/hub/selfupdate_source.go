@@ -69,7 +69,12 @@ func (u *updater) hubPorts(h *Hub) updateprogram.HubPorts {
 			}
 			return h.push.mirrorSent(ctx)
 		},
-		NodesDue: h.queueDevicesConfig, ReloadLocalNode: syncLocalNode,
+		NodesDue: h.queueDevicesConfig,
+		ReloadLocalNode: func(ctx context.Context, home string, services serviceFinder, m *update.Manifest) error {
+			return syncLocalNode(ctx, home, services, update.Build{
+				Version: m.Version, Number: m.Build, Channel: update.Release, Edition: h.build.Edition,
+			})
+		},
 	}
 }
 

@@ -487,7 +487,7 @@ func runHub(ctx context.Context, b update.Build, cfg *Config, budget *shutdownBu
 	go h.live.run(ctx)
 	// A deploy's one-shot SIGHUP can land while this slot is still accepting the
 	// resident. Ask again, throttled, while that process is still the previous executable.
-	startResidentHandoverWatch(ctx, h.version, h.build.Number, h.logf)
+	startResidentHandoverWatch(ctx, h.build, h.logf)
 	h.sayMovedSections()
 	h.sayRetiredKeys()
 	h.slot.ExpectManager(h.cfg.Assistant.StartsBuiltin()) // before serveHTTP listens: clients' first requests wait for it
@@ -1092,8 +1092,8 @@ type residentHandover struct {
 
 // SyncLocalNode requests an idle handover from the managed resident node of
 // this state root, after the Hub has started serving the verified build.
-func SyncLocalNode(ctx context.Context, version string, build int64) error {
-	return syncLocalNode(ctx, identity.HomeDir(), systemServices(), &update.Manifest{Version: version, Build: build})
+func SyncLocalNode(ctx context.Context, build update.Build) error {
+	return syncLocalNode(ctx, identity.HomeDir(), systemServices(), build)
 }
 
 // residentHandoverWatchAllowed is false for a test binary. runHub is called
@@ -1105,11 +1105,11 @@ func residentHandoverWatchAllowed() bool {
 
 // startResidentHandoverWatch repeats an idle restart while the managed resident
 // is still the previous executable. sync-local-node itself stays one signal.
-func startResidentHandoverWatch(ctx context.Context, version string, build int64, logf func(string, ...any)) {
-	if version == "" || build <= 0 || !residentHandoverWatchAllowed() {
+func startResidentHandoverWatch(ctx context.Context, build update.Build, logf func(string, ...any)) {
+	if build.Version == "" || build.Number <= 0 || !residentHandoverWatchAllowed() {
 		return
 	}
-	startResidentHandoverWatchLoop(ctx, version, build, logf)
+	startResidentHandoverWatchLoop(ctx, build, logf)
 }
 
 func residentProgram(binDir, path string) (string, string) {
@@ -1139,8 +1139,8 @@ func residentProgram(binDir, path string) (string, string) {
 
 // Only a package whose own checks match the confirmed build can replace a
 // local split node. The install never changes a service's program or wrapper.
-func prepareResidentTarget(ctx context.Context, path, program string, want *update.Manifest) error {
-	if err := verifyResident(ctx, path, program, want); err != nil {
+func prepareResidentTarget(ctx context.Context, path, program string, want update.Build) error {
+	if err := update.CheckResidentBinary(ctx, path, program, want); err != nil {
 		if !update.IsDeviceFile(path) {
 			return err
 		}
@@ -1154,17 +1154,10 @@ func prepareResidentTarget(ctx context.Context, path, program string, want *upda
 		if readErr != nil || strings.TrimSpace(string(version)) != want.Version {
 			return err
 		}
-		if err := verifyResident(ctx, pkg, program, want); err != nil {
+		if err := update.CheckResidentBinary(ctx, pkg, program, want); err != nil {
 			return err
 		}
 		return update.InstallPrepared(path, pkg)
 	}
 	return nil
-}
-
-func verifyResident(ctx context.Context, path, program string, want *update.Manifest) error {
-	if update.ProgramOf(path) != program {
-		return errors.New("replacement does not match the resident node's program")
-	}
-	return update.CheckBinary(ctx, path, want)
 }

@@ -19,17 +19,17 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func syncLocalNode(ctx context.Context, root string, services serviceFinder, want *update.Manifest) error {
+func syncLocalNode(ctx context.Context, root string, services serviceFinder, want update.Build) error {
 	_, err := syncLocalNodeMode(ctx, root, services, want, false)
 	return err
 }
 
-func retryLocalNode(ctx context.Context, root string, services serviceFinder, want *update.Manifest) (residentHandover, error) {
+func retryLocalNode(ctx context.Context, root string, services serviceFinder, want update.Build) (residentHandover, error) {
 	return syncLocalNodeMode(ctx, root, services, want, true)
 }
 
-func syncLocalNodeMode(ctx context.Context, root string, services serviceFinder, want *update.Manifest, repeat bool) (residentHandover, error) {
-	if want.Version == "" || want.Build <= 0 {
+func syncLocalNodeMode(ctx context.Context, root string, services serviceFinder, want update.Build, repeat bool) (residentHandover, error) {
+	if want.Version == "" || want.Number <= 0 {
 		return residentHandover{}, nil
 	}
 	domain := "gui/" + strconv.Itoa(os.Getuid()) + "/"

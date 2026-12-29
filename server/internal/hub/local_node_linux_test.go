@@ -116,7 +116,7 @@ func TestConfirmedUpdateRequestsOneManagedResidentHandover(t *testing.T) {
 			if got := activeMainPID(t.Context(), true, unit); got != cmd.Process.Pid {
 				t.Fatalf("fixture MainPID = %d, want %d", got, cmd.Process.Pid)
 			}
-			if err := syncLocalNode(t.Context(), root, service, &update.Manifest{Version: "v1", Build: build - 1}); err != nil {
+			if err := syncLocalNode(t.Context(), root, service, update.Build{Version: "v1", Number: build - 1, Channel: update.Release}); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := os.Stat(filepath.Join(root, "node.hup")); !os.IsNotExist(err) {
@@ -125,7 +125,7 @@ func TestConfirmedUpdateRequestsOneManagedResidentHandover(t *testing.T) {
 
 			h := newTestHub(t)
 			h.version = "v2"
-			h.build = update.Build{Version: h.version, Number: build}
+			h.build = update.Build{Version: h.version, Number: build, Channel: update.Release}
 			h.cfg.AutoUpdateNodes = true
 			h.upd.Services = service
 			p := update.Pending{FromVersion: "v1", ToVersion: "v2", ToBuild: build, Target: target, Started: time.Now(), InstallComplete: true}
@@ -149,7 +149,7 @@ func TestConfirmedUpdateRequestsOneManagedResidentHandover(t *testing.T) {
 				data, _ := os.ReadFile(filepath.Join(root, "node.hup"))
 				return string(data) == "HUP\n"
 			})
-			if err := SyncLocalNode(t.Context(), p.ToVersion, p.ToBuild); err != nil {
+			if err := SyncLocalNode(t.Context(), h.build); err != nil {
 				t.Fatal(err)
 			}
 			if b, _ := os.ReadFile(filepath.Join(root, "node.hup")); string(b) != "HUP\n" {

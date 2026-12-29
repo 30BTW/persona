@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/hub"
 	"github.com/nwverse/persona/server/internal/hubedge"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/update"
 )
 
 func TestMain(m *testing.M) {
@@ -102,9 +103,9 @@ func TestSwitchSyncsLocalNodeOnlyAfterSuccessfulTakeover(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			fakeEdge(t, binary, hubedge.Msg{T: hubedge.MsgDone, OK: tc.ok, Version: "v2", Build: 2, Reason: "failed"})
 			calls := 0
-			err := runHubSwitchWith(tc.args, func(_ context.Context, version string, build int64) error {
+			err := runHubSwitchWith(tc.args, func(_ context.Context, path, version string, build int64) error {
 				calls++
-				if version != "v2" || build != 2 {
+				if path != binary || version != "v2" || build != 2 {
 					t.Fatalf("reloaded for %s build %d", version, build)
 				}
 				return nil
@@ -140,7 +141,7 @@ func TestSwitchKeepsTheProgramTheHubRuns(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			asked := fakeEdge(t, c.slot)
-			if err := runHubSwitch(c.args); err != nil {
+			if err := runHubSwitch(c.args, update.Build{}); err != nil {
 				t.Fatal(err)
 			}
 			select {
@@ -168,7 +169,7 @@ func TestSwitchWithNothingServing(t *testing.T) {
 		t.Fatal(err)
 	}
 	asked := fakeEdge(t, "")
-	if err := runHubSwitch(nil); err != nil {
+	if err := runHubSwitch(nil, update.Build{}); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -187,7 +188,7 @@ func TestSwitchRefusesCutoverBeforeAnOlderEdgeCanStartIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	asked := fakeEdge(t, binary)
-	if err := runHubSwitch(nil); err == nil || !strings.Contains(err.Error(), "requires_controlled_update") {
+	if err := runHubSwitch(nil, update.Build{}); err == nil || !strings.Contains(err.Error(), "requires_controlled_update") {
 		t.Fatalf("cutover candidate was not refused: %v", err)
 	}
 	select {
@@ -203,11 +204,11 @@ func TestSwitchRefusesCutoverBeforeAnOlderEdgeCanStartIt(t *testing.T) {
 func TestSwitchStatusTakesNoOtherFlags(t *testing.T) {
 	asked := fakeEdge(t, "/bin/personad")
 	for _, args := range [][]string{{"--status", "--binary", "x"}, {"--prev", "x", "--status"}, {"--status", "--timeout", "1m"}} {
-		if err := runHubSwitch(args); err == nil || !strings.Contains(err.Error(), "--status") {
+		if err := runHubSwitch(args, update.Build{}); err == nil || !strings.Contains(err.Error(), "--status") {
 			t.Errorf("%q: %v, want it refused", args, err)
 		}
 	}
-	if err := runHubSwitch([]string{"--status"}); err != nil {
+	if err := runHubSwitch([]string{"--status"}, update.Build{}); err != nil {
 		t.Fatalf("--status: %v", err)
 	}
 	select {
@@ -267,23 +268,23 @@ func TestSwitchExternalSlotsHoldUnholdAndTarget(t *testing.T) {
 		{"--hold", "--to", "green"},
 		{"--to", "green", "--binary", "/bin/personad"},
 	} {
-		if err := runHubSwitch(bad); err == nil {
+		if err := runHubSwitch(bad, update.Build{}); err == nil {
 			t.Errorf("args %q: expected error", bad)
 		}
 	}
-	if err := runHubSwitch([]string{"--hold"}); err != nil {
+	if err := runHubSwitch([]string{"--hold"}, update.Build{}); err != nil {
 		t.Fatalf("--hold: %v", err)
 	}
 	if m := <-gotMsgs; m.T != hubedge.MsgHold || m.Kind != hubedge.KindDeploy {
 		t.Fatalf("got %+v, want MsgHold with KindDeploy", m)
 	}
-	if err := runHubSwitch([]string{"--unhold"}); err != nil {
+	if err := runHubSwitch([]string{"--unhold"}, update.Build{}); err != nil {
 		t.Fatalf("--unhold: %v", err)
 	}
 	if m := <-gotMsgs; m.T != hubedge.MsgUnhold {
 		t.Fatalf("got %+v, want MsgUnhold", m)
 	}
-	if err := runHubSwitchWith([]string{"--to", "green", "--hub-only"}, func(context.Context, string, int64) error {
+	if err := runHubSwitchWith([]string{"--to", "green", "--hub-only"}, func(context.Context, string, string, int64) error {
 		t.Error("unexpected syncNode with --hub-only")
 		return nil
 	}); err != nil {
@@ -354,12 +355,12 @@ esac
 		{"--unhold", "--allow-client-incompat"},
 		{"--to", "green", "--allow-client-incompat"},
 	} {
-		if err := runHubSwitch(bad); err == nil {
+		if err := runHubSwitch(bad, update.Build{}); err == nil {
 			t.Errorf("args %q: expected error", bad)
 		}
 	}
 
-	if err := runHubSwitch(nil); err == nil || !strings.Contains(err.Error(), "client_compat_warning") {
+	if err := runHubSwitch(nil, update.Build{}); err == nil || !strings.Contains(err.Error(), "client_compat_warning") {
 		t.Fatalf("default switch without override = %v, want client_compat_warning", err)
 	}
 	select {
@@ -368,7 +369,7 @@ esac
 	default:
 	}
 
-	if err := runHubSwitchWith([]string{"--allow-client-incompat", "--hub-only"}, func(context.Context, string, int64) error {
+	if err := runHubSwitchWith([]string{"--allow-client-incompat", "--hub-only"}, func(context.Context, string, string, int64) error {
 		t.Error("unexpected syncNode with --hub-only")
 		return nil
 	}); err != nil {
@@ -460,7 +461,7 @@ esac
 			T: hubedge.MsgStatus, Proto: hubedge.Proto, Version: "v1", Build: 1, Slot: "a",
 			Binary: warnBinary, RecoveryGate: true, ClientCompatOverride: false,
 		})
-		err := runHubSwitchWith([]string{"--allow-client-incompat", "--hub-only"}, func(context.Context, string, int64) error { return nil })
+		err := runHubSwitchWith([]string{"--allow-client-incompat", "--hub-only"}, func(context.Context, string, string, int64) error { return nil })
 		var ne exitNoEdgeError
 		if !errors.As(err, &ne) || !strings.Contains(err.Error(), "predates --allow-client-incompat") {
 			t.Fatalf("err = %v, want exitNoEdgeError for older gated edge", err)
@@ -472,13 +473,13 @@ esac
 		}
 
 		// Hard gate (requires_controlled_update) must return ordinary error (exit 1), NEVER exitNoEdge (exit 3).
-		err = runHubSwitchWith([]string{"--binary", blockedBinary, "--allow-client-incompat", "--hub-only"}, func(context.Context, string, int64) error { return nil })
+		err = runHubSwitchWith([]string{"--binary", blockedBinary, "--allow-client-incompat", "--hub-only"}, func(context.Context, string, string, int64) error { return nil })
 		if err == nil || errors.As(err, &ne) || !strings.Contains(err.Error(), "requires_controlled_update") {
 			t.Fatalf("blocked candidate err = %v, want non-exitNoEdge requires_controlled_update", err)
 		}
 
 		// Ordinary switch without --allow-client-incompat against the same older gated edge still hot-switches.
-		if err := runHubSwitchWith([]string{"--binary", okBinary, "--hub-only"}, func(context.Context, string, int64) error { return nil }); err != nil {
+		if err := runHubSwitchWith([]string{"--binary", okBinary, "--hub-only"}, func(context.Context, string, string, int64) error { return nil }); err != nil {
 			t.Fatalf("ordinary switch against older gated edge failed: %v", err)
 		}
 		select {
@@ -497,7 +498,7 @@ esac
 			T: hubedge.MsgStatus, Proto: hubedge.Proto, Version: "v1", Build: 1, Slot: "a",
 			Binary: warnBinary, RecoveryGate: true, ClientCompatOverride: true,
 		})
-		if err := runHubSwitchWith([]string{"--allow-client-incompat", "--hub-only"}, func(context.Context, string, int64) error { return nil }); err != nil {
+		if err := runHubSwitchWith([]string{"--allow-client-incompat", "--hub-only"}, func(context.Context, string, string, int64) error { return nil }); err != nil {
 			t.Fatalf("new gated edge override failed: %v", err)
 		}
 		select {
@@ -509,4 +510,50 @@ esac
 			t.Fatal("override switch never reached new gated edge")
 		}
 	})
+}
+
+func TestSwitchNodeNotification(t *testing.T) {
+	t.Setenv("PERSONA_LANG", "en")
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(t.TempDir(), "personad")
+	if err := os.WriteFile(other, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	build := update.Build{Version: "v2", Number: 2, Channel: update.Dev}
+	for _, tc := range []struct {
+		name, binary, version string
+		number                int64
+		notify                bool
+	}{
+		{"different file", other, "v2", 2, false},
+		{"external slot", "", "v2", 2, false},
+		{"different version", self, "v1", 2, false},
+		{"different build", self, "v2", 1, false},
+		{"matching file", self, "v2", 2, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out strings.Builder
+			calls := 0
+			syncNode := switchNodeSync(build, &out, func(_ context.Context, got update.Build) error {
+				calls++
+				if got != build {
+					t.Fatalf("unexpected build %v", got)
+				}
+				return nil
+			})
+			if err := syncNode(t.Context(), tc.binary, tc.version, tc.number); err != nil {
+				t.Fatal(err)
+			}
+			wantCalls, wantOutput := 1, ""
+			if !tc.notify {
+				wantCalls, wantOutput = 0, i18n.T(i18n.Terminal(), "hub-cli.switch_node_deferred")+"\n"
+			}
+			if calls != wantCalls || out.String() != wantOutput {
+				t.Fatalf("got %d notifications and %q, want %d and %q", calls, out.String(), wantCalls, wantOutput)
+			}
+		})
+	}
 }

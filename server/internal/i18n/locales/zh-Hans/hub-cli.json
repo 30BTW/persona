@@ -84,5 +84,6 @@
   "state_error": "：{error}",
   "state_offline": "连不上",
   "state_refused": "对方不认这台的凭据",
-  "state_rtt": "（{ms} ms）"
+  "state_rtt": "（{ms} ms）",
+  "switch_node_deferred": "本次未立即通知本机节点，当前在服的中枢会在下次定时检查时补发通知。"
 }

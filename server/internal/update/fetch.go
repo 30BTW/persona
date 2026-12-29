@@ -308,17 +308,28 @@ func unpack(gz, bin, want string) error {
 // CheckBinary runs the new binary's `version -v`: it must say the release's version, the release channel and its
 // build number, or it is not the release's binary for this platform (or does not run here).
 func CheckBinary(ctx context.Context, bin string, m *Manifest) error {
+	return checkBinary(ctx, bin, releaseLine(m), m.Edition)
+}
+
+// CheckResidentBinary verifies an installed local program against the serving Hub.
+func CheckResidentBinary(ctx context.Context, bin, program string, hub Build) error {
+	if ProgramOf(bin) != program {
+		return errors.New("replacement does not match the resident node's program")
+	}
+	return checkBinary(ctx, bin, versionLine(hub.Version, hub.Channel, hub.Number), hub.Edition.Marker())
+}
+
+func checkBinary(ctx context.Context, bin, want, marker string) error {
 	got, err := versionOf(ctx, bin)
 	if err != nil {
 		return fmt.Errorf("the new personad does not run here: %w", err)
 	}
-	if want := releaseLine(m); got != want {
+	if got != want {
 		return fmt.Errorf("the new personad says %q, not %q", got, want)
 	}
-	// And it is the release's edition (m.Edition, which Check held to this build's own).
-	edition, ok := nodeproto.ParseEdition(m.Edition)
+	edition, ok := nodeproto.ParseEdition(marker)
 	if !ok {
-		return fmt.Errorf("the release names an unknown edition %q", m.Edition)
+		return fmt.Errorf("the release names an unknown edition %q", marker)
 	}
 	if err := CheckEdition(bin, edition, "the new personad"); err != nil {
 		return err
@@ -353,5 +364,9 @@ func (o *versionOutput) Write(p []byte) (int, error) {
 
 // releaseLine is what `version -v` says for every binary of release m.
 func releaseLine(m *Manifest) string {
-	return fmt.Sprintf("%s\nchannel %s, build %d", m.Version, Release, m.Build)
+	return versionLine(m.Version, Release, m.Build)
+}
+
+func versionLine(version, channel string, build int64) string {
+	return fmt.Sprintf("%s\nchannel %s, build %d", version, channel, build)
 }

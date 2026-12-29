@@ -149,15 +149,14 @@ func residentHandoverLine(st residentHandover) string {
 	return "resident node handover was not taken; the node is still the previous executable; next idle restart request at " + when
 }
 
-func startResidentHandoverWatchLoop(ctx context.Context, version string, build int64, logf func(string, ...any)) {
+func startResidentHandoverWatchLoop(ctx context.Context, want update.Build, logf func(string, ...any)) {
 	root := identity.HomeDir()
-	want := &update.Manifest{Version: version, Build: build}
 	go watchResidentHandover(ctx, root, want, logf)
 }
 
 // watchResidentHandover asks again while the managed resident is still the
 // previous executable. The first wait leaves room for the deploy's one-shot signal.
-func watchResidentHandover(ctx context.Context, root string, want *update.Manifest, logf func(string, ...any)) {
+func watchResidentHandover(ctx context.Context, root string, want update.Build, logf func(string, ...any)) {
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
