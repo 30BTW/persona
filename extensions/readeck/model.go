@@ -27,6 +27,7 @@ type bookmark struct {
 type highlight struct {
 	ID   string `json:"id"`
 	Text string `json:"text"`
+	Note string `json:"note"`
 }
 
 type bookmarkPage struct {

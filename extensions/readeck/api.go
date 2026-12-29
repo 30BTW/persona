@@ -62,7 +62,7 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 	}
 	res, err := c.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", errUnavailable, err)
+		return nil, fmt.Errorf("%w: %s", errUnavailable, redactSecrets(err.Error(), c.token))
 	}
 	defer res.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(res.Body, 4<<20+1))
@@ -223,7 +223,7 @@ func (c *client) article(ctx context.Context, id string) (string, error) {
 	req.Header.Set("Accept", "text/markdown")
 	res, err := c.http.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("%w: %v", errUnavailable, err)
+		return "", fmt.Errorf("%w: %s", errUnavailable, redactSecrets(err.Error(), c.token))
 	}
 	defer res.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(res.Body, 2<<20+1))

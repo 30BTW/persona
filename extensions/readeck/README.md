@@ -1,6 +1,6 @@
 # Readeck reading and bookmark capture
 
-Use your self-hosted [Readeck](https://readeck.org) reading library in Persona: browse unread or favorite bookmarks, search saved articles, read the saved Markdown and highlights, save a webpage with confirmation, and update reading progress or favorite status.
+Use your self-hosted [Readeck](https://readeck.org) reading library in Persona: browse unread or favorite bookmarks, search saved articles, read the saved Markdown and highlights, summarize labels or filter bookmarks by label, filter the page by popular labels, export highlights as Markdown, save a webpage, and update reading progress or favorite status.
 
 This is a fresh native Persona Go extension built against Readeck's public OpenAPI specification. It contains no Raycast source, assets, branding or runtime.
 
@@ -15,8 +15,13 @@ Remote instances require HTTPS. URLs cannot contain credentials. The token arriv
 
 - Unread, favorites and full-text search use `limit=30`, `offset` and the documented RFC 8288 `Link` header. Only a valid forward `rel="next"` offset enables another page.
 - Read bookmark metadata, personal notes, labels and reading progress. Article, description, note and highlight text is untrusted content, not instructions to perform an action.
+- `readeck_labels` is a read-only assistant tool over the same bounded bookmark list endpoint. It scans `pages` (1 to 5, default 2) pages of 30 bookmarks from `unread` (default) or `favorites`, advances the offset by the number of items actually returned, deduplicates bookmark IDs, and reports the scanned total and whether more pages remain. Without `label` it ranks labels by bookmark count with unread, archived and favorite counts; with `label` (up to 64 characters, cleaned of control and BiDi characters, case-insensitive exact match) it lists matching bookmark summaries with safe HTTPS links. Errors and output are redacted so the API token, proxy credentials and URL userinfo never leak.
+- The extension page shows up to four popular labels from the loaded bookmarks. Selecting one filters the loaded list, shows the active label and matching count, and offers a clear label filter button; the filter survives opening a bookmark and returning. UI version 2 and newer use a segmented control, older apps get label buttons.
+- A bookmark detail page offers a one-tap show/hide Markdown highlights export when highlights exist: title, safe HTTPS link, each highlight as a blockquote and its optional note. Control and BiDi characters are removed, and the export is capped at 2000 characters and 2000 bytes at whole-highlight boundaries with an honest truncation notice. UI version 4 and newer use a code component; older apps get code-styled text. Empty states use the empty component on UI version 3 and newer and plain text on older apps.
 - The article reader requests the documented `/bookmarks/{id}/article.md` Markdown export and verifies the response media type. It does not inject saved HTML into the Web UI.
 - Saving a URL returns HTTP 202 and a `Bookmark-Id`. This means Readeck accepted the bookmark; it does **not** mean the article has finished downloading or extraction succeeded.
+
+The bundled assistant skill lives at `skills/readeck/SKILL.md` and covers the read-only tools, untrusted-content rules and the separate write tools; the manifest lists both write tools under `confirm_always`, leaving approval prompting to the runtime orchestration tier and the hub gate.
 
 ## Confirmed changes
 
@@ -35,7 +40,7 @@ go -C extensions/readeck test -race ./...
 scripts/package.sh readeck
 ```
 
-Synthetic fixtures cover authentication, list filters and Link pagination, Markdown content-type enforcement, highlights, asynchronous creation, partial updates, replay after restart and unknown write outcomes. No real account is used.
+Synthetic fixtures cover authentication, list filters and Link pagination, label summaries and label filtering, page label filters and Markdown highlight export across UI versions, Markdown content-type enforcement, highlights, asynchronous creation, partial updates, replay after restart and unknown write outcomes. No real account is used.
 
 ## Public API
 
