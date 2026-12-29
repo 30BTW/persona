@@ -434,6 +434,9 @@ func TestCompatStrengthToolDisabledDoesNotInvalidate(t *testing.T) {
 	if code != http.StatusOK || !strings.Contains(x4ResultString(t, body), "Strength training is not added") {
 		t.Fatalf("disabled log code=%d body=%s", code, raw)
 	}
+	assertHealthGuidance(t, x4ResultString(t, body), []string{
+		"ask once with ask_user. After consent, call health_intake add_item with item=strength",
+	}, nil)
 	x4AssertHomeInvalidations(t, host, "disabled log", 0)
 	sets, err := env.mem.ListSets(t.Context(), strength.SetFilter{})
 	if err != nil || len(sets) != 0 {
