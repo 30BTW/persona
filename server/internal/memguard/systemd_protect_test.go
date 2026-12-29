@@ -342,6 +342,301 @@ func TestConfigureAgentSliceV1DegradesGracefully(t *testing.T) {
 	}
 }
 
+func TestAgentSliceTasksMaxValue(t *testing.T) {
+	read := func(vals map[string]string) func(string) ([]byte, error) {
+		return func(p string) ([]byte, error) {
+			if v, ok := vals[p]; ok {
+				return []byte(v), nil
+			}
+			return nil, os.ErrNotExist
+		}
+	}
+	tests := []struct {
+		name string
+		vals map[string]string
+		want string
+	}{
+		{
+			name: "pid_max is the smaller ceiling",
+			vals: map[string]string{
+				"/proc/sys/kernel/pid_max":     "65535\n",
+				"/proc/sys/kernel/threads-max": "512984\n",
+			},
+			want: "16383",
+		},
+		{
+			name: "threads-max is the smaller ceiling",
+			vals: map[string]string{
+				"/proc/sys/kernel/pid_max":     "4194303\n",
+				"/proc/sys/kernel/threads-max": "512984\n",
+			},
+			want: "128246",
+		},
+		{
+			name: "missing pid_max omits the value",
+			vals: map[string]string{
+				"/proc/sys/kernel/threads-max": "512984\n",
+			},
+			want: "",
+		},
+		{
+			name: "unparseable pid_max omits the value",
+			vals: map[string]string{
+				"/proc/sys/kernel/pid_max":     "not-a-number\n",
+				"/proc/sys/kernel/threads-max": "512984\n",
+			},
+			want: "",
+		},
+		{
+			name: "zero ceiling omits the value",
+			vals: map[string]string{
+				"/proc/sys/kernel/pid_max":     "0\n",
+				"/proc/sys/kernel/threads-max": "512984\n",
+			},
+			want: "",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := AgentSliceTasksMaxValue(read(tt.vals)); got != tt.want {
+				t.Fatalf("AgentSliceTasksMaxValue() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// configureV2Env builds a cgroup v2 delegated hostEnv whose kernel task ceilings are fixed and whose
+// set-property calls succeed. removed records every file removeLegacyTasksMaxScaleDropin asks to remove.
+func configureV2Env(t *testing.T, xdgRt string, removed *[]string, removeFile func(string) error) hostEnv {
+	t.Helper()
+	return hostEnv{
+		goos:   "linux",
+		uid:    1001,
+		home:   t.TempDir(),
+		xdgRt:  xdgRt,
+		cgRoot: "/sys/fs/cgroup",
+		getenv: func(string) string { return "" },
+		readFile: func(p string) ([]byte, error) {
+			switch p {
+			case "/proc/meminfo":
+				return []byte("MemTotal:       33554432 kB\nSwapTotal:       8388608 kB\n"), nil
+			case "/sys/fs/cgroup/user.slice/user-1001.slice/user@1001.service/cgroup.controllers":
+				return []byte("cpu io memory pids\n"), nil
+			case "/proc/sys/kernel/pid_max":
+				return []byte("65535\n"), nil
+			case "/proc/sys/kernel/threads-max":
+				return []byte("512984\n"), nil
+			}
+			return nil, os.ErrNotExist
+		},
+		removeFile: removeFile,
+		stat: func(p string) (os.FileInfo, error) {
+			if p == filepath.Join(xdgRt, "systemd", "private") || p == "/sys/fs/cgroup/cgroup.controllers" {
+				return fakeFileInfo{name: filepath.Base(p)}, nil
+			}
+			return nil, os.ErrNotExist
+		},
+		lookPath: func(name string) (string, error) { return "/usr/bin/" + name, nil },
+		run: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+			if len(args) == 1 && args[0] == "--version" {
+				return []byte("systemd 255 (255.4)\n"), nil
+			}
+			return []byte("0\n"), nil
+		},
+	}
+}
+
+func setPropertyArgs(calls [][]string) []string {
+	for _, c := range calls {
+		if slices.Contains(c, "set-property") && slices.Contains(c, AgentSlice) {
+			return c
+		}
+	}
+	return nil
+}
+
+func TestConfigureAgentSliceAppliesIntegerTasksMaxAndRemovesScaleDropin(t *testing.T) {
+	rt := t.TempDir()
+	scaleDir := filepath.Join(rt, "systemd", "user.control", AgentSlice+".slice.d")
+	if err := os.MkdirAll(scaleDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	scalePath := filepath.Join(scaleDir, agentSliceTasksMaxScaleDropin)
+	if err := os.WriteFile(scalePath, []byte("TasksMax=2.6%\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// The correct integer drop-in and unrelated files must survive cleanup.
+	keptPath := filepath.Join(scaleDir, "50-TasksMax.conf")
+	if err := os.WriteFile(keptPath, []byte("TasksMax=16383\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	otherPath := filepath.Join(scaleDir, "50-CPUWeight.conf")
+	if err := os.WriteFile(otherPath, []byte("CPUWeight=10\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var calls [][]string
+	var removed []string
+	e := configureV2Env(t, rt, &removed, func(p string) error {
+		removed = append(removed, p)
+		return os.Remove(p)
+	})
+	e.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		calls = append(calls, args)
+		if len(args) == 1 && args[0] == "--version" {
+			return []byte("systemd 255 (255.4)\n"), nil
+		}
+		return []byte("0\n"), nil
+	}
+
+	st, err := configureAgentSliceWith(context.Background(), e)
+	if err != nil {
+		t.Fatalf("configure must succeed, got: %v", err)
+	}
+	if st.CgroupMode() != CgroupModeV2 || !st.MemoryDelegated() {
+		t.Fatalf("unexpected environment: mode=%s delegated=%v", st.CgroupMode(), st.MemoryDelegated())
+	}
+
+	args := setPropertyArgs(calls)
+	if args == nil {
+		t.Fatalf("set-property call missing: %v", calls)
+	}
+	var tasksMax string
+	for _, arg := range args {
+		if strings.HasPrefix(arg, "TasksMax=") {
+			tasksMax = strings.TrimPrefix(arg, "TasksMax=")
+		}
+		if strings.Contains(arg, "%") {
+			t.Fatalf("runtime set-property must not use a percentage: %v", args)
+		}
+	}
+	if tasksMax != "16383" {
+		t.Fatalf("TasksMax = %q, want absolute integer 16383; args=%v", tasksMax, args)
+	}
+
+	if _, err := os.Stat(scalePath); !os.IsNotExist(err) {
+		t.Fatalf("stale scale drop-in still present (err=%v): %s", err, scalePath)
+	}
+	if _, err := os.Stat(keptPath); err != nil {
+		t.Fatalf("integer drop-in must be kept: %v", err)
+	}
+	if _, err := os.Stat(otherPath); err != nil {
+		t.Fatalf("unrelated drop-in must be kept: %v", err)
+	}
+	if !slices.Equal(removed, []string{scalePath}) {
+		t.Fatalf("removed paths = %v, want only %s", removed, scalePath)
+	}
+}
+
+func TestConfigureAgentSliceWithoutScaleDropinDoesNotFail(t *testing.T) {
+	var removed []string
+	e := configureV2Env(t, t.TempDir(), &removed, func(p string) error {
+		removed = append(removed, p)
+		return os.Remove(p)
+	})
+	var calls [][]string
+	e.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		calls = append(calls, args)
+		if len(args) == 1 && args[0] == "--version" {
+			return []byte("systemd 255 (255.4)\n"), nil
+		}
+		return []byte("0\n"), nil
+	}
+	if _, err := configureAgentSliceWith(context.Background(), e); err != nil {
+		t.Fatalf("missing scale drop-in must be ignored, got: %v", err)
+	}
+	if len(removed) != 1 || filepath.Base(removed[0]) != agentSliceTasksMaxScaleDropin {
+		t.Fatalf("expected one best-effort removal attempt, got %v", removed)
+	}
+}
+
+func TestConfigureAgentSliceKeepsScaleDropinWhenSetPropertyFails(t *testing.T) {
+	var removed []string
+	e := configureV2Env(t, t.TempDir(), &removed, func(p string) error {
+		removed = append(removed, p)
+		return os.Remove(p)
+	})
+	e.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		if slices.Contains(args, "set-property") {
+			return []byte("Failed to set unit properties: denied"), errors.New("exit 1")
+		}
+		if len(args) == 1 && args[0] == "--version" {
+			return []byte("systemd 255 (255.4)\n"), nil
+		}
+		return []byte("0\n"), nil
+	}
+	if _, err := configureAgentSliceWith(context.Background(), e); err == nil {
+		t.Fatalf("expected v2 delegated set-property error to surface")
+	}
+	if len(removed) != 0 {
+		t.Fatalf("must not clean up after a failed apply, removed=%v", removed)
+	}
+}
+
+func TestConfigureAgentSliceOmitsTasksMaxWhenSysctlsUnreadable(t *testing.T) {
+	var calls [][]string
+	e := hostEnv{
+		goos:    "linux",
+		uid:     1001,
+		home:    "/home/tester",
+		xdgConf: "/home/tester/.config",
+		xdgRt:   "/run/user/1001",
+		cgRoot:  "/sys/fs/cgroup",
+		getenv:  func(string) string { return "" },
+		stat: func(p string) (os.FileInfo, error) {
+			if p == "/run/user/1001/systemd/private" || p == "/sys/fs/cgroup/memory" {
+				return fakeFileInfo{name: filepath.Base(p)}, nil
+			}
+			return nil, os.ErrNotExist
+		},
+		readFile: func(p string) ([]byte, error) {
+			if p == "/proc/meminfo" {
+				return []byte("MemTotal:       268435456 kB\nSwapTotal: 0 kB\n"), nil
+			}
+			return nil, os.ErrNotExist
+		},
+		lookPath: func(name string) (string, error) { return "/usr/bin/" + name, nil },
+		run: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+			calls = append(calls, args)
+			if slices.Contains(args, "set-property") {
+				return []byte("Operation not supported"), errors.New("exit 1")
+			}
+			return []byte("systemd 252 (252.30)\n"), nil
+		},
+	}
+	if _, err := configureAgentSliceWith(context.Background(), e); err != nil {
+		t.Fatalf("cgroup v1 must degrade gracefully, got: %v", err)
+	}
+	args := setPropertyArgs(calls)
+	if args == nil {
+		t.Fatalf("set-property call missing: %v", calls)
+	}
+	for _, arg := range args {
+		if strings.HasPrefix(arg, "TasksMax=") {
+			t.Fatalf("TasksMax must be omitted when sysctls are unreadable: %v", args)
+		}
+	}
+	for _, want := range []string{"CPUWeight=" + AgentSliceCPU, "IOWeight=" + AgentSliceIO} {
+		if !slices.Contains(args, want) {
+			t.Fatalf("other properties must still be applied; missing %q in %v", want, args)
+		}
+	}
+}
+
+func TestLegacyTasksMaxScaleDropinPathFallsBackToRunUser(t *testing.T) {
+	var removed []string
+	e := hostEnv{
+		uid:        1001,
+		xdgRt:      "",
+		removeFile: func(p string) error { removed = append(removed, p); return nil },
+	}
+	e.removeLegacyTasksMaxScaleDropin()
+	want := filepath.Join("/run/user/1001", "systemd", "user.control", AgentSlice+".slice.d", agentSliceTasksMaxScaleDropin)
+	if !slices.Equal(removed, []string{want}) {
+		t.Fatalf("removed = %v, want [%s]", removed, want)
+	}
+}
+
 func TestBuildAndApplyProtectPlanInstallAndUndo(t *testing.T) {
 	home := t.TempDir()
 	userUnits := filepath.Join(home, ".config", "systemd", "user")
