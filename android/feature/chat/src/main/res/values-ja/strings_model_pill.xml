@@ -4,6 +4,8 @@
     <string name="chat_modelpill_spoken_effort">モデルを選択。現在：%1$s、思考の強さ：%2$s</string>
     <string name="chat_modelpill_spoken_pending">モデルを選択。次のメッセージ：%1$s · %2$s</string>
     <string name="chat_modelpill_spoken_pending_effort">モデルを選択。次のメッセージ：%1$s · %2$s、思考の強さ：%3$s</string>
+    <string name="chat_modelpill_spoken_queued">モデルを選択。この返信の後：%1$s · %2$s</string>
+    <string name="chat_modelpill_spoken_queued_effort">モデルを選択。この返信の後：%1$s · %2$s、思考の強さ：%3$s</string>
     <string name="chat_modelpill_loading">モデルを読み込み中…</string>
     <string name="chat_modelpill_failed">モデルを読み込めませんでした</string>
     <string name="chat_modelpill_default_model">デフォルトのモデル</string>
@@ -22,6 +24,11 @@
     <string name="chat_modelpanel_locked">このランチャーは独自のモデルを固定しているため、ここで選んでも反映されません。</string>
     <string name="chat_modelpanel_busy">エージェントが作業中です。このターンの終了後にモデルを切り替えてください</string>
     <string name="chat_modelpanel_pending_note">次のメッセージで切り替わります：エージェントは %1$s で再起動し、この会話はそのまま続きます</string>
+    <string name="chat_modelpanel_queued_note">この返信が終わると反映されます</string>
+    <string name="chat_modelpanel_queued_pending">この返信の後：%1$s</string>
+    <string name="chat_modelpanel_queued_next_pending">次のメッセージ：%1$s</string>
+    <string name="chat_modelpanel_queued_failed">%1$s に切り替えられませんでした。%2$s のままです</string>
+    <string name="chat_modelpanel_queued_cancel_hint">現在のモデルを選ぶと取り消せます。</string>
     <string name="chat_engine_history_missing">一部の以前のメッセージは表示できません。</string>
     <string name="chat_engine_history_failed">以前のメッセージを読み込めませんでした。</string>
     <string name="chat_engine_history_retry">再試行</string>

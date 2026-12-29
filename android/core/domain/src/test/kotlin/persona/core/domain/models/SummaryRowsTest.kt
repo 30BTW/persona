@@ -15,6 +15,7 @@ import persona.core.contracts.ModelPick
 import persona.core.contracts.ModelRefusal
 import persona.core.contracts.ModelRestore
 import persona.core.contracts.PendingSwitch
+import persona.core.contracts.QueuedModel
 import persona.core.contracts.ServiceTier
 import persona.core.contracts.Session
 import persona.core.contracts.SessionCompaction
@@ -92,6 +93,19 @@ class SummaryRowsTest {
         val summary = complete.copy(waiting = true)
         assertSame(summary, summary.keepingDetails(null))
         assertSame(summary, summary.keepingDetails(full.copy(sessionId = "other")))
+    }
+
+    @Test fun aSummaryKeepsTheQueuedModelAndItsErrorButANewPickOverridesIt() {
+        val old = full.copy(pendingModel = QueuedModel("sonnet", "low", "2026-12-29T10:00:00Z", error = "model unavailable"))
+        val summary = Session(machineId = "mac", sessionId = "c1", assistant = true, waiting = false)
+        assertEquals(old.pendingModel, summary.keepingDetails(old).pendingModel)
+
+        val replacement = QueuedModel("haiku", "high", "2026-12-29T10:01:00Z")
+        val updated = summary.copy(pendingModel = replacement).keepingDetails(old)
+        assertEquals(replacement, updated.pendingModel)
+
+        val complete = Session(machineId = "mac", sessionId = "c1", assistant = true)
+        assertNull(complete.keepingDetails(old).pendingModel)
     }
 
     @Test fun aSummaryKeepsUndeliveredButACompleteEmptyListClearsIt() {
@@ -315,6 +329,7 @@ class SummaryRowsTest {
             "compaction",
             "asks",
             "pendingSwitch",
+            "pendingModel",
             "startErrorCode",
             "startErrorArgs",
             "undelivered",
@@ -407,6 +422,7 @@ class SummaryRowsTest {
             compaction = SessionCompaction(state = "done"),
             asks = "Proceed?",
             pendingSwitch = PendingSwitch(launcher = "work"),
+            pendingModel = QueuedModel("sonnet", "low", "2026-12-29T10:00:00Z", error = "model unavailable"),
             startError = "Launcher missing",
             startErrorCode = "launcher_missing",
             startErrorArgs = mapOf("launcher" to "team"),
