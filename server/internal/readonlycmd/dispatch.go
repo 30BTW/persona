@@ -943,7 +943,21 @@ func (policy scope) externalArgsTouchProtected(segment []string, cwd string) boo
 	if !policy.local() || len(segment) == 0 {
 		return false
 	}
-	for _, arg := range externalCommandOperands(segment) {
+	args := segment[1:]
+	if isEnvWrapperWord(segment[0]) {
+		for len(args) > 0 && isEnvAssignmentWord(args[0]) {
+			name, value, _ := strings.Cut(args[0], "=")
+			if !ReadonlyEnvName(name) && policy.externalArgTouchProtected(value, cwd) {
+				return true
+			}
+			args = args[1:]
+		}
+		if len(args) > 0 {
+			// The classifier has already verified the wrapped executable.
+			args = args[1:]
+		}
+	}
+	for _, arg := range args {
 		if policy.externalArgTouchProtected(arg, cwd) {
 			return true
 		}
@@ -1037,23 +1051,15 @@ func (policy scope) externalLexicalTouchProtected(candidate string) bool {
 	return protectedArgumentPath(masked) || protected(masked)
 }
 
-// externalCommandOperands returns the words that name operands of an externally
-// classified command. An optional leading "env" wrapper is skipped together
-// with its prefix assignments and the wrapped executable word: the external
-// classifier identity-checks that executable, and its location may lie outside
-// the workspace root even for an allowed invocation.
-func externalCommandOperands(segment []string) []string {
-	if !isEnvWrapperWord(segment[0]) {
-		return segment[1:]
+// ReadonlyEnvName identifies the locale and terminal settings allowed without a CLI rule.
+func ReadonlyEnvName(name string) bool {
+	switch name {
+	case "LANG", "TZ", "NO_COLOR", "TERM",
+		"LC_ALL", "LC_CTYPE", "LC_COLLATE", "LC_MESSAGES", "LC_NUMERIC", "LC_MONETARY", "LC_TIME",
+		"LC_ADDRESS", "LC_IDENTIFICATION", "LC_MEASUREMENT", "LC_NAME", "LC_PAPER", "LC_TELEPHONE":
+		return true
 	}
-	i := 1
-	for i < len(segment) && isEnvAssignmentWord(segment[i]) {
-		i++
-	}
-	if i < len(segment) {
-		i++ // wrapped executable word
-	}
-	return segment[i:]
+	return false
 }
 
 func isEnvWrapperWord(word string) bool {

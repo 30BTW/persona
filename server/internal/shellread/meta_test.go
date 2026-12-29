@@ -1,0 +1,52 @@
+package shellread
+
+import (
+	"strings"
+	"testing"
+
+	"pgregory.net/rapid"
+)
+
+func TestTopicHelpSelectors(t *testing.T) {
+	for want, lines := range map[bool][]string{
+		true: {
+			"mycorp-cli --site staging db --help", "mycorp-cli --json db --help",
+			"opsctl --profile=dev.eu:1 db --plain schema --help",
+			"kubectl --context=dev get --quiet pods -h", "gh --yaml pr -q list --help",
+			"aws --region us-west-2 --profile dev s3 ls --help",
+		},
+		false: {
+			"gh --profile --help", "gh --site= repo --help", "gh --site --json repo --help",
+			"gh --json=true repo --help", "gh --json repo --version", "gh --json repo --help extra",
+			"gh --json repo --quiet exec --help", "docker --context dev compose run -h",
+			"npm --quiet x tool -h", "mycorp-cli --json db build --help", "opsctl --site exec db --help",
+			"gh --config=foo repo --help", "gh --output=json repo --help", "gh --script=x repo --help",
+			"gh --file file repo -h", "gh -- repo --help", "gh -ojson repo -h",
+			"python3 -q script --help", "env --quiet tool --help", "sh --plain cmd --help",
+			"aws --region us-west-2 --profile dev --json s3 ls --help",
+		},
+	} {
+		for _, line := range lines {
+			w := strings.Fields(line)
+			if MetadataQuery(w) != want || listed(topicCommands, w[0]) && TopicHelp(w) != want {
+				t.Errorf("%q want %v", line, want)
+			}
+		}
+	}
+}
+
+func TestRapidTopicHelpSelectors(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		value := rapid.StringMatching(`[A-Za-z0-9_]{1,12}`).Draw(t, "id") + "-1"
+		bad := rapid.SampledFrom([]string{"/", "\\", "..", "$(", ";", "*", " ", "\n", "="}).Draw(t, "bad")
+		for _, v := range []string{value, value + bad + "x"} {
+			w := []string{"kubectl", "--context", v, "get", "-h"}
+			if rapid.Bool().Draw(t, "inline") {
+				w = []string{"kubectl", "get", "--context=" + v, "-h"}
+			}
+			if TopicHelp(w) != (v == value) {
+				t.Fatalf("unexpected selector verdict for %q", w)
+			}
+		}
+	})
+}

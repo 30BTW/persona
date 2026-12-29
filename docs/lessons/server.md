@@ -1,5 +1,11 @@
 # Lessons: hub / node and networking
 
+## Keep selector values in the read-only proof (#49366)
+
+Matching a CLI prefix consumes global options, but their values still need the node's path checks. Keep the original
+arguments for those checks and resolve environment selectors from the effective working directory too. A bare selector
+can be a symlink into protected state even if it contains no slash.
+
 ## Compare the individual execution import paths (#49082)
 
 The same architecture test can already fail on the base when a new dependency crosses the execution boundary.

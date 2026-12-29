@@ -339,3 +339,83 @@ func TestMatchDispatchReadonlyPrefixChecksArguments(t *testing.T) {
 		})
 	}
 }
+
+func TestDispatchReadonlyScopedSelectors(t *testing.T) {
+	rules := []proto.ReadOnlyCLIRule{
+		{Prefix: []string{"opsctl", "config", "get"}, AllowedLeadingFlags: []string{"--json", "-q"},
+			AllowedLeadingValueFlags: []string{"--site"}, AllowedEnv: []string{"DEPLOY_ENV"}},
+		{Prefix: []string{"opsctl", "show"}, AllowedEnv: []string{"REGION"}},
+		{Prefix: []string{"deployctl", "deploy", "status"}, AllowedEnv: []string{"DEPLOY_ENV"}},
+	}
+	classify := func(cmd string, args []string, _ string) (bool, bool) {
+		return MatchDispatchReadonlyRules(rules, cmd, args, dispatchTestLookPath)
+	}
+	cwd := t.TempDir()
+	for want, commands := range map[bool][]string{
+		true: {
+			"opsctl config get key", "opsctl --site staging --json config get rate_limit",
+			"opsctl -q --site=staging config get key", "env LANG=C DEPLOY_ENV=dev opsctl --json config get",
+			"env DEPLOY_ENV=staging deployctl deploy status", "DEPLOY_ENV='staging' deployctl deploy status",
+			"DEPLOY_ENV=dev opsctl --site=us config get | head -n 1",
+		},
+		false: {
+			"opsctl --site staging show", "opsctl --json show", "opsctl --unknown config get",
+			"opsctl --json=true config get", "opsctl --site config get", "opsctl --site= config get",
+			"opsctl --site --write config get", "opsctl --site=-o config get", "opsctl --site=x config set",
+			"opsctl --json config --site dev get", "opsctl --json config get --write",
+			"env DEPLOY_ENV=dev REGION=us opsctl config get", "DEPLOY_ENV=dev opsctl show",
+			"LC_TOOL_BIN=x DEPLOY_ENV=dev opsctl config get", "LANG=.env DEPLOY_ENV=dev opsctl config get",
+			"env -i DEPLOY_ENV=dev opsctl config get", "PATH=dev opsctl config get",
+			"DEPLOY_ENV+=dev opsctl config get", "DEPLOY_ENV=$HOME opsctl config get",
+			"DEPLOY_ENV=$(pwd) opsctl config get", "DEPLOY_ENV=dev cat notes", "DEPLOY_ENV=dev opsctl --help",
+			"env DEPLOY_ENV=dev /other/opsctl config get", "env DEPLOY_ENV=dev opsctl config get -vi",
+		},
+	} {
+		for _, command := range commands {
+			raw, _ := json.Marshal(map[string]string{"command": command})
+			v := Evaluate("Bash", raw, cwd, classify)
+			_, read, external := ReadPathsWithDispatch("Bash", raw, cwd, cwd, true, classify)
+			if v.Allowed != want || read != want || external != want {
+				t.Errorf("%q verdict=%+v read=%v external=%v want %v", command, v, read, external, want)
+			}
+		}
+	}
+}
+
+func TestRapidDispatchReadonlySelectors(t *testing.T) {
+	rule := proto.ReadOnlyCLIRule{Prefix: []string{"opsctl", "show"}, RequiredFlags: []string{"--dry-run"},
+		AllowedLeadingFlags: []string{"--json"}, AllowedLeadingValueFlags: []string{"--site"}, AllowedEnv: []string{"DEPLOY_ENV"}}
+	rapid.Check(t, func(t *rapid.T) {
+		value := rapid.SampledFrom([]string{"dev", "", "--write", "-o", "a*", "x?", "[ab]", "a\tb", "a\x00b", ".env", "file://localhost/etc/passwd", "%2Eenv", "-vf.ssh/key"}).Draw(t, "selector")
+		args := []string{"DEPLOY_ENV=dev", "opsctl", "--json"}
+		switch rapid.IntRange(0, 2).Draw(t, "form") {
+		case 0:
+			args[0] = "DEPLOY_ENV=" + value
+		case 1:
+			args = append(args, "--site", value)
+		case 2:
+			args = append(args, "--site="+value)
+		}
+		args = append(args, "show")
+		required := rapid.Bool().Draw(t, "required")
+		if required {
+			args = append(args, "--dry-run")
+		}
+		matched, allowed := MatchDispatchReadonlyRules([]proto.ReadOnlyCLIRule{rule}, "env", args, dispatchTestLookPath)
+		if !matched || allowed != (required && value == "dev") {
+			t.Fatalf("env %q matched=%v allowed=%v", args, matched, allowed)
+		}
+	})
+}
+
+func TestLeadingFlagsCannotOverrideRequiredFlags(t *testing.T) {
+	rule := proto.ReadOnlyCLIRule{
+		Prefix: []string{"opsctl", "show"}, RequiredFlags: []string{"--no-state"},
+		AllowedLeadingFlags: []string{"--state", "--no-state"},
+	}
+	for _, args := range [][]string{{"--state", "show", "--no-state"}, {"--no-state", "show"}} {
+		if matched, allowed := MatchDispatchReadonlyRules([]proto.ReadOnlyCLIRule{rule}, "opsctl", args, dispatchTestLookPath); !matched || allowed {
+			t.Errorf("expected a matched denial for %q", args)
+		}
+	}
+}

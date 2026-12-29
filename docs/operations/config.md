@@ -498,7 +498,13 @@ A manager's own sections of the configuration are in its `manager.json`, not in 
     command are excluded. Use `assistant.command_gate.readonly_cli_rules` for entries with a `prefix` and `required_flags`.
     Clearing both lists leaves the built-in rules in effect.
     Use a bare command name or the exact absolute path found for that name on the node's `PATH`. This also applies to
-    `env`, which may set only `LANG`, `LC_*` locale variables, `TZ`, `NO_COLOR` and `TERM` before the command.
+    `env`, which by default accepts only `LANG`, standard `LC_*` locale variables, `TZ`, `NO_COLOR` and `TERM`.
+    A structured rule can opt into exact global switches and environment selectors. For example,
+    `{"prefix":["opsctl","config","get"],"allowed_leading_flags":["--json"],"allowed_leading_value_flags":["--site"],"allowed_env":["DEPLOY_ENV"]}`
+    permits `env DEPLOY_ENV=dev opsctl --site staging --json config get key`. Value flags also accept `--site=staging`.
+    Inline assignments such as `DEPLOY_ENV=dev` require literal identifiers. Each list accepts up to eight entries.
+    Verify the option arity and read-only behavior of each selector on the installed CLI. Only flags after the fixed
+    prefix count toward `required_flags`. Removing the optional fields restores exact prefix matching and the default environment policy.
     All rules reject known credential paths and explicit file-output or in-place flags. `-o` and `--output` accept
     `json`, `yaml`, `table`, `wide` and `text` as output formats. Other shell checks still apply. Invalid updates keep
     the last valid policy. Changes take effect on the next five-second config poll or immediately on SIGHUP.

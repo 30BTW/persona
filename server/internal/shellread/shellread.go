@@ -14,6 +14,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/proto"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -528,13 +529,14 @@ func CheckedPipelineWithOptions(line string, filter func([]string) bool, check f
 	return checkedPipelineWithOptions(line, filter, check, inputCheck, allowInnerGlob, false)
 }
 
-// CheckedPipelineForDispatch matches CheckedPipelineWithOptions while also permitting clean absolute command paths
-// (validated by external read-only classifiers) without opening relative-path execution.
+// CheckedPipelineForDispatch preserves literal selector assignments as an env
+// wrapper and accepts clean absolute commands. The external classifier must
+// verify the rule, environment and executable identity before allowing them.
 func CheckedPipelineForDispatch(line string, filter func([]string) bool, check func(string) bool, inputCheck func(string) bool, allowInnerGlob bool) ([][]string, bool) {
 	return checkedPipelineWithOptions(line, filter, check, inputCheck, allowInnerGlob, true)
 }
 
-func checkedPipelineWithOptions(line string, filter func([]string) bool, check func(string) bool, inputCheck func(string) bool, allowInnerGlob, allowAbsCmd bool) ([][]string, bool) {
+func checkedPipelineWithOptions(line string, filter func([]string) bool, check func(string) bool, inputCheck func(string) bool, allowInnerGlob, dispatch bool) ([][]string, bool) {
 	if len(line) > maxCommandBytes || strings.ContainsAny(line, "\x00\r") || strings.Contains(line, "\\\n") {
 		return nil, false
 	}
@@ -547,14 +549,14 @@ func checkedPipelineWithOptions(line string, filter func([]string) bool, check f
 			return fixedLoop(file.Stmts[0], check)
 		}
 	}
-	return splitStatementsWithOptions(file.Stmts, filter, inputCheck, allowInnerGlob, allowAbsCmd)
+	return splitStatementsWithOptions(file.Stmts, filter, inputCheck, allowInnerGlob, dispatch)
 }
 
 func splitStatements(stmts []*syntax.Stmt, filter func([]string) bool, inputCheck func(string) bool, allowInnerGlob bool) ([][]string, bool) {
 	return splitStatementsWithOptions(stmts, filter, inputCheck, allowInnerGlob, false)
 }
 
-func splitStatementsWithOptions(stmts []*syntax.Stmt, filter func([]string) bool, inputCheck func(string) bool, allowInnerGlob, allowAbsCmd bool) ([][]string, bool) {
+func splitStatementsWithOptions(stmts []*syntax.Stmt, filter func([]string) bool, inputCheck func(string) bool, allowInnerGlob, dispatch bool) ([][]string, bool) {
 	var out [][]string
 	var visit func(*syntax.Stmt) bool
 	visit = func(st *syntax.Stmt) bool {
@@ -604,19 +606,29 @@ func splitStatementsWithOptions(stmts []*syntax.Stmt, filter func([]string) bool
 				return visit(c.Y) && filter(out[start])
 			}
 		case *syntax.CallExpr:
+			var assignments []string
+			hasSelector := false
 			for _, a := range c.Assigns {
 				if a.Name == nil || a.Append || a.Index != nil || a.Array != nil || a.Naked {
 					return false
 				}
 				k := a.Name.Value
-				if !readOnlyEnv[k] && !strings.HasPrefix(k, "LC_") && k != "NO_COLOR" && k != "CLICOLOR" {
-					return false
-				}
+				var value string
 				if a.Value != nil {
 					v, p, ok := wordLiteral(a.Value, false)
 					if !ok || p != noPattern || strings.ContainsAny(v, "/~") {
 						return false
 					}
+					value = v
+				}
+				if !readOnlyEnv[k] && !strings.HasPrefix(k, "LC_") && k != "NO_COLOR" && k != "CLICOLOR" {
+					if !dispatch || proto.SecretEnvNameProblem(k) != "" || !selectorIdentifier(value) {
+						return false
+					}
+					hasSelector = true
+				}
+				if dispatch {
+					assignments = append(assignments, k+"="+value)
 				}
 			}
 			var words []string
@@ -637,11 +649,19 @@ func splitStatementsWithOptions(stmts []*syntax.Stmt, filter func([]string) bool
 				words = append(words, v)
 			}
 			validCmd := len(words) > 0 && BareName(words[0])
-			if allowAbsCmd && len(words) > 0 {
+			if dispatch && len(words) > 0 {
 				validCmd = DispatchCommandWord(words[0])
 			}
 			if !validCmd {
 				return false
+			}
+			if hasSelector {
+				// Preserve custom assignments for the external rule check. An
+				// unhandled env wrapper cannot fall back to ordinary metadata.
+				if words[0] == "cd" {
+					return false
+				}
+				words = append(append([]string{"env"}, assignments...), words...)
 			}
 			out = append(out, words)
 			return true

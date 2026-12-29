@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 var bare = lazyre.New("^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$")
@@ -38,45 +39,37 @@ const versionSubcommands = "go helm terraform gh cargo gcloud"
 
 func listed(list, name string) bool { return strings.Contains(" "+list+" ", " "+name+" ") }
 
+const unsafeTopics = "run exec x dlx start test build apply destroy provisioner ssh scp proxy port-forward"
+
+var selectorID = lazyre.New("^[A-Za-z0-9_][A-Za-z0-9._:-]{0,63}$")
+
+func selectorIdentifier(value string) bool {
+	return selectorID.MatchString(value) && !strings.Contains(value, "..")
+}
+
 // MetadataQuery recognizes only complete queries with literal command and subcommand names.
 func MetadataQuery(w []string) bool {
-	if len(w) < 2 || len(w) > 5 || !BareName(w[0]) {
+	if len(w) < 2 || len(w) > 8 || !BareName(w[0]) || listed(MetaDenyList, strings.ToLower(w[0])) {
 		return false
-	}
-	cmd := strings.ToLower(w[0])
-	if listed(MetaDenyList, cmd) {
-		return false
-	}
-	last := w[len(w)-1]
-	if len(w) == 2 && (last == "--version" || last == "--help") {
-		return true
 	}
 	if listed(topicCommands, w[0]) {
 		return TopicHelp(w)
 	}
-	if last != "--help" || listed("run exec x dlx start test build apply destroy provisioner ssh scp proxy port-forward", w[1]) {
-		return false
+	if len(w) == 2 {
+		return w[1] == "--version" || w[1] == "--help"
 	}
-	for _, a := range w[1 : len(w)-1] {
-		if !sub.MatchString(a) {
-			return false
-		}
-	}
-	return true
+	// Unknown tools may interpret -h as an action. Keep their long form only.
+	return w[len(w)-1] == "--help" && helpTopics(w)
 }
 
 // TopicHelp is the explicit help grammar of commands with subcommands.
 func TopicHelp(w []string) bool {
-	if len(w) < 2 || len(w) > 5 || !listed(topicCommands, w[0]) || !BareName(w[0]) {
+	if len(w) < 2 || len(w) > 8 || !listed(topicCommands, w[0]) || !BareName(w[0]) {
 		return false
 	}
 	last := w[len(w)-1]
-	if len(w) == 2 && (last == "--version" || last == "version" && listed(versionSubcommands, w[0])) {
+	if len(w) == 2 && (last == "--version" || last == "-V" || last == "version" && listed(versionSubcommands, w[0])) {
 		return true
-	}
-	// Some subcommands hand the remaining arguments to another executable.
-	if len(w) > 2 && listed("run exec x dlx start test build apply destroy provisioner ssh scp proxy port-forward", w[1]) {
-		return false
 	}
 	if w[1] == "help" && len(w) <= 4 {
 		for _, a := range w[2:] {
@@ -86,15 +79,49 @@ func TopicHelp(w []string) bool {
 		}
 		return true
 	}
-	if last != "--help" && last != "-h" && !(len(w) == 2 && last == "-V") {
-		return false
-	}
-	for _, a := range w[1 : len(w)-1] {
-		if !sub.MatchString(a) {
+	return (last == "--help" || last == "-h") && helpTopics(w)
+}
+
+// Limit new options to display switches and named selectors. An arbitrary
+// value-taking switch could load a config, run a script or select an output file.
+func helpTopics(w []string) bool {
+	args := w[1 : len(w)-1]
+	plain := true
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if sub.MatchString(arg) {
+			if listed(unsafeTopics, strings.ToLower(arg)) {
+				return false
+			}
+			continue
+		}
+		plain = false
+		switch arg {
+		case "--json", "--yaml", "--plain", "--quiet", "-q":
+			continue
+		}
+		flag, value, inline := strings.Cut(arg, "=")
+		switch flag {
+		case "--site", "--profile", "--context", "--region", "--zone", "--namespace", "--cluster",
+			"--project", "--account", "--tenant", "--env", "--environment", "--format":
+		default:
+			return false
+		}
+		if !inline {
+			i++
+			if i >= len(args) {
+				return false
+			}
+			value = args[i]
+		}
+		if !selectorIdentifier(value) || listed(unsafeTopics, strings.ToLower(value)) {
 			return false
 		}
 	}
-	return true
+	if plain {
+		return len(w) <= 5
+	}
+	return listed(topicCommands, w[0]) || !proto.ReadOnlyCLICommandDenied(w[0])
 }
 
 // GitMetadata avoids topic help, which can start an external viewer.

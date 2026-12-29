@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/node/secgate"
+	"github.com/nwverse/persona/server/internal/node/secgate/taskboundary"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/readonlycmd"
 	"pgregory.net/rapid"
@@ -481,5 +482,29 @@ func TestExternalFileURLSymlinkEscape(t *testing.T) {
 	}
 	if v := runAllow(t, f, prefixes, "demo-cli show --url=https://example.com/v1/items"); !v.Allowed {
 		t.Fatalf("ordinary HTTPS URL denied: %+v", v)
+	}
+}
+
+func TestExternalSelectorsResolveAtEffectiveCWD(t *testing.T) {
+	f := newAllowFixture(t)
+	rules := []proto.ReadOnlyCLIRule{{Prefix: []string{"opsctl", "show"},
+		AllowedLeadingValueFlags: []string{"--site"}, AllowedEnv: []string{"DEPLOY_ENV"}}}
+	classify := func(cmd string, args []string, _ string) (bool, bool) {
+		return secgate.MatchDispatchReadonlyRules(rules, cmd, args, nil)
+	}
+	for _, value := range []string{"dev", "escape", "escape/data.txt", "escape_sub/../data.txt", "dangling", "../state/data.txt", "%2e%2e/state/data.txt"} {
+		for _, command := range []string{
+			"opsctl --site " + value + " show", "opsctl --site=" + value + " show",
+			"env DEPLOY_ENV=" + value + " opsctl show", "DEPLOY_ENV=" + value + " opsctl show",
+			"cd sub && opsctl --site=../" + value + " show",
+		} {
+			raw, _ := json.Marshal(map[string]string{"command": command})
+			v := readonlycmd.EvaluateForDispatch(raw, f.root, classify, f.state)
+			bc := &proto.BoundaryConstraints{NoFileWrites: true}
+			d := taskboundary.Evaluate(bc, f.home, f.root, f.root, "Bash", "", raw, nil, classify, f.state)
+			if v.Allowed != (value == "dev") || d.Denied() == v.Allowed {
+				t.Errorf("%q verdict=%+v boundary=%s", command, v, d.Reason())
+			}
+		}
 	}
 }

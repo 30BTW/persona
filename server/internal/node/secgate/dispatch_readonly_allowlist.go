@@ -33,20 +33,30 @@ func MatchDispatchReadonlyPolicy(policy proto.CommandGatePolicy, cmd string, arg
 // MatchDispatchReadonlyRules verifies the executable of both the optional env wrapper and the command it runs.
 func MatchDispatchReadonlyRules(rules []proto.ReadOnlyCLIRule, cmd string, args []string, lookPath func(string) (string, error)) (matched, allowed bool) {
 	cmd = dispatchExecName(cmd, lookPath)
-	var unsafeEnv bool
+	var env []string
 	if cmd == "env" {
-		cmd, args, unsafeEnv = unwrapReadonlyEnvPrefix(args)
-		cmd = dispatchExecName(cmd, lookPath)
+		i := 0
+		for i < len(args) && (strings.HasPrefix(args[i], "-") || strings.Contains(args[i], "=")) {
+			i++
+		}
+		if i == len(args) {
+			return false, false
+		}
+		env, cmd, args = args[:i], dispatchExecName(args[i], lookPath), args[i+1:]
 	}
 	if cmd == "" {
 		return false, false
 	}
 	for _, rule := range rules {
 		prefix := rule.Prefix
-		if len(prefix) == 0 || cmd != prefix[0] || len(args) < len(prefix)-1 || !slices.Equal(args[:len(prefix)-1], prefix[1:]) {
+		if len(prefix) == 0 || cmd != prefix[0] {
 			continue
 		}
-		if unsafeEnv {
+		rest, matched, safe := readonlyPrefixRest(rule, args)
+		if !matched {
+			continue
+		}
+		if !safe || !readonlyAssignmentsAllowed(env, rule.AllowedEnv) {
 			return true, false
 		}
 		for i, arg := range args {
@@ -56,7 +66,7 @@ func MatchDispatchReadonlyRules(rules []proto.ReadOnlyCLIRule, cmd string, args 
 				return true, false
 			}
 		}
-		if !hasRequiredReadonlyFlags(args[len(prefix)-1:], rule.RequiredFlags) {
+		if !hasRequiredReadonlyFlags(rest, rule.RequiredFlags) {
 			return true, false
 		}
 		return true, true
@@ -79,32 +89,62 @@ func dispatchExecName(cmd string, lookPath func(string) (string, error)) string 
 	return name
 }
 
-func readonlyEnvName(name string) bool {
-	switch name {
-	case "LANG", "TZ", "NO_COLOR", "TERM",
-		"LC_ALL", "LC_CTYPE", "LC_COLLATE", "LC_MESSAGES", "LC_NUMERIC", "LC_MONETARY", "LC_TIME",
-		"LC_ADDRESS", "LC_IDENTIFICATION", "LC_MEASUREMENT", "LC_NAME", "LC_PAPER", "LC_TELEPHONE":
-		return true
+// Consume only this rule's options. Keep the original argv for the write and
+// filesystem checks and count mandatory flags only after the fixed prefix.
+func readonlyPrefixRest(rule proto.ReadOnlyCLIRule, args []string) (rest []string, matched, safe bool) {
+	fixed := rule.Prefix[1:]
+	safe = true
+	if len(rule.AllowedLeadingFlags)+len(rule.AllowedLeadingValueFlags)+len(rule.AllowedEnv) > 0 {
+		if rule.Validate() != nil {
+			return nil, true, false
+		}
 	}
-	return false
-}
-
-// Keep looking for the command after an unsafe option or assignment so a matching rule denies it.
-func unwrapReadonlyEnvPrefix(args []string) (cmd string, rest []string, unsafeEnv bool) {
-	for i, arg := range args {
-		if strings.HasPrefix(arg, "-") {
-			unsafeEnv = true
+	for len(args) >= len(fixed) {
+		if slices.Equal(args[:len(fixed)], fixed) {
+			return args[len(fixed):], true, safe
+		}
+		flag, value, inline := strings.Cut(args[0], "=")
+		args = args[1:]
+		// A leading option must never override a mandatory trailing safeguard.
+		for _, required := range rule.RequiredFlags {
+			if flag == negatedLongFlag(required) || flag == required && (inline || slices.Contains(rule.AllowedLeadingValueFlags, flag)) {
+				safe = false
+			}
+		}
+		if !inline && slices.Contains(rule.AllowedLeadingFlags, flag) {
 			continue
 		}
-		k, v, hasEq := strings.Cut(arg, "=")
-		if !hasEq {
-			return arg, args[i+1:], unsafeEnv
+		if !slices.Contains(rule.AllowedLeadingValueFlags, flag) || !inline && len(args) == 0 {
+			return nil, false, false
 		}
-		if !readonlyEnvName(k) || strings.ContainsAny(v, "*\x00\r\n") || readonlycmd.HasProtectedPathArgument(v) {
-			unsafeEnv = true
+		if !inline {
+			value, args = args[0], args[1:]
+		}
+		safe = safe && safeReadonlySelector(value)
+	}
+	return nil, false, false
+}
+
+func safeReadonlySelector(value string) bool {
+	return readonlycmd.SafeEnvLiteral(value) && strings.TrimSpace(value) == value && !strings.HasPrefix(value, "-") &&
+		!strings.ContainsAny(value, "*?[]{}~\\$`|;&<>") && !readonlycmd.HasProtectedPathArgument(value)
+}
+
+func readonlyAssignmentsAllowed(env, allowed []string) bool {
+	for _, arg := range env {
+		name, value, ok := strings.Cut(arg, "=")
+		if !ok || strings.HasPrefix(name, "-") {
+			return false
+		}
+		if readonlycmd.ReadonlyEnvName(name) {
+			if strings.ContainsAny(value, "*\x00\r\n") || readonlycmd.HasProtectedPathArgument(value) {
+				return false
+			}
+		} else if !slices.Contains(allowed, name) || !safeReadonlySelector(value) {
+			return false
 		}
 	}
-	return "", nil, true
+	return true
 }
 
 func hasRequiredReadonlyFlags(rest, required []string) bool {
@@ -171,20 +211,7 @@ func dispatchReadonlyWriteFlag(arg string, rest []string) bool {
 		}
 		return !dispatchReadonlyOutputFormat(value)
 	}
-	if strings.HasPrefix(flag, "--out") || strings.HasSuffix(flag, "-out") {
-		return true
-	}
-	for _, blocked := range []string{
-		"--in-place", "--inplace", "--write", "--out", "--out-file", "--outfile",
-		"--output-file", "--output-path", "--output-dir", "--save", "--overwrite", "--append",
-		"--findings-out", "--topology-out", "--topology-review-out", "--pair-out", "--report-out",
-	} {
-		// Some CLIs accept unambiguous long-option abbreviations.
-		if len(flag) > 2 && strings.HasPrefix(blocked, flag) {
-			return true
-		}
-	}
-	return false
+	return proto.ReadOnlyCLIWriteFlag(flag)
 }
 
 func dispatchReadonlyOutputFormat(v string) bool {

@@ -69,6 +69,10 @@ func (m CommandGateMode) Valid() bool {
 type ReadOnlyCLIRule struct {
 	Prefix        []string `json:"prefix"`
 	RequiredFlags []string `json:"required_flags,omitempty"`
+	// Only these global options may precede the fixed subcommand words.
+	AllowedLeadingFlags      []string `json:"allowed_leading_flags,omitempty"`
+	AllowedLeadingValueFlags []string `json:"allowed_leading_value_flags,omitempty"`
+	AllowedEnv               []string `json:"allowed_env,omitempty"`
 }
 
 // CommandGatePolicy holds opt-in, file-only operator overrides for the assistant's Bash command gate.

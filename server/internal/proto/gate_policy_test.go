@@ -734,3 +734,54 @@ func TestReadOnlyCLINameValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestReadOnlyCLISelectors(t *testing.T) {
+	rule := ReadOnlyCLIRule{
+		Prefix:                   []string{"opsctl", "config", "get"},
+		AllowedLeadingFlags:      []string{"--json", "-q"},
+		AllowedLeadingValueFlags: []string{"--site"},
+		AllowedEnv:               []string{"DEPLOY_ENV", "_REGION2"},
+	}
+	policy := CommandGatePolicy{ReadOnlyCLIRules: []ReadOnlyCLIRule{rule}}
+	if err := policy.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	wire, err := json.Marshal(rule)
+	if err != nil || string(wire) != `{"prefix":["opsctl","config","get"],"allowed_leading_flags":["--json","-q"],"allowed_leading_value_flags":["--site"],"allowed_env":["DEPLOY_ENV","_REGION2"]}` {
+		t.Fatalf("wire = %s, err = %v", wire, err)
+	}
+	var decoded ReadOnlyCLIRule
+	if err := json.Unmarshal(wire, &decoded); err != nil || !decoded.Equal(rule) {
+		t.Fatalf("round trip = %+v, err = %v", decoded, err)
+	}
+	for _, edit := range []func(ReadOnlyCLIRule){
+		func(r ReadOnlyCLIRule) { r.AllowedLeadingFlags[0] = "--yaml" },
+		func(r ReadOnlyCLIRule) { r.AllowedLeadingValueFlags[0] = "--context" },
+		func(r ReadOnlyCLIRule) { r.AllowedEnv[0] = "REGION" },
+	} {
+		clone := policy.Clone()
+		edit(clone.ReadOnlyCLIRules[0])
+		if clone.Equal(policy) || !decoded.Equal(rule) {
+			t.Fatal("selector change lost or aliased")
+		}
+	}
+}
+
+func TestReadOnlyCLIRejectsUnsafeSelectors(t *testing.T) {
+	check := func(r ReadOnlyCLIRule) {
+		t.Helper()
+		r.Prefix = []string{"opsctl", "show"}
+		p := CommandGatePolicy{ReadOnlyCLIRules: []ReadOnlyCLIRule{r}}
+		if p.Validate() == nil {
+			t.Errorf("accepted %+v", r)
+		}
+	}
+	for _, name := range strings.Fields("lower Bad 1VAR A=B A-B A* PATH LD_PRELOAD DYLD_INSERT_LIBRARIES PYTHONPATH NODE_OPTIONS RUBYOPT PERL5OPT JAVA_TOOL_OPTIONS GOFLAGS BASH_ENV ENV HOME SHELL IFS CDPATH GIT_CONFIG_COUNT NODE_PATH TOOL_BIN") {
+		check(ReadOnlyCLIRule{AllowedEnv: []string{name}})
+	}
+	for _, flag := range []string{"", "-", "--", "---site", "site", "-qv", "--json=1", "--site name", "--a*", "--a\n", "--write", "--wr", "--output", "--out-file", "--report-out", "--in-place", "-i", "-o", "-O", "--save-as", "--exec"} {
+		check(ReadOnlyCLIRule{AllowedLeadingFlags: []string{flag}})
+		check(ReadOnlyCLIRule{AllowedLeadingValueFlags: []string{flag}})
+	}
+	check(ReadOnlyCLIRule{AllowedLeadingFlags: []string{"--site"}, AllowedLeadingValueFlags: []string{"--site"}})
+}
