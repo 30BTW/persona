@@ -98,7 +98,7 @@
 | [queued-model-change](#queued-model-change) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `shipped` |
 | [decision-reply-images](#decision-reply-images) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `gap` | `gap` |
 | [partial-plan-dismissal](#partial-plan-dismissal) | `P2` | `sync-fix` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
-| [assistant-computer-migration](#assistant-computer-migration) | `P1` | `feature` | `experiment` | `experiment` | `gap` | `gap` | `gap` |
+| [assistant-computer-migration](#assistant-computer-migration) | `P1` | `feature` | `experiment` | `experiment` | `experiment` | `gap` | `gap` |
 
 ## Item profiles
 
@@ -1736,16 +1736,16 @@
 1. **Client changes** (`feature`):
    - Expose read-only preflight, durable progress, safe retries and conditional rollback through the manager API.
    - Add a lazy Web wizard under Assistant Runs on, with explicit personal-file opt-in and preserved copies on undo.
-   - Add the iOS default-computer selector and native migration wizard in the second slice.
+   - Offer the native migration wizard beside the iOS default computer setting.
 2. **Impact**: Owners can move conversations, scheduled tasks, the Inbox execution computer and selected personal notes without editing internal settings.
-3. **Rollout**: PR1 ships the server and Web surface behind the governed experimental entry; iOS follows in PR2, and Android and HarmonyOS remain later slices.
+3. **Rollout**: Web and iOS ship the experimental entry hidden by default. Android and HarmonyOS remain later slices.
 4. **Client status**:
    - **Server** (`experiment`): Migration batches, snapshots, retries and rollback are implemented for the experimental owner-confirmed flow.
    - **Web** (`experiment`): The lazy settings wizard covers preflight, confirmation, progress, retry and undo behind the governed entry.
-   - **iOS** (`gap`): PR2 will add the default-computer selector and native wizard against the same contract.
+   - **iOS** (`experiment`): Interface Layout enables the native wizard for preview, confirmation, progress, retry and undo.
    - **Android** (`gap`): No migration entry or client flow is implemented yet.
    - **Harmony** (`gap`): No migration entry or client flow is implemented yet.
 5. **Exit bar**: Every supported client presents the same server-computed readiness, failure and rollback states, and the optional entries are explicitly enabled.
 6. **Evidence**:
    - Issues: [#48620](https://github.com/nwverse/persona/issues/48620)
-   - Paths: `server/internal/assistant/settings/migrate/state.go`, `server/internal/assistant/settings/migrate/migrate_rapid_test.go`, `server/internal/assistantwire/migration.go`, `web/src/views/settings-v2/AssistantPage.tsx`, `web/src/views/settings-v2/AssistantMigrationWizard.tsx`, `spec/cross-client-tracking.yaml`
+   - Paths: `apple/Persona/Views/Settings/AssistantMigrationSheet.swift`, `apple/Persona/Views/Settings/AssistantMigrationModel.swift`, `apple/PersonaTests/AssistantMigrationTests.swift`, `server/internal/assistant/settings/migrate/state.go`, `server/internal/assistant/settings/migrate/migrate_rapid_test.go`, `server/internal/assistantwire/migration.go`, `web/src/views/settings-v2/AssistantPage.tsx`, `web/src/views/settings-v2/AssistantMigrationWizard.tsx`, `spec/cross-client-tracking.yaml`

@@ -532,6 +532,11 @@
       "surface": "settings-navigation",
       "adapter": "swiftui",
       "binding": {
+        "apple/Persona/Views/Assistant/AssistantProfileComputers.swift": {"containers": ["AssistantProfileComputers"], "bindings": ["AssistantMigrationPlacement", "AssistantProfileLink", "assistantMigration"]},
+        "apple/Persona/Views/Assistant/AssistantProfileHub.swift": {"containers": ["AssistantProfileLink"], "bindings": ["NavigationLink"]},
+        "apple/Persona/Views/Assistant/AssistantProfileView.swift": {"builders": ["AssistantProfileRoute"], "bindings": ["assistantMigration", "AssistantMigrationSheet"]},
+        "apple/Persona/Views/Settings/ConversationLayoutSettingsPage.swift": {"containers": ["ConversationLayoutSettingsPage"], "bindings": ["assistantMigration", "LayoutPlacementRow"]},
+        "apple/Persona/Views/Settings/SecondaryLayoutSettings.swift": {"builders": ["rows"], "bindings": ["AssistantMigrationPlacement"]},
         "apple/Persona/Views/Settings/SettingsV2View.swift": {
           "containers": ["SettingsV2Home", "SettingsHomeToolbar"],
           "builders": ["phoneLabsAndAbout", "homeSections", "visibleSearchResults"],

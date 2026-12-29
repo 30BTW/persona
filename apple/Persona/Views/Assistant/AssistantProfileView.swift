@@ -24,6 +24,7 @@ enum AssistantProfileRoute: String, Hashable, CaseIterable, Sendable {
     case avatar
     case defaultPermissions
     case computers
+    case assistantMigration
     case channels
     case mail
     case preferences
@@ -104,6 +105,7 @@ enum AssistantProfileRoute: String, Hashable, CaseIterable, Sendable {
         case .avatar: AnyView(PersonaSettingsPage())
         case .defaultPermissions: AnyView(DefaultPermissionsView())
         case .computers: AnyView(MachinesView(settingsScope: true))
+        case .assistantMigration: AnyView(AssistantMigrationSheet())
         case .channels: AnyView(ChannelsView())
         case .mail: AnyView(MailSettingsGate { MailAccountsView(inSheet: false) })
         case .preferences: AnyView(AssistantProfilePreferences())

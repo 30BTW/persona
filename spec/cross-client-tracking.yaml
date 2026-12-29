@@ -3417,9 +3417,9 @@ items:
     client_changes:
       - Expose read-only preflight, durable progress, safe retries and conditional rollback through the manager API.
       - Add a lazy Web wizard under Assistant Runs on, with explicit personal-file opt-in and preserved copies on undo.
-      - Add the iOS default-computer selector and native migration wizard in the second slice.
+      - Offer the native migration wizard beside the iOS default computer setting.
     impact: Owners can move conversations, scheduled tasks, the Inbox execution computer and selected personal notes without editing internal settings.
-    rollout: PR1 ships the server and Web surface behind the governed experimental entry; iOS follows in PR2, and Android and HarmonyOS remain later slices.
+    rollout: Web and iOS ship the experimental entry hidden by default. Android and HarmonyOS remain later slices.
     clients:
       server:
         status: experiment
@@ -3428,8 +3428,8 @@ items:
         status: experiment
         note: The lazy settings wizard covers preflight, confirmation, progress, retry and undo behind the governed entry.
       ios:
-        status: gap
-        note: PR2 will add the default-computer selector and native wizard against the same contract.
+        status: experiment
+        note: Interface Layout enables the native wizard for preview, confirmation, progress, retry and undo.
       android:
         status: gap
         note: No migration entry or client flow is implemented yet.
@@ -3440,6 +3440,9 @@ items:
     evidence:
       issues: [48620]
       paths:
+        - apple/Persona/Views/Settings/AssistantMigrationSheet.swift
+        - apple/Persona/Views/Settings/AssistantMigrationModel.swift
+        - apple/PersonaTests/AssistantMigrationTests.swift
         - server/internal/assistant/settings/migrate/state.go
         - server/internal/assistant/settings/migrate/migrate_rapid_test.go
         - server/internal/assistantwire/migration.go
