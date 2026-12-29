@@ -194,6 +194,9 @@ describe("question body previews", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(box.hasAttribute("data-folded")).toBe(true);
     expect(box.querySelector("a")).toBeNull();
+    // where the text stops, not above it: under the fading line and before the options
+    expect(box.nextElementSibling).toBe(toggle);
+    expect(toggle.compareDocumentPosition(card().querySelector("button[aria-pressed]")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(card().querySelector("button[aria-pressed]")).not.toBeNull();
     toggle.focus();
     act(() => toggle.dispatchEvent(new KeyboardEvent("keydown", { key: "1", bubbles: true })));
@@ -211,5 +214,40 @@ describe("question body previews", () => {
     expect(box.querySelector("a")).toBeNull();
     await flush();
     expect(calls).toEqual([]);
+  });
+
+  it("leaves a short body whole, with no disclosure", () => {
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains("question-body-limit") ? 220 : 40;
+    });
+    show(question(undefined, { question: "Ready to send?", body: "One short note.", body_format: "markdown" }));
+    expect(preview().querySelector("button")).toBeNull();
+    expect(preview().querySelector("[data-folded]")).toBeNull();
+  });
+
+  // Opening leans on the browser's own scroll anchoring, which jsdom has none of: web/e2e/ask-card-long-text.mjs checks both.
+  it("keeps the button where it is on screen as a tall body closes", () => {
+    const folded = 220, full = 1440;
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains("question-body-limit")) return folded;
+      return this.parentElement?.classList.contains("question-body-preview") ? full : 0;
+    });
+    // the well starts 100px into a box that scrolls; its button is at the end of what the fold shows
+    host.style.overflowY = "auto";
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const box = this.classList.contains("question-body-preview") ? this : this.previousElementSibling;
+      if (!box?.classList.contains("question-body-preview")) return new DOMRect();
+      return new DOMRect(0, 100 - host.scrollTop + (box === this ? 0 : box.hasAttribute("data-folded") ? folded : full), 300, 28);
+    });
+    show(question(undefined, { question: "Ready to send?", body: "Supporting text.\n\n".repeat(80), body_format: "markdown" }));
+    const toggle = preview().querySelector("button")!;
+    const box = document.getElementById(toggle.getAttribute("aria-controls")!)!;
+    act(() => toggle.click());
+    host.scrollTop = 1400;
+    const top = toggle.getBoundingClientRect().top;
+    act(() => toggle.click());
+    expect(box.hasAttribute("data-folded")).toBe(true);
+    expect(toggle.getBoundingClientRect().top).toBe(top);
+    expect(host.scrollTop).toBe(1400 - (full - folded));
   });
 });
