@@ -350,10 +350,11 @@ func isOpen(v assistantwire.TodoSummary) bool {
 // held for the briefing; in_progress, the rows of Working and Waiting; and the rows of each section, every section
 // named. A step its parent carries is counted with its parent only. views[i] is list[i]'s.
 func Counts(list []Facts, views []assistantwire.TodoSummary) assistantwire.TodoCounts {
-	return countRows(list, views, carried(list, views))
+	needs, _ := RowAttention(list, views)
+	return countRows(list, views, carried(list, views), needs)
 }
 
-func countRows(list []Facts, views []assistantwire.TodoSummary, steps []bool) assistantwire.TodoCounts {
+func countRows(list []Facts, views []assistantwire.TodoSummary, steps, needs []bool) assistantwire.TodoCounts {
 	c := assistantwire.TodoCounts{}
 	for i, skip := range steps {
 		v := views[i]
@@ -364,7 +365,7 @@ func countRows(list []Facts, views []assistantwire.TodoSummary, steps []bool) as
 		if isOpen(v) {
 			c.Open++
 		}
-		if list[i].needsAttention(v) {
+		if needs[i] {
 			c.NeedsYou++
 		}
 		if v.Section == assistantwire.TodoListSectionWorking || v.Section == assistantwire.TodoListSectionWaiting {
@@ -379,7 +380,8 @@ func countRows(list []Facts, views []assistantwire.TodoSummary, steps []bool) as
 // project titles by slug; a project it does not name is titled by its slug. views[i] is list[i]'s.
 func Places(list []Facts, views []assistantwire.TodoSummary, titles map[string]string) assistantwire.TodoPlaces {
 	steps := carried(list, views)
-	counts := countRows(list, views, steps)
+	needs, _ := RowAttention(list, views)
+	counts := countRows(list, views, steps, needs)
 	out := assistantwire.TodoPlaces{Counts: counts, Places: []assistantwire.TodoPlace{
 		{ID: assistantwire.TodoPlaceKindAll, Kind: assistantwire.TodoPlaceKindAll, NeedsYou: counts.NeedsYou},
 		{ID: assistantwire.TodoPlaceKindToday, Kind: assistantwire.TodoPlaceKindToday},
@@ -392,7 +394,7 @@ func Places(list []Facts, views []assistantwire.TodoSummary, titles map[string]s
 			continue
 		}
 		n := needsYou[f.Project]
-		if f.needsAttention(v) {
+		if needs[i] {
 			n++
 		}
 		needsYou[f.Project] = n

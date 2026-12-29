@@ -96,6 +96,43 @@ func ApplySelectedLifecycleRows(ctx context.Context, reader LifecycleReader, sin
 	}
 }
 
+// HydrateDecisionFreshness loads persisted lifecycle signals when reader is non-nil and derives the
+// server-owned Freshness, FreshnessReason and FreshnessCheckedAt fields for each open row that waits
+// on an owner decision. Shared by to-do list reads and the direction tree so both apply one split.
+func HydrateDecisionFreshness(
+	ctx context.Context,
+	reader LifecycleReader,
+	selected map[string]bool,
+	now time.Time,
+	count int,
+	row func(i int) (id string, open bool, lifecycle *assistantwire.TodoLifecycle, check assistantwire.DecisionCheck, since time.Time, waiting bool),
+) {
+	if count == 0 {
+		return
+	}
+	if reader != nil {
+		sinks := make(map[string]LifecycleSink, count)
+		for i := range count {
+			id, open, lc, _, _, _ := row(i)
+			if open && lc != nil {
+				sinks[id] = lc
+			}
+		}
+		if len(sinks) > 0 {
+			ApplySelectedLifecycleRows(ctx, reader, sinks, selected)
+		}
+	}
+	nowUTC := now.UTC()
+	for i := range count {
+		_, open, lc, check, since, waiting := row(i)
+		if !open || lc == nil || !waiting {
+			continue
+		}
+		lc.Freshness, lc.FreshnessReason = check.DecisionFreshness(lc.LifecycleState, lc.ExpiresAt, since, true, nowUTC)
+		lc.FreshnessCheckedAt = check.CheckedAt(lc.FreshnessReason)
+	}
+}
+
 // TimeValue dereferences a persisted optional clock into a value-time DTO field (zero when unset).
 func TimeValue(p *time.Time) time.Time {
 	if p == nil {

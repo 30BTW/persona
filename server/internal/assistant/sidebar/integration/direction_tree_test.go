@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
@@ -29,6 +30,7 @@ type directionTreeStore struct {
 	agents      []db.TodoAgentRow
 	supervision []db.TodoSupervisionRow
 	states      map[string]db.TodoStateRow
+	lifecycle   []db.TodoLifecycleColumns
 }
 
 func newDirectionTreeStore(t *testing.T, settings assistant.Settings) *directionTreeStore {
@@ -66,6 +68,24 @@ func (s *directionTreeStore) ListTodoStates(_ context.Context, ids []string) (ma
 	return out, nil
 }
 
+func (s *directionTreeStore) ListOpenTodoLifecycle(context.Context) ([]db.TodoLifecycleColumns, error) {
+	return append([]db.TodoLifecycleColumns(nil), s.lifecycle...), nil
+}
+
+func (s *directionTreeStore) ListOpenTodoLifecycleByID(_ context.Context, ids []string) ([]db.TodoLifecycleColumns, error) {
+	want := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		want[id] = true
+	}
+	var out []db.TodoLifecycleColumns
+	for _, row := range s.lifecycle {
+		if want[row.ID] {
+			out = append(out, row)
+		}
+	}
+	return out, nil
+}
+
 func newDirectionTreeService(t *testing.T, store *directionTreeStore, h assistant.Hub) *assistant.Service {
 	t.Helper()
 	return assistant.New(assistant.Options{
@@ -97,9 +117,13 @@ type directionTreeNode struct {
 		Planned  int `json:"planned"`
 		NeedsYou int `json:"needs_you"`
 		Working  int `json:"working"`
+		Waiting  int `json:"waiting"`
+		Stuck    int `json:"stuck"`
+		Review   int `json:"review"`
 	} `json:"counts"`
 	Tasks []struct {
 		ID     string `json:"id"`
+		State  string `json:"state"`
 		Agents []struct {
 			SessionID string `json:"session_id"`
 		} `json:"agents"`
@@ -407,6 +431,299 @@ func TestDirectionTreeKeepsHeldDecisionWithRunningAgentInWorking(t *testing.T) {
 				t.Fatalf("running task counts: %+v, want working=1 needs_you=0", sec.Counts)
 			}
 		})
+	}
+}
+
+func TestDirectionTreeExcludesRecheckDecisionsAndPreservesIndependentRequests(t *testing.T) {
+	ctx := t.Context()
+	now := time.Now().UTC().Truncate(time.Second)
+	recent := now.Add(-30 * time.Minute)
+	needsRecheckAt := now.Add(-49 * time.Hour)
+	agedAt := now.Add(-8 * 24 * time.Hour)
+	expiredAt := now.Add(-5 * time.Minute)
+	waitUntil := now.Add(2 * time.Hour)
+
+	store := newDirectionTreeStore(t, assistant.Settings{
+		MachineID: "box", MainMachineID: "box", Main: "main", Leaders: []string{"dir-a"},
+	})
+	mustJSON := func(v any) json.RawMessage {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+
+	store.todos = []db.TodoRow{
+		{ID: "recheck-aged", Title: "Standing aged decision", DirectionID: "dir-a", ConversationID: "dir-a", CreatedAt: agedAt, UpdatedAt: agedAt},
+		{ID: "recheck-lifecycle", Title: "Lifecycle needs_recheck decision", DirectionID: "dir-a", ConversationID: "dir-a", CreatedAt: needsRecheckAt, UpdatedAt: needsRecheckAt},
+		{ID: "recheck-expired-idle", Title: "Expired decision with idle agent", DirectionID: "dir-a", ConversationID: "dir-a", CreatedAt: recent, UpdatedAt: recent},
+		{ID: "recheck-runtime-wait", Title: "Recheck with runtime wait", DirectionID: "dir-a", ConversationID: "dir-a", CreatedAt: agedAt, UpdatedAt: agedAt},
+		{ID: "recheck-running", Title: "Recheck with running agent", DirectionID: "dir-a", ConversationID: "dir-a", CreatedAt: agedAt, UpdatedAt: agedAt},
+		{ID: "recheck-live-ask", Title: "Recheck with live agent ask", DirectionID: "dir-a", ConversationID: "dir-a", CreatedAt: agedAt, UpdatedAt: agedAt},
+		{ID: "recheck-delivery", Title: "Recheck with delivery approval", DirectionID: "dir-a", ConversationID: "dir-a", CreatedAt: agedAt, UpdatedAt: agedAt},
+		{ID: "current-decision", Title: "Current owner decision", DirectionID: "dir-a", ConversationID: "dir-a", CreatedAt: recent, UpdatedAt: recent},
+	}
+	if err := store.PutSetting(ctx, db.TodoStagesKey, map[string]any{
+		"recheck-runtime-wait": map[string]any{
+			"phase": assistantwire.TaskPhaseWaiting,
+			"wait_state": assistantwire.TaskWaitState{
+				WaitingOn: assistantwire.WaitDate,
+				Reason:    "scheduled check",
+				Until:     waitUntil,
+			},
+			"runtime_at": recent.Format(time.RFC3339),
+		},
+		"recheck-delivery": map[string]any{
+			"delivery": map[string]any{
+				"state":   "pr",
+				"unblock": "user",
+				"gate":    "merge",
+				"at":      recent.Format(time.RFC3339),
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	store.supervision = []db.TodoSupervisionRow{
+		{TodoID: "recheck-aged", Supervisor: "dir-a", State: "needs_user", Reviews: mustJSON([]map[string]any{{"at": agedAt.Format(time.RFC3339), "verdict": "needs_user", "reason": "Choose rollout"}}), UpdatedAt: agedAt},
+		{TodoID: "recheck-lifecycle", Supervisor: "dir-a", State: "needs_user", Reviews: mustJSON([]map[string]any{{"at": needsRecheckAt.Format(time.RFC3339), "verdict": "needs_user", "reason": "Pick window"}}), UpdatedAt: needsRecheckAt},
+		{TodoID: "recheck-expired-idle", Supervisor: "dir-a", State: "needs_user", Reviews: mustJSON([]map[string]any{{"at": recent.Format(time.RFC3339), "verdict": "needs_user", "reason": "Confirm option"}}), UpdatedAt: recent},
+		{TodoID: "recheck-runtime-wait", Supervisor: "dir-a", State: "needs_user", Reviews: mustJSON([]map[string]any{{"at": agedAt.Format(time.RFC3339), "verdict": "needs_user", "reason": "Old choice"}}), UpdatedAt: agedAt},
+		{TodoID: "recheck-running", Supervisor: "dir-a", State: "needs_user", Reviews: mustJSON([]map[string]any{{"at": agedAt.Format(time.RFC3339), "verdict": "needs_user", "reason": "Old choice"}}), UpdatedAt: agedAt},
+		{TodoID: "recheck-live-ask", Supervisor: "dir-a", State: "needs_user", Reviews: mustJSON([]map[string]any{{"at": agedAt.Format(time.RFC3339), "verdict": "needs_user", "reason": "Old choice"}}), UpdatedAt: agedAt},
+		{TodoID: "recheck-delivery", Supervisor: "dir-a", State: "needs_user", Reviews: mustJSON([]map[string]any{{"at": agedAt.Format(time.RFC3339), "verdict": "needs_user", "reason": "Old choice"}}), UpdatedAt: agedAt},
+		{TodoID: "current-decision", Supervisor: "dir-a", State: "needs_user", Reviews: mustJSON([]map[string]any{{"at": recent.Format(time.RFC3339), "verdict": "needs_user", "reason": "Active choice"}}), UpdatedAt: recent},
+	}
+	store.agents = []db.TodoAgentRow{
+		{TodoID: "recheck-aged", MachineID: "box", SessionID: "s-idle", LinkedAt: agedAt},
+		{TodoID: "recheck-expired-idle", MachineID: "box", SessionID: "s-idle", LinkedAt: recent},
+		{TodoID: "recheck-runtime-wait", MachineID: "box", SessionID: "s-idle", LinkedAt: agedAt},
+		{TodoID: "recheck-running", MachineID: "box", SessionID: "s-working", LinkedAt: agedAt},
+		{TodoID: "recheck-live-ask", MachineID: "box", SessionID: "s-asking", LinkedAt: agedAt},
+	}
+	store.lifecycle = []db.TodoLifecycleColumns{
+		{ID: "recheck-lifecycle", LifecycleState: db.ItemLifecycleNeedsRecheck},
+		{ID: "recheck-expired-idle", LifecycleState: db.ItemLifecycleActive, ExpiresAt: &expiredAt},
+	}
+	if err := store.PutSetting(ctx, "assistant.acceptance", map[string]any{
+		"recheck-aged": map[string]any{
+			"machine_id": "box", "asked_at": agedAt.Format(time.RFC3339Nano),
+			"conclusion": true, "outcome": "decide", "recommend": "Option A", "why_owner": "scope",
+		},
+		"recheck-lifecycle": map[string]any{
+			"machine_id": "box", "asked_at": needsRecheckAt.Format(time.RFC3339Nano),
+			"conclusion": true, "outcome": "decide", "recommend": "Option B", "why_owner": "timing",
+		},
+		"recheck-expired-idle": map[string]any{
+			"machine_id": "box", "asked_at": recent.Format(time.RFC3339Nano),
+			"conclusion": true, "outcome": "decide", "recommend": "Option C", "why_owner": "timing",
+		},
+		"current-decision": map[string]any{
+			"machine_id": "box", "asked_at": recent.Format(time.RFC3339Nano),
+			"conclusion": true, "outcome": "decide", "recommend": "Option D", "why_owner": "timing",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	h := &directionTreeHub{hub: &hub{}, rowsByMachine: map[string][]proto.Session{
+		"box": {
+			{MachineID: "box", SessionID: "s-idle", Title: "Idle run", State: proto.StateIdle, Status: proto.StatusIdle, UpdatedAt: recent, StateSince: recent},
+			{MachineID: "box", SessionID: "s-working", Title: "Working run", State: proto.StateWorking, Status: proto.StatusWorking, UpdatedAt: recent, StateSince: recent},
+			{MachineID: "box", SessionID: "s-asking", Title: "Asking run", State: proto.StateNeedsYou, Status: proto.StatusBlocked, PendingInteractions: 1, UpdatedAt: recent, StateSince: recent},
+		},
+	}}
+	svc := newDirectionTreeService(t, store, h)
+	tree := directionTreeGET[struct {
+		Directions []directionTreeNode `json:"directions"`
+	}](t, svc, conversationTreePath)
+	var dirA *directionTreeNode
+	for i := range tree.Directions {
+		if tree.Directions[i].ID == "dir-a" {
+			dirA = &tree.Directions[i]
+			break
+		}
+	}
+	if dirA == nil {
+		t.Fatalf("dir-a missing from tree: %+v", tree.Directions)
+	}
+	stateByID := map[string]string{}
+	for _, tk := range dirA.Tasks {
+		stateByID[tk.ID] = tk.State
+	}
+	wantStates := map[string]string{
+		"recheck-aged":         "waiting",
+		"recheck-lifecycle":    "waiting",
+		"recheck-expired-idle": "waiting",
+		"recheck-runtime-wait": "waiting",
+		"recheck-running":      "working",
+		"recheck-live-ask":     "needs_you",
+		"recheck-delivery":     "needs_you",
+		"current-decision":     "needs_you",
+	}
+	for id, want := range wantStates {
+		if got := stateByID[id]; got != want {
+			t.Errorf("task %s state = %q, want %q (all=%v)", id, got, want, stateByID)
+		}
+	}
+	if dirA.Counts.NeedsYou != 3 || dirA.Counts.Working != 1 || dirA.Counts.Waiting != 4 || dirA.Counts.Stuck != 0 {
+		t.Fatalf("dir-a counts = %+v, want needs_you=3 working=1 waiting=4 stuck=0", dirA.Counts)
+	}
+	// Cross-surface parity: GET /api/v1/todos counts.needs_you must match direction tree needs_you.
+	todosResp := directionTreeGET[struct {
+		Counts struct {
+			NeedsYou int `json:"needs_you"`
+		} `json:"counts"`
+	}](t, svc, "/api/v1/todos")
+	if todosResp.Counts.NeedsYou != dirA.Counts.NeedsYou {
+		t.Fatalf("todos counts.needs_you = %d, direction tree counts.needs_you = %d (must match)", todosResp.Counts.NeedsYou, dirA.Counts.NeedsYou)
+	}
+}
+
+func TestDirectionTreeRefreshesAcrossDecisionFreshnessBoundary(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		now := time.Now().UTC()
+		asked := now.Add(-time.Hour)
+		expires := now.Add(time.Second)
+
+		store := newDirectionTreeStore(t, assistant.Settings{
+			MachineID: "box", MainMachineID: "box", Main: "main", Leaders: []string{"dir-a"},
+		})
+		store.todos = []db.TodoRow{{
+			ID: "expiring-decision", Title: "Expiring owner decision",
+			DirectionID: "dir-a", ConversationID: "dir-a", CreatedAt: asked, UpdatedAt: asked,
+		}}
+		store.supervision = []db.TodoSupervisionRow{{
+			TodoID: "expiring-decision", Supervisor: "dir-a", State: "needs_user",
+			Reviews:   json.RawMessage(`[{"at":"` + asked.Format(time.RFC3339Nano) + `","verdict":"needs_user","reason":"Pick target"}]`),
+			UpdatedAt: asked,
+		}}
+		store.lifecycle = []db.TodoLifecycleColumns{{
+			ID: "expiring-decision", LifecycleState: db.ItemLifecycleActive, ExpiresAt: &expires,
+		}}
+		if err := store.PutSetting(ctx, "assistant.acceptance", map[string]any{
+			"expiring-decision": map[string]any{
+				"machine_id": "box", "asked_at": asked.Format(time.RFC3339Nano),
+				"conclusion": true, "outcome": "decide", "recommend": "Option A", "why_owner": "timing",
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		svc := newDirectionTreeService(t, store, &directionTreeHub{hub: &hub{}})
+		readDir := func() directionTreeNode {
+			t.Helper()
+			tree := directionTreeGET[struct {
+				Directions []directionTreeNode `json:"directions"`
+			}](t, svc, conversationTreePath)
+			for _, d := range tree.Directions {
+				if d.ID == "dir-a" {
+					return d
+				}
+			}
+			t.Fatalf("dir-a missing from tree: %+v", tree.Directions)
+			return directionTreeNode{}
+		}
+
+		before := readDir()
+		if before.Counts.NeedsYou != 1 || len(before.Tasks) != 1 || before.Tasks[0].State != "needs_you" {
+			t.Fatalf("before freshness expiry: counts=%+v tasks=%+v, want needs_you=1", before.Counts, before.Tasks)
+		}
+
+		<-time.After(time.Second)
+
+		after := readDir()
+		if after.Counts.NeedsYou != 0 || len(after.Tasks) != 1 || after.Tasks[0].State != "waiting" {
+			t.Fatalf("at freshness expiry without write: counts=%+v tasks=%+v, want needs_you=0 state=waiting", after.Counts, after.Tasks)
+		}
+	})
+}
+
+func TestDirectionTreeCarriedStepRecheckAndCurrentParity(t *testing.T) {
+	ctx := t.Context()
+	now := time.Now().UTC().Truncate(time.Second)
+	recent := now.Add(-15 * time.Minute)
+	aged := now.Add(-8 * 24 * time.Hour)
+	mustJSON := func(v any) json.RawMessage {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+
+	store := newDirectionTreeStore(t, assistant.Settings{
+		MachineID: "box", MainMachineID: "box", Main: "main", Leaders: []string{"dir-a", "dir-b"},
+	})
+	store.todos = []db.TodoRow{
+		// dir-a: non-canonical recheck parent carrying a current decision child step -> must count 1.
+		{ID: "parent-recheck", Title: "Recheck parent", DirectionID: "dir-a", ConversationID: "dir-a", CreatedAt: aged, UpdatedAt: aged},
+		{ID: "step-current", Title: "Current step", PartOf: "parent-recheck", DirectionID: "dir-a", ConversationID: "dir-a", CreatedAt: recent, UpdatedAt: recent},
+		// dir-b: non-canonical plain parent (with idle agent) carrying a recheck-only child step -> must count 0 and stay waiting.
+		{ID: "parent-plain", Title: "Plain parent", DirectionID: "dir-b", ConversationID: "dir-b", CreatedAt: aged, UpdatedAt: aged},
+		{ID: "step-recheck", Title: "Recheck step", PartOf: "parent-plain", DirectionID: "dir-b", ConversationID: "dir-b", CreatedAt: aged, UpdatedAt: aged},
+	}
+	store.supervision = []db.TodoSupervisionRow{
+		{TodoID: "parent-recheck", Supervisor: "dir-a", State: "needs_user", Reviews: mustJSON([]map[string]any{{"at": aged.Format(time.RFC3339), "verdict": "needs_user", "reason": "Aged parent"}}), UpdatedAt: aged},
+		{TodoID: "step-current", Supervisor: "dir-a", State: "needs_user", Reviews: mustJSON([]map[string]any{{"at": recent.Format(time.RFC3339), "verdict": "needs_user", "reason": "Active step"}}), UpdatedAt: recent},
+		{TodoID: "parent-plain", Supervisor: "dir-b", UpdatedAt: aged},
+		{TodoID: "step-recheck", Supervisor: "dir-b", State: "needs_user", Reviews: mustJSON([]map[string]any{{"at": aged.Format(time.RFC3339), "verdict": "needs_user", "reason": "Aged step"}}), UpdatedAt: aged},
+	}
+	store.agents = []db.TodoAgentRow{
+		{TodoID: "parent-plain", MachineID: "box", SessionID: "s-idle", LinkedAt: aged},
+	}
+	if err := store.PutSetting(ctx, "assistant.acceptance", map[string]any{
+		"parent-recheck": map[string]any{
+			"machine_id": "box", "asked_at": aged.Format(time.RFC3339Nano),
+			"conclusion": true, "outcome": "decide", "recommend": "Option A", "why_owner": "scope",
+		},
+		"step-current": map[string]any{
+			"machine_id": "box", "asked_at": recent.Format(time.RFC3339Nano),
+			"conclusion": true, "outcome": "decide", "recommend": "Option B", "why_owner": "timing",
+		},
+		"step-recheck": map[string]any{
+			"machine_id": "box", "asked_at": aged.Format(time.RFC3339Nano),
+			"conclusion": true, "outcome": "decide", "recommend": "Option C", "why_owner": "timing",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	h := &directionTreeHub{hub: &hub{}, rowsByMachine: map[string][]proto.Session{
+		"box": {{MachineID: "box", SessionID: "s-idle", Title: "Idle run", State: proto.StateIdle, Status: proto.StatusIdle, UpdatedAt: recent, StateSince: recent}},
+	}}
+	svc := newDirectionTreeService(t, store, h)
+	tree := directionTreeGET[struct {
+		Directions []directionTreeNode `json:"directions"`
+	}](t, svc, conversationTreePath)
+
+	byDir := map[string]directionTreeNode{}
+	for _, d := range tree.Directions {
+		byDir[d.ID] = d
+	}
+	dirA, dirB := byDir["dir-a"], byDir["dir-b"]
+	stateOf := func(d directionTreeNode) map[string]string {
+		m := map[string]string{}
+		for _, tk := range d.Tasks {
+			m[tk.ID] = tk.State
+		}
+		return m
+	}
+	if stA := stateOf(dirA); dirA.Counts.NeedsYou != 1 || stA["parent-recheck"] != "needs_you" {
+		t.Fatalf("dir-a (recheck parent + current step): counts=%+v states=%v, want needs_you=1 parent-recheck=needs_you", dirA.Counts, stA)
+	}
+	if stB := stateOf(dirB); dirB.Counts.NeedsYou != 0 || dirB.Counts.Working != 0 || stB["parent-plain"] != "waiting" {
+		t.Fatalf("dir-b (plain parent + recheck step): counts=%+v states=%v, want needs_you=0 working=0 parent-plain=waiting", dirB.Counts, stB)
+	}
+	todosResp := directionTreeGET[struct {
+		Counts struct {
+			NeedsYou int `json:"needs_you"`
+		} `json:"counts"`
+	}](t, svc, "/api/v1/todos")
+	if todosResp.Counts.NeedsYou != 1 {
+		t.Fatalf("todos counts.needs_you = %d, want 1 (matching dir-a=1 + dir-b=0)", todosResp.Counts.NeedsYou)
 	}
 }
 

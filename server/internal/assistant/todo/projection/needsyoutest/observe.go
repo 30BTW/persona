@@ -160,6 +160,7 @@ func observe(t *testing.T, c Case, state *Replay, r Reading) observed {
 		BadgeKeys:          badgeKeys,
 		ProjectionNeedsYou: projectionCounts.NeedsYou,
 	}
+	rowAttention, _ := projection.RowAttention(r.Facts, r.Views)
 	for _, id := range state.Order {
 		req := state.Reqs[id]
 		kind := r.Kinds[id]
@@ -231,7 +232,7 @@ func observe(t *testing.T, c Case, state *Replay, r Reading) observed {
 			if kind == KindPipeline {
 				counted = core.Phase == assistantwire.CoreTaskPhaseNeedsYou
 			} else {
-				counted = u8NeedsAttention(facts, view, carried)
+				counted = !carried && rowAttention[idx]
 			}
 			listed := core.Phase == assistantwire.CoreTaskPhaseNeedsYou && !carried
 			if req.Visibility == "overflow" {
@@ -350,26 +351,6 @@ func observe(t *testing.T, c Case, state *Replay, r Reading) observed {
 		t.Errorf("%s: real projection Sections.NeedsYou = %d, observed visible Needs you rows = %d", c.Name, got, visibleNeedsYouRows)
 	}
 	return obs
-}
-
-// u8NeedsAttention mirrors projection's needsAttention over a projected row: quiet rows, rows outside Needs you,
-// carried children, briefing-held Can wait decisions and recheck decisions without an independent request do not
-// count; a separate live request or delivery approval still alerts the owner.
-func u8NeedsAttention(f *projection.Facts, view assistantwire.TodoSummary, carried bool) bool {
-	if f.Quiet || view.Section != assistantwire.TodoListSectionNeedsYou || carried {
-		return false
-	}
-	held := view.Reason == assistantwire.TodoReasonCanWait ||
-		(f.Freshness == assistantwire.TodoFreshnessRecheck && view.Reason == assistantwire.TodoReasonOwnerDecides)
-	if !held || (f.Ask == nil && (f.Supervision == nil || f.Supervision.State != "needs_user")) || (f.Delivery != nil && f.Delivery.Owner) {
-		return true
-	}
-	for _, ask := range view.Asks {
-		if ask.Kind != assistantwire.OwnerAskKindDecision || ask.Home != assistantwire.OwnerAskHomeTodo {
-			return true
-		}
-	}
-	return false
 }
 
 // projectionCarried observes whether the real production projection.Counts carries row i under its open parent:

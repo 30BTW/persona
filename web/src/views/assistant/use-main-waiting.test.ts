@@ -614,3 +614,38 @@ it.each(["cancelled", "done"] as const)("drops a Core v2 %s unsupervised failed 
     expect(live).toMatchObject({ tray: 0, badge: 1, total: 1 });
   }
 });
+
+it("deducts an unlisted recheck decision from anonymous main counts while keeping a live direct card outside the tree", () => {
+  const unlistedRecheck: Todo = {
+    id: "recheck-anon", title: "Aged main decision", origin: "main", created_at: "", updated_at: "",
+    phase: "needs_you", needs: { kind: "decision" }, freshness: "recheck", ask_pending: true,
+  };
+  const anonNode: Direction = {
+    id: "main", name: "", secretary: true, running: false,
+    counts: { working: 0, needs_you: 1, stuck: 0, review: 0 },
+    tasks: [],
+  };
+  const suppressed = mainScopeCounts(anonNode, {
+    waiting: [], ownAsks: [], count: 0, requestTodos: new Map([[unlistedRecheck.id, unlistedRecheck]]),
+  });
+  expect(suppressed).toMatchObject({ tray: 0, badge: 0, total: 0 });
+
+  const recheckWithLiveCard: Todo = {
+    id: "recheck-live-outside", title: "Recheck with live question", origin: "main", created_at: "", updated_at: "",
+    phase: "needs_you", needs: { kind: "decision" }, freshness: "recheck", ask_pending: true,
+  };
+  const kept = mainScopeCounts(undefined, {
+    waiting: [{ kind: "task", key: "task:recheck-live-outside", todo: recheckWithLiveCard, status: "needs_you", asks: [approval], countsOpen: true }],
+    ownAsks: [], count: 1, requestTodos: new Map([[recheckWithLiveCard.id, recheckWithLiveCard]]),
+  });
+  expect(kept).toMatchObject({ tray: 1, badge: 0, total: 1 });
+
+  // Anonymous Main count of 2 = 1 unlisted recheck task with live direct question + 1 unrelated anonymous request:
+  // must not be double-deducted by both suppressedAnonymous and treeTray.
+  const anonTwo: Direction = { ...anonNode, counts: { ...anonNode.counts, needs_you: 2 } };
+  const preserved = mainScopeCounts(anonTwo, {
+    waiting: [{ kind: "task", key: "task:recheck-live-outside", todo: recheckWithLiveCard, status: "needs_you", asks: [approval], countsOpen: true }],
+    ownAsks: [], count: 1, requestTodos: new Map([[recheckWithLiveCard.id, recheckWithLiveCard]]),
+  });
+  expect(preserved).toMatchObject({ tray: 1, badge: 1, total: 2 });
+});

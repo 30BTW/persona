@@ -2,7 +2,7 @@ import { decisionDismissed, reviewState } from "./supervision";
 import { decisionLaterKey, directUserInteraction, hasOwnWait, openSupervisorNeedsUser, taskAwaitsDecision, type NeedsYouItem } from "./assistant-entries";
 import { decisionKey } from "./decision-pager";
 import { activeDecisionLater, coreAgentAsks, heldForBriefing, isClosedForHistory, openAsk } from "./todos";
-import { hubNeedsYou, hubNeedsYouSection, ownerDeliveryApproval } from "./todo-triage";
+import { hubNeedsYou, hubNeedsYouSection, ownerDeliveryApproval, recheckDecision } from "./todo-triage";
 import { rolePipelineDockOwnsCount, rolePipelineNeedsOwner } from "./role-pipeline-attention";
 import type { Interaction } from "./types";
 
@@ -49,6 +49,7 @@ export function directUserWaiting(items: NeedsYouItem[], deferred: Record<string
       if (isClosedForHistory(item.todo)) continue;
       const delivery = !item.approvalElsewhere && item.status !== "failed" && ownerDeliveryApproval(item.todo);
       const briefing = heldForBriefing(item.todo);
+      const recheck = recheckDecision(item.todo);
       const hub = hubNeedsYou(item.todo, () => false);
       // assistantEntries already selects the explicit review asks that belong in this tray.
       const ownerActionDeferred = Boolean(decisionDismissed(item.todo) || activeDecisionLater(item.todo) || deferred[decisionLaterKey(item.todo)]);
@@ -61,18 +62,18 @@ export function directUserWaiting(items: NeedsYouItem[], deferred: Record<string
       const quietOwnerAsk = Boolean(item.todo.quiet && hubNeedsYouSection(item.todo) === true && quietOwnerDecision);
       // A cardless role_pipeline owner action is one owner request on its scope surface (U8-CONSERVATION); the dock
       // owns only a pipeline with no scope home, and a live card already represents the same task once.
-      const pipelineOwner = !item.approvalElsewhere && !briefing && !item.todo.quiet && !ownerActionDeferred &&
+      const pipelineOwner = !item.approvalElsewhere && !briefing && !recheck && !item.todo.quiet && !ownerActionDeferred &&
         rolePipelineNeedsOwner(item.todo) && !rolePipelineDockOwnsCount(item.todo, item.asks.some(directUserInteraction));
-      const projectedWait = !item.approvalElsewhere && !briefing && (hub === true || quietOwnerAsk || pipelineOwner);
+      const projectedWait = !item.approvalElsewhere && !briefing && !recheck && (hub === true || quietOwnerAsk || pipelineOwner);
       const allowsLiveCard = hub !== undefined || (item.status !== "failed" &&
         (item.status !== "not_started" || item.todo.view !== undefined || item.todo.phase !== undefined || openSupervisorNeedsUser(item.todo)));
-      // During a briefing hold only live direct cards count. Apply this after filtering routine permissions.
+      // During a briefing hold or recheck only live direct cards count. Apply this after filtering routine permissions.
       const asks = !allowsLiveCard ? [] : projectedWait
         ? item.asks.filter((ix) => hubTaskInteraction(item.todo, ix))
         : item.asks.filter(directUserInteraction);
       const steps = item.steps && directUserWaiting(item.steps, deferred).filter((step) => step.kind === "task");
       const ownWait = delivery || (projectedWait && (!steps || hasOwnWait({ ...item, asks }) || (pipelineOwner && !asks.length))) ||
-        (!item.approvalElsewhere && !briefing && hub === undefined && ownerDecision(item, ownerActionDeferred));
+        (!item.approvalElsewhere && !briefing && !recheck && hub === undefined && ownerDecision(item, ownerActionDeferred));
       if (steps?.length || ownWait || asks.length) {
         out.push({ ...item, asks, ...(steps && { steps }), ...(ownerActionDeferred && { decisionDeferred: true }) });
       }

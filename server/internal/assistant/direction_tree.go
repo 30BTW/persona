@@ -805,6 +805,7 @@ func (s *Service) directionTreeParts(ctx context.Context, now time.Time) (*treeB
 			}
 		}
 	}
+	hydrateTodoFreshness(ctx, s.store(), all, map[string]bool{}, now)
 	lists, reached := s.agentSessionLists(ctx, undone)
 	cards := s.todoRunCards(wantCards)
 	heldOnly := s.heldOnlySessions()
@@ -831,6 +832,7 @@ func (tb *treeBuild) treeDeadlines() {
 			continue
 		}
 		tb.noteTreeDeadline(tb.views[id].NextChangeAt)
+		tb.noteTreeDeadline(tb.attention[id].FreshnessNext())
 		placed := tb.placed[id]
 		if todo.blockerReadFailed || todo.DoneAt == nil && !tb.reached[id] && !tb.s.fleetOn() {
 			tb.result.partial = true
@@ -1110,7 +1112,7 @@ func newTreeBuild(ctx context.Context, s *Service, main string, leads []string, 
 		v := tb.views[t.ID]
 		tb.index(t)
 		tb.placed[t.ID] = todoTriageFromProjectionView(t, v, look)
-		if workspace.ViewCountsAsOpen(v) && v.Reason != assistantwire.TodoReasonCanWait {
+		if workspace.ViewCountsAsOpen(v) && (v.Reason != assistantwire.TodoReasonCanWait || tb.attention[t.ID].NeedsAttention()) {
 			tb.open = append(tb.open, t.ID)
 		}
 	}
@@ -1269,12 +1271,10 @@ func (tb *treeBuild) state(t listedTodo) string {
 func (tb *treeBuild) stateWithRunning(t listedTodo, running bool) string {
 	tr := tb.placed[t.ID]
 	v, hasView := tb.views[t.ID]
+	att := tb.attention[t.ID]
 	needsYou := tr.Section == triageWaiting
 	if hasView {
-		needsYou = workspace.ViewNeedsYou(v, t.Quiet) && !tb.carried[t.ID]
-		if !needsYou && !t.Quiet && !tb.carried[t.ID] && tb.attention[t.ID].PipelineNeedsYou() {
-			needsYou = true
-		}
+		needsYou = (att.NeedsAttention() || !t.Quiet && att.PipelineNeedsYou()) && !tb.carried[t.ID]
 	}
 	ask := triageOpenAsk(t.Ask)
 	verifyAsk := ask != nil && (ask.Outcome == "" || ask.Outcome == acceptance.OutcomeDone)
@@ -1289,6 +1289,8 @@ func (tb *treeBuild) stateWithRunning(t listedTodo, running bool) string {
 	case tb.reviewing[t.ID] || (v.Section == assistantwire.TodoListSectionJustFinished || tr.Section != triageWorking) &&
 		(t.Supervision.state(t.Todo) == reviewPending || verifyAsk):
 		return treeReview
+	case hasView && att.RecheckHidden() && !tb.carried[t.ID]:
+		return cond(running, treeWorking, treeWaiting)
 	case notStarted(t.Todo) && !(hasView && v.Section == assistantwire.TodoListSectionWorking) && !tb.taskWaiting(t, v, hasView, running):
 		return treePlanned
 	case taskStuck(t.Todo, tr, tb.reached[t.ID], tb.now):

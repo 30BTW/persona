@@ -399,4 +399,33 @@ describe("quiet Core task rows without a legacy view", () => {
       ["task:core-loud-perm", ["core-perm", "core-plan", "core-screen"]],
     ]);
   });
+
+  it("drops recheck-only decisions with non-direct cards from directUserWaiting while preserving direct cards and delivery approvals", () => {
+    const routinePerm = card("routine-perm", "permission", { tool_name: "Bash" });
+    const directQ = card("direct-q", "question");
+    const recheckWithPerm = task("recheck-perm", "needs_you", [routinePerm], {
+      freshness: "recheck",
+      ask_pending: true,
+      ask: { outcome: "decide", verdict: "Aged choice", asked_at: at },
+      view: { phase: "needs_you", section: "needs_you", reason: "owner_decides", rank: 0 },
+    });
+    const recheckWithDirect = task("recheck-direct", "needs_you", [directQ], {
+      freshness: "recheck",
+      ask_pending: true,
+      ask: { outcome: "decide", verdict: "Aged choice", asked_at: at },
+      view: { phase: "needs_you", section: "needs_you", reason: "owner_decides", rank: 0 },
+    });
+    const recheckWithDelivery = task("recheck-delivery", "needs_you", [], {
+      freshness: "recheck",
+      ask_pending: true,
+      ask: { outcome: "decide", verdict: "Aged choice", asked_at: at },
+      delivery: { state: "pr", unblock: "user" },
+      view: { phase: "needs_you", section: "needs_you", reason: "owner_decides", rank: 0 },
+    });
+    const rows = directUserWaiting([recheckWithPerm, recheckWithDirect, recheckWithDelivery]);
+    expect(rows.map((item) => [item.key, item.kind === "task" ? item.asks.map((ask) => ask.id) : []])).toEqual([
+      ["task:recheck-direct", ["direct-q"]],
+      ["task:recheck-delivery", []],
+    ]);
+  });
 });

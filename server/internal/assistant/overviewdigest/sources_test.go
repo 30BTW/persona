@@ -123,3 +123,31 @@ func TestSelectedLifecycleRowsKeepFreshness(t *testing.T) {
 		t.Fatal("recount did not use the live decision clock")
 	}
 }
+
+func TestHydrateDecisionFreshness(t *testing.T) {
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	rows := []struct {
+		id      string
+		open    bool
+		lc      assistantwire.TodoLifecycle
+		since   time.Time
+		waiting bool
+	}{
+		{id: "live", open: true, since: now.Add(-49 * time.Hour), waiting: true},
+		{id: "closed", open: false, since: now.Add(-10 * 24 * time.Hour), waiting: true},
+		{id: "fresh", open: true, since: now.Add(-time.Hour), waiting: true},
+	}
+	reader := &selectedLifecycleReader{}
+	overviewdigest.HydrateDecisionFreshness(t.Context(), reader, map[string]bool{"live": true, "fresh": true}, now, len(rows), func(i int) (string, bool, *assistantwire.TodoLifecycle, assistantwire.DecisionCheck, time.Time, bool) {
+		return rows[i].id, rows[i].open, &rows[i].lc, assistantwire.DecisionCheck{}, rows[i].since, rows[i].waiting
+	})
+	if rows[0].lc.Freshness != assistantwire.TodoFreshnessRecheck || rows[0].lc.FreshnessReason != "needs_recheck_age" {
+		t.Fatalf("needs_recheck past 48h = %+v, want recheck/needs_recheck_age", rows[0].lc)
+	}
+	if rows[1].lc.Freshness != "" {
+		t.Fatalf("closed row should not get freshness: %+v", rows[1].lc)
+	}
+	if rows[2].lc.Freshness != assistantwire.TodoFreshnessCurrent {
+		t.Fatalf("fresh open row = %+v, want current", rows[2].lc)
+	}
+}

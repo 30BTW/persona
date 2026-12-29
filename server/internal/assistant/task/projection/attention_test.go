@@ -90,3 +90,66 @@ func TestFoldDirectionAttention(t *testing.T) {
 		})
 	}
 }
+
+func TestFoldDirectionAttentionDecisionFreshnessAndBoundaries(t *testing.T) {
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	manager := assistantwire.TaskManagerID("assistant")
+	expires := now.Add(2 * time.Hour)
+	asked := now.Add(-time.Hour)
+	aged := now.Add(-8 * 24 * time.Hour)
+
+	ownerDecides := assistantwire.TodoSummary{
+		Phase: assistantwire.TodoPhaseNeedsYou, Section: assistantwire.TodoListSectionNeedsYou, Reason: assistantwire.TodoReasonOwnerDecides,
+		Asks: []assistantwire.OwnerAsk{{ID: "todo:decision@1", Kind: assistantwire.OwnerAskKindDecision, Home: assistantwire.OwnerAskHomeTodo}},
+	}
+	agentAsks := assistantwire.TodoSummary{
+		Phase: assistantwire.TodoPhaseNeedsYou, Section: assistantwire.TodoListSectionNeedsYou, Reason: assistantwire.TodoReasonAgentAsks,
+		Asks: []assistantwire.OwnerAsk{{ID: "run:box/s1@1", Kind: assistantwire.OwnerAskKindQuestion, Home: assistantwire.OwnerAskHomeRun}},
+	}
+	canWait := assistantwire.TodoSummary{
+		Phase: assistantwire.TodoPhaseNeedsYou, Section: assistantwire.TodoListSectionNeedsYou, Reason: assistantwire.TodoReasonCanWait, CanWait: true,
+	}
+
+	facts := []todoview.Facts{
+		{ID: "current", CreatedAt: asked, UpdatedAt: asked, LifecycleState: assistantwire.OverviewLifecycleActive, ExpiresAt: expires,
+			Freshness: assistantwire.TodoFreshnessCurrent, Ask: &todoview.Ask{AskedAt: asked, Outcome: "decide"}},
+		{ID: "recheck", CreatedAt: aged, UpdatedAt: aged, Freshness: assistantwire.TodoFreshnessRecheck,
+			Ask: &todoview.Ask{AskedAt: aged, Outcome: "decide"}},
+		{ID: "recheck-delivery", CreatedAt: aged, UpdatedAt: aged, Freshness: assistantwire.TodoFreshnessRecheck,
+			Ask: &todoview.Ask{AskedAt: aged, Outcome: "decide"}, Delivery: &todoview.Delivery{Owner: true}},
+		{ID: "recheck-live-ask", CreatedAt: aged, UpdatedAt: aged, Freshness: assistantwire.TodoFreshnessRecheck,
+			Ask: &todoview.Ask{AskedAt: aged, Outcome: "decide"}},
+		{ID: "can-wait-delivery", CreatedAt: asked, UpdatedAt: asked,
+			Ask: &todoview.Ask{AskedAt: asked, Outcome: "decide", ForBriefing: true}, Delivery: &todoview.Delivery{Owner: true}},
+		{ID: "quiet-recheck", CreatedAt: aged, UpdatedAt: aged, Quiet: true, Freshness: assistantwire.TodoFreshnessRecheck,
+			Ask: &todoview.Ask{AskedAt: aged, Outcome: "decide"}},
+	}
+	views := map[string]assistantwire.TodoSummary{
+		"current":           ownerDecides,
+		"recheck":           ownerDecides,
+		"recheck-delivery":  ownerDecides,
+		"recheck-live-ask":  agentAsks,
+		"can-wait-delivery": canWait,
+		"quiet-recheck":     ownerDecides,
+	}
+	got := FoldDirectionAttention(manager, facts, func(int) *assistantwire.RolePipelineSummary { return nil }, views, nil, now)
+
+	if a := got["current"]; !a.NeedsAttention() || a.RecheckHidden() || !a.FreshnessNext().Equal(expires) {
+		t.Fatalf("current = (needs=%v recheckHidden=%v next=%v), want (true, false, %v)", a.NeedsAttention(), a.RecheckHidden(), a.FreshnessNext(), expires)
+	}
+	if a := got["recheck"]; a.NeedsAttention() || !a.RecheckHidden() {
+		t.Fatalf("recheck = (needs=%v recheckHidden=%v), want (false, true)", a.NeedsAttention(), a.RecheckHidden())
+	}
+	if a := got["recheck-delivery"]; !a.NeedsAttention() || a.RecheckHidden() {
+		t.Fatalf("recheck-delivery = (needs=%v recheckHidden=%v), want (true, false)", a.NeedsAttention(), a.RecheckHidden())
+	}
+	if a := got["recheck-live-ask"]; !a.NeedsAttention() || a.RecheckHidden() {
+		t.Fatalf("recheck-live-ask = (needs=%v recheckHidden=%v), want (true, false)", a.NeedsAttention(), a.RecheckHidden())
+	}
+	if a := got["can-wait-delivery"]; !a.NeedsAttention() || a.RecheckHidden() {
+		t.Fatalf("can-wait-delivery = (needs=%v recheckHidden=%v), want (true, false)", a.NeedsAttention(), a.RecheckHidden())
+	}
+	if a := got["quiet-recheck"]; a.NeedsAttention() || a.RecheckHidden() {
+		t.Fatalf("quiet-recheck = (needs=%v recheckHidden=%v), want (false, false)", a.NeedsAttention(), a.RecheckHidden())
+	}
+}

@@ -1,14 +1,24 @@
 package projection
 
 import (
+	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
+// NeedsAttention reports whether an open row in Needs you alerts the owner right now.
 // A decision due for recheck or held for the briefing (Can wait) stays in its section without alerting the
 // owner. A separate live request, delivery approval or carried step still alerts the owner.
-func (f *Facts) needsAttention(view assistantwire.TodoSummary) bool {
+func (f *Facts) NeedsAttention(view assistantwire.TodoSummary) bool {
+	return f.needsAttentionAsks(view, false)
+}
+
+func (f *Facts) ownNeedsAttention(view assistantwire.TodoSummary) bool {
+	return f.needsAttentionAsks(view, true)
+}
+
+func (f *Facts) needsAttentionAsks(view assistantwire.TodoSummary, ownOnly bool) bool {
 	if f.Quiet || view.Section != assistantwire.TodoListSectionNeedsYou {
 		return false
 	}
@@ -18,11 +28,72 @@ func (f *Facts) needsAttention(view assistantwire.TodoSummary) bool {
 		return true
 	}
 	for _, ask := range view.Asks {
+		if ownOnly && strings.HasPrefix(ask.ID, "step:") {
+			continue
+		}
 		if ask.Kind != assistantwire.OwnerAskKindDecision || ask.Home != assistantwire.OwnerAskHomeTodo {
 			return true
 		}
 	}
 	return false
+}
+
+// RowAttention reports, for each row in a projected list, whether it alerts the owner right now and whether
+// a non-quiet Needs you row is suppressed by a recheck decision. For non-canonical parents carrying open
+// PartOf steps, carried child decisions are evaluated independently of the parent's own freshness so a current
+// child decision still alerts under a recheck parent and a plain parent carrying only recheck children does not.
+func RowAttention(list []Facts, views []assistantwire.TodoSummary) (needsAttention, recheckHidden []bool) {
+	n := len(list)
+	needsAttention = make([]bool, n)
+	recheckHidden = make([]bool, n)
+	if n == 0 {
+		return needsAttention, recheckHidden
+	}
+	children := map[string][]int{}
+	for i := range list {
+		f := &list[i]
+		if f.PartOf != "" && f.PartOf != f.ID && !outsideDecisionRow(*f) &&
+			i < len(views) && views[i].Phase != assistantwire.TodoPhaseDone &&
+			views[i].Section == assistantwire.TodoListSectionNeedsYou {
+			children[f.PartOf] = append(children[f.PartOf], i)
+		}
+	}
+	for i := range list {
+		if i >= len(views) {
+			break
+		}
+		f, v := &list[i], views[i]
+		if f.Quiet || v.Section != assistantwire.TodoListSectionNeedsYou {
+			continue
+		}
+		if stepChildren := children[f.ID]; f.Canonical == nil && v.Steps != nil && len(stepChildren) > 0 {
+			stepLed := false
+			if v.Line != nil {
+				_, stepLed = v.Line.Args["step"]
+			}
+			ownAlerts := !stepLed && f.ownNeedsAttention(v)
+			childAlerts := false
+			childRecheck := false
+			for _, ci := range stepChildren {
+				cf, cv := &list[ci], views[ci]
+				if cf.NeedsAttention(cv) {
+					childAlerts = true
+					break
+				}
+				if !cf.Quiet && cf.Freshness == assistantwire.TodoFreshnessRecheck {
+					childRecheck = true
+				}
+			}
+			needsAttention[i] = ownAlerts || childAlerts
+			if !needsAttention[i] {
+				recheckHidden[i] = (!stepLed && f.Freshness == assistantwire.TodoFreshnessRecheck) || childRecheck
+			}
+			continue
+		}
+		needsAttention[i] = f.NeedsAttention(v)
+		recheckHidden[i] = !needsAttention[i] && f.Freshness == assistantwire.TodoFreshnessRecheck
+	}
+	return needsAttention, recheckHidden
 }
 
 // DecisionWaitingSince is when a row's owner wait began: the open ask's asked_at, the latest

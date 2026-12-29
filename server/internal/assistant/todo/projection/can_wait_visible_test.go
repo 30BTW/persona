@@ -114,6 +114,51 @@ func TestRecheckDecisionsStayListedWithoutInflatingAlerts(t *testing.T) {
 	}
 }
 
+func TestRowAttentionEvaluatesCarriedStepsIndependently(t *testing.T) {
+	now := testNow.Add(time.Minute)
+	aged := testNow.Add(-8 * 24 * time.Hour)
+	// Case 1: non-canonical recheck parent carrying a current decision child -> counts 1 via child.
+	recheckParent := Facts{
+		ID: "p-recheck", Project: "release", CreatedAt: aged, UpdatedAt: aged,
+		Freshness: assistantwire.TodoFreshnessRecheck,
+		Ask:       &Ask{Outcome: outcomeDecide, Verdict: reviewNeedsUser, AskedAt: aged, Question: "Old parent choice"},
+	}
+	currentChild := Facts{
+		ID: "c-current", PartOf: "p-recheck", Project: "release", CreatedAt: testNow, UpdatedAt: testNow,
+		Freshness: assistantwire.TodoFreshnessCurrent,
+		Ask:       &Ask{Outcome: outcomeDecide, Verdict: reviewNeedsUser, AskedAt: testNow, Question: "Active step choice"},
+	}
+	list1 := []Facts{recheckParent, currentChild}
+	views1 := Views(list1, now)
+	needs1, hidden1 := RowAttention(list1, views1)
+	if !needs1[0] || hidden1[0] {
+		t.Fatalf("recheck parent with current child: needs=%v hidden=%v, want (true, false)", needs1, hidden1)
+	}
+	if c := Counts(list1, views1); c.NeedsYou != 1 {
+		t.Fatalf("recheck parent with current child Counts = %+v, want NeedsYou=1", c)
+	}
+
+	// Case 2: non-canonical plain parent carrying only a recheck child -> counts 0, recheckHidden=true.
+	plainParent := Facts{ID: "p-plain", Project: "release", CreatedAt: aged, UpdatedAt: aged}
+	recheckChild := Facts{
+		ID: "c-recheck", PartOf: "p-plain", Project: "release", CreatedAt: aged, UpdatedAt: aged,
+		Freshness: assistantwire.TodoFreshnessRecheck,
+		Ask:       &Ask{Outcome: outcomeDecide, Verdict: reviewNeedsUser, AskedAt: aged, Question: "Old step choice"},
+	}
+	list2 := []Facts{plainParent, recheckChild}
+	views2 := Views(list2, now)
+	needs2, hidden2 := RowAttention(list2, views2)
+	if needs2[0] || !hidden2[0] {
+		t.Fatalf("plain parent with recheck-only child: needs=%v hidden=%v, want (false, true)", needs2, hidden2)
+	}
+	if c := Counts(list2, views2); c.NeedsYou != 0 {
+		t.Fatalf("plain parent with recheck-only child Counts = %+v, want NeedsYou=0", c)
+	}
+	if p := Places(list2, views2, nil); p.Counts.NeedsYou != 0 || p.Places[len(p.Places)-1].NeedsYou != 0 {
+		t.Fatalf("plain parent with recheck-only child Places = %+v, want NeedsYou=0", p)
+	}
+}
+
 func TestCanonicalCanWaitRespectsBriefingSLAAndLiveWork(t *testing.T) {
 	now := testNow
 	asked := now.Add(-time.Hour)

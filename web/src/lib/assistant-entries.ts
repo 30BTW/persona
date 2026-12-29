@@ -120,7 +120,7 @@ export function hasOwnWait(item: NeedsYouTask): boolean {
   if (item.asks.length) return true;
   if (item.approvalElsewhere) return false;
   if (ownerDeliveryApproval(item.todo)) return true;
-  return !heldForBriefing(item.todo) && (taskAwaitsDecision(item.todo) || WAITS_ON_YOU.has(item.status) ||
+  return !heldForBriefing(item.todo) && !recheckDecision(item.todo) && (taskAwaitsDecision(item.todo) || WAITS_ON_YOU.has(item.status) ||
     (!item.steps && item.todo.view?.reason === "owner_decides"));
 }
 
@@ -464,7 +464,7 @@ export function assistantEntries(input: AssistantEntriesInput): AssistantEntries
     const approvalElsewhere = formerFold(todo) || (!mainReviewOnly && ownerRequestElsewhere(todo, conversation, isMain));
     const deliveryApproval = !approvalElsewhere && ownerDeliveryApproval(todo);
     const briefingHeld = heldForBriefing(todo);
-    const asks = approvalElsewhere || briefingHeld ? routedAsks.filter(directUserInteraction) : routedAsks;
+    const asks = approvalElsewhere || briefingHeld || recheckDecision(todo) ? routedAsks.filter(directUserInteraction) : routedAsks;
     if (briefingHeld && !asks.length && !deliveryApproval && !runsLive(todo, status, lookup)) {
       for (const agent of active) folded.add(pairKey(agent.machine_id, agent.session_id));
       if (linked) folded.add(pairKey(linked.machine_id, linked.session_id));
