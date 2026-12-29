@@ -145,18 +145,25 @@ type ReadItem struct {
 	followNext        string
 	parentKind        string
 	parentID          string
-	mailTextKnown     bool
-	mailText          bool
-	mailBodyKnown     bool
-	mailBody          bool
+	// mailText and mailBody say whether the preview and body projections come
+	// from a mail segment. They are initialized from the item's own kind and
+	// overridden per field by the ledger when a merged row mixes sources.
+	mailText bool
+	mailBody bool
 }
+
+// mailItemKind is the stored item kind of a mail item. It mirrors record.KindMail,
+// which inboxreconcile cannot import because record depends on this package.
+const mailItemKind = "mail"
 
 // NewReadItem constructs a ReadItem with core identity and display metadata.
 func NewReadItem(id, source, sourceName, kind, title, sender, where, folder, tier, status, now, version string) ReadItem {
+	isMail := strings.EqualFold(strings.TrimSpace(kind), mailItemKind)
 	return ReadItem{
 		id: id, source: source, sourceName: sourceName, kind: kind, title: title,
 		sender: sender, where: where, folder: folder, tier: tier, status: status, now: now, version: version,
-		mailText: strings.EqualFold(strings.TrimSpace(source), "mail"),
+		mailText: isMail,
+		mailBody: isMail,
 	}
 }
 
@@ -196,17 +203,19 @@ func (r ReadItem) WithLinks(followNext, parentKind, parentID string) ReadItem {
 	return r
 }
 
-// WithMailText records the source of the current preview and body text. A
-// merged row can keep a different source from its newest received entry.
+// WithMailText records whether the current preview is mail. A merged row can
+// keep a different source from its newest received entry. It overrides only
+// the preview judgment; an explicit false wins over the kind default.
 func (r ReadItem) WithMailText(fromMail bool) ReadItem {
-	r.mailTextKnown, r.mailText = true, fromMail
+	r.mailText = fromMail
 	return r
 }
 
-// WithMailBody records the source of the body text independently of its
-// preview. Merged contexts may contain segments from several sources.
+// WithMailBody records whether the body text is mail independently of its
+// preview. Merged contexts may contain segments from several sources. It
+// overrides only the body judgment; an explicit false wins over the kind default.
 func (r ReadItem) WithMailBody(fromMail bool) ReadItem {
-	r.mailBodyKnown, r.mailBody = true, fromMail
+	r.mailBody = fromMail
 	return r
 }
 
@@ -351,15 +360,13 @@ func CleanMailContext(text string, segments []MailContextSegment, survivorFromMa
 	return out.String()
 }
 
-// mailReadText hides MIME framing only when the selected field's source is
-// known to be mail. Merged contexts set their body projection separately.
+// mailReadText hides MIME framing only when the selected field's own medium
+// is mail. The preview and body judgments are independent; merged contexts set
+// their body projection separately through CleanMailContext.
 func mailReadText(it ReadItem, text string, body bool) string {
-	fromMail, known := it.mailText, it.mailTextKnown
+	fromMail := it.mailText
 	if body {
-		fromMail, known = it.mailBody, it.mailBodyKnown
-	}
-	if !known {
-		fromMail = strings.EqualFold(strings.TrimSpace(it.source), "mail")
+		fromMail = it.mailBody
 	}
 	if !fromMail {
 		return text

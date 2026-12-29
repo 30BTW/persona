@@ -103,15 +103,25 @@ func SynthesizedChain(l i18n.Lang, it *InboxItem) []InboxChainEntry {
 	return out
 }
 
-// Entries predating Via can still carry a mail UID or a chat position.
+// ReceivedMail decides whether one received entry is mail. Via is the
+// provenance written when the entry was received. An entry this item itself
+// received follows the item's own medium, so a renamed source keeps the same
+// display; entries merged in from another source keep their original Via, and
+// the surviving item's Mail or Kind must never relabel them. Entries from
+// before Via existed use the source UID link first: a position or URL only
+// identifies another source, and only an entry with no clue falls back to the
+// item's own medium.
 func (it *InboxItem) ReceivedMail(e *InboxChainEntry) bool {
 	if e.Via != "" {
+		if e.Via == it.Source {
+			return it.mailMedium()
+		}
 		return e.Via == "mail"
 	}
 	if l := e.Link; l != nil && l.Type == LinkSource && (l.UID != 0 || l.Position != "" || l.URL != "") {
 		return l.UID != 0
 	}
-	return it.Mail != nil || it.Source == "mail"
+	return it.mailMedium()
 }
 
 // ListedChain is the chain as listed: an item from before chains gets its synthesized entries (loadInbox gives

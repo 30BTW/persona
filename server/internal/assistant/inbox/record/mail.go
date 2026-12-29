@@ -6,6 +6,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/connectorwire"
 )
 
 func (it *InboxItem) EntityContext() inboxview.EntityContext {
@@ -44,6 +45,23 @@ func (it *InboxItem) SourcePreview() string {
 	return inboxview.SourcePreview(it.Preview, it.SourcePreviewFromMail)
 }
 
+// mailMedium reports the item's own display medium. An explicit channel or
+// kind is authoritative over the historical source id: renaming a source does
+// not change how its content is displayed. Only rows stored before any medium
+// field existed fall back to the historical source name.
+func (it *InboxItem) mailMedium() bool {
+	if it.Connector != nil && it.Connector.Channel != nil && it.Connector.Channel.Kind != "" {
+		return it.Connector.Channel.Kind == connectorwire.ChannelMail
+	}
+	if it.Kind != "" {
+		return it.Kind == KindMail
+	}
+	if it.Mail != nil {
+		return true
+	}
+	return it.Source == "mail"
+}
+
 func (it *InboxItem) SourcePreviewFromMail() bool {
 	for i := range it.Chain {
 		e := &it.Chain[i]
@@ -51,5 +69,5 @@ func (it *InboxItem) SourcePreviewFromMail() bool {
 			return it.ReceivedMail(e)
 		}
 	}
-	return it.Mail != nil || it.Source == "mail"
+	return it.mailMedium()
 }

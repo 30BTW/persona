@@ -71,7 +71,7 @@ var builtinIcons = map[string]string{"mail": "mail", "github": "code", "imessage
 func (b builtinSources) listed(ctx context.Context, c connector.Connector) (bool, connectorwire.Status) {
 	m := c.Manifest()
 	_, inbox := connector.As[connector.Inbox](c)
-	if !(m.Has(connector.CapInbox) && inbox) && !m.Has(connector.CapArchive) && c.ID() != "mail" {
+	if !(m.Has(connector.CapInbox) && inbox) && !m.Has(connector.CapArchive) {
 		return false, connectorwire.Status{}
 	}
 	status := connector.StatusOf(ctx, c)
