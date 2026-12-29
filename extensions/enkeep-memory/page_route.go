@@ -52,7 +52,7 @@ func (a *app) v4Open(ctx context.Context, t tr, s page) *wire.View {
 	case s.Open == "portrait":
 		return a.portraitPage(t, st)
 	case strings.HasPrefix(s.Open, "pt:"):
-		return a.portraitClaimPage(t, st, strings.TrimPrefix(s.Open, "pt:"))
+		return a.portraitClaimPage(t, st, strings.TrimPrefix(s.Open, "pt:"), s.Sub)
 	case s.Open == "ledger":
 		return a.ledgerPageCtx(ctx, t, st)
 	case strings.HasPrefix(s.Open, "lr:"):
@@ -66,7 +66,7 @@ func (a *app) v4Open(ctx context.Context, t tr, s page) *wire.View {
 	case strings.HasPrefix(s.Open, "ovr:"):
 		return a.reportPage(t, s.Open)
 	case strings.HasPrefix(s.Open, "e:"):
-		return a.entryPage(t, st, strings.TrimPrefix(s.Open, "e:"))
+		return a.entryPage(t, st, strings.TrimPrefix(s.Open, "e:"), s.Sub)
 	case strings.HasPrefix(s.Open, "card:"):
 		return a.cardPage(t, st, s, strings.TrimPrefix(s.Open, "card:"))
 	case strings.HasPrefix(s.Open, "types:"):
@@ -106,13 +106,14 @@ func (a *app) v4List(ctx context.Context, t tr, state *page, uiVersion int) *wir
 	case tabStart:
 		v.Sections = append(v.Sections, a.homeSections(ctx, t, st)...)
 	case tabFacets:
-		if s.Facet == "" {
+		if s.Facet == "" && s.Show != "deleted" {
 			// The topics tab opens on the distribution overview; a facet card or the
 			// filter selects one of the six lists.
 			v.Sections = append(v.Sections, a.topicsOverview(t, st, s)...)
 		} else {
 			secs, filter := a.facetPage(t, st, s)
 			v.Sections, v.Filter = append(v.Sections, secs...), filter
+			v.Search = &wire.Search{Value: s.Query, Placeholder: t.s("搜索内容、编号或类型", "Search text, ID or type"), Action: wire.Action{ID: "entry:search"}}
 		}
 	case tabPeople:
 		secs, search := a.peopleTab(t, st, s)

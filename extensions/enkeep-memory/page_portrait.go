@@ -32,23 +32,14 @@ func (a *app) portraitPage(t tr, st *store.State) *wire.View {
 	}
 	v := &wire.View{Title: t.s("我的画像", "My portrait")}
 
-	// Header meta & immediate refresh button.
-	updated := t.s("尚未生成", "not generated yet")
-	if len(pt.GeneratedAt) >= 16 {
-		updated = strings.Replace(pt.GeneratedAt[:16], "T", " ", 1) + " UTC"
-	} else if pt.DataThrough != "" {
-		updated = pt.DataThrough
-	}
+	// Header meta & immediate refresh button. Content progress uses the shared daily-run date.
 	modeLabel := t.s("条目直出", "deterministic")
 	if pt.Mode == portrait.ModeModel {
 		modeLabel = t.s("模型综述", "synthesized")
 	}
-	meta := t.f("已确认 %d 条 · 防误读边界 %d 条 · 私人维度 %d 条 · %s · 更新于 %s",
-		"%d confirmed · %d guardrails · %d private · %s · updated %s",
-		pt.ConfirmedCount, pt.GuardrailCount, pt.SensitiveCount, modeLabel, updated)
-	if pt.DataThrough != "" {
-		meta += t.f("（数据至 %s）", " (data through %s)", pt.DataThrough)
-	}
+	meta := a.curationStatus(t, st) + " · " + t.f("已确认 %d 条 · 防误读边界 %d 条 · 私人维度 %d 条 · %s",
+		"%d confirmed · %d guardrails · %d private · %s",
+		pt.ConfirmedCount, pt.GuardrailCount, pt.SensitiveCount, modeLabel)
 	v.Sections = append(v.Sections, wire.Section{
 		Items: []wire.Component{
 			secondary(meta),
@@ -287,7 +278,11 @@ func findPortraitClaim(pt *portrait.Portrait, id string) (*portrait.PortraitClai
 
 // portraitClaimPage renders one portrait claim with editable text, original quote provenance,
 // linked L0 entries, and Right/Wrong/Edit actions (Open: "pt:<claimID>").
-func (a *app) portraitClaimPage(t tr, st *store.State, id string) *wire.View {
+func (a *app) portraitClaimPage(t tr, st *store.State, id string, sub ...string) *wire.View {
+	evidenceOffset := ""
+	if len(sub) > 0 {
+		evidenceOffset = sub[0]
+	}
 	pt := a.portraitSnapshot(st)
 	cl, sec := findPortraitClaim(pt, id)
 	if cl == nil || sec == nil {
@@ -336,21 +331,13 @@ func (a *app) portraitClaimPage(t tr, st *store.State, id string) *wire.View {
 	}
 	v.Sections = append(v.Sections, wire.Section{Title: t.s("操作", "Actions"), Items: acts})
 
-	var quotes []wire.Component
-	for i, q := range cl.Quotes {
-		if i >= 10 {
-			break
+	var evidence []entry.Evidence
+	for _, q := range cl.Quotes {
+		if strings.TrimSpace(q.Text) != "" {
+			evidence = append(evidence, entry.Evidence{Source: q.Source, Ref: q.Ref, Day: q.Day, Quote: q.Text})
 		}
-		if strings.TrimSpace(q.Text) == "" {
-			continue
-		}
-		sub := strings.Join(nonEmpty(q.Source, q.Day, q.Ref), " · ")
-		quotes = append(quotes, row("「"+short(q.Text, 160)+"」", short(sub, 200), nil, nil))
 	}
-	if len(quotes) == 0 {
-		quotes = append(quotes, secondary(t.s("暂无原话引文", "No verbatim quotes attached")))
-	}
-	v.Sections = append(v.Sections, wire.Section{Title: t.s("原话出处", "Original quotes"), Items: quotes})
+	v.Sections = append(v.Sections, evidenceSections(t, st, evidence, evidenceOffset, t.s("原话出处", "Original quotes"))...)
 
 	if len(cl.EvidenceIDs) > 0 && st != nil {
 		var refs []wire.Component

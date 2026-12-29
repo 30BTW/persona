@@ -253,8 +253,10 @@ func TestPR1TodayCardLimitsAndDate(t *testing.T) {
 	home, _ := render(t, a, page{Tab: tabStart}, "zh-Hans")
 	for _, sec := range home.Sections {
 		for _, item := range sec.Items {
-			if item.Type == wire.ComponentHeader && len(item.Facts) > 0 {
-				t.Fatalf("unexpected startup date: %+v", item.Facts)
+			if item.Type == wire.ComponentHeader {
+				if len(item.Facts) != 1 || !strings.Contains(item.Facts[0].Value, "还没有完成的日级整理") || strings.Contains(item.Facts[0].Value, snap.Profile.Day) {
+					t.Fatalf("unexpected startup date/progress: %+v", item.Facts)
+				}
 			}
 		}
 	}
@@ -280,8 +282,8 @@ func TestPR1TodayCardLimitsAndDate(t *testing.T) {
 	if err := profile.Save(st.Dir, &profile.Summary{Day: "2026-11-29"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := a.lastUpdatedDay(st.S); got != "2026-11-29" {
-		t.Fatalf("persisted summary day = %q", got)
+	if got := a.lastUpdatedDay(st.S); got != "" {
+		t.Fatalf("persisted summary day leaked into content date: %q", got)
 	}
 	st.S.Runs = []*store.Run{
 		{Kind: "daily", Period: "2026-11-30", Finished: "2026-12-01T00:00:00Z"},

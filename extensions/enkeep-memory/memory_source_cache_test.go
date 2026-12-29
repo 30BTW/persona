@@ -188,19 +188,19 @@ func TestPeopleTabAndLedgerPageScaleLatency(t *testing.T) {
 		t.Fatalf("peopleTab returned %d sections, want >= 3", len(secs))
 	}
 	foundStandard := false
-	foundFoldNotice := false
+	foundPager := false
 	for _, s := range secs {
 		if strings.Contains(s.Title, "Standard") {
 			foundStandard = true
-			for _, it := range s.Items {
-				if strings.Contains(it.Text, "折叠显示前 30 位") {
-					foundFoldNotice = true
-				}
+		}
+		for _, it := range s.Items {
+			if it.Action != nil && it.Action.ID == "people:next" {
+				foundPager = true
 			}
 		}
 	}
-	if !foundStandard || !foundFoldNotice {
-		t.Fatalf("peopleTab missing Standard section (%v) or fold notice (%v)", foundStandard, foundFoldNotice)
+	if !foundStandard || !foundPager {
+		t.Fatalf("peopleTab missing Standard section (%v) or pager (%v)", foundStandard, foundPager)
 	}
 
 	tLedger1 := time.Now()

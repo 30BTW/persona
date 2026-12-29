@@ -33,6 +33,8 @@ func (a *app) managePage(ctx context.Context, t tr, st *store.State) *wire.View 
 
 	// Run history and the legacy pages stay as ordinary rows: they are lists, not cards.
 	more := []wire.Component{
+		row(t.s("已删除的记忆", "Deleted memories"), t.s("搜索并恢复删掉的条目", "Find and restore deleted entries"), nil,
+			ext.Open("open:deleted", "", page{Tab: tabFacets, Show: "deleted"}, t.s("已删除的记忆", "Deleted memories"))),
 		row(t.s("整理记录", "Run history"), t.s("每次日跑和周跑的报告", "Daily and weekly run reports"), nil,
 			ext.Open("open:tab:reports", "", page{Tab: tabReports}, t.s("整理记录", "Run history"))),
 		row(t.s("旧版记忆", "Older pages"), t.s("旧版整理结果，仅供查看", "Earlier curation results, for reference"), nil,

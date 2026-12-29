@@ -238,8 +238,8 @@ func TestOnboarding(t *testing.T) {
 		t.Fatalf("an answer to question 2 is not a stable ① entry of the user's own: %+v", e)
 	}
 	_, facet := render(t, a, page{Tab: tabFacets, Facet: string(entry.Interaction)}, "zh-Hans")
-	if !strings.Contains(facet, "你自己说的（2）") {
-		t.Errorf("self-reported entries are not shown apart: %s", facet)
+	if !strings.Contains(facet, "全部记忆（2）") || !strings.Contains(facet, "播种先给土浇透") {
+		t.Errorf("self-reported entries are missing from the unified list: %s", facet)
 	}
 	// Edit: one ask out, use and focus in (the knowledge base's project found by name).
 	act(t, a, op, "ob:save", map[string]string{"use": "work", "musts": "不要在雨天修剪月季", "focus": "Orchard 上线\nproject-x 迁移"}, "zh-Hans")
@@ -386,9 +386,9 @@ func TestEntryActions(t *testing.T) {
 		t.Fatalf("pin / edit: %+v", e)
 	}
 	act(t, a, s, "act:delete:"+id, nil, "zh-Hans")
-	_, list := render(t, a, page{Tab: tabFacets, Facet: string(entry.Persona)}, "zh-Hans")
-	if !a.c.St.S.Entries[id].Deleted || !strings.Contains(list, "删掉的（可以恢复）") {
-		t.Errorf("delete is not restorable on the page: %s", list)
+	_, list := render(t, a, page{Tab: tabFacets, Show: "deleted"}, "zh-Hans")
+	if !a.c.St.S.Entries[id].Deleted || !strings.Contains(list, "已删除（1）") {
+		t.Errorf("delete is not restorable from the fixed deleted list: %s", list)
 	}
 	act(t, a, s, "act:restore:"+id, nil, "zh-Hans")
 	if a.c.St.S.Entries[id].Deleted {

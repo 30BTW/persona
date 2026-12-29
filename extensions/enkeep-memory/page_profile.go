@@ -41,23 +41,15 @@ func (a *app) profilePage(t tr, st *store.State, sum *profile.Summary) *wire.Vie
 	}
 	v := &wire.View{Title: t.s("协作偏好与六面概览", "Collaboration preferences & six-facet overview")}
 
-	// Header meta & refresh button (shows real sum.Day).
-	updated := t.s("尚未生成", "not generated yet")
-	if len(sum.GeneratedAt) >= 16 {
-		updated = strings.Replace(sum.GeneratedAt[:16], "T", " ", 1) + " UTC"
-	}
+	// Header meta & refresh button: content date always comes from the last finished daily run.
 	modeLabel := t.s("条目直出", "entry summary")
 	if sum.Mode == profile.ModeModel {
 		modeLabel = t.s("每日整理归纳", "daily synthesis")
 	}
-	dayPart := ""
-	if strings.TrimSpace(sum.Day) != "" {
-		dayPart = t.f("数据日期 %s · ", "data day %s · ", sum.Day)
-	}
 	headItems := []wire.Component{
-		secondary(dayPart + t.f("覆盖 %d/6 个方面 · 来源 %d 条稳定条目 · %s · 更新于 %s",
-			"%d/6 facets covered · %d settled entries · %s · updated %s",
-			sum.CoveredCount, sum.SourceCount, modeLabel, updated)),
+		secondary(a.curationStatus(t, st) + " · " + t.f("覆盖 %d/6 个方面 · 来源 %d 条稳定条目 · %s",
+			"%d/6 facets covered · %d settled entries · %s",
+			sum.CoveredCount, sum.SourceCount, modeLabel)),
 		button(t.s("立即刷新汇总", "Refresh summary"), "profile:refresh", ""),
 	}
 	v.Sections = append(v.Sections, wire.Section{Items: headItems})

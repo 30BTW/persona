@@ -49,6 +49,14 @@ func (a *app) v4Action(ctx context.Context, s *page, act string, values map[stri
 	}
 	c := a.c
 	switch {
+	case act == "facet:prev" || act == "facet:next" || act == "deleted:prev" || act == "deleted:next" || act == "people:prev" || act == "people:next" || act == "people-focus:prev" || act == "people-focus:next" || act == "evidence:prev" || act == "evidence:next":
+		if strings.HasPrefix(act, "people-focus:") {
+			s.Class = "focus"
+		} else if strings.HasPrefix(act, "people:") {
+			s.Class = ""
+		}
+		s.Sub = pagerTarget(s.Sub, values, strings.HasSuffix(act, ":next"))
+		return "", true, nil
 	case act == "facet":
 		s.Facet, s.Sub, s.Open, s.FB = values["facet"], "", "", ""
 		return "", true, nil
@@ -64,8 +72,9 @@ func (a *app) v4Action(ctx context.Context, s *page, act string, values map[stri
 	case act == "check":
 		s.Check, s.Sub, s.Open, s.FB = values["check"], "", "", ""
 		return "", true, nil
-	case act == "people:search":
+	case act == "people:search" || act == "entry:search":
 		s.Query = strings.TrimSpace(values["q"])
+		s.Sub = ""
 		s.FB = ""
 		return "", true, nil
 	}

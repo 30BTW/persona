@@ -7,6 +7,7 @@ package main
 
 import (
 	"fmt"
+	"net/url"
 	"slices"
 	"sort"
 	"strings"
@@ -19,8 +20,6 @@ import (
 	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/wire"
 )
-
-const rowsPerSection = 40
 
 func facetChoice(t tr, f entry.Facet) string {
 	switch f {
@@ -42,9 +41,13 @@ func facetChoice(t tr, f entry.Facet) string {
 
 // entrySub is an entry's one-line facts in a list.
 func entrySub(t tr, e *entry.Entry, exits []string) string {
-	parts := []string{t.grainLabel(e.Grain)}
-	if e.Type != "" {
-		parts = append(parts, e.Type)
+	parts := []string{}
+	if selfReported(e) {
+		parts = append(parts, t.s("你自己说的", "you said this yourself"))
+	}
+	parts = append(parts, t.grainLabel(e.Grain))
+	if typ := t.fieldLabel(e.Type); typ != "" {
+		parts = append(parts, typ)
 	}
 	parts = append(parts, t.f("%d 次", "%d×", e.Count))
 	if len(e.Kinds) > 0 {
@@ -163,20 +166,15 @@ func (a *app) facetPage(t tr, st *store.State, s page) ([]wire.Section, *wire.Fi
 		p.Open = "types:" + string(f)
 		head = append(head, row(t.s("改名、合并", "Rename, merge ")+label, t.f("%d 种", "%d types", len(typesOf(st, f))), nil, ext.Open("open:types", "", p, label)))
 	}
-	const maxFacetItems = 240
-	budget := maxFacetItems
-	from := 0
-	if f == entry.Judgement || f == entry.Workflow {
-		fmt.Sscan(s.Sub, &from)
-		if from < 0 {
-			from = 0
-		}
+	if s.Show == "deleted" {
+		return a.deletedPage(t, st, s), nil
 	}
+	const pageSize = 40
+	offset := parseOffset(s.Sub)
 	out = append(out, wire.Section{Items: head})
-	budget -= len(head)
 
 	// Self-report and behaviour disagree: show both, the user picks one.
-	if from == 0 {
+	if offset == 0 {
 		if cs := conflicts(st, f); len(cs) > 0 {
 			var items []wire.Component
 			for i, c := range cs {
@@ -190,134 +188,82 @@ func (a *app) facetPage(t tr, st *store.State, s page) ([]wire.Section, *wire.Fi
 			}
 			out = append(out, wire.Section{Title: t.s("你说的和做的不一致：选一条", "What you said and what you do differ: pick one"),
 				Footer: t.s("两条都留着；选中的钉住，另一条记成不对、撤出出口（可以再改）。不会自动覆盖。", "Both are kept; the one picked is pinned, the other is marked wrong and withdrawn from the exits (you can change it again). Nothing is overwritten by itself."), Items: items})
-			budget -= len(items)
 		}
 	}
 
-	var self, hand, abs []*entry.Entry
-	byType := map[string][]*entry.Entry{}
-	byGrain := map[entry.Grain][]*entry.Entry{}
-	var deleted []*entry.Entry
+	var list []*entry.Entry
 	for _, e := range st.Entries {
-		if e.Facet != f {
-			continue
-		}
-		if e.Deleted {
-			deleted = append(deleted, e)
-			continue
-		}
-		if e.MergedInto != "" || e.Status == entry.Retired {
-			continue
-		}
-		switch {
-		case selfReported(e):
-			self = append(self, e)
-		case entry.IsAssistantNote(e.Origin):
-			hand = append(hand, e)
-		case e.Grain == entry.Abstract:
-			abs = append(abs, e)
-		case f == entry.Judgement || f == entry.Workflow:
-			byType[e.Type] = append(byType[e.Type], e)
-		default:
-			byGrain[e.Grain] = append(byGrain[e.Grain], e)
+		if e.Facet == f && e.Live() && entryMatchesQuery(e, s.Query) {
+			list = append(list, e)
 		}
 	}
-	section := func(title, foot string, es []*entry.Entry) bool {
-		if len(es) == 0 || budget <= 0 {
-			return false
-		}
-		sortEntries(es)
-		limit := min(rowsPerSection, budget)
-		if len(es) > limit && limit > 1 {
-			limit-- // reserve one slot for the "N more" caption
-		}
-		var items []wire.Component
-		for i, e := range es {
-			if i >= limit {
-				items = append(items, secondary(t.f("还有 %d 条（按计数 × 来源种数排在后面）", "%d more (lower by count × kinds of source)", len(es)-i)))
-				break
-			}
-			items = append(items, entryRow(t, e, exits[e.ID], back))
-		}
-		out = append(out, wire.Section{Title: fmt.Sprintf("%s（%d）", title, len(es)), Footer: foot, Items: items})
-		budget -= len(items)
-		return true
-	}
-	if from == 0 {
-		section(t.s("你自己说的", "What you said yourself"), t.s("首次引导的回答和「关于我」：你说了算，直接生效，和从做法里攒出来的分开放。", "Your first-run answers and \"About me\": your word goes, in effect at once, kept apart from what is learned from what you do."), self)
-		section(t.s("助手的手写记忆", "The assistant's hand-written memory"), t.s("当成你认可过的；插件从不改它的正文。", "Taken as approved by you; the curator never rewrites it."), hand)
-		section(t.s("抽象", "Abstract"), t.s("过了抽象门槛：和一般人做法不同、管得住至少两类情境。", "Passed the abstract gate: differs from what most people do and governs at least two kinds of situation."), abs)
-	}
-	if f == entry.Judgement || f == entry.Workflow {
-		kind := t.s("岔口类型：", "Fork type: ")
-		if f == entry.Workflow {
-			kind = t.s("事情类型：", "Kind of task: ")
-		}
-		var types []string
-		for k := range byType {
-			types = append(types, k)
-		}
-		sort.Slice(types, func(i, j int) bool {
-			if len(byType[types[i]]) != len(byType[types[j]]) {
-				return len(byType[types[i]]) > len(byType[types[j]])
-			}
-			return types[i] < types[j]
-		})
-		if from > len(types) {
-			from = len(types)
-		}
-		next := from
-		for i := from; i < len(types); i++ {
-			if budget < 2 {
-				break
-			}
-			k := types[i]
-			name := k
-			if name == "" {
-				name = t.s("（未分类）", "(no type)")
-			}
-			es := byType[k]
-			sort.SliceStable(es, func(i, j int) bool { return grainRank(es[i].Grain) < grainRank(es[j].Grain) })
-			section(kind+name, "", es)
-			next = i + 1
-		}
-		if next < len(types) {
-			remEntries := 0
-			for _, k := range types[next:] {
-				remEntries += len(byType[k])
-			}
-			p := back
-			p.Sub = fmt.Sprint(next)
-			out = append(out, wire.Section{Items: []wire.Component{
-				row(t.f("后面还有 %d 个类型（共 %d 条）", "%d more types (%d entries)", len(types)-next, remEntries),
-					t.f("当前显示第 %d–%d 类，共 %d 类", "Showing types %d–%d of %d", from+1, next, len(types)),
-					nil, ext.Open("open:facet:more", "", p, t.facetLabel(f))),
-			}})
-		} else if from > 0 && len(types) > 0 {
-			out = append(out, wire.Section{Items: []wire.Component{
-				secondary(t.f("第 %d–%d 类，共 %d 类（已到末尾）", "Types %d–%d of %d (end)", from+1, next, len(types))),
-			}})
-		}
-	} else {
-		for _, g := range []entry.Grain{entry.Class, entry.Action} {
-			foot := ""
-			if g == entry.Action && f == entry.Persona {
-				foot = t.s("单次表现只作上两层的证据，不单独送到助手那里。", "Single moments are evidence for the two layers above and are not sent to the assistant on their own.")
-			}
-			section(t.grainLabel(g), foot, byGrain[g])
-		}
-	}
-	if len(self)+len(hand)+len(abs)+len(byType)+len(byGrain[entry.Class])+len(byGrain[entry.Action]) == 0 {
-		out = append(out, wire.Section{Items: []wire.Component{empty(t.s("这一面还没攒出来", "Nothing collected for this facet yet"))}})
-	}
-	if from == 0 && len(deleted) > 0 {
-		section(t.s("删掉的（可以恢复）", "Deleted (can be restored)"), t.s("删掉的留着记号，同样的内容再抽出来会直接丢掉；恢复后记号也撤掉。", "A deleted entry leaves a mark so the same content is dropped when found again; restoring removes the mark."), deleted)
+	title := t.f("全部记忆（%d）", "All memories (%d)", len(list))
+	out = append(out, pagedEntrySections(t, list, s, back, exits, title, "facet", pageSize)...)
+	if n := a.coldEntryCount(); n > 0 {
+		out = append(out, wire.Section{Items: []wire.Component{secondary(t.f(
+			"另有 %d 条是很久没再出现或一直没被采用的，没列在这里",
+			"%d more have not appeared for a long time or were never adopted; they are not listed here", n))}})
 	}
 	return out, filter
 }
 
-func grainRank(g entry.Grain) int {
-	return map[entry.Grain]int{entry.Abstract: 0, entry.Class: 1, entry.Action: 2}[g]
+func entryMatchesQuery(e *entry.Entry, q string) bool {
+	q = strings.ToLower(strings.TrimSpace(q))
+	if q == "" {
+		return true
+	}
+	for _, s := range []string{e.Shown(), e.ID, e.Type, e.Object, e.Person} {
+		if strings.Contains(strings.ToLower(s), q) {
+			return true
+		}
+	}
+	return false
+}
+
+func pagedEntrySections(t tr, list []*entry.Entry, s page, back page, exits map[string][]string, title, scope string, size int) []wire.Section {
+	sortEntries(list)
+	sort.SliceStable(list, func(i, j int) bool { return browsingRank(list[i]) < browsingRank(list[j]) })
+	w := newPager(parseOffset(s.Sub), len(list), size)
+	items := []wire.Component{}
+	if len(list) == 0 {
+		items = append(items, empty(t.s("没有匹配的条目", "No matching entries")))
+	}
+	for _, e := range list[w.Offset : w.Offset+w.Limit] {
+		items = append(items, entryRow(t, e, exits[e.ID], back))
+	}
+	out := []wire.Section{{Title: title, Items: items}}
+	if w.Pages > 1 {
+		out = append(out, pagerSection(t, scope, w))
+	}
+	return out
+}
+
+func (a *app) deletedPage(t tr, st *store.State, s page) []wire.Section {
+	var list []*entry.Entry
+	for _, e := range st.Entries {
+		if e.Deleted && entryMatchesQuery(e, s.Query) {
+			list = append(list, e)
+		}
+	}
+	back := page{Tab: tabFacets, Show: "deleted", Query: s.Query}
+	out := []wire.Section{{Items: []wire.Component{
+		text(t.s("已删除的记忆", "Deleted memories")),
+		secondary(t.s("删掉的留着记号，同样的内容再抽出来会直接丢掉；打开一条可以恢复。", "Deleted entries leave a mark; open one to restore it.")),
+	}}}
+	title := t.f("已删除（%d）", "Deleted (%d)", len(list))
+	out = append(out, pagedEntrySections(t, list, s, back, exitIndex(a.exitsDir()), title, "deleted", 40)...)
+	return out
+}
+
+func (a *app) coldEntryCount() int {
+	if a.c == nil || a.c.St == nil {
+		return 0
+	}
+	m := a.c.St.ColdManifest()
+	if m == nil {
+		return 0
+	}
+	return m.Counts.Entries
 }
 
 // sortEntries orders as the exits and EntriesOf do: count × kinds of source, then the latest, then id.
@@ -332,6 +278,21 @@ func sortEntries(es []*entry.Entry) {
 		}
 		return es[i].ID < es[j].ID
 	})
+}
+
+func browsingRank(e *entry.Entry) int {
+	switch {
+	case selfReported(e):
+		return 0
+	case entry.IsAssistantNote(e.Origin):
+		return 1
+	case e.Grain == entry.Abstract:
+		return 2
+	case e.Grain == entry.Class:
+		return 3
+	default:
+		return 4
+	}
 }
 
 // typesOf lists a facet's types with how many live entries each has: the type table's, and any an entry uses.
@@ -392,7 +353,11 @@ func (a *app) typesPage(t tr, st *store.State, f entry.Facet) *wire.View {
 }
 
 // entryPage is one entry: its text (editable), facts, structure, evidence, counter-examples, members, marks and exits.
-func (a *app) entryPage(t tr, st *store.State, id string) *wire.View {
+func (a *app) entryPage(t tr, st *store.State, id string, sub ...string) *wire.View {
+	evidenceOffset := ""
+	if len(sub) > 0 {
+		evidenceOffset = sub[0]
+	}
 	e := st.HydrateEntryView(st.Entries[id])
 	if e == nil {
 		return &wire.View{Title: t.s("不见了", "Gone"), Sections: []wire.Section{{Items: []wire.Component{empty(t.s("这一条不见了", "This entry is gone"))}}}}
@@ -505,7 +470,10 @@ func (a *app) entryPage(t tr, st *store.State, id string) *wire.View {
 		add("关于：", "About: ", personName(st, e.Person, t))
 	}
 	for _, sc := range e.Scopes {
-		add("范围：", "Scope: ", sc.Kind+" "+sc.Name)
+		kind := t.fieldLabel(sc.Kind)
+		if kind != "" || sc.Name != "" {
+			add("范围：", "Scope: ", strings.TrimSpace(kind+" "+sc.Name))
+		}
 	}
 	v := &wire.View{Title: t.facetLabel(e.Facet), Sections: []wire.Section{{Items: info}}}
 	if len(detail) > 0 {
@@ -538,7 +506,7 @@ func (a *app) entryPage(t tr, st *store.State, id string) *wire.View {
 		wire.Section{Title: t.s("分类", "Categories"), Footer: t.s("带分类的条目按场景用；只有你能去掉分类。", "Entries in a category are used by scene; only you can take a category off."), Items: cats},
 		wire.Section{Title: t.s("对不对", "Is it right?"), Footer: t.s("点「不对」立刻撤出出口，记成反例。", "\"Wrong\" withdraws it from every exit at once and keeps it as a counter-example."),
 			Items: []wire.Component{verdictSeg(t, "m:"+e.ID, lastMark(e.Verdicts), false)}})
-	v.Sections = append(v.Sections, wire.Section{Title: t.s("出处", "Evidence"), Items: evidenceRows(t, st, entryEvidence(st, e))})
+	v.Sections = append(v.Sections, evidenceSections(t, st, entryEvidence(st, e), evidenceOffset, t.s("出处", "Evidence"))...)
 	if len(e.Counters) > 0 {
 		var items []wire.Component
 		for i, id := range e.Counters {
@@ -570,29 +538,93 @@ func (a *app) entryPage(t tr, st *store.State, id string) *wire.View {
 	return v
 }
 
-func evidenceRows(t tr, st *store.State, ev []entry.Evidence) []wire.Component {
-	var out []wire.Component
-	for i, x := range ev {
-		if i >= 12 {
-			out = append(out, secondary(t.f("还有 %d 处", "%d more", len(ev)-i)))
-			break
+func evidenceSections(t tr, st *store.State, ev []entry.Evidence, sub, title string) []wire.Section {
+	ev = append([]entry.Evidence(nil), ev...)
+	sort.SliceStable(ev, func(i, j int) bool {
+		ri, rj := evidenceRank(ev[i]), evidenceRank(ev[j])
+		if ri != rj {
+			return ri < rj
 		}
+		return ev[i].Day > ev[j].Day
+	})
+	w := newPager(parseOffset(sub), len(ev), 20)
+	items := []wire.Component{}
+	if len(ev) == 0 {
+		items = append(items, secondary(t.s("没有原话", "No quote")))
+	}
+	for _, x := range ev[w.Offset : w.Offset+w.Limit] {
 		who := x.Speaker
-		if x.Who == entry.WhoSelf {
+		if x.Source == entry.SrcMemory {
+			who = t.s("助手笔记（不是你的原话）", "assistant note (not your words)")
+		} else if x.Who == entry.WhoSelf {
 			who = t.s("你", "you")
 		} else if who == "" {
 			who = t.s("认不出说话人", "speaker unknown")
 		}
-		sub := strings.Join(nonEmpty(t.sourceLabel(x.Source, ""), x.Day, who), " · ")
-		if x.Reported {
-			sub += t.s(" · 转述（别人说起的）", " · reported (someone else speaking of them)")
+		source := t.sourceLabel(x.Source, "")
+		if x.Source == entry.SrcChat {
+			source = t.s("消息来源 · 知识库消息存档", "Messages · knowledge-base archive")
 		}
-		out = append(out, row("「"+short(st.QuoteOf(x), 120)+"」", sub, nil, nil))
+		meta := strings.Join(nonEmpty(source, x.Day, who), " · ")
+		if x.Reported {
+			meta += t.s(" · 转述（别人说起的）", " · reported (someone else speaking of them)")
+		}
+		target := evidenceOpenTarget(x.Ref)
+		linkLabel := ""
+		if target != "" {
+			linkLabel = t.s("打开原会话", "Open session")
+			if strings.HasPrefix(target, "persona://task/") {
+				linkLabel = t.s("打开待办", "Open to-do")
+			}
+		} else if x.Ref != "" {
+			meta += " · " + short(x.Ref, 100)
+		}
+		quote := x.Quote
+		if st != nil {
+			quote = st.QuoteOf(x)
+		}
+		items = append(items, text("「"+short(quote, 1900)+"」"), secondary(short(meta, 1000)))
+		if linkLabel != "" {
+			b := button(linkLabel, "source:open", "")
+			b.Action.Open = target
+			items = append(items, b)
+		}
 	}
-	if len(out) == 0 {
-		out = append(out, secondary(t.s("没有原话", "No quote")))
+	out := []wire.Section{{Title: title, Items: items}}
+	if w.Pages > 1 {
+		out = append(out, pagerSection(t, "evidence", w))
 	}
 	return out
+}
+
+func evidenceRank(x entry.Evidence) int {
+	if x.Source == entry.SrcMemory {
+		return 2
+	}
+	if x.Who == entry.WhoSelf {
+		return 0
+	}
+	return 1
+}
+
+// evidenceOpenTarget is the only place that maps a provenance ref to a runnable page link.
+// Add newly approved platform targets here; the page renderer needs no change.
+func evidenceOpenTarget(ref string) string {
+	if key := store.SeenSessionKeyFromRef(ref); key != "" {
+		machine, session, ok := strings.Cut(key, "/")
+		if ok && machine != "" && session != "" && !strings.Contains(session, "/") {
+			return "persona://session/" + url.PathEscape(machine) + "/" + url.PathEscape(session)
+		}
+	}
+	if rest, ok := strings.CutPrefix(ref, "todos/"); ok {
+		id, _, _ := strings.Cut(rest, "/")
+		id, _, _ = strings.Cut(id, "@")
+		id, _, _ = strings.Cut(id, "#")
+		if id != "" {
+			return "persona://task/" + url.PathEscape(id)
+		}
+	}
+	return ""
 }
 
 func nonEmpty(xs ...string) []string {
@@ -869,11 +901,21 @@ func (a *app) peopleTab(t tr, st *store.State, s page) ([]wire.Section, *wire.Se
 	}
 	out = append(out, wire.Section{Items: head})
 
-	// Group 1 · Focus people portraits.
-	const maxFocusRows = 50
+	// Group 1 · Focus people portraits, with the same 40-row pager as other lists.
 	var focusRows []wire.Component
 	var mergeChoices []wire.Choice
-	focusMatched := 0
+	focusTotal := 0
+	for _, item := range focusItems {
+		if contactMatchesQuery(st, item.ct, item.card.Persons, s.Query) {
+			focusTotal++
+		}
+	}
+	focusOffset := 0
+	if s.Class == "focus" {
+		focusOffset = parseOffset(s.Sub)
+	}
+	focusPager := newPager(focusOffset, focusTotal, 40)
+	focusIndex := 0
 	for _, item := range focusItems {
 		card := item.card
 		if len(mergeChoices) < 40 && mergeOf(st, item.ct.Person) == nil {
@@ -882,8 +924,9 @@ func (a *app) peopleTab(t tr, st *store.State, s page) ([]wire.Section, *wire.Se
 		if !contactMatchesQuery(st, item.ct, card.Persons, s.Query) {
 			continue
 		}
-		focusMatched++
-		if len(focusRows) >= maxFocusRows {
+		index := focusIndex
+		focusIndex++
+		if index < focusPager.Offset || index >= focusPager.Offset+focusPager.Limit {
 			continue
 		}
 		title := card.Name
@@ -913,9 +956,6 @@ func (a *app) peopleTab(t tr, st *store.State, s page) ([]wire.Section, *wire.Se
 			ext.Open("open:card:"+hashKey(card.Person), "", page{Tab: tabPeople, Open: "card:" + card.Person}, card.Name),
 		))
 	}
-	if focusMatched > maxFocusRows {
-		focusRows = append(focusRows, secondary(t.f("还有 %d 位重点人物（可用上方搜索框过滤）", "%d more focus contacts (use search above)", focusMatched-maxFocusRows)))
-	}
 	if len(focusRows) == 0 {
 		if strings.TrimSpace(s.Query) != "" {
 			focusRows = append(focusRows, empty(t.s("重点人物里没有匹配的人", "No matching focus contact")))
@@ -929,14 +969,15 @@ func (a *app) peopleTab(t tr, st *store.State, s page) ([]wire.Section, *wire.Se
 			"Auto-selected top contacts over the last 60 days (configurable limit) plus people you promoted manually."),
 		Items: focusRows,
 	})
+	if focusPager.Pages > 1 {
+		out = append(out, pagerSection(t, "people-focus", focusPager))
+	}
 
-	// Group 2 · Other intersection contacts (Standard), folded to top 30 + search + one-tap Promote to Focus.
-	// Resolve group keys and display names in O(1) via CardIndex and only assemble full Card views for the
-	// rendered top maxStandardRows contacts, avoiding O(N*M) full-entry scans across hundreds of standard contacts.
-	const maxStandardRows = 30
+	// Other contacts use the same 40-row pager as memories; search scans all matches before slicing.
 	seenStd := map[string]bool{}
 	var stdRows []wire.Component
-	stdTotal, stdMatched := 0, 0
+	var stdMatches []*entry.Contact
+	stdTotal := 0
 	for _, ct := range allRanked {
 		if ct == nil || focusKeys[ct.Person] || seenStd[ct.Person] {
 			continue
@@ -961,10 +1002,10 @@ func (a *app) peopleTab(t tr, st *store.State, s page) ([]wire.Section, *wire.Se
 		if !contactMatchesQuery(st, ct, persons, s.Query) {
 			continue
 		}
-		stdMatched++
-		if stdMatched > maxStandardRows {
-			continue
-		}
+		stdMatches = append(stdMatches, ct)
+	}
+	stdPager := newPager(parseOffset(s.Sub), len(stdMatches), 40)
+	for _, ct := range stdMatches[stdPager.Offset : stdPager.Offset+stdPager.Limit] {
 		card := idx.BuildCard(ct.Person)
 		if card == nil {
 			continue
@@ -990,10 +1031,6 @@ func (a *app) peopleTab(t tr, st *store.State, s page) ([]wire.Section, *wire.Se
 			button(t.s("加入重点 · ", "Add to Focus · ")+short(card.Name, 16), "people:focus:"+card.Person, ""),
 		)
 	}
-	if stdMatched > maxStandardRows {
-		stdRows = append(stdRows, secondary(t.f("折叠显示前 %d 位，另外还有 %d 位（请使用上方搜索框按姓名或别名查找）",
-			"Showing first %d; %d more folded (use search above by name or alias)", maxStandardRows, stdMatched-maxStandardRows)))
-	}
 	if len(stdRows) > 0 {
 		out = append(out, wire.Section{
 			Title: t.f("其他交集联系人 · Standard（%d）", "Other contacts · Standard (%d)", stdTotal),
@@ -1001,6 +1038,9 @@ func (a *app) peopleTab(t tr, st *store.State, s page) ([]wire.Section, *wire.Se
 				"Keeps basic facts and interaction counts; tap \"Add to Focus\" to promote for deep portrait curation."),
 			Items: stdRows,
 		})
+	}
+	if stdPager.Pages > 1 {
+		out = append(out, pagerSection(t, "people", stdPager))
 	}
 
 	// Merge cards, split merges, add removed contacts.
