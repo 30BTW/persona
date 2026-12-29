@@ -19,7 +19,6 @@
       "space_id": "w1",
       "space_kind": "herdr",
       "space_name": "app",
-      "started_by_jarvis": false,
       "started_by_persona": false,
       "state": "working",
       "state_since": "<first decorated>",
@@ -44,7 +43,6 @@
       "space_id": "w1",
       "space_kind": "herdr",
       "space_name": "app",
-      "started_by_jarvis": false,
       "started_by_persona": false,
       "state": "unread",
       "state_since": "<first decorated>",
@@ -64,7 +62,6 @@
       "pending_interactions": 0,
       "seen_at": "0001-01-01T00:00:00Z",
       "session_id": "child",
-      "started_by_jarvis": false,
       "started_by_persona": false,
       "state": "idle",
       "state_since": "<first decorated>",
@@ -83,7 +80,6 @@
       "pending_interactions": 0,
       "seen_at": "0001-01-01T00:00:00Z",
       "session_id": "archived-listed",
-      "started_by_jarvis": false,
       "started_by_persona": false,
       "state": "idle",
       "state_since": "<first decorated>",
@@ -102,7 +98,6 @@
       "pending_interactions": 0,
       "seen_at": "0001-01-01T00:00:00Z",
       "session_id": "plain",
-      "started_by_jarvis": false,
       "started_by_persona": false,
       "state": "unread",
       "state_since": "<first decorated>",
@@ -128,7 +123,6 @@
       "pending_interactions": 0,
       "seen_at": "0001-01-01T00:00:00Z",
       "session_id": "gone-archived",
-      "started_by_jarvis": false,
       "started_by_persona": false,
       "state": "offline",
       "state_since": "<first decorated>",
@@ -156,7 +150,6 @@
       "pending_interactions": 0,
       "seen_at": "0001-01-01T00:00:00Z",
       "session_id": "gone-restored",
-      "started_by_jarvis": false,
       "started_by_persona": false,
       "state": "offline",
       "state_since": "<first decorated>",
@@ -166,7 +159,7 @@
     }
   ]
 }
-{"muted":[],"sessions":[{"machine_id":"mac","session_id":"lead","started_by_persona":false,"assistant":false,"title":"Lead","cwd":"/code/app","status":"working","pane_id":"p1","agent":"claude","space_kind":"herdr","space_id":"w1","space_name":"app","slot_id":"t1","pane_index":0,"state":"working","seen_at":"0001-01-01T00:00:00Z","state_since":"<first decorated>","updated_at":"2026-10-01T09:30:00Z","pending_interactions":0,"children":{"total":2,"workers":1},"started_by_jarvis":false},{"machine_id":"mac","session_id":"worker","started_by_persona":false,"assistant":false,"title":"Worker","cwd":"/code/app","status":"done","pane_id":"p2","agent":"codex","space_kind":"herdr","space_id":"w1","space_name":"app","slot_id":"t1","state":"unread","seen_at":"0001-01-01T00:00:00Z","state_since":"<first decorated>","updated_at":"2026-10-01T09:30:00Z","last_text":"Done.","pending_interactions":0,"folded_under":"lead","folded_as":"worker","agent_introduced":true,"started_by_jarvis":false},{"machine_id":"mac","session_id":"child","parent_session_id":"lead","is_subagent":true,"started_by_persona":false,"assistant":false,"title":"Child","cwd":"/code/app","status":"idle","agent":"claude","state":"idle","seen_at":"0001-01-01T00:00:00Z","state_since":"<first decorated>","updated_at":"2026-10-01T09:30:00Z","pending_interactions":0,"folded_under":"lead","agent_introduced":true,"started_by_jarvis":false},{"machine_id":"mac","session_id":"archived-listed","started_by_persona":false,"assistant":false,"archived":true,"title":"Old work","cwd":"/code/old","status":"done","agent":"claude","archive_changed_at":"2026-10-01T08:30:00Z","state":"idle","seen_at":"0001-01-01T00:00:00Z","state_since":"<first decorated>","updated_at":"2026-10-01T09:30:00Z","last_text":"Finished.","pending_interactions":0,"started_by_jarvis":false},{"machine_id":"mac","session_id":"plain","started_by_persona":false,"assistant":false,"title":"Other","cwd":"/code/other","status":"done","agent":"claude","state":"unread","seen_at":"0001-01-01T00:00:00Z","state_since":"<first decorated>","updated_at":"2026-10-01T09:30:00Z","pending_interactions":0,"children":{"total":1},"started_by_jarvis":false},{"machine_id":"mac","session_id":"gone-archived","capabilities":{"read":true,"send":false,"interrupt":false,"approve":false,"terminal":false,"attach":false},"started_by_persona":false,"assistant":false,"archived":true,"title":"Gone","cwd":"/code/old","status":"offline","agent":"claude","archive_changed_at":"2026-10-01T08:30:00Z","state":"offline","seen_at":"0001-01-01T00:00:00Z","state_since":"<first decorated>","updated_at":"2026-09-28T09:30:00Z","pending_interactions":0,"started_by_jarvis":false},{"machine_id":"mac","session_id":"gone-restored","parent_session_id":"plain","capabilities":{"read":true,"send":false,"interrupt":false,"approve":false,"terminal":false,"attach":false},"started_by_persona":false,"assistant":false,"title":"Restored","cwd":"/code/app","status":"offline","agent":"codex","archive_changed_at":"2026-10-01T08:30:00Z","state":"offline","seen_at":"0001-01-01T00:00:00Z","state_since":"<first decorated>","updated_at":"2026-09-28T09:30:00Z","pending_interactions":0,"folded_under":"plain","agent_introduced":true,"started_by_jarvis":false}]}
+{"muted":[],"sessions":[{"machine_id":"mac","session_id":"lead","started_by_persona":false,"assistant":false,"title":"Lead","cwd":"/code/app","status":"working","pane_id":"p1","agent":"claude","space_kind":"herdr","space_id":"w1","space_name":"app","slot_id":"t1","pane_index":0,"state":"working","seen_at":"0001-01-01T00:00:00Z","state_since":"<first decorated>","updated_at":"2026-10-01T09:30:00Z","pending_interactions":0,"children":{"total":2,"workers":1}},{"machine_id":"mac","session_id":"worker","started_by_persona":false,"assistant":false,"title":"Worker","cwd":"/code/app","status":"done","pane_id":"p2","agent":"codex","space_kind":"herdr","space_id":"w1","space_name":"app","slot_id":"t1","state":"unread","seen_at":"0001-01-01T00:00:00Z","state_since":"<first decorated>","updated_at":"2026-10-01T09:30:00Z","last_text":"Done.","pending_interactions":0,"folded_under":"lead","folded_as":"worker","agent_introduced":true},{"machine_id":"mac","session_id":"child","parent_session_id":"lead","is_subagent":true,"started_by_persona":false,"assistant":false,"title":"Child","cwd":"/code/app","status":"idle","agent":"claude","state":"idle","seen_at":"0001-01-01T00:00:00Z","state_since":"<first decorated>","updated_at":"2026-10-01T09:30:00Z","pending_interactions":0,"folded_under":"lead","agent_introduced":true},{"machine_id":"mac","session_id":"archived-listed","started_by_persona":false,"assistant":false,"archived":true,"title":"Old work","cwd":"/code/old","status":"done","agent":"claude","archive_changed_at":"2026-10-01T08:30:00Z","state":"idle","seen_at":"0001-01-01T00:00:00Z","state_since":"<first decorated>","updated_at":"2026-10-01T09:30:00Z","last_text":"Finished.","pending_interactions":0},{"machine_id":"mac","session_id":"plain","started_by_persona":false,"assistant":false,"title":"Other","cwd":"/code/other","status":"done","agent":"claude","state":"unread","seen_at":"0001-01-01T00:00:00Z","state_since":"<first decorated>","updated_at":"2026-10-01T09:30:00Z","pending_interactions":0,"children":{"total":1}},{"machine_id":"mac","session_id":"gone-archived","capabilities":{"read":true,"send":false,"interrupt":false,"approve":false,"terminal":false,"attach":false},"started_by_persona":false,"assistant":false,"archived":true,"title":"Gone","cwd":"/code/old","status":"offline","agent":"claude","archive_changed_at":"2026-10-01T08:30:00Z","state":"offline","seen_at":"0001-01-01T00:00:00Z","state_since":"<first decorated>","updated_at":"2026-09-28T09:30:00Z","pending_interactions":0},{"machine_id":"mac","session_id":"gone-restored","parent_session_id":"plain","capabilities":{"read":true,"send":false,"interrupt":false,"approve":false,"terminal":false,"attach":false},"started_by_persona":false,"assistant":false,"title":"Restored","cwd":"/code/app","status":"offline","agent":"codex","archive_changed_at":"2026-10-01T08:30:00Z","state":"offline","seen_at":"0001-01-01T00:00:00Z","state_since":"<first decorated>","updated_at":"2026-09-28T09:30:00Z","pending_interactions":0,"folded_under":"plain","agent_introduced":true}]}
 {
   "muted": [],
   "sessions": [
@@ -188,7 +181,6 @@
       "space_id": "w1",
       "space_kind": "herdr",
       "space_name": "app",
-      "started_by_jarvis": false,
       "started_by_persona": false,
       "state": "working",
       "state_since": "<first decorated>",
@@ -213,7 +205,6 @@
       "space_id": "w1",
       "space_kind": "herdr",
       "space_name": "app",
-      "started_by_jarvis": false,
       "started_by_persona": false,
       "state": "unread",
       "state_since": "<first decorated>",
@@ -233,7 +224,6 @@
       "pending_interactions": 0,
       "seen_at": "0001-01-01T00:00:00Z",
       "session_id": "child",
-      "started_by_jarvis": false,
       "started_by_persona": false,
       "state": "idle",
       "state_since": "<first decorated>",
@@ -252,7 +242,6 @@
       "pending_interactions": 0,
       "seen_at": "0001-01-01T00:00:00Z",
       "session_id": "archived-listed",
-      "started_by_jarvis": false,
       "started_by_persona": false,
       "state": "idle",
       "state_since": "<first decorated>",
@@ -271,7 +260,6 @@
       "pending_interactions": 0,
       "seen_at": "0001-01-01T00:00:00Z",
       "session_id": "plain",
-      "started_by_jarvis": false,
       "started_by_persona": false,
       "state": "unread",
       "state_since": "<first decorated>",
@@ -297,7 +285,6 @@
       "pending_interactions": 0,
       "seen_at": "0001-01-01T00:00:00Z",
       "session_id": "gone-archived",
-      "started_by_jarvis": false,
       "started_by_persona": false,
       "state": "offline",
       "state_since": "<first decorated>",
@@ -325,7 +312,6 @@
       "pending_interactions": 0,
       "seen_at": "0001-01-01T00:00:00Z",
       "session_id": "gone-restored",
-      "started_by_jarvis": false,
       "started_by_persona": false,
       "state": "offline",
       "state_since": "<first decorated>",
@@ -335,4 +321,4 @@
     }
   ]
 }
-{"muted":[],"sessions":[{"machine_id":"mac","session_id":"lead","started_by_persona":false,"assistant":false,"title":"Lead","cwd":"/code/app","status":"working","pane_id":"p1","agent":"claude","space_kind":"herdr","space_id":"w1","space_name":"app","slot_id":"t1","pane_index":0,"state":"working","seen_at":"0001-01-01T00:00:00Z","state_since":"<first decorated>","updated_at":"2026-10-01T09:30:00Z","pending_interactions":0,"children":{"total":2,"workers":1},"started_by_jarvis":false},{"machine_id":"mac","session_id":"worker","started_by_persona":false,"assistant":false,"title":"Worker","cwd":"/code/app","status":"done","pane_id":"p2","agent":"codex","space_kind":"herdr","space_id":"w1","space_name":"app","slot_id":"t1","state":"unread","seen_at":"0001-01-01T00:00:00Z","state_since":"<first decorated>","updated_at":"2026-10-01T09:30:00Z","last_text":"Done.","pending_interactions":0,"folded_under":"lead","folded_as":"worker","agent_introduced":true,"started_by_jarvis":false},{"machine_id":"mac","session_id":"child","parent_session_id":"lead","is_subagent":true,"started_by_persona":false,"assistant":false,"title":"Child","cwd":"/code/app","status":"idle","agent":"claude","state":"idle","seen_at":"0001-01-01T00:00:00Z","state_since":"<first decorated>","updated_at":"2026-10-01T09:30:00Z","pending_interactions":0,"folded_under":"lead","agent_introduced":true,"started_by_jarvis":false},{"machine_id":"mac","session_id":"archived-listed","started_by_persona":false,"assistant":false,"archived":true,"title":"Old work","cwd":"/code/old","status":"done","agent":"claude","archive_changed_at":"2026-10-01T08:30:00Z","state":"idle","seen_at":"0001-01-01T00:00:00Z","state_since":"<first decorated>","updated_at":"2026-10-01T09:30:00Z","last_text":"Finished.","pending_interactions":0,"started_by_jarvis":false},{"machine_id":"mac","session_id":"plain","started_by_persona":false,"assistant":false,"title":"Other","cwd":"/code/other","status":"done","agent":"claude","state":"unread","seen_at":"0001-01-01T00:00:00Z","state_since":"<first decorated>","updated_at":"2026-10-01T09:30:00Z","pending_interactions":0,"children":{"total":1},"started_by_jarvis":false},{"machine_id":"mac","session_id":"gone-archived","capabilities":{"read":true,"send":false,"interrupt":false,"approve":false,"terminal":false,"attach":false},"started_by_persona":false,"assistant":false,"archived":true,"title":"Gone","cwd":"/code/old","status":"offline","agent":"claude","archive_changed_at":"2026-10-01T08:30:00Z","state":"offline","seen_at":"0001-01-01T00:00:00Z","state_since":"<first decorated>","updated_at":"2026-09-28T09:30:00Z","pending_interactions":0,"started_by_jarvis":false},{"machine_id":"mac","session_id":"gone-restored","parent_session_id":"plain","capabilities":{"read":true,"send":false,"interrupt":false,"approve":false,"terminal":false,"attach":false},"started_by_persona":false,"assistant":false,"title":"Restored","cwd":"/code/app","status":"offline","agent":"codex","archive_changed_at":"2026-10-01T08:30:00Z","state":"offline","seen_at":"0001-01-01T00:00:00Z","state_since":"<first decorated>","updated_at":"2026-09-28T09:30:00Z","pending_interactions":0,"folded_under":"plain","agent_introduced":true,"started_by_jarvis":false}]}
+{"muted":[],"sessions":[{"machine_id":"mac","session_id":"lead","started_by_persona":false,"assistant":false,"title":"Lead","cwd":"/code/app","status":"working","pane_id":"p1","agent":"claude","space_kind":"herdr","space_id":"w1","space_name":"app","slot_id":"t1","pane_index":0,"state":"working","seen_at":"0001-01-01T00:00:00Z","state_since":"<first decorated>","updated_at":"2026-10-01T09:30:00Z","pending_interactions":0,"children":{"total":2,"workers":1}},{"machine_id":"mac","session_id":"worker","started_by_persona":false,"assistant":false,"title":"Worker","cwd":"/code/app","status":"done","pane_id":"p2","agent":"codex","space_kind":"herdr","space_id":"w1","space_name":"app","slot_id":"t1","state":"unread","seen_at":"0001-01-01T00:00:00Z","state_since":"<first decorated>","updated_at":"2026-10-01T09:30:00Z","last_text":"Done.","pending_interactions":0,"folded_under":"lead","folded_as":"worker","agent_introduced":true},{"machine_id":"mac","session_id":"child","parent_session_id":"lead","is_subagent":true,"started_by_persona":false,"assistant":false,"title":"Child","cwd":"/code/app","status":"idle","agent":"claude","state":"idle","seen_at":"0001-01-01T00:00:00Z","state_since":"<first decorated>","updated_at":"2026-10-01T09:30:00Z","pending_interactions":0,"folded_under":"lead","agent_introduced":true},{"machine_id":"mac","session_id":"archived-listed","started_by_persona":false,"assistant":false,"archived":true,"title":"Old work","cwd":"/code/old","status":"done","agent":"claude","archive_changed_at":"2026-10-01T08:30:00Z","state":"idle","seen_at":"0001-01-01T00:00:00Z","state_since":"<first decorated>","updated_at":"2026-10-01T09:30:00Z","last_text":"Finished.","pending_interactions":0},{"machine_id":"mac","session_id":"plain","started_by_persona":false,"assistant":false,"title":"Other","cwd":"/code/other","status":"done","agent":"claude","state":"unread","seen_at":"0001-01-01T00:00:00Z","state_since":"<first decorated>","updated_at":"2026-10-01T09:30:00Z","pending_interactions":0,"children":{"total":1}},{"machine_id":"mac","session_id":"gone-archived","capabilities":{"read":true,"send":false,"interrupt":false,"approve":false,"terminal":false,"attach":false},"started_by_persona":false,"assistant":false,"archived":true,"title":"Gone","cwd":"/code/old","status":"offline","agent":"claude","archive_changed_at":"2026-10-01T08:30:00Z","state":"offline","seen_at":"0001-01-01T00:00:00Z","state_since":"<first decorated>","updated_at":"2026-09-28T09:30:00Z","pending_interactions":0},{"machine_id":"mac","session_id":"gone-restored","parent_session_id":"plain","capabilities":{"read":true,"send":false,"interrupt":false,"approve":false,"terminal":false,"attach":false},"started_by_persona":false,"assistant":false,"title":"Restored","cwd":"/code/app","status":"offline","agent":"codex","archive_changed_at":"2026-10-01T08:30:00Z","state":"offline","seen_at":"0001-01-01T00:00:00Z","state_since":"<first decorated>","updated_at":"2026-09-28T09:30:00Z","pending_interactions":0,"folded_under":"plain","agent_introduced":true}]}

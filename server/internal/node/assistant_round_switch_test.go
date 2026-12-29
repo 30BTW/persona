@@ -120,7 +120,7 @@ func TestRoundProcessGetsEveryToolForTheNextMessage(t *testing.T) {
 			}
 			everyToolStart(t, all[1])
 			waitFor(t, "the round's process to end", func() bool { return !round.alive() })
-			if msgs := roundInputs(t, input); len(msgs) != 2 || !strings.Contains(msgs[1], "一个任务要你处理") {
+			if msgs := roundRead(t, input, 2); len(msgs) != 2 || !strings.Contains(msgs[1], "一个任务要你处理") {
 				t.Fatalf("messages %q", msgs)
 			}
 			p := idleRound(n)
@@ -147,7 +147,7 @@ func TestOwnerMessageToARoundProcessGetsEveryTool(t *testing.T) {
 	}
 	everyToolStart(t, all[1])
 	waitFor(t, "the round's process to end", func() bool { return !round.alive() })
-	if msgs := roundInputs(t, input); len(msgs) != 2 || !strings.Contains(msgs[1], "the owner's question") {
+	if msgs := roundRead(t, input, 2); len(msgs) != 2 || !strings.Contains(msgs[1], "the owner's question") {
 		t.Fatalf("messages %q", msgs)
 	}
 	compactsWhenIdle(t, n, idleRound(n), input)
@@ -219,6 +219,9 @@ func stillRound(t *testing.T, n *Node, p *assistantProc, argv string, starts int
 // readOnce fails t unless the fake claude read each of words once, in that order.
 func readOnce(t *testing.T, input string, words ...string) {
 	t.Helper()
+	waitFor(t, "the last message to be read", func() bool {
+		return strings.Contains(strings.Join(roundRead(t, input, 1), "\n"), words[len(words)-1])
+	})
 	msgs, at := roundInputs(t, input), -1
 	for _, w := range words {
 		i := slices.IndexFunc(msgs, func(m string) bool { return strings.Contains(m, w) })
@@ -236,9 +239,6 @@ func replacedWithEveryTool(t *testing.T, n *Node, p *assistantProc, argv, input 
 	waitFor(t, "a process with every tool", func() bool { return len(roundStarts(t, argv)) == starts })
 	everyToolStart(t, roundStarts(t, argv)[starts-1])
 	waitFor(t, "the round's process to end", func() bool { return !p.alive() })
-	waitFor(t, "the message in the new process", func() bool {
-		return strings.Contains(strings.Join(roundInputs(t, input), "\n"), words[len(words)-1])
-	})
 	readOnce(t, input, words...)
 	np := idleRound(n)
 	if np == nil || np == p {
@@ -447,7 +447,7 @@ func TestAStartedTurnIsNotCut(t *testing.T) {
 		if out := sendRound(t, n, "once-next"); out["context"] != roundFresh {
 			t.Fatalf("the round once idle: %v", out)
 		}
-		if msgs := roundInputs(t, input); len(msgs) != 4 || !strings.Contains(msgs[0], "the owner's first") || !strings.Contains(msgs[1], "the owner's second") {
+		if msgs := roundRead(t, input, 4); len(msgs) != 4 || !strings.Contains(msgs[0], "the owner's first") || !strings.Contains(msgs[1], "the owner's second") {
 			t.Fatalf("messages %q", msgs)
 		}
 	})
@@ -577,9 +577,6 @@ func TestAMessageThatJoinsARoundProcessRetiresIt(t *testing.T) {
 				t.Fatalf("%d starts", len(all))
 			}
 			everyToolStart(t, all[1])
-			waitFor(t, "the next message", func() bool {
-				return strings.Contains(strings.Join(roundInputs(t, input), "\n"), "once-next")
-			})
 			readOnce(t, input, words, "once-next")
 			compactsWhenIdle(t, n, idleRound(n), input)
 		})

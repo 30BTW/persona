@@ -206,6 +206,14 @@ func roundInputs(t *testing.T, path string) []string {
 	return strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
 }
 
+// roundRead is roundInputs once the fake claude read n: a send returns once its message is written to the process, and the
+// fake appends it to its file after that.
+func roundRead(t *testing.T, path string, n int) []string {
+	t.Helper()
+	waitFor(t, "the messages to be read", func() bool { raw, _ := os.ReadFile(path); return strings.Count(string(raw), "\n") >= n })
+	return roundInputs(t, path)
+}
+
 // sendRound is the manager's assistant.send of a round, and the node's answer.
 func sendRound(t *testing.T, n *Node, onceID string) map[string]any {
 	t.Helper()
@@ -243,6 +251,7 @@ func TestAssistantSendSuperviseRoundResumesAtTheFirstTurn(t *testing.T) {
 	if _, err := n.assistantSend(context.Background(), roundConversation, "", "", "the owner's message", nil, "", ""); err != nil {
 		t.Fatal(err)
 	}
+	roundRead(t, input, 1) // before the round stops its process
 	before := idleRound(n)
 	out := sendRound(t, n, "once-1")
 	if out["context"] != roundFresh || out["why"] != nil || out["session_id"] != roundConversation {
@@ -280,8 +289,7 @@ func TestAssistantSendSuperviseRoundResumesAtTheFirstTurn(t *testing.T) {
 			t.Fatalf("server %s: %+v", name, s)
 		}
 	}
-	msgs := roundInputs(t, input)
-	if len(msgs) != 2 || !strings.Contains(msgs[1], fullSnapshot) || !strings.Contains(msgs[1], "一个任务要你处理") {
+	if msgs := roundRead(t, input, 2); len(msgs) != 2 || !strings.Contains(msgs[1], fullSnapshot) || !strings.Contains(msgs[1], "一个任务要你处理") {
 		t.Fatalf("the round got %q", msgs)
 	}
 	p := idleRound(n)
@@ -304,7 +312,7 @@ func TestAssistantSendSuperviseRoundResumesAtTheFirstTurn(t *testing.T) {
 	if again := sendRound(t, n, "once-1"); again["context"] != nil {
 		t.Fatalf("the repeated message's answer: %v", again)
 	}
-	if got := len(roundInputs(t, input)); got != 3 {
+	if got := len(roundRead(t, input, 3)); got != 3 {
 		t.Fatalf("%d messages read", got)
 	}
 }
@@ -330,9 +338,7 @@ func TestAssistantSendSuperviseRoundWhileBusyKeepsContext(t *testing.T) {
 	if got := len(roundStarts(t, argv)); got != 1 {
 		t.Fatalf("%d starts", got)
 	}
-	// The send returns once the message is written to the process; the fake claude appends it to its file after that.
-	waitFor(t, "the third message", func() bool { return len(roundInputs(t, input)) == 3 })
-	if msgs := roundInputs(t, input); len(msgs) != 3 || strings.Contains(msgs[1], fullSnapshot) {
+	if msgs := roundRead(t, input, 3); len(msgs) != 3 || strings.Contains(msgs[1], fullSnapshot) {
 		t.Fatalf("messages %q", msgs)
 	}
 	if p.round {
@@ -377,7 +383,7 @@ func TestAssistantSendSuperviseRoundStartFailureRetriesPlain(t *testing.T) {
 	if len(all) != 2 || argAfter(all[0], "--resume-session-at") != "a0" || hasArg(all[1], "--resume-session-at") || argAfter(all[1], "--tools") != claudeShellBuiltins(runtime.GOOS, assistantBuiltinTools) {
 		t.Fatalf("starts %q", all)
 	}
-	if msgs := roundInputs(t, input); len(msgs) != 1 || !strings.Contains(msgs[0], "一个任务要你处理") {
+	if msgs := roundRead(t, input, 1); len(msgs) != 1 || !strings.Contains(msgs[0], "一个任务要你处理") {
 		t.Fatalf("messages %q", msgs)
 	}
 	if p := idleRound(n); p == nil || p.round {

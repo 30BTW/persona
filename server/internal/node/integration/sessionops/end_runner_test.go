@@ -39,7 +39,7 @@ func (n *testNode) startClaude() (string, runnerproto.Metadata) {
 	if err := os.MkdirAll(bin, 0o700); err != nil {
 		n.t.Fatal(err)
 	}
-	fakeexe.WriteMode(n.t, filepath.Join(bin, "claude"), fakeClaude, 0o700)
+	fakeexe.WriteMode(n.t, filepath.Join(bin, "claude"), fakeexe.ClaudeToolsReady(fakeClaude), 0o700)
 	got := n.call("assistant.send", map[string]any{"launcher": "claude", "cwd": filepath.Join(home, ".persona", "assistant"), "text": "hello"})
 	var started struct {
 		ID string `json:"session_id"`

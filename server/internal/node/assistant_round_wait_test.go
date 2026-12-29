@@ -152,9 +152,6 @@ func TestStopWhileAMessageWaitsForTheRound(t *testing.T) {
 	if np == nil || np == round || np.round || !np.alive() {
 		t.Fatalf("the message's process: %+v", np)
 	}
-	waitFor(t, "the message in the new process", func() bool {
-		return strings.Contains(strings.Join(roundInputs(t, input), "\n"), "the owner's question")
-	})
 	readOnce(t, input, "一个任务要你处理", "the owner's question")
 	waitLogged(t, &logs, "stopped")
 }
@@ -229,9 +226,6 @@ func TestAMessageWaitsForAStoppedRoundToExit(t *testing.T) {
 				t.Fatalf("%d starts", len(all))
 			}
 			everyToolStart(t, all[1])
-			waitFor(t, "the message in the new process", func() bool {
-				return strings.Contains(strings.Join(roundInputs(t, input), "\n"), "the owner's question")
-			})
 			readOnce(t, input, "一个任务要你处理", "the owner's question")
 			waitLogged(t, &logs, "stopped")
 		})

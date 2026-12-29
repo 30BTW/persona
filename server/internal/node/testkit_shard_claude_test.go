@@ -467,7 +467,7 @@ func fakeClaudeHomeBash(t *testing.T, script string) {
 // installing: a kept launcher probe is reused only then, and each check starts a login shell otherwise (#42516).
 func replaceFakeClaude(t *testing.T, script string) {
 	t.Helper()
-	settleFile(t, fakeexe.WriteMode(t, filepath.Join(os.Getenv("HOME"), "bin", "claude"), "#!/bin/sh\n"+script, 0o700))
+	settleFile(t, fakeexe.WriteMode(t, filepath.Join(os.Getenv("HOME"), "bin", "claude"), "#!/bin/sh\n"+fakeexe.ClaudeToolsReady(script), 0o700))
 }
 
 func fakeClaudeHomeFiles(t *testing.T, script string) {

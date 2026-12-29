@@ -1250,14 +1250,6 @@
       "path_tokens": [],
       "external_refs": []
     },
-    "server/internal/assistant/testdata/session_reads_apps_list.json": {
-      "reason": "Baseline regression fixture or generated carrier asserting an exact versioned contract.",
-      "tokens": [
-        "started_by_jarvis"
-      ],
-      "path_tokens": [],
-      "external_refs": []
-    },
     "server/internal/assistant/titles_specificity_test.go": {
       "reason": "Title excerpt regression fixture retains the legacy context tag to prove it is stripped from model input.",
       "tokens": [
@@ -1433,22 +1425,6 @@
       "reason": "Regression fixture: tools of the legacy MCP server key do not count as the Persona MCP server.",
       "tokens": [
         "mcp__jarvis__todo_list"
-      ],
-      "path_tokens": [],
-      "external_refs": []
-    },
-    "server/internal/node/testdata/session_list_keep.json": {
-      "reason": "Baseline regression fixture or generated carrier asserting an exact versioned contract.",
-      "tokens": [
-        "started_by_jarvis"
-      ],
-      "path_tokens": [],
-      "external_refs": []
-    },
-    "server/internal/nodeproto/testdata/session_list_patch.json": {
-      "reason": "Baseline regression fixture or exact compatibility assertion for a persisted contract.",
-      "tokens": [
-        "started_by_jarvis"
       ],
       "path_tokens": [],
       "external_refs": []
@@ -2414,6 +2390,27 @@
       "reason": "Regression fixture verifying document write interception still matches the legacy MCP server prefix.",
       "tokens": [
         "mcp__jarvis__outbound_doc_prepare"
+      ],
+      "path_tokens": [],
+      "external_refs": []
+    },
+    "server/internal/upgrade/testdata/retirements.json": {
+      "reason": "Retirement ledger naming removed wire identifiers so that a new use of them fails the retirement guard.",
+      "tokens": [
+        "X-Jarvis-CSRF",
+        "X-Jarvis-Client",
+        "X-Jarvis-Op-Id",
+        "X-Jarvis-Peer-Auth",
+        "X-Jarvis-Peer-Client",
+        "X-Jarvis-Peer-From",
+        "X-Jarvis-Peer-Local",
+        "X-Jarvis-Peer-Node",
+        "X-Jarvis-Peer-Source",
+        "X-Jarvis-Peer-Ttl",
+        "X-Jarvis-Peer-Tunnel",
+        "X-Jarvis-Source",
+        "jarvis_wake",
+        "started_by_jarvis"
       ],
       "path_tokens": [],
       "external_refs": []
