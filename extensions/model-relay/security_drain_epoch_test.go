@@ -784,6 +784,222 @@ func TestDrainProtocolLifecycleAndStreamingCutover(t *testing.T) {
 	})
 }
 
+type blockingProbeBody struct {
+	once    sync.Once
+	started chan struct{}
+	release <-chan struct{}
+	payload []byte
+	read    bool
+	reads   atomic.Int64
+}
+
+func (b *blockingProbeBody) Read(p []byte) (int, error) {
+	b.reads.Add(1)
+	if b.started != nil {
+		b.once.Do(func() { close(b.started) })
+	}
+	if b.release != nil {
+		<-b.release
+	}
+	if b.read || len(b.payload) == 0 {
+		return 0, io.EOF
+	}
+	b.read = true
+	n := copy(p, b.payload)
+	return n, nil
+}
+
+func (b *blockingProbeBody) Close() error { return nil }
+
+func TestDrainWaitsForChunkedModelsBodyProbeAndRejectsNewModelsRequests(t *testing.T) {
+	newDrainingApp := func(t *testing.T, upstreamHits *atomic.Int64) *app {
+		t.Helper()
+		a := newApp()
+		cfgJSON, _ := json.Marshal(Config{
+			UpstreamBaseURL:        "https://api.example.com/v1",
+			UpstreamTimeoutSeconds: 30,
+		})
+		if _, err := a.init(context.Background(), &ext.Init{InitializeParams: wire.InitializeParams{
+			Config:  cfgJSON,
+			Secrets: map[string]string{"upstream_api_key": "sk-drain-models"},
+			Hub: wire.HubInfo{
+				URL:          "https://hub.example.com",
+				Capabilities: []string{wire.HubCapabilityExtensionDrain},
+			},
+		}}, nil); err != nil {
+			t.Fatalf("init: %v", err)
+		}
+		a.relay.upstreamTransport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			upstreamHits.Add(1)
+			return jsonUpstreamResponse(req, http.StatusOK, `{"data":[]}`), nil
+		})
+		t.Cleanup(a.relay.CloseIdleConnections)
+		return a
+	}
+
+	t.Run("chunked GET /v1/models blocked in body probe holds drain lease until EOF", func(t *testing.T) {
+		var upstreamHits atomic.Int64
+		a := newDrainingApp(t, &upstreamHits)
+
+		probeStarted := make(chan struct{})
+		releaseBody := make(chan struct{})
+		req := httptest.NewRequest(http.MethodGet, "/v1/models", &blockingProbeBody{
+			started: probeStarted,
+			release: releaseBody,
+		})
+		req.ContentLength = -1
+		req.Header.Set(HeaderRole, "full")
+
+		rec := httptest.NewRecorder()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			a.httpHandler().ServeHTTP(rec, req)
+		}()
+
+		waitSignal(t, probeStarted, "chunked GET /v1/models body probe start")
+		if upstreamHits.Load() != 0 {
+			t.Fatalf("upstreamHits=%d want 0 while blocked in body probe", upstreamHits.Load())
+		}
+		if got := a.counts.activeStreams(); got != 1 {
+			t.Fatalf("activeStreams=%d want 1 while blocked in body probe", got)
+		}
+
+		// Drain must report not drained / not safe to cutover while body probe is blocked.
+		res, err := a.handleDrain(context.Background(), wire.DrainParams{Action: wire.DrainActionDrain})
+		if err != nil {
+			t.Fatalf("drain: %v", err)
+		}
+		if res.Drained || res.SafeToCutover || res.Resumed {
+			t.Fatalf("drain during body probe = %+v, want Drained=false SafeToCutover=false", res)
+		}
+
+		statusRes, err := a.handleDrain(context.Background(), wire.DrainParams{Action: wire.DrainActionStatus})
+		if err != nil {
+			t.Fatalf("drain status: %v", err)
+		}
+		if statusRes.Drained || statusRes.SafeToCutover {
+			t.Fatalf("drain status during body probe = %+v, want Drained=false SafeToCutover=false", statusRes)
+		}
+
+		// New GET /v1/models requests while draining must fail fast with 503 without probing body.
+		for _, tc := range []struct {
+			name    string
+			chunked bool
+		}{
+			{name: "empty_get_models", chunked: false},
+			{name: "chunked_get_models", chunked: true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var newReq *http.Request
+				var blockedBody *blockingProbeBody
+				if tc.chunked {
+					neverReleased := make(chan struct{})
+					blockedBody = &blockingProbeBody{release: neverReleased}
+					newReq = httptest.NewRequest(http.MethodGet, "/v1/models", blockedBody)
+					newReq.ContentLength = -1
+				} else {
+					newReq = testRequest(http.MethodGet, "/v1/models", "", fullHeaders())
+				}
+				newReq.Header.Set(HeaderRole, "full")
+
+				newRec := serveRecorder(a.relay, newReq)
+				if newRec.Code != http.StatusServiceUnavailable {
+					t.Fatalf("status=%d want 503 body=%s", newRec.Code, newRec.Body.String())
+				}
+				if got := newRec.Header().Get("Retry-After"); got != "5" {
+					t.Fatalf("Retry-After=%q want 5", got)
+				}
+				var env relayErrorEnvelope
+				if err := json.Unmarshal(newRec.Body.Bytes(), &env); err != nil {
+					t.Fatalf("decode error envelope: %v", err)
+				}
+				if env.Error.Type != "relay_draining" {
+					t.Fatalf("error.type=%q want relay_draining", env.Error.Type)
+				}
+				if blockedBody != nil && blockedBody.reads.Load() != 0 {
+					t.Fatalf("draining GET /v1/models probed body %d times, want 0", blockedBody.reads.Load())
+				}
+			})
+		}
+
+		// Release the body probe to EOF: the admitted request finishes cleanly and drain completes.
+		close(releaseBody)
+		waitSignal(t, done, "admitted GET /v1/models completion")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("admitted GET /v1/models status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		if upstreamHits.Load() != 1 {
+			t.Fatalf("upstreamHits=%d want 1 after admitted GET /v1/models completed", upstreamHits.Load())
+		}
+		if got := a.counts.activeStreams(); got != 0 {
+			t.Fatalf("activeStreams=%d want 0 after completion", got)
+		}
+		if _, denied, ue := a.counts.snapshot(); denied != 0 || ue != 0 {
+			t.Fatalf("counters denied=%d upstreamErr=%d want 0/0", denied, ue)
+		}
+
+		finalRes, err := a.handleDrain(context.Background(), wire.DrainParams{Action: wire.DrainActionStatus})
+		if err != nil {
+			t.Fatalf("final drain status: %v", err)
+		}
+		if !finalRes.Drained || !finalRes.SafeToCutover || finalRes.Resumed {
+			t.Fatalf("final drain status = %+v, want Drained=true SafeToCutover=true", finalRes)
+		}
+	})
+
+	t.Run("chunked GET /v1/models rejected for non-empty body still releases drain lease", func(t *testing.T) {
+		var upstreamHits atomic.Int64
+		a := newDrainingApp(t, &upstreamHits)
+
+		probeStarted := make(chan struct{})
+		releaseBody := make(chan struct{})
+		req := httptest.NewRequest(http.MethodGet, "/v1/models", &blockingProbeBody{
+			started: probeStarted,
+			release: releaseBody,
+			payload: []byte("x"),
+		})
+		req.ContentLength = -1
+		req.Header.Set(HeaderRole, "full")
+
+		rec := httptest.NewRecorder()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			a.httpHandler().ServeHTTP(rec, req)
+		}()
+
+		waitSignal(t, probeStarted, "chunked non-empty GET /v1/models probe start")
+		res, err := a.handleDrain(context.Background(), wire.DrainParams{Action: wire.DrainActionDrain})
+		if err != nil {
+			t.Fatalf("drain: %v", err)
+		}
+		if res.Drained || res.SafeToCutover {
+			t.Fatalf("drain during non-empty body probe = %+v, want Drained=false SafeToCutover=false", res)
+		}
+
+		close(releaseBody)
+		waitSignal(t, done, "rejected GET /v1/models completion")
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("status=%d want 400 body=%s", rec.Code, rec.Body.String())
+		}
+		if upstreamHits.Load() != 0 {
+			t.Fatalf("upstreamHits=%d want 0 for rejected non-empty GET /v1/models", upstreamHits.Load())
+		}
+		if got := a.counts.activeStreams(); got != 0 {
+			t.Fatalf("activeStreams=%d want 0 after rejection", got)
+		}
+
+		finalRes, err := a.handleDrain(context.Background(), wire.DrainParams{Action: wire.DrainActionStatus})
+		if err != nil {
+			t.Fatalf("final drain status: %v", err)
+		}
+		if !finalRes.Drained || !finalRes.SafeToCutover {
+			t.Fatalf("final drain status after 400 = %+v, want Drained=true SafeToCutover=true", finalRes)
+		}
+	})
+}
+
 func TestEpochFencedPoolAndDrainSeededProperty(t *testing.T) {
 	origins := []string{
 		"https://alpha.example.com/v1",

@@ -405,12 +405,10 @@ func (rl *relay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if rest == "/v1/models" && r.Method == http.MethodGet {
-		if !rl.requireEmptyBody(w, r) {
-			return
-		}
-	}
-
+	// Acquire the drain lease and in-flight count before any blocking body
+	// read (such as chunked GET /v1/models probing) so concurrent Drain calls
+	// cannot report safe_to_cutover while a handler is still blocked on I/O,
+	// and new requests while draining fail fast with 503.
 	if rl.beginDrain != nil {
 		releaseDrain, ok := rl.beginDrain()
 		if !ok {
@@ -423,6 +421,12 @@ func (rl *relay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	rl.counts.inFlight.Add(1)
 	defer rl.counts.inFlight.Add(-1)
+
+	if rest == "/v1/models" && r.Method == http.MethodGet {
+		if !rl.requireEmptyBody(w, r) {
+			return
+		}
+	}
 
 	rl.proxy(w, r, snap, rest)
 }
