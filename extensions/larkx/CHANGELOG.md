@@ -1,5 +1,9 @@
 # larkx changelog
 
+## 0.24.1 - 2026-12-29
+
+- Restrict thread-page media refs to pictures and static stickers: file and voice entries are description-only (name, size, mime, duration) and a video keeps only its cover `thumb`, matching the connector thread-media contract (archive media refs are unchanged).
+
 ## 0.24.0 - 2026-12-29
 
 - Keep the resource key and Feishu metadata (name, size, MIME, duration and video cover) for inbound `FILE`, `AUDIO` and `MEDIA` messages in `normalize()`; pictures, stickers and rich-text post images are unchanged.
