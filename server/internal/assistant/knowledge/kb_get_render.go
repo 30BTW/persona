@@ -766,6 +766,7 @@ func renderKBGetCompact(
 	priority ...[]string,
 ) string {
 	meta, foldNotes := compactMetaJSON(kb.PromptMeta(kind, d.Meta), kind, restricted, d.Links, priority...)
+	reviewText, reviewFoldNote := foldCompactReview(reviewText)
 	var b strings.Builder
 	fmt.Fprintf(&b, "Path: %s\n\nmeta.json (compact):\n%s", d.Path, meta)
 	if foldNotes != "" {
@@ -775,6 +776,9 @@ func renderKBGetCompact(
 	b.WriteString(projectTreeTextFor(e, kind, d.ID, restricted, scopeHidden))
 	if reviewText != "" {
 		fmt.Fprintf(&b, "\n%s\n", reviewText)
+		if reviewFoldNote != "" {
+			b.WriteString(reviewFoldNote + "\n")
+		}
 	}
 	if d.Summary != "" {
 		clipped := textfmt.Clip(d.Summary, kbGetCompactSummaryCap)
@@ -924,6 +928,7 @@ func compactMetaJSON(raw []byte, kind string, restricted bool, links []kb.Entry,
 	foldList("items", kbGetCompactListCap, "")
 	foldList("projects", kbGetCompactListCap, kb.KindProject)
 	foldList("keywords", kbGetCompactListCap, "")
+	foldList("aliases", kbGetCompactListCap, "")
 
 	var indented bytes.Buffer
 	if json.Indent(&indented, bytes.TrimSpace(out), "", "  ") == nil {
@@ -934,6 +939,48 @@ func compactMetaJSON(raw []byte, kind string, restricted bool, links []kb.Entry,
 		noteText = strings.Join(notes, "\n") + "\n"
 	}
 	return out, noteText
+}
+
+// foldTopLevelRawList replaces a top-level JSON array of objects (or any raw values) with its first capN entries and
+// returns the standard fold note. It is the object-array counterpart of foldList in compactMetaJSON; meta.json keeps
+// its own arrays, while the project review block carries "sources" as []kbwire.ProjectSource.
+func foldTopLevelRawList(raw []byte, key string, capN int) ([]byte, string, bool) {
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(raw, &obj) != nil {
+		return raw, "", false
+	}
+	val, ok := obj[key]
+	if !ok {
+		return raw, "", false
+	}
+	var list []json.RawMessage
+	if json.Unmarshal(val, &list) != nil || len(list) <= capN {
+		return raw, "", false
+	}
+	shown := list[:capN]
+	short, err := json.Marshal(shown)
+	if err != nil {
+		return raw, "", false
+	}
+	replaced, ok := replaceTopKey(raw, key, short)
+	if !ok {
+		return raw, "", false
+	}
+	note := fmt.Sprintf("[%s folded: %d of %d shown; pass section=\"meta\" for full metadata]", key, len(shown), len(list))
+	return replaced, note, true
+}
+
+// foldCompactReview folds the provenance "sources" array written by WriteProjectReview in the compact view only.
+// section="meta" passes the review block through unchanged so callers keep the full source list.
+func foldCompactReview(reviewText string) (string, string) {
+	if reviewText == "" {
+		return reviewText, ""
+	}
+	out, note, ok := foldTopLevelRawList([]byte(reviewText), "sources", kbGetCompactListCap)
+	if !ok {
+		return reviewText, ""
+	}
+	return string(out), note
 }
 
 func writeTrimmedRecordingNote(b *strings.Builder, kind string, d *kb.Detail, loc *time.Location) {

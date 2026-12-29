@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/kbwire"
 )
 
 func TestKBGetRecentCharsBudget(t *testing.T) {
@@ -304,4 +305,115 @@ func TestRenderKBGetChatIncludesOwnerReactionReferences(t *testing.T) {
 	if strings.Contains(plainOut, "References (owner reactions):") {
 		t.Fatalf("plain chat should not render References section:\n%s", plainOut)
 	}
+}
+
+// TestKBGetCompactFoldsSourcesAndAliases keeps the compact overview bounded when a merged project carries dozens of
+// aliases and hundreds of linked sources, while section="meta" still returns every alias and source (#49368).
+func TestKBGetCompactFoldsSourcesAndAliases(t *testing.T) {
+	dir := t.TempDir()
+	st, err := kb.NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &kb.Engine{Store: st}
+	now := time.Now().UTC()
+
+	const aliasCount = 55
+	aliases := make([]string, aliasCount)
+	for i := range aliases {
+		aliases[i] = fmt.Sprintf("merged-alias-%03d", i)
+	}
+	if err := st.PutProject(&kb.Project{
+		Slug:    "omega",
+		Name:    "Omega Platform",
+		Kind:    "long",
+		Status:  "active",
+		Aliases: aliases,
+		Created: now,
+		Updated: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutProject(&kb.Project{
+		Slug:    "omega-child",
+		Name:    "Omega Child",
+		Kind:    "short",
+		Status:  "active",
+		Parent:  "omega",
+		Created: now,
+		Updated: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 40; i++ {
+		if err := st.AppendLog("omega", now.Add(time.Duration(i)*time.Minute), "chat", fmt.Sprintf("entry-%02d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// The provenance review block carries the synthesized ProjectSource array (kb_project_review.go).
+	const sourceCount = 301
+	sources := make([]kbwire.ProjectSource, sourceCount)
+	at := time.Date(2026, time.December, 29, 0, 0, 0, 0, time.UTC)
+	for i := range sources {
+		sources[i] = kbwire.ProjectSource{
+			ID:                      fmt.Sprintf("source-%03d", i),
+			URL:                     fmt.Sprintf("https://example.test/issue/%d", i),
+			Refs:                    []string{fmt.Sprintf("ref-%d", i)},
+			DeliveryState:           "delivered",
+			DeliveryAt:              &at,
+			EnvironmentVerification: "verified",
+		}
+	}
+	var review strings.Builder
+	WriteProjectReview(&review, i18n.En, "", nil, sources)
+
+	d, err := e.Get(kb.KindProject, "omega", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("compact folds aliases and sources within budget and keeps tree and log tail", func(t *testing.T) {
+		out := RenderKBGet(e, kb.KindProject, d, "compact", 0, 0, time.UTC, i18n.En, review.String(), nil, nil, nil)
+		if !strings.Contains(out, "[aliases folded: 10 of 55 shown; pass section=\"meta\" for full metadata]") {
+			t.Fatalf("compact view did not fold aliases:\n%s", out)
+		}
+		if !strings.Contains(out, "[sources folded: 10 of 301 shown; pass section=\"meta\" for full metadata]") {
+			t.Fatalf("compact view did not fold sources:\n%s", out)
+		}
+		if got := strings.Count(out, `"id":"source-`); got != kbGetCompactListCap {
+			t.Fatalf("compact source entries = %d, want %d:\n%s", got, kbGetCompactListCap, out)
+		}
+		if EstTokens(out) > 2500 {
+			t.Fatalf("compact view too large: %d est tokens:\n%s", EstTokens(out), out)
+		}
+		if !strings.Contains(out, "Project tree:") || !strings.Contains(out, "omega-child") {
+			t.Fatalf("compact view lost the project tree:\n%s", out)
+		}
+		if !strings.Contains(out, "log.md (latest 8):") || !strings.Contains(out, "entry-40") || strings.Contains(out, "entry-01") {
+			t.Fatalf("compact view log tail wrong:\n%s", out)
+		}
+	})
+
+	// The meta section body must not fold either list. RenderKBGet wraps it with the global GetMaxTokens transport
+	// ceiling (FitKBGet), which can truncate a 300-entry review block independently of folding; render the section
+	// body directly to assert the full metadata contract.
+	t.Run("meta keeps every source and alias unfolded", func(t *testing.T) {
+		out := renderKBGetMeta(e, kb.KindProject, d, review.String(), false, nil)
+		if strings.Contains(out, "folded:") {
+			t.Fatalf("meta view must not fold lists:\n%s", out)
+		}
+		if got := strings.Count(out, `"id":"source-`); got != sourceCount {
+			t.Fatalf("meta source entries = %d, want %d:\n%s", got, sourceCount, out)
+		}
+		if !strings.Contains(out, "source-300") {
+			t.Fatalf("meta view missing last source:\n%s", out)
+		}
+		if got := strings.Count(out, "merged-alias-"); got != aliasCount {
+			t.Fatalf("meta alias entries = %d, want %d:\n%s", got, aliasCount, out)
+		}
+		if !strings.Contains(out, "merged-alias-054") {
+			t.Fatalf("meta view missing last alias:\n%s", out)
+		}
+	})
 }
