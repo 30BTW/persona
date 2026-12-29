@@ -197,11 +197,19 @@ func (s *IMAP) ReadAttachmentWithValidity(ctx context.Context, accountID string,
 
 	var meta Attachment
 	err = s.withConn(ctx, a, "attachment "+mailbox, func(c *imapclient.Client) error {
-		// A reconnect starts a new stream, including a fresh byte budget.
-		if err := file.Truncate(0); err != nil {
-			return err
+		dst := &cappedSpool{file: file, left: limit}
+		reset := func() error {
+			if err := file.Truncate(0); err != nil {
+				return err
+			}
+			if _, err := file.Seek(0, io.SeekStart); err != nil {
+				return err
+			}
+			dst.left = limit
+			return nil
 		}
-		if _, err := file.Seek(0, io.SeekStart); err != nil {
+		// A reconnect starts a new stream, including a fresh byte budget.
+		if err := reset(); err != nil {
 			return err
 		}
 		sel, err := c.Select(mailbox, &imap.SelectOptions{ReadOnly: true}).Wait()
@@ -211,8 +219,7 @@ func (s *IMAP) ReadAttachmentWithValidity(ctx context.Context, accountID string,
 		if validity != 0 && sel.UIDValidity != validity {
 			return FailedAt("select "+mailbox, &UIDValidityError{Mailbox: mailbox, Expected: validity, Actual: sel.UIDValidity})
 		}
-		dst := &cappedSpool{file: file, left: limit}
-		part, err := fetchPart(c, imap.UID(uid), index, dst)
+		part, err := fetchPart(c, imap.UID(uid), index, dst, reset)
 		if err != nil {
 			return err
 		}
@@ -237,31 +244,94 @@ func (s *IMAP) ReadAttachmentWithValidity(ctx context.Context, accountID string,
 	return meta, read(meta, file)
 }
 
+type fetchPartStream interface {
+	nextMessage() fetchPartMessage
+	Close() error
+}
+
+type fetchPartMessage interface {
+	Next() imapclient.FetchItemData
+}
+
+type imapFetchPartStream struct {
+	cmd *imapclient.FetchCommand
+}
+
+func (s imapFetchPartStream) nextMessage() fetchPartMessage {
+	msg := s.cmd.Next()
+	if msg == nil {
+		return nil
+	}
+	return msg
+}
+
+func (s imapFetchPartStream) Close() error {
+	return s.cmd.Close()
+}
+
 // fetchPart requests only BODY.PEEK, available on IMAP4rev1. A UID can
 // follow the literal, so check it before releasing any of the spooled data.
-func fetchPart(c *imapclient.Client, uid imap.UID, index int, dst io.Writer) (Attachment, error) {
+// Unsolicited FETCH responses for other messages (RFC 3501 5.3/7.4.2) are
+// ignored, resetting the spool if a non-target literal arrived before UID.
+func fetchPart(c *imapclient.Client, uid imap.UID, index int, dst io.Writer, reset func() error) (Attachment, error) {
 	fetch := c.Fetch(imap.UIDSetNum(uid), &imap.FetchOptions{UID: true, BodySection: []*imap.FetchItemBodySection{{Peek: true}}})
+	return readFetchPart(imapFetchPartStream{cmd: fetch}, uid, index, dst, reset)
+}
+
+func readFetchPart(fetch fetchPartStream, uid imap.UID, index int, dst io.Writer, reset func() error) (Attachment, error) {
 	defer fetch.Close()
 	var meta Attachment
-	for message := fetch.Next(); message != nil; message = fetch.Next() {
-		var got imap.UID
+	for message := fetch.nextMessage(); message != nil; message = fetch.nextMessage() {
+		if meta.ID != "" {
+			continue
+		}
+		var (
+			got     imap.UID
+			part    Attachment
+			partErr error
+			sawBody bool
+			spooled bool
+		)
 		for item := message.Next(); item != nil; item = message.Next() {
 			switch item := item.(type) {
 			case imapclient.FetchItemDataUID:
 				got = item.UID
 			case imapclient.FetchItemDataBodySection:
-				if item.Literal == nil || meta.ID != "" {
-					return Attachment{}, errAttachmentNotFound
+				if got != 0 && got != uid {
+					if item.Literal != nil {
+						_, _ = io.Copy(io.Discard, item.Literal)
+					}
+					continue
 				}
-				part, err := spoolPart(item.Literal, index, dst)
+				if sawBody || item.Literal == nil {
+					if partErr == nil {
+						partErr = errAttachmentNotFound
+					}
+					continue
+				}
+				sawBody = true
+				spooled = true
+				p, err := spoolPart(item.Literal, index, dst)
 				if err != nil {
-					return Attachment{}, err
+					partErr = err
+					continue
 				}
-				meta = part
+				part = p
 			}
 		}
-		if got != uid {
-			return Attachment{}, errAttachmentNotFound
+		if got == 0 || got != uid {
+			if spooled && reset != nil {
+				if err := reset(); err != nil {
+					return Attachment{}, err
+				}
+			}
+			continue
+		}
+		if partErr != nil {
+			return Attachment{}, partErr
+		}
+		if part.ID != "" {
+			meta = part
 		}
 	}
 	if err := fetch.Close(); err != nil {
