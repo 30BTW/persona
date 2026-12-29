@@ -47,6 +47,8 @@ struct AssistantTopBar: View {
     #if os(iOS)
     @Environment(\.replySpeechContext) private var replySpeechContext
     @State private var renaming: Session?
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @StoredValue(CompactFloatingChromePrefs.enabledKey) private var compactFloatingChrome = CompactFloatingChromePrefs.enabledByDefault
     #endif
     /// In the shell (docs/apple/ios.md「New shell」) the middle is the Assistant | Agents switch; its Assistant opens this bar's menu.
     @Environment(\.shell) private var shell
@@ -297,7 +299,9 @@ struct AssistantTopBar: View {
         #if os(iOS)
         // Each branch is isolated in an `@inline(never)` `AnyView` segment so unoptimized Debug builds never
         // reserve stack slots for all branches simultaneously (`MainPagesStackTests`).
-        if usesPhoneChatHeader {
+        if usesCompactFloatingTopBar {
+            compactFloatingTopBar()
+        } else if usesPhoneChatHeader {
             phoneChatRow()
         } else if shell?.tabBar == true {
             moshiBar(compact: true, drawerEntry: true, shellScaled: true)
@@ -312,6 +316,70 @@ struct AssistantTopBar: View {
         if shell != nil { shellBar } else { classicBar }
         #endif
     }
+
+    #if os(iOS)
+    private var usesCompactFloatingTopBar: Bool {
+        CompactFloatingChromeState.showsAssistantCompactFloatingTopBar(
+            preferenceEnabled: compactFloatingChrome,
+            isCompactWidth: horizontalSizeClass == .compact,
+            sidebarIsColumn: sidebarIsColumn,
+            hasConversationKey: key != nil
+        )
+    }
+
+    /// Minimalist top-left floating Liquid Glass capsule for compact single-screen Persona conversations:
+    /// 1) Sidebar drawer button with waiting badge (+ long-press session actions),
+    /// 2) Context progress ring (taps open Session Info / Context details; offline shows status icon),
+    /// 3) `•••` More menu mounting full `AssistantTopBarMenuView`.
+    /// No `BarFog` and no full-width container so trailing empty space passes touches straight to the transcript.
+    @inline(never) private func compactFloatingTopBar() -> AnyView {
+        let link = model.connection.shown
+        let capsule = CompactFloatingTopCapsule {
+            Button {
+                Haptics.tap()
+                openSidebar()
+            } label: {
+                CompactFloatingTopIconLabel(
+                    symbol: Theme.Icon.sidebarMenu,
+                    font: Theme.Font.secondaryStrong
+                )
+            }
+            .buttonStyle(.plain)
+            .contextMenu {
+                if let key { sessionActions(key) }
+            }
+            .overlay(alignment: .topTrailing) { CompactFloatingWaitingDot() }
+            .accessibilityLabel(String(localized: "Chat History [Shell Components 60636b]"))
+            .accessibilityHint(key == nil ? "" : String(localized: "Touch and hold for conversation actions."))
+            .accessibilityIdentifier("assistant-sidebar-button")
+
+            CompactFloatingSessionContextRing(
+                key: key,
+                connection: link,
+                id: "assistant-top-context"
+            ) {
+                if link != .online {
+                    showLink = true
+                } else {
+                    showInfo = true
+                }
+            }
+
+            Menu { AssistantTopBarMenuView(bar: self, link: link) } label: {
+                CompactFloatingTopIconLabel(symbol: Theme.Icon.more)
+            }
+            .labelOnlyMenu()
+            .accessibilityLabel("More")
+            .accessibilityHint("Knowledge, details, copy directory and chat info")
+            .accessibilityIdentifier("assistant-top-more")
+            .connectionDetails($showLink)
+        }
+        .padding(.leading, max(Theme.Space.m, statusRow.leading))
+        .padding(.top, Self.topInset)
+        .task(id: hint) { await clearHint() }
+        return capsule.stackSegment()
+    }
+    #endif
 
     #if os(iOS)
     static func showsWorkingSubtitle(state: AgentState?, connection: ConnectionStatus.Phase) -> Bool {
