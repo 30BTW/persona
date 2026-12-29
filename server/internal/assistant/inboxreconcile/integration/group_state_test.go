@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -46,48 +47,48 @@ func TestDecideGroupReadAction(t *testing.T) {
 		want             inboxreconcile.GroupReadAction
 	}{
 		// Rule 1: own send or already self-replied always records Read only.
-		{"own_or_self_replied_action_with_conv", true, false, false, true, true, false, false, assistant.TierAction, inboxreconcile.GroupReadRecordOnly()},
-		{"own_or_self_replied_fyi_no_conv", true, false, false, false, false, false, false, assistant.TierFYI, inboxreconcile.GroupReadRecordOnly()},
+		{"own_or_self_replied_action_with_conv", true, false, false, true, true, false, false, record.TierAction, inboxreconcile.GroupReadRecordOnly()},
+		{"own_or_self_replied_fyi_no_conv", true, false, false, false, false, false, false, record.TierFYI, inboxreconcile.GroupReadRecordOnly()},
 		{"own_or_self_replied_noise_with_conv", true, false, false, true, true, false, false, assistant.TierNoise, inboxreconcile.GroupReadRecordOnly()},
 
 		// Rule 2: pending suggestion (any kind, including FYI conclusion or legacy draft) records Read only.
-		{"pending_suggestion_action_twin_on", false, true, false, true, true, false, false, assistant.TierAction, inboxreconcile.GroupReadRecordOnly()},
+		{"pending_suggestion_action_twin_on", false, true, false, true, true, false, false, record.TierAction, inboxreconcile.GroupReadRecordOnly()},
 		{"pending_suggestion_untriaged_twin_on", false, true, false, true, true, false, false, "", inboxreconcile.GroupReadRecordOnly()},
-		{"pending_suggestion_fyi_conclusion_with_conv", false, true, false, true, true, false, false, assistant.TierFYI, inboxreconcile.GroupReadRecordOnly()},
-		{"pending_suggestion_fyi_conclusion_twin_off", false, true, false, true, false, false, false, assistant.TierFYI, inboxreconcile.GroupReadRecordOnly()},
+		{"pending_suggestion_fyi_conclusion_with_conv", false, true, false, true, true, false, false, record.TierFYI, inboxreconcile.GroupReadRecordOnly()},
+		{"pending_suggestion_fyi_conclusion_twin_off", false, true, false, true, false, false, false, record.TierFYI, inboxreconcile.GroupReadRecordOnly()},
 		{"pending_suggestion_noise_no_conv", false, true, false, false, false, false, false, assistant.TierNoise, inboxreconcile.GroupReadRecordOnly()},
 
 		// Rule 3: active handling (looking, waiting, agent, active slot) records Read only.
-		{"handling_active_action", false, false, true, true, true, false, false, assistant.TierAction, inboxreconcile.GroupReadRecordOnly()},
+		{"handling_active_action", false, false, true, true, true, false, false, record.TierAction, inboxreconcile.GroupReadRecordOnly()},
 		{"handling_active_untriaged", false, false, true, true, true, false, false, "", inboxreconcile.GroupReadRecordOnly()},
-		{"handling_active_fyi_must_not_file", false, false, true, true, true, false, false, assistant.TierFYI, inboxreconcile.GroupReadRecordOnly()},
+		{"handling_active_fyi_must_not_file", false, false, true, true, true, false, false, record.TierFYI, inboxreconcile.GroupReadRecordOnly()},
 		{"handling_active_noise_must_not_file", false, false, true, true, false, false, false, assistant.TierNoise, inboxreconcile.GroupReadRecordOnly()},
-		{"handling_active_fyi_no_conv_must_not_file", false, false, true, false, true, false, false, assistant.TierFYI, inboxreconcile.GroupReadRecordOnly()},
+		{"handling_active_fyi_no_conv_must_not_file", false, false, true, false, true, false, false, record.TierFYI, inboxreconcile.GroupReadRecordOnly()},
 
 		// Rule 4: non-active FYI/Noise without suggestion, follow-up, or pending wake files regardless of conv or twin.
-		{"fyi_with_conv_twin_on_files", false, false, false, true, true, false, false, assistant.TierFYI, inboxreconcile.GroupReadFile()},
-		{"fyi_with_conv_twin_off_files", false, false, false, true, false, false, false, assistant.TierFYI, inboxreconcile.GroupReadFile()},
-		{"fyi_no_conv_twin_on_files", false, false, false, false, true, false, false, assistant.TierFYI, inboxreconcile.GroupReadFile()},
-		{"fyi_no_conv_twin_off_files", false, false, false, false, false, false, false, assistant.TierFYI, inboxreconcile.GroupReadFile()},
+		{"fyi_with_conv_twin_on_files", false, false, false, true, true, false, false, record.TierFYI, inboxreconcile.GroupReadFile()},
+		{"fyi_with_conv_twin_off_files", false, false, false, true, false, false, false, record.TierFYI, inboxreconcile.GroupReadFile()},
+		{"fyi_no_conv_twin_on_files", false, false, false, false, true, false, false, record.TierFYI, inboxreconcile.GroupReadFile()},
+		{"fyi_no_conv_twin_off_files", false, false, false, false, false, false, false, record.TierFYI, inboxreconcile.GroupReadFile()},
 		{"noise_with_conv_twin_on_files", false, false, false, true, true, false, false, assistant.TierNoise, inboxreconcile.GroupReadFile()},
 		{"noise_with_conv_twin_off_files", false, false, false, true, false, false, false, assistant.TierNoise, inboxreconcile.GroupReadFile()},
 		{"noise_no_conv_twin_off_files", false, false, false, false, false, false, false, assistant.TierNoise, inboxreconcile.GroupReadFile()},
 
 		// Rule 4 guards -> fall through to Rule 6 (RecordOnly) when follow or pending wake exists.
-		{"fyi_with_follow_record_only", false, false, false, true, true, true, false, assistant.TierFYI, inboxreconcile.GroupReadRecordOnly()},
-		{"fyi_no_conv_with_follow_record_only", false, false, false, false, false, true, false, assistant.TierFYI, inboxreconcile.GroupReadRecordOnly()},
+		{"fyi_with_follow_record_only", false, false, false, true, true, true, false, record.TierFYI, inboxreconcile.GroupReadRecordOnly()},
+		{"fyi_no_conv_with_follow_record_only", false, false, false, false, false, true, false, record.TierFYI, inboxreconcile.GroupReadRecordOnly()},
 		{"noise_with_pending_wake_record_only", false, false, false, true, true, false, true, assistant.TierNoise, inboxreconcile.GroupReadRecordOnly()},
-		{"fyi_with_pending_wake_no_conv_record_only", false, false, false, false, true, false, true, assistant.TierFYI, inboxreconcile.GroupReadRecordOnly()},
+		{"fyi_with_pending_wake_no_conv_record_only", false, false, false, false, true, false, true, record.TierFYI, inboxreconcile.GroupReadRecordOnly()},
 
 		// Rule 5: non-active Action/untriaged with conv and twin on wakes.
-		{"action_with_conv_twin_on_wakes", false, false, false, true, true, false, false, assistant.TierAction, inboxreconcile.GroupReadWake()},
-		{"action_with_follow_and_conv_twin_on_wakes", false, false, false, true, true, true, false, assistant.TierAction, inboxreconcile.GroupReadWake()},
-		{"action_with_pending_wake_and_conv_twin_on_wakes", false, false, false, true, true, false, true, assistant.TierAction, inboxreconcile.GroupReadWake()},
+		{"action_with_conv_twin_on_wakes", false, false, false, true, true, false, false, record.TierAction, inboxreconcile.GroupReadWake()},
+		{"action_with_follow_and_conv_twin_on_wakes", false, false, false, true, true, true, false, record.TierAction, inboxreconcile.GroupReadWake()},
+		{"action_with_pending_wake_and_conv_twin_on_wakes", false, false, false, true, true, false, true, record.TierAction, inboxreconcile.GroupReadWake()},
 		{"untriaged_with_conv_twin_on_wakes", false, false, false, true, true, false, false, "", inboxreconcile.GroupReadWake()},
 
 		// Rule 6: otherwise record Read only.
-		{"action_no_conv_record_only", false, false, false, false, true, false, false, assistant.TierAction, inboxreconcile.GroupReadRecordOnly()},
-		{"action_with_conv_twin_off_record_only", false, false, false, true, false, false, false, assistant.TierAction, inboxreconcile.GroupReadRecordOnly()},
+		{"action_no_conv_record_only", false, false, false, false, true, false, false, record.TierAction, inboxreconcile.GroupReadRecordOnly()},
+		{"action_with_conv_twin_off_record_only", false, false, false, true, false, false, false, record.TierAction, inboxreconcile.GroupReadRecordOnly()},
 		{"untriaged_no_conv_record_only", false, false, false, false, true, false, false, "", inboxreconcile.GroupReadRecordOnly()},
 		{"untriaged_twin_off_record_only", false, false, false, true, false, false, false, "", inboxreconcile.GroupReadRecordOnly()},
 		{"unknown_tier_record_only", false, false, false, true, true, false, false, "unknown", inboxreconcile.GroupReadRecordOnly()},
@@ -133,17 +134,17 @@ func seedOpenGroupedStateItem(t *testing.T, st *failingReconcileStore, id, kind,
 		"updated_at": now,
 		"meta":       json.RawMessage(`{"messages":["m10"]}`),
 		"group":      map[string]any{"connector": groupStateTestSource, "thread": groupStateTestThread},
-		"chain":      []map[string]any{{"id": "c1", "at": now, "kind": assistant.ChainReceived, "text": "Received message"}},
+		"chain":      []map[string]any{{"id": "c1", "at": now, "kind": record.ChainReceived, "text": "Received message"}},
 		"chain_seq":  1,
 		"handling": map[string]any{
-			"owner":      assistant.HandlingOwner,
-			"state":      assistant.HandlingDone,
+			"owner":      record.HandlingOwner,
+			"state":      record.HandlingDone,
 			"machine_id": "server",
 			"session_id": "s-existing",
 			"since":      now,
 		},
 		"agent": map[string]any{
-			"state":      assistant.AgentSkipped,
+			"state":      record.AgentSkipped,
 			"machine_id": "server",
 			"session_id": "s-existing",
 			"of":         groupStateTestLast,
@@ -238,7 +239,7 @@ func TestGroupStateReadOnlyWithPendingSuggestionDoesNotWakeOrRetract(t *testing.
 		{
 			name: "suggest_todo_dm",
 			kind: assistant.KindDM,
-			tier: assistant.TierAction,
+			tier: record.TierAction,
 			overrides: map[string]any{
 				"suggest_seq": 1,
 				"suggestion": map[string]any{
@@ -248,27 +249,27 @@ func TestGroupStateReadOnlyWithPendingSuggestionDoesNotWakeOrRetract(t *testing.
 					"at":      now,
 				},
 			},
-			wantHandling: assistant.HandlingDone,
+			wantHandling: record.HandlingDone,
 		},
 		{
 			name: "suggest_reply_group",
 			kind: assistant.KindGroup,
-			tier: assistant.TierAction,
+			tier: record.TierAction,
 			overrides: map[string]any{
 				"suggest_seq": 1,
 				"suggestion": map[string]any{
 					"version": 1,
-					"kind":    assistant.SuggestReply,
+					"kind":    record.SuggestReply,
 					"text":    "Synthetic suggested reply",
 					"at":      now,
 				},
 			},
-			wantHandling: assistant.HandlingDone,
+			wantHandling: record.HandlingDone,
 		},
 		{
 			name: "suggest_agent_mention",
 			kind: assistant.KindMention,
-			tier: assistant.TierAction,
+			tier: record.TierAction,
 			overrides: map[string]any{
 				"suggest_seq": 1,
 				"suggestion": map[string]any{
@@ -278,12 +279,12 @@ func TestGroupStateReadOnlyWithPendingSuggestionDoesNotWakeOrRetract(t *testing.
 					"at":      now,
 				},
 			},
-			wantHandling: assistant.HandlingDone,
+			wantHandling: record.HandlingDone,
 		},
 		{
 			name: "suggest_handoff_bot",
 			kind: assistant.KindBot,
-			tier: assistant.TierAction,
+			tier: record.TierAction,
 			overrides: map[string]any{
 				"suggest_seq": 1,
 				"suggestion": map[string]any{
@@ -295,12 +296,12 @@ func TestGroupStateReadOnlyWithPendingSuggestionDoesNotWakeOrRetract(t *testing.
 					"at":         now,
 				},
 			},
-			wantHandling: assistant.HandlingDone,
+			wantHandling: record.HandlingDone,
 		},
 		{
 			name: "suggest_conclusion_fyi_stays_open",
 			kind: assistant.KindDM,
-			tier: assistant.TierFYI,
+			tier: record.TierFYI,
 			overrides: map[string]any{
 				"suggest_seq": 1,
 				"suggestion": map[string]any{
@@ -310,16 +311,16 @@ func TestGroupStateReadOnlyWithPendingSuggestionDoesNotWakeOrRetract(t *testing.
 					"at":      now,
 				},
 			},
-			wantHandling: assistant.HandlingDone,
+			wantHandling: record.HandlingDone,
 		},
 		{
 			name: "legacy_agent_drafted_no_handling",
 			kind: assistant.KindGroup,
-			tier: assistant.TierAction,
+			tier: record.TierAction,
 			overrides: map[string]any{
 				"handling": nil,
 				"agent": map[string]any{
-					"state":      assistant.AgentDrafted,
+					"state":      record.AgentDrafted,
 					"machine_id": "server",
 					"session_id": "s-existing",
 					"of":         groupStateTestLast,
@@ -353,7 +354,7 @@ func TestGroupStateReadOnlyWithPendingSuggestionDoesNotWakeOrRetract(t *testing.
 				if it.Handling != nil {
 					t.Fatalf("legacy draft unexpectedly gained handling: %+v", it.Handling)
 				}
-				if it.Agent == nil || it.Agent.State != assistant.AgentDrafted || it.Agent.Draft != "Synthetic legacy draft" {
+				if it.Agent == nil || it.Agent.State != record.AgentDrafted || it.Agent.Draft != "Synthetic legacy draft" {
 					t.Fatalf("legacy draft was modified: %+v", it.Agent)
 				}
 			} else {
@@ -383,11 +384,11 @@ func TestGroupStateRepliedStillWakesAndSupersedesSuggestion(t *testing.T) {
 	t.Run("replaceable_reply_superseded_and_on_demand_remembered", func(t *testing.T) {
 		st := &failingReconcileStore{}
 		itemID := "event-replied-reply"
-		seedOpenGroupedStateItem(t, st, itemID, assistant.KindDM, assistant.TierAction, map[string]any{
+		seedOpenGroupedStateItem(t, st, itemID, assistant.KindDM, record.TierAction, map[string]any{
 			"suggest_seq": 1,
 			"suggestion": map[string]any{
 				"version":   1,
-				"kind":      assistant.SuggestReply,
+				"kind":      record.SuggestReply,
 				"text":      "Superseded synthetic reply draft",
 				"on_demand": true,
 				"at":        now,
@@ -424,13 +425,13 @@ func TestGroupStateRepliedStillWakesAndSupersedesSuggestion(t *testing.T) {
 		if it.RepliedOf != groupStateTestLast {
 			t.Fatalf("replied_of = %q, want %q", it.RepliedOf, groupStateTestLast)
 		}
-		if !slices.ContainsFunc(it.Chain, func(e assistant.InboxChainEntry) bool {
-			return e.Kind == assistant.ChainSelfReplied && e.Via == groupStateTestSource &&
+		if !slices.ContainsFunc(it.Chain, func(e record.InboxChainEntry) bool {
+			return e.Kind == record.ChainSelfReplied && e.Via == groupStateTestSource &&
 				e.Link != nil && e.Link.Position == groupStateTestLast
 		}) {
 			t.Fatalf("missing self_replied chain entry: %+v", it.Chain)
 		}
-		if it.Handling == nil || it.Handling.State != assistant.HandlingLooking || it.Agent.Back != assistant.HandlingWaiting {
+		if it.Handling == nil || it.Handling.State != record.HandlingLooking || it.Agent.Back != record.HandlingWaiting {
 			t.Fatalf("handling=%+v agent.back=%q, want looking backed by waiting", it.Handling, it.Agent.Back)
 		}
 	})
@@ -438,7 +439,7 @@ func TestGroupStateRepliedStillWakesAndSupersedesSuggestion(t *testing.T) {
 	t.Run("fyi_conclusion_superseded_with_conversation", func(t *testing.T) {
 		st := &failingReconcileStore{}
 		itemID := "event-replied-fyi-with-conv"
-		seedOpenGroupedStateItem(t, st, itemID, assistant.KindDM, assistant.TierFYI, map[string]any{
+		seedOpenGroupedStateItem(t, st, itemID, assistant.KindDM, record.TierFYI, map[string]any{
 			"suggest_seq": 1,
 			"suggestion": map[string]any{
 				"version": 1,
@@ -472,7 +473,7 @@ func TestGroupStateRepliedStillWakesAndSupersedesSuggestion(t *testing.T) {
 		if it.Follow == nil || it.Follow.CheckAt == nil {
 			t.Fatalf("replied did not synthesize default follow after clearing FYI conclusion: %+v", it.Follow)
 		}
-		if it.Handling == nil || it.Handling.State != assistant.HandlingLooking || it.Agent.Back != assistant.HandlingWaiting {
+		if it.Handling == nil || it.Handling.State != record.HandlingLooking || it.Agent.Back != record.HandlingWaiting {
 			t.Fatalf("handling=%+v agent.back=%q, want looking backed by waiting", it.Handling, it.Agent.Back)
 		}
 	})
@@ -490,7 +491,7 @@ func TestGroupStateRepliedStillWakesAndSupersedesSuggestion(t *testing.T) {
 	}{
 		{
 			name: "suggest_todo_preserved",
-			tier: assistant.TierAction,
+			tier: record.TierAction,
 			suggestion: map[string]any{
 				"version": 1,
 				"kind":    assistant.SuggestTodo,
@@ -503,7 +504,7 @@ func TestGroupStateRepliedStillWakesAndSupersedesSuggestion(t *testing.T) {
 		},
 		{
 			name: "suggest_handoff_preserved",
-			tier: assistant.TierAction,
+			tier: record.TierAction,
 			suggestion: map[string]any{
 				"version":    1,
 				"kind":       assistant.SuggestHandoff,
@@ -518,7 +519,7 @@ func TestGroupStateRepliedStillWakesAndSupersedesSuggestion(t *testing.T) {
 		},
 		{
 			name: "suggest_agent_preserved_and_autostart_disarmed",
-			tier: assistant.TierAction,
+			tier: record.TierAction,
 			suggestion: map[string]any{
 				"version":       1,
 				"kind":          assistant.SuggestAgent,
@@ -533,15 +534,15 @@ func TestGroupStateRepliedStillWakesAndSupersedesSuggestion(t *testing.T) {
 		},
 		{
 			name: "suggest_reply_handback_preserved_with_existing_follow_reset",
-			tier: assistant.TierAction,
+			tier: record.TierAction,
 			suggestion: map[string]any{
 				"version":  1,
-				"kind":     assistant.SuggestReply,
+				"kind":     record.SuggestReply,
 				"text":     "Confirm next step with owner",
 				"handback": true,
 				"at":       now,
 			},
-			wantKind:           assistant.SuggestReply,
+			wantKind:           record.SuggestReply,
 			wantStatus:         assistant.StatusAction,
 			wantNow:            assistant.NowDecide,
 			withExistingFollow: true,
@@ -602,7 +603,7 @@ func TestGroupStateRepliedStillWakesAndSupersedesSuggestion(t *testing.T) {
 			} else if it.Follow != nil {
 				t.Fatalf("non-replaceable suggestion synthesized unexpected follow: %+v", it.Follow)
 			}
-			if it.Handling == nil || it.Handling.State != assistant.HandlingLooking || it.Agent.Back != assistant.HandlingDone {
+			if it.Handling == nil || it.Handling.State != record.HandlingLooking || it.Agent.Back != record.HandlingDone {
 				t.Fatalf("handling=%+v agent.back=%q, want looking backed by done", it.Handling, it.Agent.Back)
 			}
 			listed := it.Listed()
@@ -625,7 +626,7 @@ func TestGroupStateRepliedStillWakesAndSupersedesSuggestion(t *testing.T) {
 				t.Fatalf("recap-only inbox_suggest failed: %+v", res)
 			}
 			after := readStoredInboxItem(t, st, itemID)
-			if after.Handling == nil || after.Handling.State != assistant.HandlingDone {
+			if after.Handling == nil || after.Handling.State != record.HandlingDone {
 				t.Fatalf("recap-only did not restore HandlingDone: %+v", after.Handling)
 			}
 			if after.Suggestion == nil || after.Suggestion.Kind != tc.wantKind {
@@ -640,7 +641,7 @@ func TestGroupStateRepliedStillWakesAndSupersedesSuggestion(t *testing.T) {
 	t.Run("no_conversation_preserves_non_replaceable_suggestion", func(t *testing.T) {
 		st := &failingReconcileStore{}
 		itemID := "event-replied-no-conv-agent"
-		seedOpenGroupedStateItem(t, st, itemID, assistant.KindDM, assistant.TierAction, map[string]any{
+		seedOpenGroupedStateItem(t, st, itemID, assistant.KindDM, record.TierAction, map[string]any{
 			"handling":    nil,
 			"agent":       nil,
 			"suggest_seq": 1,
@@ -680,7 +681,7 @@ func TestGroupStateRepliedStillWakesAndSupersedesSuggestion(t *testing.T) {
 	t.Run("no_conversation_fyi_conclusion_archives_as_replied", func(t *testing.T) {
 		st := &failingReconcileStore{}
 		itemID := "event-replied-no-conv-fyi"
-		seedOpenGroupedStateItem(t, st, itemID, assistant.KindDM, assistant.TierFYI, map[string]any{
+		seedOpenGroupedStateItem(t, st, itemID, assistant.KindDM, record.TierFYI, map[string]any{
 			"handling":    nil,
 			"agent":       nil,
 			"suggest_seq": 1,
@@ -740,7 +741,7 @@ func TestGroupStateRepliedStillWakesAndSupersedesSuggestion(t *testing.T) {
 			t.Run(fc.name, func(t *testing.T) {
 				st := &failingReconcileStore{}
 				itemID := "event-replied-follow-clears-" + fc.name
-				seedOpenGroupedStateItem(t, st, itemID, assistant.KindDM, assistant.TierAction, map[string]any{
+				seedOpenGroupedStateItem(t, st, itemID, assistant.KindDM, record.TierAction, map[string]any{
 					"suggest_seq": 1,
 					"suggestion":  fc.suggestion,
 				})
@@ -779,7 +780,7 @@ func TestGroupStateRepliedStillWakesAndSupersedesSuggestion(t *testing.T) {
 				if after.Suggestion != nil {
 					t.Fatalf("recap+follow did not clear superseded %s suggestion: %+v", fc.name, after.Suggestion)
 				}
-				if after.Handling == nil || after.Handling.State != assistant.HandlingWaiting {
+				if after.Handling == nil || after.Handling.State != record.HandlingWaiting {
 					t.Fatalf("handling = %+v, want waiting", after.Handling)
 				}
 				if after.Follow == nil || after.Follow.CheckAt == nil || after.Follow.Who != "Teammate" {
@@ -796,16 +797,16 @@ func TestGroupStateRepliedStillWakesAndSupersedesSuggestion(t *testing.T) {
 	t.Run("reply_suggestion_preserved_beside_recap_and_follow", func(t *testing.T) {
 		st := &failingReconcileStore{}
 		itemID := "event-reply-beside-follow"
-		seedOpenGroupedStateItem(t, st, itemID, assistant.KindDM, assistant.TierAction, map[string]any{
+		seedOpenGroupedStateItem(t, st, itemID, assistant.KindDM, record.TierAction, map[string]any{
 			"suggest_seq": 1,
 			"suggestion": map[string]any{
 				"version": 1,
-				"kind":    assistant.SuggestReply,
+				"kind":    record.SuggestReply,
 				"text":    "Synthetic reply draft kept beside follow",
 				"at":      now,
 			},
 			"agent": map[string]any{
-				"state":           assistant.AgentRunning,
+				"state":           record.AgentRunning,
 				"machine_id":      "server",
 				"session_id":      "s-existing",
 				"of":              groupStateTestLast,
@@ -828,7 +829,7 @@ func TestGroupStateRepliedStillWakesAndSupersedesSuggestion(t *testing.T) {
 			t.Fatalf("follow beside reply failed: %+v", res)
 		}
 		after := readStoredInboxItem(t, st, itemID)
-		if after.Suggestion == nil || after.Suggestion.Kind != assistant.SuggestReply {
+		if after.Suggestion == nil || after.Suggestion.Kind != record.SuggestReply {
 			t.Fatalf("follow unexpectedly cleared reply suggestion: %+v", after.Suggestion)
 		}
 		if after.Follow == nil || after.Follow.Who != "Teammate" {
@@ -893,46 +894,46 @@ func TestGroupStateReadOnlyDuringActiveHandlingRecordsOnly(t *testing.T) {
 	}{
 		{
 			name: "looking_action",
-			tier: assistant.TierAction,
+			tier: record.TierAction,
 			overrides: map[string]any{
 				"handling": map[string]any{
-					"owner":      assistant.HandlingOwner,
-					"state":      assistant.HandlingLooking,
+					"owner":      record.HandlingOwner,
+					"state":      record.HandlingLooking,
 					"machine_id": "server",
 					"session_id": "s-existing",
 					"since":      startedAt,
 				},
 				"agent": map[string]any{
-					"state":      assistant.AgentRunning,
+					"state":      record.AgentRunning,
 					"machine_id": "server",
 					"session_id": "s-existing",
 					"of":         groupStateTestLast,
 					"started_at": startedAt,
 				},
 			},
-			wantHandling:       assistant.HandlingLooking,
-			wantAgentState:     assistant.AgentRunning,
+			wantHandling:       record.HandlingLooking,
+			wantAgentState:     record.AgentRunning,
 			wantSessionID:      "s-existing",
 			checkStartedAtKeep: true,
 		},
 		{
 			name: "looking_preserves_pending_started_and_back",
-			tier: assistant.TierAction,
+			tier: record.TierAction,
 			overrides: map[string]any{
 				"handling": map[string]any{
-					"owner":      assistant.HandlingOwner,
-					"state":      assistant.HandlingLooking,
+					"owner":      record.HandlingOwner,
+					"state":      record.HandlingLooking,
 					"machine_id": "server",
 					"session_id": "s-existing",
 					"since":      startedAt,
 				},
 				"agent": map[string]any{
-					"state":      assistant.AgentRunning,
+					"state":      record.AgentRunning,
 					"machine_id": "server",
 					"session_id": "s-existing",
 					"of":         groupStateTestLast,
 					"started_at": startedAt,
-					"back":       assistant.HandlingWaiting,
+					"back":       record.HandlingWaiting,
 					"wake":       true,
 					"pending": []map[string]any{{
 						"name":     prompts.NoteSelfReplied,
@@ -941,10 +942,10 @@ func TestGroupStateReadOnlyDuringActiveHandlingRecordsOnly(t *testing.T) {
 					}},
 				},
 			},
-			wantHandling:       assistant.HandlingLooking,
-			wantAgentState:     assistant.AgentRunning,
+			wantHandling:       record.HandlingLooking,
+			wantAgentState:     record.AgentRunning,
 			wantSessionID:      "s-existing",
-			wantBack:           assistant.HandlingWaiting,
+			wantBack:           record.HandlingWaiting,
 			wantWake:           true,
 			wantPendingName:    prompts.NoteSelfReplied,
 			wantPendingText:    "2026-12-10 09:00",
@@ -952,35 +953,35 @@ func TestGroupStateReadOnlyDuringActiveHandlingRecordsOnly(t *testing.T) {
 		},
 		{
 			name: "looking_fyi_not_filed_mid_turn",
-			tier: assistant.TierFYI,
+			tier: record.TierFYI,
 			overrides: map[string]any{
 				"handling": map[string]any{
-					"owner":      assistant.HandlingOwner,
-					"state":      assistant.HandlingLooking,
+					"owner":      record.HandlingOwner,
+					"state":      record.HandlingLooking,
 					"machine_id": "server",
 					"session_id": "s-existing",
 					"since":      startedAt,
 				},
 				"agent": map[string]any{
-					"state":      assistant.AgentRunning,
+					"state":      record.AgentRunning,
 					"machine_id": "server",
 					"session_id": "s-existing",
 					"of":         groupStateTestLast,
 					"started_at": startedAt,
 				},
 			},
-			wantHandling:       assistant.HandlingLooking,
-			wantAgentState:     assistant.AgentRunning,
+			wantHandling:       record.HandlingLooking,
+			wantAgentState:     record.AgentRunning,
 			wantSessionID:      "s-existing",
 			checkStartedAtKeep: true,
 		},
 		{
 			name: "legacy_running_fyi_not_filed_mid_turn",
-			tier: assistant.TierFYI,
+			tier: record.TierFYI,
 			overrides: map[string]any{
 				"handling": nil,
 				"agent": map[string]any{
-					"state":      assistant.AgentRunning,
+					"state":      record.AgentRunning,
 					"machine_id": "server",
 					"session_id": "s-existing",
 					"of":         groupStateTestLast,
@@ -988,17 +989,17 @@ func TestGroupStateReadOnlyDuringActiveHandlingRecordsOnly(t *testing.T) {
 				},
 			},
 			wantHandling:       "",
-			wantAgentState:     assistant.AgentRunning,
+			wantAgentState:     record.AgentRunning,
 			wantSessionID:      "s-existing",
 			checkStartedAtKeep: true,
 		},
 		{
 			name: "legacy_running_fyi_without_session_not_filed_mid_start",
-			tier: assistant.TierFYI,
+			tier: record.TierFYI,
 			overrides: map[string]any{
 				"handling": nil,
 				"agent": map[string]any{
-					"state":      assistant.AgentRunning,
+					"state":      record.AgentRunning,
 					"machine_id": "server",
 					"session_id": "",
 					"of":         groupStateTestLast,
@@ -1006,7 +1007,7 @@ func TestGroupStateReadOnlyDuringActiveHandlingRecordsOnly(t *testing.T) {
 				},
 			},
 			wantHandling:       "",
-			wantAgentState:     assistant.AgentRunning,
+			wantAgentState:     record.AgentRunning,
 			wantSessionID:      "",
 			checkStartedAtKeep: true,
 		},
@@ -1079,7 +1080,7 @@ func TestGroupStateReadOnlyNonActiveFYIAndNoiseFilingBoundary(t *testing.T) {
 	}{
 		{
 			name:        "fyi_with_conv_done_twin_on_files",
-			tier:        assistant.TierFYI,
+			tier:        record.TierFYI,
 			twinEnabled: true,
 			wantFiled:   true,
 		},
@@ -1091,17 +1092,17 @@ func TestGroupStateReadOnlyNonActiveFYIAndNoiseFilingBoundary(t *testing.T) {
 		},
 		{
 			name:        "fyi_with_conv_done_twin_off_files",
-			tier:        assistant.TierFYI,
+			tier:        record.TierFYI,
 			twinEnabled: false,
 			wantFiled:   true,
 		},
 		{
 			name:        "fyi_with_conv_failed_twin_on_files",
-			tier:        assistant.TierFYI,
+			tier:        record.TierFYI,
 			twinEnabled: true,
 			overrides: map[string]any{
 				"handling": map[string]any{
-					"owner":      assistant.HandlingOwner,
+					"owner":      record.HandlingOwner,
 					"state":      assistant.HandlingFailed,
 					"machine_id": "server",
 					"session_id": "s-existing",
@@ -1112,7 +1113,7 @@ func TestGroupStateReadOnlyNonActiveFYIAndNoiseFilingBoundary(t *testing.T) {
 		},
 		{
 			name:        "fyi_with_follow_stays_open",
-			tier:        assistant.TierFYI,
+			tier:        record.TierFYI,
 			twinEnabled: true,
 			overrides: map[string]any{
 				"follow": map[string]any{
@@ -1129,7 +1130,7 @@ func TestGroupStateReadOnlyNonActiveFYIAndNoiseFilingBoundary(t *testing.T) {
 			twinEnabled: true,
 			overrides: map[string]any{
 				"agent": map[string]any{
-					"state":       assistant.AgentSkipped,
+					"state":       record.AgentSkipped,
 					"machine_id":  "server",
 					"session_id":  "s-existing",
 					"of":          groupStateTestLast,
@@ -1140,11 +1141,11 @@ func TestGroupStateReadOnlyNonActiveFYIAndNoiseFilingBoundary(t *testing.T) {
 		},
 		{
 			name:        "fyi_with_pending_wake_stays_open",
-			tier:        assistant.TierFYI,
+			tier:        record.TierFYI,
 			twinEnabled: true,
 			overrides: map[string]any{
 				"agent": map[string]any{
-					"state":      assistant.AgentSkipped,
+					"state":      record.AgentSkipped,
 					"machine_id": "server",
 					"session_id": "s-existing",
 					"of":         groupStateTestLast,
@@ -1155,17 +1156,17 @@ func TestGroupStateReadOnlyNonActiveFYIAndNoiseFilingBoundary(t *testing.T) {
 		},
 		{
 			name:        "fyi_with_queued_agent_no_conv_stays_open",
-			tier:        assistant.TierFYI,
+			tier:        record.TierFYI,
 			twinEnabled: true,
 			overrides: map[string]any{
 				"handling": nil,
 				"agent": map[string]any{
-					"state":       assistant.AgentQueued,
+					"state":       record.AgentQueued,
 					"retry_after": retryAfter,
 				},
 			},
 			wantFiled:      false,
-			wantAgentState: assistant.AgentQueued,
+			wantAgentState: record.AgentQueued,
 		},
 	}
 
@@ -1225,9 +1226,9 @@ func TestGroupStateReadOnlyPreservesLegitimateActionSelfReadWake(t *testing.T) {
 		tier     string
 		handling string
 	}{
-		{"action_handling_done", assistant.TierAction, assistant.HandlingDone},
-		{"action_handling_failed", assistant.TierAction, assistant.HandlingFailed},
-		{"untriaged_handling_done", "", assistant.HandlingDone},
+		{"action_handling_done", record.TierAction, record.HandlingDone},
+		{"action_handling_failed", record.TierAction, assistant.HandlingFailed},
+		{"untriaged_handling_done", "", record.HandlingDone},
 	}
 
 	for _, tc := range cases {
@@ -1236,7 +1237,7 @@ func TestGroupStateReadOnlyPreservesLegitimateActionSelfReadWake(t *testing.T) {
 			itemID := "event-wake-" + tc.name
 			seedOpenGroupedStateItem(t, st, itemID, assistant.KindGroup, tc.tier, map[string]any{
 				"handling": map[string]any{
-					"owner":      assistant.HandlingOwner,
+					"owner":      record.HandlingOwner,
 					"state":      tc.handling,
 					"machine_id": "server",
 					"session_id": "s-existing",
@@ -1262,7 +1263,7 @@ func TestGroupStateReadOnlyPreservesLegitimateActionSelfReadWake(t *testing.T) {
 			if !it.Read || it.DoneAt != nil || it.DoneBy != "" {
 				t.Fatalf("unexpected state after self_read wake: read=%v done_at=%v done_by=%q", it.Read, it.DoneAt, it.DoneBy)
 			}
-			if it.Handling == nil || it.Handling.State != assistant.HandlingLooking || it.Agent.Back != tc.handling {
+			if it.Handling == nil || it.Handling.State != record.HandlingLooking || it.Agent.Back != tc.handling {
 				t.Fatalf("handling=%+v back=%q, want looking backed by %q", it.Handling, it.Agent.Back, tc.handling)
 			}
 
@@ -1346,11 +1347,11 @@ func TestShouldClearFollowOnSuggest(t *testing.T) {
 		{"handoff_preserves_task", true, assistant.SuggestHandoff, "", false, w.FollowTargetTask, false},
 		{"agent_clears_default", true, assistant.SuggestAgent, "", false, "", true},
 		{"agent_preserves_external_entity", true, assistant.SuggestAgent, "", false, w.FollowTargetExternalEntity, false},
-		{"reply_clears_default", true, assistant.SuggestReply, "", false, "", true},
-		{"reply_handback_preserves_default", true, assistant.SuggestReply, "", true, "", false},
-		{"reply_handback_preserves_counterparty", true, assistant.SuggestReply, "", true, w.FollowTargetCounterparty, false},
-		{"reply_preserves_task", true, assistant.SuggestReply, "", false, w.FollowTargetTask, false},
-		{"handoff_turn_reply_keeps_counterparty_follow", false, assistant.SuggestReply, "", false, w.FollowTargetCounterparty, false},
+		{"reply_clears_default", true, record.SuggestReply, "", false, "", true},
+		{"reply_handback_preserves_default", true, record.SuggestReply, "", true, "", false},
+		{"reply_handback_preserves_counterparty", true, record.SuggestReply, "", true, w.FollowTargetCounterparty, false},
+		{"reply_preserves_task", true, record.SuggestReply, "", false, w.FollowTargetTask, false},
+		{"handoff_turn_reply_keeps_counterparty_follow", false, record.SuggestReply, "", false, w.FollowTargetCounterparty, false},
 		{"handoff_turn_agent_keeps_default_follow", false, assistant.SuggestAgent, "", false, "", false},
 		{"handoff_turn_conclusion_fyi_keeps_follow", false, assistant.SuggestConclusion, "fyi", false, w.FollowTargetCounterparty, false},
 		{"handoff_turn_conclusion_done_clears_counterparty", false, assistant.SuggestConclusion, "done", false, w.FollowTargetCounterparty, true},
@@ -1374,8 +1375,8 @@ func TestShouldClearSuggestionOnFollowAndRecapBackState(t *testing.T) {
 		want     bool
 	}{
 		{"empty_kind", "", false, false},
-		{"reply_non_handback_kept", assistant.SuggestReply, false, false},
-		{"reply_handback_kept", assistant.SuggestReply, true, false},
+		{"reply_non_handback_kept", record.SuggestReply, false, false},
+		{"reply_handback_kept", record.SuggestReply, true, false},
 		{"todo_cleared", assistant.SuggestTodo, false, true},
 		{"todo_handback_kept", assistant.SuggestTodo, true, false},
 		{"handoff_cleared", assistant.SuggestHandoff, false, true},
@@ -1391,16 +1392,16 @@ func TestShouldClearSuggestionOnFollowAndRecapBackState(t *testing.T) {
 		})
 	}
 
-	if got := inboxreconcile.ResolveRecapOnlyBackState(assistant.HandlingWaiting, false, assistant.HandlingLooking, assistant.HandlingFailed, assistant.HandlingDone); got != assistant.HandlingWaiting {
+	if got := inboxreconcile.ResolveRecapOnlyBackState(record.HandlingWaiting, false, record.HandlingLooking, assistant.HandlingFailed, record.HandlingDone); got != record.HandlingWaiting {
 		t.Fatalf("ResolveRecapOnlyBackState(waiting, no sug) = %q, want waiting", got)
 	}
-	if got := inboxreconcile.ResolveRecapOnlyBackState(assistant.HandlingWaiting, true, assistant.HandlingLooking, assistant.HandlingFailed, assistant.HandlingDone); got != assistant.HandlingDone {
+	if got := inboxreconcile.ResolveRecapOnlyBackState(record.HandlingWaiting, true, record.HandlingLooking, assistant.HandlingFailed, record.HandlingDone); got != record.HandlingDone {
 		t.Fatalf("ResolveRecapOnlyBackState(waiting, with sug) = %q, want done", got)
 	}
-	if got := inboxreconcile.ResolveRecapOnlyBackState(assistant.HandlingLooking, false, assistant.HandlingLooking, assistant.HandlingFailed, assistant.HandlingDone); got != assistant.HandlingDone {
+	if got := inboxreconcile.ResolveRecapOnlyBackState(record.HandlingLooking, false, record.HandlingLooking, assistant.HandlingFailed, record.HandlingDone); got != record.HandlingDone {
 		t.Fatalf("ResolveRecapOnlyBackState(looking) = %q, want done", got)
 	}
-	if got := inboxreconcile.ResolveRecapOnlyBackState(assistant.HandlingFailed, false, assistant.HandlingLooking, assistant.HandlingFailed, assistant.HandlingDone); got != assistant.HandlingDone {
+	if got := inboxreconcile.ResolveRecapOnlyBackState(assistant.HandlingFailed, false, record.HandlingLooking, assistant.HandlingFailed, record.HandlingDone); got != record.HandlingDone {
 		t.Fatalf("ResolveRecapOnlyBackState(failed) = %q, want done", got)
 	}
 	if inboxreconcile.SuggestHasWrite("", false, false, "  ", "", "\t", 0) {
@@ -1482,8 +1483,8 @@ func TestGroupStateSelfRepliedSuggestClearsSyntheticFollow(t *testing.T) {
 		},
 		{
 			name:       "suggest_reply_non_handback_clears_synthetic_follow",
-			payload:    map[string]any{"kind": assistant.SuggestReply, "text": "Follow-up reply for new question", "recap": "Drafted follow-up"},
-			wantKind:   assistant.SuggestReply,
+			payload:    map[string]any{"kind": record.SuggestReply, "text": "Follow-up reply for new question", "recap": "Drafted follow-up"},
+			wantKind:   record.SuggestReply,
 			wantStatus: assistant.StatusAction,
 			wantNow:    assistant.NowConfirmReply,
 		},
@@ -1501,8 +1502,8 @@ func TestGroupStateSelfRepliedSuggestClearsSyntheticFollow(t *testing.T) {
 		},
 		{
 			name:           "suggest_reply_handback_preserves_follow",
-			payload:        map[string]any{"kind": assistant.SuggestReply, "handback": true, "text": "Confirm next step before sending", "recap": "Waiting on confirmation"},
-			wantKind:       assistant.SuggestReply,
+			payload:        map[string]any{"kind": record.SuggestReply, "handback": true, "text": "Confirm next step before sending", "recap": "Waiting on confirmation"},
+			wantKind:       record.SuggestReply,
 			wantStatus:     assistant.StatusAction,
 			wantNow:        assistant.NowDecide,
 			wantFollowKept: true,
@@ -1513,7 +1514,7 @@ func TestGroupStateSelfRepliedSuggestClearsSyntheticFollow(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			st := &failingReconcileStore{}
 			itemID := "event-follow-clear-" + tc.name
-			seedOpenGroupedStateItem(t, st, itemID, assistant.KindDM, assistant.TierAction, nil)
+			seedOpenGroupedStateItem(t, st, itemID, assistant.KindDM, record.TierAction, nil)
 			svc, hub := newGroupStateTestService(t, st, true)
 			if tc.seedHandoff {
 				if err := st.PutSetting(t.Context(), "assistant", map[string]any{"machine_id": "server", "main": "s-main"}); err != nil {
@@ -1591,7 +1592,7 @@ func TestGroupStateSelfRepliedSuggestClearsSyntheticFollow(t *testing.T) {
 		st := &failingReconcileStore{}
 		itemID := "event-follow-task-target"
 		checkAt := now.Add(48 * time.Hour)
-		seedOpenGroupedStateItem(t, st, itemID, assistant.KindDM, assistant.TierAction, map[string]any{
+		seedOpenGroupedStateItem(t, st, itemID, assistant.KindDM, record.TierAction, map[string]any{
 			"follow": map[string]any{
 				"who":         "Linked task",
 				"next":        "Wait for task completion",
@@ -1600,7 +1601,7 @@ func TestGroupStateSelfRepliedSuggestClearsSyntheticFollow(t *testing.T) {
 				"task_id":     "todo_1",
 			},
 			"agent": map[string]any{
-				"state":           assistant.AgentRunning,
+				"state":           record.AgentRunning,
 				"machine_id":      "server",
 				"session_id":      "s-existing",
 				"of":              groupStateTestLast,
@@ -1649,10 +1650,10 @@ func TestGroupStateSelfRepliedSuggestClearsSyntheticFollow(t *testing.T) {
 		st := &failingReconcileStore{}
 		itemID := "event-handoff-keeps-follow"
 		checkAt := now.Add(18 * time.Hour)
-		seedOpenGroupedStateItem(t, st, itemID, assistant.KindDM, assistant.TierAction, map[string]any{
+		seedOpenGroupedStateItem(t, st, itemID, assistant.KindDM, record.TierAction, map[string]any{
 			"handling": map[string]any{
-				"owner":      assistant.HandlingOwner,
-				"state":      assistant.HandlingWaiting,
+				"owner":      record.HandlingOwner,
+				"state":      record.HandlingWaiting,
 				"machine_id": "server",
 				"session_id": "s-existing",
 				"since":      now,
@@ -1674,7 +1675,7 @@ func TestGroupStateSelfRepliedSuggestClearsSyntheticFollow(t *testing.T) {
 
 		argsHandoff, _ := json.Marshal(map[string]any{
 			"item":  itemID,
-			"kind":  assistant.SuggestReply,
+			"kind":  record.SuggestReply,
 			"text":  "Proposed reply from handed-off session",
 			"recap": "Handed-off session drafted a reply",
 		})
@@ -1684,10 +1685,10 @@ func TestGroupStateSelfRepliedSuggestClearsSyntheticFollow(t *testing.T) {
 			t.Fatalf("handoff inbox_suggest failed: %+v", res)
 		}
 		mid := readStoredInboxItem(t, st, itemID)
-		if mid.Suggestion == nil || mid.Suggestion.Kind != assistant.SuggestReply {
+		if mid.Suggestion == nil || mid.Suggestion.Kind != record.SuggestReply {
 			t.Fatalf("handoff suggestion not recorded: %+v", mid.Suggestion)
 		}
-		if mid.Handling == nil || mid.Handling.State != assistant.HandlingWaiting {
+		if mid.Handling == nil || mid.Handling.State != record.HandlingWaiting {
 			t.Fatalf("handoff suggestion altered waiting handling: %+v", mid.Handling)
 		}
 		if mid.Follow == nil || mid.Follow.CheckAt == nil || !mid.Follow.CheckAt.Equal(checkAt) {
@@ -1703,7 +1704,7 @@ func TestGroupStateSelfRepliedSuggestClearsSyntheticFollow(t *testing.T) {
 		if after.Suggestion != nil {
 			t.Fatalf("rejected suggestion remained: %+v", after.Suggestion)
 		}
-		if after.Handling == nil || after.Handling.State != assistant.HandlingWaiting {
+		if after.Handling == nil || after.Handling.State != record.HandlingWaiting {
 			t.Fatalf("handling after reject = %+v, want waiting", after.Handling)
 		}
 		if after.Follow == nil || after.Follow.CheckAt == nil || !after.Follow.CheckAt.Equal(checkAt) {

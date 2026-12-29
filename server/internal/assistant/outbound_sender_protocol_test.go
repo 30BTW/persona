@@ -20,6 +20,7 @@ import (
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/cardanswer"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
 	"github.com/nwverse/persona/server/internal/assistant/sessionreview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -1417,11 +1418,11 @@ esac
 			// /senders endpoint: resolved @Alice Chen excluded from hint; unresolved @Carol present, localized to Accept-Language.
 			h.f.setHello(func(hello *Hello) { hello.Locale = string(i18n.ZhHans) })
 			h.Service.inbox.Hold()
-			h.Service.inbox.look().Items()["lark:real_hint"] = &InboxItem{
+			h.Service.inbox.look().Items()["lark:real_hint"] = &record.InboxItem{
 				ID: "lark:real_hint", Source: "lark", Kind: KindGroup, Last: "700999", UpdatedAt: time.Now().UTC(),
 				Lark: &InboxLark{AccountID: 2, FeedID: "700123456", ReplyTo: "700999"},
-				Suggestion: &InboxSuggestion{
-					Version: 1, Kind: SuggestReply, Text: "@Alice Chen @Carol please check",
+				Suggestion: &record.InboxSuggestion{
+					Version: 1, Kind: record.SuggestReply, Text: "@Alice Chen @Carol please check",
 					Mentions: []InboxMention{{ID: "7000000000000000001", Name: "Alice Chen"}, {ID: "7000000000000000002", Name: "Carol"}},
 				},
 			}
@@ -1503,19 +1504,19 @@ esac
 		mux := h.routes()
 		now := time.Now().UTC()
 		h.Service.inbox.Hold()
-		h.Service.inbox.look().Items()["lark:resolved_confirm"] = &InboxItem{
+		h.Service.inbox.look().Items()["lark:resolved_confirm"] = &record.InboxItem{
 			ID: "lark:resolved_confirm", Source: "lark", Kind: KindGroup, Last: "700999", UpdatedAt: now,
 			Lark: &InboxLark{AccountID: 2, FeedID: "700123456", ReplyTo: "700999"},
-			Suggestion: &InboxSuggestion{
-				Version: 1, Kind: SuggestReply, Text: "请@Alice Chen看下",
+			Suggestion: &record.InboxSuggestion{
+				Version: 1, Kind: record.SuggestReply, Text: "请@Alice Chen看下",
 				Mentions: []InboxMention{{ID: "7000000000000000001", Name: "Alice Chen"}},
 			},
 		}
-		h.Service.inbox.look().Items()["larkcli:native_reply"] = &InboxItem{
+		h.Service.inbox.look().Items()["larkcli:native_reply"] = &record.InboxItem{
 			ID: "larkcli:native_reply", Source: "larkcli", Kind: KindGroup, Last: "om_syn_1", UpdatedAt: now,
 			Connector: &InboxConnector{Thread: "larkcli:chat:oc_synthetic_group", CanReply: true},
-			Suggestion: &InboxSuggestion{
-				Version: 1, Kind: SuggestReply, Text: "请@Alice Chen、@Bob 和 @Helper Bot确认",
+			Suggestion: &record.InboxSuggestion{
+				Version: 1, Kind: record.SuggestReply, Text: "请@Alice Chen、@Bob 和 @Helper Bot确认",
 				Mentions: []InboxMention{{ID: "7000000000000000001", Name: "Alice Chen"}, {ID: "ou_synthetic_bob_direct", Name: "Bob"}},
 			},
 		}

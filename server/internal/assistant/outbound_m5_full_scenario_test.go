@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
 	"github.com/nwverse/persona/server/internal/assistant/cardanswer"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -1656,7 +1657,7 @@ func TestMessageSendM5Pass1SecurityReviewRegressions(t *testing.T) {
 			}
 		})
 		h3.Service.inbox.Hold()
-		h3.Service.inbox.look().Items()["custom:1"] = &InboxItem{
+		h3.Service.inbox.look().Items()["custom:1"] = &record.InboxItem{
 			ID: "custom:1", Source: "customim", Last: "msg_secret_1", Summary: "Cached preview that must not refill",
 			Lark: &InboxLark{FeedID: "741234567890", ReplyTo: "msg_secret_1", IsGroup: true},
 		}
@@ -1712,19 +1713,19 @@ func TestMessageSendM5Pass1SecurityReviewRegressions(t *testing.T) {
 		tOld := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 		tNew := tOld.Add(time.Minute)
 		h.Service.inbox.Hold()
-		h.Service.inbox.look().Items()["other_ch"] = &InboxItem{
+		h.Service.inbox.look().Items()["other_ch"] = &record.InboxItem{
 			ID: "other_ch", Source: "slack", Last: "m_tie", Summary: "Wrong channel family",
 			UpdatedAt: tNew.Add(time.Hour), Lark: &InboxLark{FeedID: "741234567890", ReplyTo: "m_tie", IsGroup: true},
 		}
-		h.Service.inbox.look().Items()["lark_old"] = &InboxItem{
+		h.Service.inbox.look().Items()["lark_old"] = &record.InboxItem{
 			ID: "lark_old", Source: "lark", Last: "m_tie", Summary: "Older preview",
 			UpdatedAt: tOld, Lark: &InboxLark{FeedID: "741234567890", ReplyTo: "m_tie", IsGroup: true},
 		}
-		h.Service.inbox.look().Items()["lark_tie_b"] = &InboxItem{
+		h.Service.inbox.look().Items()["lark_tie_b"] = &record.InboxItem{
 			ID: "lark_tie_b", Source: "lark", Last: "m_tie", Summary: "Tie B preview",
 			UpdatedAt: tNew, Lark: &InboxLark{FeedID: "741234567890", ReplyTo: "m_tie", IsGroup: true},
 		}
-		h.Service.inbox.look().Items()["lark_tie_a"] = &InboxItem{
+		h.Service.inbox.look().Items()["lark_tie_a"] = &record.InboxItem{
 			ID: "lark_tie_a", Source: "lark", Last: "m_tie", Summary: "Tie A preview",
 			UpdatedAt: tNew, Lark: &InboxLark{FeedID: "741234567890", ReplyTo: "m_tie", IsGroup: true},
 		}

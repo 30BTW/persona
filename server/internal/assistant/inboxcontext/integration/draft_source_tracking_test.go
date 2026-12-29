@@ -163,10 +163,10 @@ func newDraftProvenanceHarness(t *testing.T, st *draftServiceMemStore, draftText
 	return svc, st, hub, setText
 }
 
-func seedDraftProvenanceItem(t *testing.T, st *draftServiceMemStore, id string, edit func(*assistant.InboxItem)) *assistant.InboxItem {
+func seedDraftProvenanceItem(t *testing.T, st *draftServiceMemStore, id string, edit func(*record.InboxItem)) *record.InboxItem {
 	t.Helper()
 	now := time.Now().UTC().Truncate(time.Second)
-	it := &assistant.InboxItem{
+	it := &record.InboxItem{
 		ID:        id,
 		Source:    "example",
 		Kind:      assistant.KindDM,
@@ -176,7 +176,7 @@ func seedDraftProvenanceItem(t *testing.T, st *draftServiceMemStore, id string, 
 		Preview:   "Can you share the update?",
 		Context:   "Alex Example: Can you share the update?",
 		Last:      "m1",
-		Tier:      assistant.TierAction,
+		Tier:      record.TierAction,
 		StartedAt: now,
 		UpdatedAt: now,
 		Connector: &assistant.InboxConnector{Thread: "thread-" + id, CanReply: true},
@@ -188,13 +188,13 @@ func seedDraftProvenanceItem(t *testing.T, st *draftServiceMemStore, id string, 
 	return it
 }
 
-func loadStoredInboxItem(t *testing.T, st *draftServiceMemStore, id string) *assistant.InboxItem {
+func loadStoredInboxItem(t *testing.T, st *draftServiceMemStore, id string) *record.InboxItem {
 	t.Helper()
 	raw, ok, err := st.InboxItem(t.Context(), id)
 	if err != nil || !ok {
 		t.Fatalf("load stored item %s: ok=%v err=%v", id, ok, err)
 	}
-	var it assistant.InboxItem
+	var it record.InboxItem
 	if err := json.Unmarshal(raw, &it); err != nil {
 		t.Fatalf("decode stored item %s: %v", id, err)
 	}
@@ -209,7 +209,7 @@ type expectedHandlingChainEvent struct {
 // verifyDraftHandlingChain parses the serialized chain array directly (never inspecting suggestion
 // fields or raw JSON substrings) and verifies each ChainHandling entry's exact localized text and detail.
 func verifyDraftHandlingChain(rawPayload string, want []expectedHandlingChainEvent) error {
-	var parsed assistant.InboxItem
+	var parsed record.InboxItem
 	if err := json.Unmarshal([]byte(rawPayload), &parsed); err != nil {
 		return fmt.Errorf("decode chain payload: %w", err)
 	}
@@ -235,7 +235,7 @@ func verifyDraftHandlingChain(rawPayload string, want []expectedHandlingChainEve
 
 // preChangeSameReplySuggestion models the upstream comparison, including both publisher fields.
 func preChangeSameReplySuggestion(a, b *record.InboxSuggestion, ignoreDraftingProvenance bool) bool {
-	if a == nil || b == nil || a.Kind != assistant.SuggestReply || b.Kind != assistant.SuggestReply || a.Handback || b.Handback {
+	if a == nil || b == nil || a.Kind != record.SuggestReply || b.Kind != record.SuggestReply || a.Handback || b.Handback {
 		return false
 	}
 	x, y := *a, *b
@@ -264,7 +264,7 @@ func preChangeSameReplySuggestion(a, b *record.InboxSuggestion, ignoreDraftingPr
 
 // simulatePreChangeStorageDecode removes the two fields unknown to the
 // previous reader before loading the remaining row into the current service.
-func simulatePreChangeStorageDecode(t *testing.T, raw []byte) *assistant.InboxItem {
+func simulatePreChangeStorageDecode(t *testing.T, raw []byte) *record.InboxItem {
 	t.Helper()
 	var row map[string]any
 	decoder := json.NewDecoder(bytes.NewReader(raw))
@@ -287,7 +287,7 @@ func simulatePreChangeStorageDecode(t *testing.T, raw []byte) *assistant.InboxIt
 	if err != nil {
 		t.Fatal(err)
 	}
-	var it assistant.InboxItem
+	var it record.InboxItem
 	if err := json.Unmarshal(legacy, &it); err != nil {
 		t.Fatal(err)
 	}
@@ -296,7 +296,7 @@ func simulatePreChangeStorageDecode(t *testing.T, raw []byte) *assistant.InboxIt
 
 // preChangeUncertainReplyOperation checks the match used by inheritReplyUncertainty
 // for these fixtures, which have no mentions and keep a frozen proposal.
-func preChangeUncertainReplyOperation(it *assistant.InboxItem, g *assistant.InboxSuggestion, text string) *assistant.InboxSuggestionAttempt {
+func preChangeUncertainReplyOperation(it *record.InboxItem, g *record.InboxSuggestion, text string) *record.InboxSuggestionAttempt {
 	if g == nil {
 		return nil
 	}
@@ -639,26 +639,26 @@ func TestExtensionOnDemandDraftDedupSendingUnknownAndReload(t *testing.T) {
 		const itemID = "example:dedup-reload-sending-inherit"
 		st := newDraftServiceMemStore()
 		now := time.Now().UTC().Truncate(time.Second)
-		seedDraftProvenanceItem(t, st, itemID, func(it *assistant.InboxItem) {
+		seedDraftProvenanceItem(t, st, itemID, func(it *record.InboxItem) {
 			target := record.SuggestionReplyTarget(it)
-			policySnap := &assistant.InboxReplyPolicySnapshot{
+			policySnap := &record.InboxReplyPolicySnapshot{
 				Category:       "ordinary_coordination",
 				Route:          "owner_draft",
 				ContentVersion: record.ReplyPolicyContentVersion(it),
 				PolicyRevision: "test-v1",
 			}
-			v1 := &assistant.InboxSuggestion{
+			v1 := &record.InboxSuggestion{
 				Version:     1,
-				Kind:        assistant.SuggestReply,
+				Kind:        record.SuggestReply,
 				Text:        replyText,
 				At:          now.Add(-time.Minute),
 				SourceOf:    target,
 				ReplyPolicy: policySnap,
 			}
 			v1.SetDraftAttribution(false, "ext-alpha", "Extension Alpha")
-			v2 := &assistant.InboxSuggestion{
+			v2 := &record.InboxSuggestion{
 				Version:     2,
-				Kind:        assistant.SuggestReply,
+				Kind:        record.SuggestReply,
 				Text:        replyText,
 				At:          now,
 				SourceOf:    target,
@@ -668,7 +668,7 @@ func TestExtensionOnDemandDraftDedupSendingUnknownAndReload(t *testing.T) {
 			it.SuggestSeq = 2
 			it.Suggestion = v2
 			it.ReplyPolicy = policySnap
-			it.SuggestionAttempts = []*assistant.InboxSuggestionAttempt{{
+			it.SuggestionAttempts = []*record.InboxSuggestionAttempt{{
 				Version:  1,
 				Status:   record.SuggestionSending,
 				Text:     replyText,
@@ -700,17 +700,17 @@ func TestExtensionOnDemandDraftLegacyAndRollbackCompatibility(t *testing.T) {
 		const itemID = "example:legacy-unattributed"
 		st := newDraftServiceMemStore()
 		now := time.Now().UTC().Truncate(time.Second)
-		seedDraftProvenanceItem(t, st, itemID, func(it *assistant.InboxItem) {
+		seedDraftProvenanceItem(t, st, itemID, func(it *record.InboxItem) {
 			target := record.SuggestionReplyTarget(it)
-			policySnap := &assistant.InboxReplyPolicySnapshot{
+			policySnap := &record.InboxReplyPolicySnapshot{
 				Category:       "ordinary_coordination",
 				Route:          "owner_draft",
 				ContentVersion: record.ReplyPolicyContentVersion(it),
 				PolicyRevision: "test-v1",
 			}
-			legacySug := &assistant.InboxSuggestion{
+			legacySug := &record.InboxSuggestion{
 				Version:     1,
-				Kind:        assistant.SuggestReply,
+				Kind:        record.SuggestReply,
 				Text:        originalText,
 				At:          now,
 				SourceOf:    target,
@@ -720,7 +720,7 @@ func TestExtensionOnDemandDraftLegacyAndRollbackCompatibility(t *testing.T) {
 			it.SuggestSeq = 1
 			it.Suggestion = legacySug
 			it.ReplyPolicy = policySnap
-			it.SuggestionAttempts = []*assistant.InboxSuggestionAttempt{{
+			it.SuggestionAttempts = []*record.InboxSuggestionAttempt{{
 				Version:  1,
 				Status:   record.SuggestionUnknown,
 				Text:     originalText,
@@ -878,7 +878,7 @@ func TestInboxItemJSONKeepsDraftAttributionInStorageOnly(t *testing.T) {
 		g.SetDraftAttribution(false, "ext-"+caller, "Extension "+caller)
 		return g
 	}
-	seedDraftProvenanceItem(t, st, id, func(it *assistant.InboxItem) {
+	seedDraftProvenanceItem(t, st, id, func(it *record.InboxItem) {
 		it.DoneAt, it.DoneBy = &it.UpdatedAt, "user"
 		it.Suggestion = card(3, "current")
 		it.SuggestionAttempts = []*record.InboxSuggestionAttempt{

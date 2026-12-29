@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -89,12 +90,12 @@ func TestServiceInboxTimeoutCleansUpBlockedTwinAndPreservesRetry(t *testing.T) {
 		seedGenericDMItem(t, st, "example:chat:timeout-1", "chat:timeout-1", "Please check this request", now, func(row map[string]any) {
 			row["handling"] = map[string]any{
 				"owner":      "assistant",
-				"state":      assistant.HandlingLooking,
+				"state":      record.HandlingLooking,
 				"machine_id": "server",
 				"session_id": "twin-timeout-1",
 			}
 			row["agent"] = map[string]any{
-				"state":           assistant.AgentRunning,
+				"state":           record.AgentRunning,
 				"machine_id":      "server",
 				"session_id":      "twin-timeout-1",
 				"of":              "m1",
@@ -158,7 +159,7 @@ func TestServiceInboxTimeoutCleansUpBlockedTwinAndPreservesRetry(t *testing.T) {
 		waitUntil(t, "item marked HandlingFailed", func() bool {
 			it := getItemState(t, s, "example:chat:timeout-1")
 			h, _ := it["handling"].(map[string]any)
-			return h != nil && h["state"] == assistant.HandlingFailed
+			return h != nil && h["state"] == record.HandlingFailed
 		})
 
 		// 2. Residual pending approval card is rejected fail-closed with inbox_turn_timeout (never auto-approved!).
@@ -236,13 +237,13 @@ func TestServiceInboxTimeoutCleansUpBlockedTwinAndPreservesRetry(t *testing.T) {
 		now := time.Now().UTC()
 		started := now.Add(-20 * time.Minute)
 		seedGenericDMItem(t, st, "example:chat:sug-keep", "chat:sug-keep", "Keep standing suggestion", now, func(row map[string]any) {
-			row["handling"] = map[string]any{"owner": "assistant", "state": assistant.HandlingLooking, "machine_id": "server", "session_id": "twin-sug-keep"}
-			row["agent"] = map[string]any{"state": assistant.AgentRunning, "machine_id": "server", "session_id": "twin-sug-keep", "of": "m1", "processing_turn": "turn-sug", "started_at": started}
+			row["handling"] = map[string]any{"owner": "assistant", "state": record.HandlingLooking, "machine_id": "server", "session_id": "twin-sug-keep"}
+			row["agent"] = map[string]any{"state": record.AgentRunning, "machine_id": "server", "session_id": "twin-sug-keep", "of": "m1", "processing_turn": "turn-sug", "started_at": started}
 			row["suggestion"] = map[string]any{"version": 1, "kind": "reply", "text": "Existing draft"}
 		})
 		seedGenericDMItem(t, st, "example:chat:wait-keep", "chat:wait-keep", "Return to waiting", now, func(row map[string]any) {
-			row["handling"] = map[string]any{"owner": "assistant", "state": assistant.HandlingLooking, "machine_id": "server", "session_id": "twin-wait-keep"}
-			row["agent"] = map[string]any{"state": assistant.AgentRunning, "machine_id": "server", "session_id": "twin-wait-keep", "of": "m1", "processing_turn": "turn-wait", "back": assistant.HandlingWaiting, "started_at": started}
+			row["handling"] = map[string]any{"owner": "assistant", "state": record.HandlingLooking, "machine_id": "server", "session_id": "twin-wait-keep"}
+			row["agent"] = map[string]any{"state": record.AgentRunning, "machine_id": "server", "session_id": "twin-wait-keep", "of": "m1", "processing_turn": "turn-wait", "back": record.HandlingWaiting, "started_at": started}
 		})
 		hub := newTimeoutCleanupHub(assistantwire.InboxConfig{
 			Agent: assistantwire.InboxAgentConfig{Enabled: true, TimeoutMinutes: 15},
@@ -257,7 +258,7 @@ func TestServiceInboxTimeoutCleansUpBlockedTwinAndPreservesRetry(t *testing.T) {
 		waitUntil(t, "preserved branches settled", func() bool {
 			h1, _ := getItemState(t, s, "example:chat:sug-keep")["handling"].(map[string]any)
 			h2, _ := getItemState(t, s, "example:chat:wait-keep")["handling"].(map[string]any)
-			return h1 != nil && h1["state"] == assistant.HandlingDone && h2 != nil && h2["state"] == assistant.HandlingWaiting
+			return h1 != nil && h1["state"] == record.HandlingDone && h2 != nil && h2["state"] == record.HandlingWaiting
 		})
 		select {
 		case sid := <-hub.interruptDone:
@@ -272,8 +273,8 @@ func TestServiceInboxTimeoutCleansUpBlockedTwinAndPreservesRetry(t *testing.T) {
 		now := time.Now().UTC()
 		started := now.Add(-20 * time.Minute)
 		seedGenericDMItem(t, base, "example:chat:rollback-1", "chat:rollback-1", "Store down during sweep", now, func(row map[string]any) {
-			row["handling"] = map[string]any{"owner": "assistant", "state": assistant.HandlingLooking, "machine_id": "server", "session_id": "twin-rollback-1"}
-			row["agent"] = map[string]any{"state": assistant.AgentRunning, "machine_id": "server", "session_id": "twin-rollback-1", "of": "m1", "processing_turn": "turn-rb", "started_at": started}
+			row["handling"] = map[string]any{"owner": "assistant", "state": record.HandlingLooking, "machine_id": "server", "session_id": "twin-rollback-1"}
+			row["agent"] = map[string]any{"state": record.AgentRunning, "machine_id": "server", "session_id": "twin-rollback-1", "of": "m1", "processing_turn": "turn-rb", "started_at": started}
 		})
 		hub := newTimeoutCleanupHub(assistantwire.InboxConfig{
 			Agent: assistantwire.InboxAgentConfig{Enabled: true, TimeoutMinutes: 15},
@@ -291,7 +292,7 @@ func TestServiceInboxTimeoutCleansUpBlockedTwinAndPreservesRetry(t *testing.T) {
 		case <-time.After(150 * time.Millisecond):
 		}
 		h, _ := getItemState(t, s, "example:chat:rollback-1")["handling"].(map[string]any)
-		if h == nil || h["state"] != assistant.HandlingLooking {
+		if h == nil || h["state"] != record.HandlingLooking {
 			t.Fatalf("rolled-back item should remain HandlingLooking, got %+v", h)
 		}
 	})
@@ -308,8 +309,8 @@ func TestServiceInboxTimeoutCleansUpBlockedTwinAndPreservesRetry(t *testing.T) {
 		now := time.Now().UTC()
 		started := now.Add(-20 * time.Minute)
 		seedGenericDMItem(t, st, "example:chat:protected-1", "chat:protected-1", "Protected session test", now, func(row map[string]any) {
-			row["handling"] = map[string]any{"owner": "assistant", "state": assistant.HandlingLooking, "machine_id": "server", "session_id": "conv-main"}
-			row["agent"] = map[string]any{"state": assistant.AgentRunning, "machine_id": "server", "session_id": "conv-main", "of": "m1", "processing_turn": "turn-prot", "started_at": started}
+			row["handling"] = map[string]any{"owner": "assistant", "state": record.HandlingLooking, "machine_id": "server", "session_id": "conv-main"}
+			row["agent"] = map[string]any{"state": record.AgentRunning, "machine_id": "server", "session_id": "conv-main", "of": "m1", "processing_turn": "turn-prot", "started_at": started}
 		})
 		hub := newTimeoutCleanupHub(assistantwire.InboxConfig{
 			Agent: assistantwire.InboxAgentConfig{Enabled: true, TimeoutMinutes: 15},
@@ -322,7 +323,7 @@ func TestServiceInboxTimeoutCleansUpBlockedTwinAndPreservesRetry(t *testing.T) {
 		}
 		waitUntil(t, "protected item marked HandlingFailed", func() bool {
 			h, _ := getItemState(t, s, "example:chat:protected-1")["handling"].(map[string]any)
-			return h != nil && h["state"] == assistant.HandlingFailed
+			return h != nil && h["state"] == record.HandlingFailed
 		})
 		select {
 		case sid := <-hub.interruptDone:

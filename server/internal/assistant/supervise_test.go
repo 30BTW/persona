@@ -16,6 +16,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistant/feedwindow"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/task/supervision"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -1047,7 +1048,7 @@ func TestOwnerResultDeliveryDuringSupervision(t *testing.T) {
 				id := "connector:example"
 				requireSupervisionOK(t, s.inboxReady(ctx))
 				s.inbox.Hold()
-				s.inbox.look().Items()[id] = &InboxItem{ID: id, Kind: KindMention}
+				s.inbox.look().Items()[id] = &record.InboxItem{ID: id, Kind: KindMention}
 				s.inbox.Release()
 				if _, err := s.editTodo(ctx, todo.ID, db.TodoEdit{InboxItem: &id}); err != nil {
 					t.Fatal(err)

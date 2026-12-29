@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/ports"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
@@ -294,17 +295,17 @@ func TestInboxHandoffMainTargetTitleWritePathAcrossLocales(t *testing.T) {
 				locale:   string(lang),
 				sessions: map[string][]proto.Session{"server": sessions},
 			}
-			item := assistant.InboxItem{
+			item := record.InboxItem{
 				ID:        "mail:acc1:write-test",
 				Source:    "mail",
-				Kind:      assistant.KindMail,
+				Kind:      record.KindMail,
 				Title:     "Customer release question",
-				Tier:      assistant.TierAction,
+				Tier:      record.TierAction,
 				Last:      "uid1",
 				StartedAt: now.Add(-10 * time.Minute),
 				UpdatedAt: now.Add(-5 * time.Minute),
-				Handling:  &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingLooking, MachineID: "server", SessionID: "proc-1"},
-				Agent:     &assistant.InboxAgent{State: assistant.AgentRunning, MachineID: "server", SessionID: "proc-1", ProcessingTurn: "turn-1"},
+				Handling:  &assistant.InboxHandling{Owner: record.HandlingOwner, State: record.HandlingLooking, MachineID: "server", SessionID: "proc-1"},
+				Agent:     &record.InboxAgent{State: record.AgentRunning, MachineID: "server", SessionID: "proc-1", ProcessingTurn: "turn-1"},
 			}
 			st := &handoffMainTestStore{
 				failingReconcileStore: &failingReconcileStore{
@@ -375,7 +376,7 @@ func TestInboxHandoffMainTargetTitleWritePathAcrossLocales(t *testing.T) {
 			wantMain := i18n.T(lang, "assistant-conversations.main_chat")
 			callSuggest("m1", "Route to main")
 
-			detail := httpGetJSON[assistant.InboxItem](t, svc, "/api/v1/inbox/"+item.ID)
+			detail := httpGetJSON[record.InboxItem](t, svc, "/api/v1/inbox/"+item.ID)
 			if detail.Suggestion == nil || detail.Suggestion.Kind != assistant.SuggestHandoff ||
 				detail.Suggestion.SessionID != "m1" || detail.Suggestion.TargetTitle != wantMain {
 				t.Fatalf("detail suggestion = %+v, want target_title %q", detail.Suggestion, wantMain)
@@ -383,21 +384,21 @@ func TestInboxHandoffMainTargetTitleWritePathAcrossLocales(t *testing.T) {
 			if strings.Contains(detail.Suggestion.TargetTitle, "stale") {
 				t.Fatalf("main target_title leaked stale title: %q", detail.Suggestion.TargetTitle)
 			}
-			list := httpGetJSON[struct{ Items []assistant.InboxItem }](t, svc, "/api/v1/inbox?sources=all")
+			list := httpGetJSON[struct{ Items []record.InboxItem }](t, svc, "/api/v1/inbox?sources=all")
 			if len(list.Items) != 1 || list.Items[0].Suggestion == nil || list.Items[0].Suggestion.TargetTitle != wantMain {
 				t.Fatalf("list suggestion = %+v, want %q", list.Items, wantMain)
 			}
 
 			// Non-main leader keeps its direction title.
 			callSuggest("lead-1", "Route to leader")
-			leaderDetail := httpGetJSON[assistant.InboxItem](t, svc, "/api/v1/inbox/"+item.ID)
+			leaderDetail := httpGetJSON[record.InboxItem](t, svc, "/api/v1/inbox/"+item.ID)
 			if leaderDetail.Suggestion == nil || leaderDetail.Suggestion.TargetTitle != "Release Ops" {
 				t.Fatalf("leader suggestion = %+v, want Release Ops", leaderDetail.Suggestion)
 			}
 
 			// Non-main conversation without a direction name keeps its live session title.
 			callSuggest("lead-2", "Route to second leader")
-			lead2Detail := httpGetJSON[assistant.InboxItem](t, svc, "/api/v1/inbox/"+item.ID)
+			lead2Detail := httpGetJSON[record.InboxItem](t, svc, "/api/v1/inbox/"+item.ID)
 			if lead2Detail.Suggestion == nil || lead2Detail.Suggestion.TargetTitle != "Login fix chat" {
 				t.Fatalf("second leader suggestion = %+v, want Login fix chat", lead2Detail.Suggestion)
 			}
@@ -409,18 +410,18 @@ func TestInboxPersistedMainHandoffSuggestionSelfHealsAcrossRoutesAndLocaleChange
 	now := time.Now().UTC().Truncate(time.Second)
 	oldDone := now.Add(-15 * 24 * time.Hour)
 
-	makeItem := func(id, kind, machine, session, targetTitle string, doneAt *time.Time) assistant.InboxItem {
-		return assistant.InboxItem{
+	makeItem := func(id, kind, machine, session, targetTitle string, doneAt *time.Time) record.InboxItem {
+		return record.InboxItem{
 			ID:        id,
 			Source:    "mail",
-			Kind:      assistant.KindMail,
+			Kind:      record.KindMail,
 			Title:     "Item " + id,
-			Tier:      assistant.TierAction,
+			Tier:      record.TierAction,
 			Last:      "u1",
 			StartedAt: now.Add(-2 * time.Hour),
 			UpdatedAt: now.Add(-time.Hour),
 			DoneAt:    doneAt,
-			Suggestion: &assistant.InboxSuggestion{
+			Suggestion: &record.InboxSuggestion{
 				Version:     1,
 				Kind:        kind,
 				MachineID:   machine,
@@ -432,7 +433,7 @@ func TestInboxPersistedMainHandoffSuggestionSelfHealsAcrossRoutesAndLocaleChange
 		}
 	}
 
-	openItems := []assistant.InboxItem{
+	openItems := []record.InboxItem{
 		makeItem("item-main", assistant.SuggestHandoff, "server", "m1", "stale physical auto title", nil),
 		makeItem("item-rotated-seg", assistant.SuggestHandoff, "server", "m1-seg-retired", "stale retired segment title", nil),
 		makeItem("item-former-main", assistant.SuggestHandoff, "server", "m0-former", "stale former main title", nil),
@@ -492,9 +493,9 @@ func TestInboxPersistedMainHandoffSuggestionSelfHealsAcrossRoutesAndLocaleChange
 	checkAll := func(wantMain, wantLaterMain string) string {
 		t.Helper()
 		list := httpGetJSON[struct {
-			Items []assistant.InboxItem `json:"items"`
+			Items []record.InboxItem `json:"items"`
 		}](t, svc, "/api/v1/inbox?sources=all")
-		byID := map[string]assistant.InboxItem{}
+		byID := map[string]record.InboxItem{}
 		for _, it := range list.Items {
 			byID[it.ID] = it
 		}
@@ -513,19 +514,19 @@ func TestInboxPersistedMainHandoffSuggestionSelfHealsAcrossRoutesAndLocaleChange
 			if !ok || it.Suggestion == nil || it.Suggestion.TargetTitle != want {
 				t.Fatalf("list[%s] = %+v, want target_title %q", id, it.Suggestion, want)
 			}
-			det := httpGetJSON[assistant.InboxItem](t, svc, "/api/v1/inbox/"+id)
+			det := httpGetJSON[record.InboxItem](t, svc, "/api/v1/inbox/"+id)
 			if det.Suggestion == nil || det.Suggestion.TargetTitle != want {
 				t.Fatalf("detail[%s] = %+v, want target_title %q", id, det.Suggestion, want)
 			}
 		}
 
 		// History routes (done item only in DB, not in memory).
-		doneDetail := httpGetJSON[assistant.InboxItem](t, svc, "/api/v1/inbox/"+doneItem.ID)
+		doneDetail := httpGetJSON[record.InboxItem](t, svc, "/api/v1/inbox/"+doneItem.ID)
 		if doneDetail.Suggestion == nil || doneDetail.Suggestion.TargetTitle != wantMain {
 			t.Fatalf("done detail = %+v, want %q", doneDetail.Suggestion, wantMain)
 		}
 		donePage := httpGetJSON[struct {
-			Items []assistant.InboxItem `json:"items"`
+			Items []record.InboxItem `json:"items"`
 		}](t, svc, "/api/v1/inbox/done?sources=all")
 		if len(donePage.Items) != 1 || donePage.Items[0].Suggestion == nil || donePage.Items[0].Suggestion.TargetTitle != wantMain {
 			t.Fatalf("done page = %+v, want %q", donePage.Items, wantMain)
@@ -533,9 +534,9 @@ func TestInboxPersistedMainHandoffSuggestionSelfHealsAcrossRoutesAndLocaleChange
 
 		// Delta route matches and stays stable on repeat.
 		delta := httpGetJSON[struct {
-			Cursor string                `json:"cursor"`
-			Delta  bool                  `json:"delta"`
-			Items  []assistant.InboxItem `json:"items"`
+			Cursor string             `json:"cursor"`
+			Delta  bool               `json:"delta"`
+			Items  []record.InboxItem `json:"items"`
 		}](t, svc, "/api/v1/inbox?sources=all&since=0")
 		if delta.Cursor == "" || len(delta.Items) != len(wantTitles) {
 			t.Fatalf("delta initial: cursor=%q items=%d", delta.Cursor, len(delta.Items))
@@ -546,9 +547,9 @@ func TestInboxPersistedMainHandoffSuggestionSelfHealsAcrossRoutesAndLocaleChange
 			}
 		}
 		repeat := httpGetJSON[struct {
-			Cursor string                `json:"cursor"`
-			Delta  bool                  `json:"delta"`
-			Items  []assistant.InboxItem `json:"items"`
+			Cursor string             `json:"cursor"`
+			Delta  bool               `json:"delta"`
+			Items  []record.InboxItem `json:"items"`
 		}](t, svc, "/api/v1/inbox?sources=all&since="+delta.Cursor)
 		if !repeat.Delta || len(repeat.Items) != 0 {
 			t.Fatalf("repeat delta should be empty, got delta=%v items=%d", repeat.Delta, len(repeat.Items))
@@ -562,8 +563,8 @@ func TestInboxPersistedMainHandoffSuggestionSelfHealsAcrossRoutesAndLocaleChange
 	hub.setLocale("ja")
 	wantJa := i18n.T(i18n.Ja, "assistant-conversations.main_chat")
 	deltaJa := httpGetJSON[struct {
-		Delta bool                  `json:"delta"`
-		Items []assistant.InboxItem `json:"items"`
+		Delta bool               `json:"delta"`
+		Items []record.InboxItem `json:"items"`
 	}](t, svc, "/api/v1/inbox?sources=all&since="+cursorEn)
 	if !deltaJa.Delta || len(deltaJa.Items) != 3 {
 		t.Fatalf("locale switch delta: delta=%v items=%d (want 3 healed main items)", deltaJa.Delta, len(deltaJa.Items))
@@ -582,7 +583,7 @@ func TestInboxPersistedMainHandoffSuggestionSelfHealsAcrossRoutesAndLocaleChange
 	if !found {
 		t.Fatal("InboxItemJSON(item-main) returned not found")
 	}
-	var extItem assistant.InboxItem
+	var extItem record.InboxItem
 	if err := json.Unmarshal(itemRaw, &extItem); err != nil {
 		t.Fatalf("decode InboxItemJSON: %v", err)
 	}
@@ -613,8 +614,8 @@ func TestInboxPersistedMainHandoffSuggestionSelfHealsAcrossRoutesAndLocaleChange
 		t.Fatalf("PUT /api/v1/assistant = %d: %s", putRec.Code, putRec.Body.String())
 	}
 	deltaMain := httpGetJSON[struct {
-		Delta bool                  `json:"delta"`
-		Items []assistant.InboxItem `json:"items"`
+		Delta bool               `json:"delta"`
+		Items []record.InboxItem `json:"items"`
 	}](t, svc, "/api/v1/inbox?sources=all&since="+cursorZh)
 	if !deltaMain.Delta || len(deltaMain.Items) != 1 || deltaMain.Items[0].ID != "item-later-main" ||
 		deltaMain.Items[0].Suggestion == nil || deltaMain.Items[0].Suggestion.TargetTitle != wantZh {
@@ -626,7 +627,7 @@ func TestInboxPersistedMainHandoffSuggestionSelfHealsAcrossRoutesAndLocaleChange
 	st.setLogicalErr(errors.New("transient db error"))
 	hub.setLocale("en")
 	wantEn := i18n.T(i18n.En, "assistant-conversations.main_chat")
-	segDet := httpGetJSON[assistant.InboxItem](t, svc, "/api/v1/inbox/item-rotated-seg")
+	segDet := httpGetJSON[record.InboxItem](t, svc, "/api/v1/inbox/item-rotated-seg")
 	if segDet.Suggestion == nil || segDet.Suggestion.TargetTitle != wantEn {
 		t.Fatalf("retired segment lost healing during transient logical read error: %+v, want %q", segDet.Suggestion, wantEn)
 	}
@@ -642,7 +643,7 @@ func TestInboxPersistedMainHandoffSuggestionSelfHealsAcrossRoutesAndLocaleChange
 	if reopenRec.Code != http.StatusOK {
 		t.Fatalf("POST done(false) = %d: %s", reopenRec.Code, reopenRec.Body.String())
 	}
-	var reopened assistant.InboxItem
+	var reopened record.InboxItem
 	if err := json.Unmarshal(reopenRec.Body.Bytes(), &reopened); err != nil {
 		t.Fatalf("decode reopen response: %v\nbody=%s", err, reopenRec.Body.String())
 	}

@@ -7,14 +7,15 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
-func oldNoiseItem(id string, at time.Time) assistant.InboxItem {
+func oldNoiseItem(id string, at time.Time) record.InboxItem {
 	item := newItem(id, at)
-	item.Kind, item.Tier = assistant.KindMail, assistant.TierNoise
+	item.Kind, item.Tier = record.KindMail, assistant.TierNoise
 	return item
 }
 
@@ -25,19 +26,19 @@ func collectInbox(t *testing.T, s *assistant.Service, round w.InboxRound) {
 	}
 }
 
-func ageOutItems(t *testing.T, s *assistant.Service, path string) []assistant.InboxItem {
+func ageOutItems(t *testing.T, s *assistant.Service, path string) []record.InboxItem {
 	t.Helper()
 	return request[struct {
-		Items []assistant.InboxItem
+		Items []record.InboxItem
 	}](t, s, "GET", path, "", "", 200).Items
 }
 
-func checkAgedOut(t *testing.T, it assistant.InboxItem, updatedAt time.Time) {
+func checkAgedOut(t *testing.T, it record.InboxItem, updatedAt time.Time) {
 	t.Helper()
 	if it.DoneAt == nil || it.DoneBy != "aged_out" || it.Now != "done_aged_out" ||
 		it.Status != "" || !it.UpdatedAt.Equal(updatedAt) ||
-		!slices.ContainsFunc(it.Chain, func(e assistant.InboxChainEntry) bool {
-			return e.Kind == assistant.ChainDone && e.By == "aged_out" && e.At.Equal(*it.DoneAt)
+		!slices.ContainsFunc(it.Chain, func(e record.InboxChainEntry) bool {
+			return e.Kind == record.ChainDone && e.By == "aged_out" && e.At.Equal(*it.DoneAt)
 		}) {
 		t.Fatalf("aged-out row: %+v", it)
 	}
@@ -60,7 +61,7 @@ func TestInboxNoiseAgeOutPersistsAndCanBeUndone(t *testing.T) {
 		t.Fatalf("open rows before sweep: %+v", before)
 	}
 	for _, it := range before {
-		if it.DoneAt != nil || it.Status != assistant.StatusNoise || it.Now != assistant.NowFolded {
+		if it.DoneAt != nil || it.Status != record.StatusNoise || it.Now != record.NowFolded {
 			t.Fatalf("row before sweep: %+v", it)
 		}
 	}
@@ -104,8 +105,8 @@ func TestInboxNoiseAgeOutPersistsAndCanBeUndone(t *testing.T) {
 	for _, it := range reloaded {
 		checkAgedOut(t, it, old)
 		path := "/api/v1/inbox/" + it.ID + "/done"
-		reopened := request[assistant.InboxItem](t, restarted, "POST", path, `{"done":false}`, "", 200)
-		if reopened.DoneAt != nil || reopened.DoneBy != "" || reopened.Now != assistant.NowFolded {
+		reopened := request[record.InboxItem](t, restarted, "POST", path, `{"done":false}`, "", 200)
+		if reopened.DoneAt != nil || reopened.DoneBy != "" || reopened.Now != record.NowFolded {
 			t.Fatalf("undo age-out: %+v", reopened)
 		}
 	}
@@ -116,7 +117,7 @@ func TestInboxNoiseAgeOutPersistsAndCanBeUndone(t *testing.T) {
 		t.Fatalf("listed rows after undo and another sweep: %+v", reopened)
 	}
 	for _, it := range reopened {
-		if it.DoneAt != nil || it.DoneBy != "" || it.Now != assistant.NowFolded || !it.UpdatedAt.Equal(old) {
+		if it.DoneAt != nil || it.DoneBy != "" || it.Now != record.NowFolded || !it.UpdatedAt.Equal(old) {
 			t.Fatalf("reopened row should stay folded and retain its activity time: %+v", it)
 		}
 	}
@@ -128,30 +129,30 @@ func TestInboxNoiseAgeOutKeepsIneligibleItems(t *testing.T) {
 	old := now.Add(-30 * 24 * time.Hour)
 	tests := []struct {
 		id   string
-		edit func(*assistant.InboxItem)
+		edit func(*record.InboxItem)
 	}{
 		// #25965: the noise review window is 24h, so a recent row is hours old, not days.
-		{"recent", func(it *assistant.InboxItem) { it.UpdatedAt = now.Add(-6 * time.Hour) }},
-		{"action", func(it *assistant.InboxItem) { it.Tier = assistant.TierAction }},
-		{"fyi", func(it *assistant.InboxItem) { it.Tier = assistant.TierFYI }},
-		{"untriaged", func(it *assistant.InboxItem) { it.Tier = "" }},
-		{"user-folder", func(it *assistant.InboxItem) { it.Folder, it.FolderBy = "Projects", assistant.FolderByUser }},
-		{"merged-member", func(it *assistant.InboxItem) { it.MergedInto = "action" }},
-		{"handoff", func(it *assistant.InboxItem) { it.Handoffs = []assistant.InboxHandoff{{SessionID: "session"}} }},
-		{"follow-up", func(it *assistant.InboxItem) { it.Follow = &assistant.InboxFollow{CheckAt: &now} }},
-		{"handling", func(it *assistant.InboxItem) {
-			it.Handling = &assistant.InboxHandling{State: assistant.HandlingWaiting}
+		{"recent", func(it *record.InboxItem) { it.UpdatedAt = now.Add(-6 * time.Hour) }},
+		{"action", func(it *record.InboxItem) { it.Tier = record.TierAction }},
+		{"fyi", func(it *record.InboxItem) { it.Tier = record.TierFYI }},
+		{"untriaged", func(it *record.InboxItem) { it.Tier = "" }},
+		{"user-folder", func(it *record.InboxItem) { it.Folder, it.FolderBy = "Projects", assistant.FolderByUser }},
+		{"merged-member", func(it *record.InboxItem) { it.MergedInto = "action" }},
+		{"handoff", func(it *record.InboxItem) { it.Handoffs = []assistant.InboxHandoff{{SessionID: "session"}} }},
+		{"follow-up", func(it *record.InboxItem) { it.Follow = &assistant.InboxFollow{CheckAt: &now} }},
+		{"handling", func(it *record.InboxItem) {
+			it.Handling = &assistant.InboxHandling{State: record.HandlingWaiting}
 		}},
-		{"deferred", func(it *assistant.InboxItem) { it.Agent = &assistant.InboxAgent{DeferredAt: &now} }},
-		{"task-agent", func(it *assistant.InboxItem) { it.Agent = &assistant.InboxAgent{TodoID: "task"} }},
-		{"task-forward", func(it *assistant.InboxItem) { it.TodoForward = &assistant.InboxTodoForward{TodoID: "task"} }},
-		{"task-parent", func(it *assistant.InboxItem) {
-			it.Parent = &assistant.InboxParent{Kind: assistant.ParentTodo, ID: "task"}
+		{"deferred", func(it *record.InboxItem) { it.Agent = &record.InboxAgent{DeferredAt: &now} }},
+		{"task-agent", func(it *record.InboxItem) { it.Agent = &record.InboxAgent{TodoID: "task"} }},
+		{"task-forward", func(it *record.InboxItem) { it.TodoForward = &record.InboxTodoForward{TodoID: "task"} }},
+		{"task-parent", func(it *record.InboxItem) {
+			it.Parent = &record.InboxParent{Kind: record.ParentTodo, ID: "task"}
 		}},
 		{"todo-backlink", nil},
 		{"task-link", nil},
 	}
-	var items []assistant.InboxItem
+	var items []record.InboxItem
 	for _, tc := range tests {
 		it := oldNoiseItem(tc.id, old)
 		if tc.edit != nil {
@@ -160,7 +161,7 @@ func TestInboxNoiseAgeOutKeepsIneligibleItems(t *testing.T) {
 		items = append(items, it)
 	}
 	model := oldNoiseItem("model-folder", old)
-	model.Folder, model.FolderBy = "Projects", assistant.FolderByModel
+	model.Folder, model.FolderBy = "Projects", record.FolderByModel
 	seedItems(t, st, append(items, model)...)
 	ctx := t.Context()
 	for _, todo := range []db.TodoRow{
@@ -190,7 +191,7 @@ func TestInboxNoiseAgeOutKeepsIneligibleItems(t *testing.T) {
 	}
 	checkAgedOut(t, history[0], old)
 	listed := ageOutItems(t, s, "/api/v1/inbox")
-	byID := make(map[string]assistant.InboxItem, len(listed))
+	byID := make(map[string]record.InboxItem, len(listed))
 	for _, it := range listed {
 		byID[it.ID] = it
 	}
@@ -232,7 +233,7 @@ func TestInboxNoiseAgeOutAllowsNewThreadActivity(t *testing.T) {
 	// Allow for PostgreSQL's microsecond timestamp precision.
 	if len(rows) != 2 || rows[0].ID == item.ID || rows[1].ID != item.ID ||
 		rows[0].UpdatedAt.Before(latest.At.Truncate(time.Microsecond)) ||
-		rows[0].DoneAt != nil || rows[0].Now != assistant.NowFolded {
+		rows[0].DoneAt != nil || rows[0].Now != record.NowFolded {
 		t.Fatalf("new activity should start a fresh folded row: %+v", rows)
 	}
 	checkAgedOut(t, rows[1], previous.At)
@@ -294,7 +295,7 @@ func TestInboxNoiseAgeOutIgnoresRejectedTombstonesAndSuggestedLinks(t *testing.T
 		t.Fatalf("aged out IDs = %v, want %v", gotAged, wantAged)
 	}
 	listed := ageOutItems(t, s, "/api/v1/inbox")
-	byID := make(map[string]assistant.InboxItem, len(listed))
+	byID := make(map[string]record.InboxItem, len(listed))
 	for _, it := range listed {
 		byID[it.ID] = it
 	}

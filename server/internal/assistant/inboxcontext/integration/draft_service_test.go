@@ -15,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/aiwire"
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
@@ -173,7 +174,7 @@ func (s *draftServiceMemStore) DoneInboxItems(_ context.Context, q db.InboxDoneQ
 	defer s.mu.Unlock()
 	type entry struct {
 		row db.InboxRow
-		it  assistant.InboxItem
+		it  record.InboxItem
 	}
 	var all []entry
 	for id, raw := range s.inbox {
@@ -181,7 +182,7 @@ func (s *draftServiceMemStore) DoneInboxItems(_ context.Context, q db.InboxDoneQ
 		if d == nil {
 			continue
 		}
-		var it assistant.InboxItem
+		var it record.InboxItem
 		if json.Unmarshal(raw, &it) != nil || it.ID == "" {
 			continue
 		}
@@ -218,7 +219,7 @@ func (s *draftServiceMemStore) DoneInboxDays(_ context.Context, zone string, con
 		if d == nil {
 			continue
 		}
-		var it assistant.InboxItem
+		var it record.InboxItem
 		if json.Unmarshal(raw, &it) != nil {
 			continue
 		}
@@ -379,7 +380,7 @@ func stopAssistant(t *testing.T, svc *assistant.Service) {
 	})
 }
 
-func seedInboxItem(t *testing.T, st *draftServiceMemStore, it *assistant.InboxItem) {
+func seedInboxItem(t *testing.T, st *draftServiceMemStore, it *record.InboxItem) {
 	t.Helper()
 	raw, err := json.Marshal(it)
 	if err != nil {
@@ -390,7 +391,7 @@ func seedInboxItem(t *testing.T, st *draftServiceMemStore, it *assistant.InboxIt
 	}
 }
 
-func seedAndDraft(t *testing.T, svc *assistant.Service, st *draftServiceMemStore, timezone string, it *assistant.InboxItem, instruction string) (int, string) {
+func seedAndDraft(t *testing.T, svc *assistant.Service, st *draftServiceMemStore, timezone string, it *record.InboxItem, instruction string) (int, string) {
 	t.Helper()
 	seedInboxItem(t, st, it)
 	if timezone != "" {
@@ -495,7 +496,7 @@ func TestServiceDraftEnrichesWithKBPersonProjectsTasksTimezoneAndStyle(t *testin
 		{At: now.Add(-24 * time.Hour), Sender: "我", Text: "目前主要在推进数据构建和图谱导出"},
 	})
 
-	it := &assistant.InboxItem{
+	it := &record.InboxItem{
 		ID:        "chatconn:item_101",
 		Source:    "chatconn",
 		Kind:      assistant.KindDM,
@@ -505,7 +506,7 @@ func TestServiceDraftEnrichesWithKBPersonProjectsTasksTimezoneAndStyle(t *testin
 		Context:   "飞书会话：Jordan\n[11-19 03:30] Jordan：我正在让 bot-1 去查\n[11-24 22:21] Jordan：你最近在做什么工作？我记得你有一个文档？",
 		Last:      "m1",
 		UpdatedAt: now,
-		Tier:      assistant.TierAction,
+		Tier:      record.TierAction,
 		Connector: &assistant.InboxConnector{
 			Thread:   "dm:chat_1001",
 			ReplyTo:  "以你的身份回复 Jordan",
@@ -594,7 +595,7 @@ func TestServiceDraftSupplementsSameChatHistoryAndIsolatesOtherChats(t *testing.
 		{At: now.Add(-10 * 24 * time.Hour), Sender: "Casey", Text: "Morgan 的 ray 表全是糊涂账"},
 	})
 
-	code, body := seedAndDraft(t, svc, st, "UTC", &assistant.InboxItem{
+	code, body := seedAndDraft(t, svc, st, "UTC", &record.InboxItem{
 		ID:        "chatconn:item_102",
 		Source:    "chatconn",
 		Kind:      assistant.KindDM,
@@ -604,7 +605,7 @@ func TestServiceDraftSupplementsSameChatHistoryAndIsolatesOtherChats(t *testing.
 		Context:   "飞书会话：Morgan\n[11-12 03:00] Morgan：现在只有 cluster-a 可以用\n[11-12 03:04] 我：代理文档链接\n[11-23 08:14] Morgan：hi ray有推荐的skill吗",
 		Last:      "m2",
 		UpdatedAt: now,
-		Tier:      assistant.TierAction,
+		Tier:      record.TierAction,
 		Connector: &assistant.InboxConnector{Thread: "dm:chat_1002", CanReply: true},
 	}, "")
 	if code != http.StatusOK {
@@ -651,7 +652,7 @@ func TestServiceDraftSparseGroupNoDMLeakAndCasualGroupSuppression(t *testing.T) 
 			{At: now.Add(-20 * time.Minute), Sender: "我", Text: "@Riley 拆分的建议我们在 dc-1 实测了，吞吐没有提高"},
 		})
 
-		code, body := seedAndDraft(t, svc, st, "UTC", &assistant.InboxItem{
+		code, body := seedAndDraft(t, svc, st, "UTC", &record.InboxItem{
 			ID:        "chatconn:item_103",
 			Source:    "chatconn",
 			Kind:      "reply",
@@ -661,7 +662,7 @@ func TestServiceDraftSparseGroupNoDMLeakAndCasualGroupSuppression(t *testing.T) 
 			Context:   "飞书会话：search-index 压测\n[11-12 05:00] Taylor：@Riley 感觉可能是网关单连接的问题，本地的读延迟很低，但是 connector 延迟很高",
 			Last:      "m3",
 			UpdatedAt: now,
-			Tier:      assistant.TierAction,
+			Tier:      record.TierAction,
 			Connector: &assistant.InboxConnector{
 				Thread: "group:chat_3001:user_3001",
 				Tags: []connector.Tag{
@@ -711,7 +712,7 @@ func TestServiceDraftSparseGroupNoDMLeakAndCasualGroupSuppression(t *testing.T) 
 
 		createTodoViaAPI(t, svc, "申请生产白名单", "", "proj-a", false)
 
-		code, body := seedAndDraft(t, svc, st, "UTC", &assistant.InboxItem{
+		code, body := seedAndDraft(t, svc, st, "UTC", &record.InboxItem{
 			ID:        "chatconn:item_104",
 			Source:    "chatconn",
 			Kind:      assistant.KindMention,
@@ -721,7 +722,7 @@ func TestServiceDraftSparseGroupNoDMLeakAndCasualGroupSuppression(t *testing.T) 
 			Context:   "飞书会话：团队闲聊群\n[11-25 04:26] Pat：活动日 今天有人活动么？\n[11-25 04:27] Jamie：借我 1100 充个 max 会员",
 			Last:      "m4",
 			UpdatedAt: now,
-			Tier:      assistant.TierAction,
+			Tier:      record.TierAction,
 			Connector: &assistant.InboxConnector{Thread: "group:chat_4001:user_4001", CanReply: true},
 		}, "")
 		if code != http.StatusOK {
@@ -760,7 +761,7 @@ func TestServiceDraftVisibilityExcludedFailsClosed(t *testing.T) {
 	_ = kbStore.PutChat(&kb.Chat{ID: chatID, Source: "chatconn", SourceID: "chat_secret", Kind: "dm", Name: "Confidential", LastAt: now})
 	_ = kbStore.PutSummary(kb.KindChat, chatID, "TOP_SECRET_EXCLUDED_CHAT")
 
-	code, body := seedAndDraft(t, svc, st, "UTC", &assistant.InboxItem{
+	code, body := seedAndDraft(t, svc, st, "UTC", &record.InboxItem{
 		ID:        "chatconn:item_105",
 		Source:    "chatconn",
 		Kind:      assistant.KindDM,
@@ -770,7 +771,7 @@ func TestServiceDraftVisibilityExcludedFailsClosed(t *testing.T) {
 		Context:   "Pat: Top secret ping",
 		Last:      "m5",
 		UpdatedAt: now,
-		Tier:      assistant.TierAction,
+		Tier:      record.TierAction,
 		Connector: &assistant.InboxConnector{
 			Thread:   "dm:chat_secret",
 			CanReply: true,
@@ -803,7 +804,7 @@ func TestServiceDraftUnreadSentLedgerFailsClosedOnHistoryAndStyle(t *testing.T) 
 		{At: now.Add(-2 * time.Hour), Sender: "我", Text: "Potentially AI-sent turn that cannot be verified"},
 	})
 
-	code, body := seedAndDraft(t, svc, st, "UTC", &assistant.InboxItem{
+	code, body := seedAndDraft(t, svc, st, "UTC", &record.InboxItem{
 		ID:        "chatconn:item_106",
 		Source:    "chatconn",
 		Kind:      assistant.KindDM,
@@ -813,7 +814,7 @@ func TestServiceDraftUnreadSentLedgerFailsClosedOnHistoryAndStyle(t *testing.T) 
 		Context:   "[10:00] Sam: Quick check?",
 		Last:      "m6",
 		UpdatedAt: now,
-		Tier:      assistant.TierAction,
+		Tier:      record.TierAction,
 		Connector: &assistant.InboxConnector{Thread: "dm:chat_ledger_err", CanReply: true},
 	}, "")
 	if code != http.StatusOK {
@@ -884,7 +885,7 @@ func TestServiceDraftProvenanceDecouplingEndToEnd(t *testing.T) {
 	}
 	st.mu.Unlock()
 
-	code, body := seedAndDraft(t, svc, st, "UTC", &assistant.InboxItem{
+	code, body := seedAndDraft(t, svc, st, "UTC", &record.InboxItem{
 		ID:        "lark:f_e2e_m3a:1",
 		Source:    "lark",
 		Kind:      assistant.KindDM,
@@ -894,7 +895,7 @@ func TestServiceDraftProvenanceDecouplingEndToEnd(t *testing.T) {
 		Context:   "[10:00] Taylor：最新状态麻烦再确认下？",
 		Last:      "m_last",
 		UpdatedAt: now,
-		Tier:      assistant.TierAction,
+		Tier:      record.TierAction,
 		Lark:      &assistant.InboxLark{FeedID: "f_e2e_m3a"},
 	}, "")
 	if code != http.StatusOK {
@@ -984,7 +985,7 @@ func TestServiceDraftFallbackOwnerStyleWithoutLedger(t *testing.T) {
 	})
 
 	st := &draftServiceNoLedgerStore{inbox: map[string][]byte{}, done: map[string]*time.Time{}}
-	it := &assistant.InboxItem{
+	it := &record.InboxItem{
 		ID:        "chatconn:item_fallback",
 		Source:    "chatconn",
 		Kind:      assistant.KindDM,
@@ -994,7 +995,7 @@ func TestServiceDraftFallbackOwnerStyleWithoutLedger(t *testing.T) {
 		Context:   "[10:00] Pat：有空看下吗",
 		Last:      "m7",
 		UpdatedAt: now,
-		Tier:      assistant.TierAction,
+		Tier:      record.TierAction,
 		Connector: &assistant.InboxConnector{Thread: "dm:chat_fallback", CanReply: true},
 	}
 	raw, _ := json.Marshal(it)

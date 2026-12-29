@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connectorwire"
@@ -110,7 +111,7 @@ func seedGenericDMItem(t *testing.T, st *autoAgentMemStore, id, thread, contextT
 		"kind":       assistant.KindDM,
 		"title":      "DM " + id,
 		"sender":     "Bob",
-		"tier":       assistant.TierAction,
+		"tier":       record.TierAction,
 		"summary":    "Summary " + id,
 		"last":       "m1",
 		"triaged_at": "m1",
@@ -357,8 +358,8 @@ func TestServiceActiveChatCooldownAndManualBypass(t *testing.T) {
 		// Seed an open DM item and an item whose newest message was Persona's own send.
 		seedGenericDMItem(t, st, "example:chat:active:1", "chat:active", "Hey, are you free?", now, nil)
 		seedGenericDMItem(t, st, "example:chat:ownsend:1", "chat:ownsend", "Question from colleague", now, func(row map[string]any) {
-			row["handling"] = map[string]any{"owner": "assistant", "state": assistant.HandlingWaiting, "machine_id": "server", "session_id": "s-own"}
-			row["agent"] = map[string]any{"state": assistant.AgentSkipped, "machine_id": "server", "session_id": "s-own", "of": "m1", "sent_of": "m1"}
+			row["handling"] = map[string]any{"owner": "assistant", "state": record.HandlingWaiting, "machine_id": "server", "session_id": "s-own"}
+			row["agent"] = map[string]any{"state": record.AgentSkipped, "machine_id": "server", "session_id": "s-own", "of": "m1", "sent_of": "m1"}
 		})
 		hub := newAutoAgentHub(assistantwire.InboxConfig{
 			Agent: assistantwire.InboxAgentConfig{
@@ -600,9 +601,9 @@ func TestServiceHardBrakeOnRepliedAndMarkedDone(t *testing.T) {
 		st := newAutoAgentMemStore()
 		now := time.Now().UTC()
 		seedGenericDMItem(t, st, "example:chat:brake:1", "chat:brake", "Please check the logs", now, func(row map[string]any) {
-			row["handling"] = map[string]any{"owner": "assistant", "state": assistant.HandlingAgent, "machine_id": "server", "session_id": "twin-brake"}
+			row["handling"] = map[string]any{"owner": "assistant", "state": record.HandlingAgent, "machine_id": "server", "session_id": "twin-brake"}
 			row["agent"] = map[string]any{
-				"state":           assistant.AgentRunning,
+				"state":           record.AgentRunning,
 				"machine_id":      "server",
 				"session_id":      "twin-brake",
 				"of":              "m1",
@@ -709,9 +710,9 @@ func TestServiceHardBrakeOnRepliedAndMarkedDone(t *testing.T) {
 		now := time.Now().UTC()
 		// Notice: auto_agent_notify is absent because this Agent was manually started by the owner!
 		seedGenericDMItem(t, st, "example:chat:manual-heavy:1", "chat:manual-heavy", "Deploy refactor", now, func(row map[string]any) {
-			row["handling"] = map[string]any{"owner": "assistant", "state": assistant.HandlingAgent, "machine_id": "server", "session_id": "twin-manual"}
+			row["handling"] = map[string]any{"owner": "assistant", "state": record.HandlingAgent, "machine_id": "server", "session_id": "twin-manual"}
 			row["agent"] = map[string]any{
-				"state":           assistant.AgentRunning,
+				"state":           record.AgentRunning,
 				"machine_id":      "server",
 				"session_id":      "twin-manual",
 				"of":              "m1",

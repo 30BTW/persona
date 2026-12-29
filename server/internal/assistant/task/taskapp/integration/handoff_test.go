@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxfollow"
 	"github.com/nwverse/persona/server/internal/assistant/task/links"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
@@ -323,10 +324,10 @@ func TestHandoffFullPathsRealPG(t *testing.T) {
 		}
 	}
 
-	seedItem := func(id string, mut func(*assistant.InboxItem)) {
-		it := assistant.InboxItem{
+	seedItem := func(id string, mut func(*record.InboxItem)) {
+		it := record.InboxItem{
 			ID: id, Source: "github", Kind: assistant.KindDM, Title: "Item " + id,
-			Summary: "Summary", Context: "Body", Tier: assistant.TierAction, TriagedAt: "1", Last: "1",
+			Summary: "Summary", Context: "Body", Tier: record.TierAction, TriagedAt: "1", Last: "1",
 			StartedAt: now, UpdatedAt: now,
 			Connector: &assistant.InboxConnector{Thread: "org/repo#" + id, CanReply: true},
 		}
@@ -337,18 +338,18 @@ func TestHandoffFullPathsRealPG(t *testing.T) {
 	}
 	seedItem("item:conv", nil)
 	seedItem("item:agent", nil)
-	seedItem("item:looking", func(it *assistant.InboxItem) {
-		it.Agent = &assistant.InboxAgent{State: assistant.AgentRunning, MachineID: "dev-box", SessionID: "sess-looking", Of: "1"}
-		it.Handling = &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingLooking}
+	seedItem("item:looking", func(it *record.InboxItem) {
+		it.Agent = &record.InboxAgent{State: record.AgentRunning, MachineID: "dev-box", SessionID: "sess-looking", Of: "1"}
+		it.Handling = &assistant.InboxHandling{Owner: record.HandlingOwner, State: record.HandlingLooking}
 	})
-	seedItem("item:handling_agent", func(it *assistant.InboxItem) {
-		it.Agent = &assistant.InboxAgent{State: assistant.AgentRunning, MachineID: "dev-box", SessionID: "sess-hagent", Of: "1"}
-		it.Handling = &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingAgent}
+	seedItem("item:handling_agent", func(it *record.InboxItem) {
+		it.Agent = &record.InboxAgent{State: record.AgentRunning, MachineID: "dev-box", SessionID: "sess-hagent", Of: "1"}
+		it.Handling = &assistant.InboxHandling{Owner: record.HandlingOwner, State: record.HandlingAgent}
 	})
 	seedItem("item:markdone", nil)
-	seedItem("item:confirm", func(it *assistant.InboxItem) {
-		it.Agent = &assistant.InboxAgent{State: assistant.AgentSkipped, MachineID: "dev-box", SessionID: "sess-confirm", TodoID: "t_confirm", Of: "1"}
-		it.Handling = &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingDone}
+	seedItem("item:confirm", func(it *record.InboxItem) {
+		it.Agent = &record.InboxAgent{State: record.AgentSkipped, MachineID: "dev-box", SessionID: "sess-confirm", TodoID: "t_confirm", Of: "1"}
+		it.Handling = &assistant.InboxHandling{Owner: record.HandlingOwner, State: record.HandlingDone}
 	})
 	for _, negID := range []string{"item:neg_main", "item:neg_bg", "item:neg_leader", "item:neg_space", "item:neg_no_agent_task", "item:neg_zero_tasks", "item:neg_multi_tasks"} {
 		seedItem(negID, nil)
@@ -400,7 +401,7 @@ func TestHandoffFullPathsRealPG(t *testing.T) {
 		t.Fatalf("item:conv task_links = %+v (found=%t err=%v)", convLink, found, err)
 	}
 	convRow := loadPersistedInboxRow(t, database, "item:conv")
-	if convRow.Agent == nil || convRow.Agent.TodoID != "t_conv" || convRow.Agent.Of != convRow.Last || convRow.Handling == nil || convRow.Handling.State != assistant.HandlingWaiting ||
+	if convRow.Agent == nil || convRow.Agent.TodoID != "t_conv" || convRow.Agent.Of != convRow.Last || convRow.Handling == nil || convRow.Handling.State != record.HandlingWaiting ||
 		convRow.Follow == nil || convRow.Follow.TargetKind != w.FollowTargetTask || convRow.Follow.TaskID != "t_conv" || convRow.Follow.CheckAt == nil {
 		t.Fatalf("item:conv state after handoff: agent=%+v handling=%+v follow=%+v", convRow.Agent, convRow.Handling, convRow.Follow)
 	}
@@ -415,15 +416,15 @@ func TestHandoffFullPathsRealPG(t *testing.T) {
 		t.Fatalf("item:agent task_links = %+v (found=%t err=%v)", agentLink, found, err)
 	}
 	agentRow := loadPersistedInboxRow(t, database, "item:agent")
-	if agentRow.Agent == nil || agentRow.Agent.TodoID != "t_agent" || agentRow.Handling == nil || agentRow.Handling.State != assistant.HandlingWaiting ||
+	if agentRow.Agent == nil || agentRow.Agent.TodoID != "t_agent" || agentRow.Handling == nil || agentRow.Handling.State != record.HandlingWaiting ||
 		agentRow.Follow == nil || agentRow.Follow.TargetKind != w.FollowTargetTask || agentRow.Follow.TaskID != "t_agent" {
 		t.Fatalf("item:agent state: agent=%+v handling=%+v follow=%+v", agentRow.Agent, agentRow.Handling, agentRow.Follow)
 	}
 
 	// 3. Concurrency protection: recordHandoff during HandlingLooking / HandlingAgent writes link + Follow metadata but NEVER preempts Handling!
 	for idx, tc := range []struct{ id, wantState string }{
-		{"item:looking", assistant.HandlingLooking},
-		{"item:handling_agent", assistant.HandlingAgent},
+		{"item:looking", record.HandlingLooking},
+		{"item:handling_agent", record.HandlingAgent},
 	} {
 		request[map[string]any](t, svc, "POST", "/api/v1/inbox/"+tc.id+"/handoff", "full", map[string]any{
 			"session": map[string]any{"machine_id": "dev-box", "session_id": "chat-conv"},
@@ -432,14 +433,14 @@ func TestHandoffFullPathsRealPG(t *testing.T) {
 		}, 200)
 		row := loadPersistedInboxRow(t, database, tc.id)
 		if row.Handling == nil || row.Handling.State != tc.wantState || row.Agent == nil || row.Agent.TodoID != "t_conv" ||
-			row.Agent.Back != assistant.HandlingWaiting ||
+			row.Agent.Back != record.HandlingWaiting ||
 			row.Follow == nil || row.Follow.TargetKind != w.FollowTargetTask || row.Follow.TaskID != "t_conv" {
 			t.Fatalf("%s handling preempted, Back missing, or link missing: handling=%+v agent=%+v follow=%+v", tc.id, row.Handling, row.Agent, row.Follow)
 		}
 	}
 
 	// 4. completeQueuedInboxHandoff with MarkDone=true: persists confirmed handoff link AND archives cleanly without HandlingWaiting!
-	markDetail := request[assistant.InboxItem](t, svc, "GET", "/api/v1/inbox/item:markdone", "full", nil, 200)
+	markDetail := request[record.InboxItem](t, svc, "GET", "/api/v1/inbox/item:markdone", "full", nil, 200)
 	request[map[string]any](t, svc, "POST", "/api/v1/inbox/item:markdone/handoff/queue", "full", map[string]any{
 		"version":   markDetail.Version,
 		"text":      "Please take this over",
@@ -457,7 +458,7 @@ func TestHandoffFullPathsRealPG(t *testing.T) {
 		t.Fatalf("item:markdone task_links = %+v (found=%t err=%v)", mdLink, found, err)
 	}
 	mdRow := loadPersistedInboxRow(t, database, "item:markdone")
-	if mdRow.DoneAt == nil || mdRow.DoneBy != "user" || mdRow.Follow != nil || (mdRow.Handling != nil && mdRow.Handling.State == assistant.HandlingWaiting) {
+	if mdRow.DoneAt == nil || mdRow.DoneBy != "user" || mdRow.Follow != nil || (mdRow.Handling != nil && mdRow.Handling.State == record.HandlingWaiting) {
 		t.Fatalf("item:markdone improperly left waiting or unarchived: done=%v by=%q follow=%+v handling=%+v", mdRow.DoneAt, mdRow.DoneBy, mdRow.Follow, mdRow.Handling)
 	}
 
@@ -476,7 +477,7 @@ func TestHandoffFullPathsRealPG(t *testing.T) {
 		t.Fatalf("item:confirm task_links = %+v (found=%t err=%v)", cfLink, found, err)
 	}
 	cfRow := loadPersistedInboxRow(t, database, "item:confirm")
-	if cfRow.Handling == nil || cfRow.Handling.State != assistant.HandlingWaiting || cfRow.Follow == nil ||
+	if cfRow.Handling == nil || cfRow.Handling.State != record.HandlingWaiting || cfRow.Follow == nil ||
 		cfRow.Follow.TargetKind != w.FollowTargetTask || cfRow.Follow.TaskID != "t_confirm" || cfRow.Follow.CheckAt == nil || len(cfRow.Handoffs) != 1 {
 		t.Fatalf("item:confirm state: handling=%+v follow=%+v handoffs=%+v", cfRow.Handling, cfRow.Follow, cfRow.Handoffs)
 	}
@@ -557,21 +558,21 @@ func TestHandoffToBlockedToDoneAndProgressSubscriptionsRealPG(t *testing.T) {
 	}
 
 	// Seed Inbox items.
-	seedInboxRow(t, store, assistant.InboxItem{
+	seedInboxRow(t, store, record.InboxItem{
 		ID: "item:loop", Source: "github", Kind: assistant.KindDM, Title: "Customer billing timeout",
-		Tier: assistant.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
+		Tier: record.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
 		Connector: &assistant.InboxConnector{Thread: "org/repo#501", CanReply: true},
-		Agent:     &assistant.InboxAgent{State: assistant.AgentSkipped, MachineID: "dev-box", SessionID: "sess_loop", Of: "1"},
-		Handling:  &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingDone},
+		Agent:     &record.InboxAgent{State: record.AgentSkipped, MachineID: "dev-box", SessionID: "sess_loop", Of: "1"},
+		Handling:  &assistant.InboxHandling{Owner: record.HandlingOwner, State: record.HandlingDone},
 	})
 	// Suggested and rejected links on t_gate MUST produce 0 wakes and 0 chain entries!
 	for _, id := range []string{"item:sugg", "item:rej"} {
-		seedInboxRow(t, store, assistant.InboxItem{
+		seedInboxRow(t, store, record.InboxItem{
 			ID: id, Source: "github", Kind: assistant.KindDM, Title: "Gated " + id,
-			Tier: assistant.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
+			Tier: record.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
 			Connector: &assistant.InboxConnector{Thread: "org/repo#" + id, CanReply: true},
-			Agent:     &assistant.InboxAgent{State: assistant.AgentSkipped, MachineID: "dev-box", SessionID: "sess_" + id, Of: "1"},
-			Handling:  &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingWaiting},
+			Agent:     &record.InboxAgent{State: record.AgentSkipped, MachineID: "dev-box", SessionID: "sess_" + id, Of: "1"},
+			Handling:  &assistant.InboxHandling{Owner: record.HandlingOwner, State: record.HandlingWaiting},
 			Follow:    &assistant.InboxFollow{TargetKind: w.FollowTargetTask, TaskID: "t_gate", Next: "Reply", CheckAt: &checkAt},
 		})
 	}
@@ -587,28 +588,28 @@ func TestHandoffToBlockedToDoneAndProgressSubscriptionsRealPG(t *testing.T) {
 	// - item:needs_no_next: Follow.Next=="" -> chain only, 0 wake, stays HandlingWaiting!
 	// - item:needs_norep:   Follow.Next!="", CanReply=false -> chain only, 0 wake, stays HandlingWaiting!
 	// - item:needs_wake:    Follow.Next!="", CanReply=true, twin enabled -> constrained 1 wake + chain!
-	seedInboxRow(t, store, assistant.InboxItem{
+	seedInboxRow(t, store, record.InboxItem{
 		ID: "item:needs_no_next", Source: "github", Kind: assistant.KindDM, Title: "Needs no next",
-		Tier: assistant.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
+		Tier: record.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
 		Connector: &assistant.InboxConnector{Thread: "org/repo#601", CanReply: true},
-		Agent:     &assistant.InboxAgent{State: assistant.AgentSkipped, MachineID: "dev-box", SessionID: "sess_needs_no_next", Of: "1"},
-		Handling:  &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingWaiting},
+		Agent:     &record.InboxAgent{State: record.AgentSkipped, MachineID: "dev-box", SessionID: "sess_needs_no_next", Of: "1"},
+		Handling:  &assistant.InboxHandling{Owner: record.HandlingOwner, State: record.HandlingWaiting},
 		Follow:    &assistant.InboxFollow{TargetKind: w.FollowTargetTask, TaskID: "t_needs", Next: "", CheckAt: &checkAt},
 	})
-	seedInboxRow(t, store, assistant.InboxItem{
+	seedInboxRow(t, store, record.InboxItem{
 		ID: "item:needs_norep", Source: "github", Kind: assistant.KindDM, Title: "Needs non-replyable",
-		Tier: assistant.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
+		Tier: record.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
 		Connector: &assistant.InboxConnector{Thread: "org/repo#602", CanReply: false},
-		Agent:     &assistant.InboxAgent{State: assistant.AgentSkipped, MachineID: "dev-box", SessionID: "sess_needs_norep", Of: "1"},
-		Handling:  &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingWaiting},
+		Agent:     &record.InboxAgent{State: record.AgentSkipped, MachineID: "dev-box", SessionID: "sess_needs_norep", Of: "1"},
+		Handling:  &assistant.InboxHandling{Owner: record.HandlingOwner, State: record.HandlingWaiting},
 		Follow:    &assistant.InboxFollow{TargetKind: w.FollowTargetTask, TaskID: "t_needs", Next: "Sync customer", CheckAt: &checkAt},
 	})
-	seedInboxRow(t, store, assistant.InboxItem{
+	seedInboxRow(t, store, record.InboxItem{
 		ID: "item:needs_wake", Source: "github", Kind: assistant.KindDM, Title: "Needs with Next",
-		Tier: assistant.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
+		Tier: record.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
 		Connector: &assistant.InboxConnector{Thread: "org/repo#603", CanReply: true},
-		Agent:     &assistant.InboxAgent{State: assistant.AgentSkipped, MachineID: "dev-box", SessionID: "sess_needs_wake", Of: "1"},
-		Handling:  &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingWaiting},
+		Agent:     &record.InboxAgent{State: record.AgentSkipped, MachineID: "dev-box", SessionID: "sess_needs_wake", Of: "1"},
+		Handling:  &assistant.InboxHandling{Owner: record.HandlingOwner, State: record.HandlingWaiting},
 		Follow:    &assistant.InboxFollow{TargetKind: w.FollowTargetTask, TaskID: "t_needs", Next: "Tell customer waiting on owner", CheckAt: &checkAt},
 	})
 	for _, id := range []string{"item:needs_no_next", "item:needs_norep", "item:needs_wake"} {
@@ -619,12 +620,12 @@ func TestHandoffToBlockedToDoneAndProgressSubscriptionsRealPG(t *testing.T) {
 	}
 
 	// Checks >= 3 -> blocked hands back directly to owner as NowFollowUpAsk (0 twin wake, Agent.Back cleared).
-	seedInboxRow(t, store, assistant.InboxItem{
+	seedInboxRow(t, store, record.InboxItem{
 		ID: "item:cap3", Source: "github", Kind: assistant.KindDM, Title: "Cap 3 blocked",
-		Tier: assistant.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
+		Tier: record.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
 		Connector: &assistant.InboxConnector{Thread: "org/repo#701", CanReply: true},
-		Agent:     &assistant.InboxAgent{State: assistant.AgentSkipped, MachineID: "dev-box", SessionID: "sess_cap3", Of: "1", Back: assistant.HandlingWaiting},
-		Handling:  &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingWaiting},
+		Agent:     &record.InboxAgent{State: record.AgentSkipped, MachineID: "dev-box", SessionID: "sess_cap3", Of: "1", Back: record.HandlingWaiting},
+		Handling:  &assistant.InboxHandling{Owner: record.HandlingOwner, State: record.HandlingWaiting},
 		Follow:    &assistant.InboxFollow{TargetKind: w.FollowTargetTask, TaskID: "t_cap3", Next: "Reply", Checks: 3, CheckAt: &checkAt},
 	})
 	if _, _, _, err := taskapp.PersistGovernedInboxLink(ctx, store, "t_cap3", "item:cap3", "github", "Cap 3", "", "",
@@ -633,11 +634,11 @@ func TestHandoffToBlockedToDoneAndProgressSubscriptionsRealPG(t *testing.T) {
 	}
 
 	// Twin off / absent session -> blocked downgrades to SurfaceOwnerDue (NowCheckDue).
-	seedInboxRow(t, store, assistant.InboxItem{
+	seedInboxRow(t, store, record.InboxItem{
 		ID: "item:off", Source: "github", Kind: assistant.KindDM, Title: "No twin session blocked",
-		Tier: assistant.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
+		Tier: record.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
 		Connector: &assistant.InboxConnector{Thread: "org/repo#801", CanReply: true},
-		Handling:  &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingWaiting},
+		Handling:  &assistant.InboxHandling{Owner: record.HandlingOwner, State: record.HandlingWaiting},
 		Follow:    &assistant.InboxFollow{TargetKind: w.FollowTargetTask, TaskID: "t_off", Next: "Reply", Checks: 1, CheckAt: &checkAt},
 	})
 	if _, _, _, err := taskapp.PersistGovernedInboxLink(ctx, store, "t_off", "item:off", "github", "No twin", "", "",
@@ -665,7 +666,7 @@ func TestHandoffToBlockedToDoneAndProgressSubscriptionsRealPG(t *testing.T) {
 		"kind":    "conversation", "title": "Loop Chat", "client_id": "33333333-3333-4333-8333-333333333301",
 	}, 200)
 	loopAfterHandoff := loadPersistedInboxRow(t, database, "item:loop")
-	if loopAfterHandoff.Handling == nil || loopAfterHandoff.Handling.State != assistant.HandlingWaiting ||
+	if loopAfterHandoff.Handling == nil || loopAfterHandoff.Handling.State != record.HandlingWaiting ||
 		loopAfterHandoff.Follow == nil || loopAfterHandoff.Follow.TargetKind != w.FollowTargetTask || loopAfterHandoff.Follow.TaskID != "t_loop" {
 		t.Fatalf("handoff did not register follow(task) + HandlingWaiting: %+v", loopAfterHandoff)
 	}
@@ -701,7 +702,7 @@ func TestHandoffToBlockedToDoneAndProgressSubscriptionsRealPG(t *testing.T) {
 		t.Fatalf("recap-only inbox_suggest failed: %+v", res.Content)
 	}
 	loopAfterRecap := loadPersistedInboxRow(t, database, "item:loop")
-	if loopAfterRecap.Handling == nil || loopAfterRecap.Handling.State != assistant.HandlingWaiting ||
+	if loopAfterRecap.Handling == nil || loopAfterRecap.Handling.State != record.HandlingWaiting ||
 		loopAfterRecap.Follow == nil || loopAfterRecap.Follow.CheckAt == nil || loopAfterRecap.Follow.Checks != 0 {
 		t.Fatalf("recap after blocked did not return to HandlingWaiting with CheckAt intact and Checks==0: handling=%+v follow=%+v", loopAfterRecap.Handling, loopAfterRecap.Follow)
 	}
@@ -760,8 +761,8 @@ func TestHandoffToBlockedToDoneAndProgressSubscriptionsRealPG(t *testing.T) {
 	}
 
 	waitUntil(t, "cap3 FollowUpAsk, off CheckDue, needs_wake 1 wake, needs_no_next chain only", func() bool {
-		cap3 := request[assistant.InboxItem](t, svc, "GET", "/api/v1/inbox/item:cap3", "full", nil, 200)
-		off := request[assistant.InboxItem](t, svc, "GET", "/api/v1/inbox/item:off", "full", nil, 200)
+		cap3 := request[record.InboxItem](t, svc, "GET", "/api/v1/inbox/item:cap3", "full", nil, 200)
+		off := request[record.InboxItem](t, svc, "GET", "/api/v1/inbox/item:off", "full", nil, 200)
 		noNext := loadPersistedInboxRow(t, database, "item:needs_no_next")
 		noRep := loadPersistedInboxRow(t, database, "item:needs_norep")
 		return cap3.Now == assistant.NowFollowUpAsk &&
@@ -792,7 +793,7 @@ func TestHandoffToBlockedToDoneAndProgressSubscriptionsRealPG(t *testing.T) {
 		t.Fatalf("SurfaceFollowUpAsk did not clear Agent.Back: %+v", cap3Row.Agent)
 	}
 	offRow := loadPersistedInboxRow(t, database, "item:off")
-	if offRow.Follow == nil || !offRow.Follow.Due || offRow.Follow.Checks != 0 || offRow.Tier != assistant.TierAction || offRow.Handling.State != assistant.HandlingDone {
+	if offRow.Follow == nil || !offRow.Follow.Due || offRow.Follow.Checks != 0 || offRow.Tier != record.TierAction || offRow.Handling.State != record.HandlingDone {
 		t.Fatalf("item:off did not downgrade cleanly to SurfaceOwnerDue: follow=%+v tier=%q handling=%+v", offRow.Follow, offRow.Tier, offRow.Handling)
 	}
 	for _, tc := range []struct{ id, sid string }{
@@ -803,7 +804,7 @@ func TestHandoffToBlockedToDoneAndProgressSubscriptionsRealPG(t *testing.T) {
 		if len(hub.sendsFor(tc.sid)) != 0 {
 			t.Fatalf("%s woke twin on needs_user without Next+CanReply", tc.id)
 		}
-		if row.Handling == nil || row.Handling.State != assistant.HandlingWaiting || row.Follow == nil || row.Follow.Due {
+		if row.Handling == nil || row.Handling.State != record.HandlingWaiting || row.Follow == nil || row.Follow.Due {
 			t.Fatalf("%s double-notified owner on needs_user: handling=%+v follow=%+v", tc.id, row.Handling, row.Follow)
 		}
 		if len(row.Chain) == 0 || row.Chain[len(row.Chain)-1].Kind != assistant.ChainCheck {
@@ -822,18 +823,18 @@ func TestHandoffToBlockedToDoneAndProgressSubscriptionsRealPG(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	seedInboxRow(t, store, assistant.InboxItem{
+	seedInboxRow(t, store, record.InboxItem{
 		ID: "item:prog_busy", Source: "example", Kind: assistant.KindBot, Title: "Busy slot",
-		Tier: assistant.TierFYI, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
-		Agent:    &assistant.InboxAgent{State: assistant.AgentRunning, MachineID: "dev-box", SessionID: "sess_prog_busy", Of: "1"},
-		Handling: &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingLooking},
+		Tier: record.TierFYI, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
+		Agent:    &record.InboxAgent{State: record.AgentRunning, MachineID: "dev-box", SessionID: "sess_prog_busy", Of: "1"},
+		Handling: &assistant.InboxHandling{Owner: record.HandlingOwner, State: record.HandlingLooking},
 	})
-	seedInboxRow(t, store, assistant.InboxItem{
+	seedInboxRow(t, store, record.InboxItem{
 		ID: "item:prog_def", Source: "github", Kind: assistant.KindDM, Title: "Deferred blocked item",
-		Tier: assistant.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
+		Tier: record.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
 		Connector: &assistant.InboxConnector{Thread: "org/repo#901", CanReply: true},
-		Agent:     &assistant.InboxAgent{State: assistant.AgentSkipped, MachineID: "dev-box", SessionID: "sess_prog_def", Of: "1"},
-		Handling:  &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingWaiting},
+		Agent:     &record.InboxAgent{State: record.AgentSkipped, MachineID: "dev-box", SessionID: "sess_prog_def", Of: "1"},
+		Handling:  &assistant.InboxHandling{Owner: record.HandlingOwner, State: record.HandlingWaiting},
 		Follow:    &assistant.InboxFollow{TargetKind: w.FollowTargetTask, TaskID: "t_prog_def", Next: "Update", CheckAt: &checkAt},
 	})
 	if _, _, _, err := taskapp.PersistGovernedInboxLink(ctx, store, "t_prog_def", "item:prog_def", "github", "Deferred blocked", "", "",
@@ -892,33 +893,33 @@ func TestHandoffNoTwinFallbackAndVisibilityFailClosedRealPG(t *testing.T) {
 	}
 
 	// P0-1: Both ordinary and TwinNever items with NO prior AI twin session.
-	seedInboxRow(t, store, assistant.InboxItem{
+	seedInboxRow(t, store, record.InboxItem{
 		ID: "item:no_twin", Source: "github", Kind: assistant.KindDM, Title: "No prior twin",
-		Tier: assistant.TierAction, TriagedAt: "msg-1", Last: "msg-1", StartedAt: now, UpdatedAt: now,
+		Tier: record.TierAction, TriagedAt: "msg-1", Last: "msg-1", StartedAt: now, UpdatedAt: now,
 		Connector: &assistant.InboxConnector{Thread: "org/repo#950", CanReply: true},
 	})
-	seedInboxRow(t, store, assistant.InboxItem{
+	seedInboxRow(t, store, record.InboxItem{
 		ID: "item:twin_never", Source: "github", Kind: assistant.KindDM, Title: "Twin never promise",
-		Tier: assistant.TierAction, TriagedAt: "msg-2", Last: "msg-2", StartedAt: now, UpdatedAt: now,
+		Tier: record.TierAction, TriagedAt: "msg-2", Last: "msg-2", StartedAt: now, UpdatedAt: now,
 		Connector: &assistant.InboxConnector{
 			Thread: "org/repo#951", CanReply: true,
 			OwnerPromise: &connectorwire.OwnerPromise{ChatID: "chat-promise", TopicID: "topic-1"},
 		},
 	})
 	// P1-5: Lark DM item whose row has VisibilityExcluded=false, but fresh visibility config excludes Lark DMs!
-	seedInboxRow(t, store, assistant.InboxItem{
+	seedInboxRow(t, store, record.InboxItem{
 		ID: "item:vis_denied", Source: "lark", Kind: assistant.KindDM, Title: "Private Lark DM",
-		Tier: assistant.TierAction, TriagedAt: "msg-3", Last: "msg-3", StartedAt: now, UpdatedAt: now,
+		Tier: record.TierAction, TriagedAt: "msg-3", Last: "msg-3", StartedAt: now, UpdatedAt: now,
 		Connector: &assistant.InboxConnector{Thread: "chat-private", CanReply: true},
 	})
 
 	// Sentinel open item with past CheckAt proves the first handPass fully ran checkInboxFollowUps + escalate before assertions.
 	pastSentinel := now.Add(-2 * time.Hour)
-	seedInboxRow(t, store, assistant.InboxItem{
+	seedInboxRow(t, store, record.InboxItem{
 		ID: "item:notwin_sentinel", Source: "github", Kind: assistant.KindDM, Title: "Pass barrier",
-		Tier: assistant.TierAction, TriagedAt: "s-1", Last: "s-1", StartedAt: now, UpdatedAt: now,
-		Agent:    &assistant.InboxAgent{State: assistant.AgentSkipped, Of: "s-1"},
-		Handling: &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingWaiting},
+		Tier: record.TierAction, TriagedAt: "s-1", Last: "s-1", StartedAt: now, UpdatedAt: now,
+		Agent:    &record.InboxAgent{State: record.AgentSkipped, Of: "s-1"},
+		Handling: &assistant.InboxHandling{Owner: record.HandlingOwner, State: record.HandlingWaiting},
 		Follow:   &assistant.InboxFollow{TargetKind: w.FollowTargetTask, TaskID: "t_notwin", CheckAt: &pastSentinel},
 	})
 
@@ -955,7 +956,7 @@ func TestHandoffNoTwinFallbackAndVisibilityFailClosedRealPG(t *testing.T) {
 	} {
 		row := loadPersistedInboxRow(t, database, tc.id)
 		if row.Agent == nil || row.Agent.Of != tc.last || row.Agent.SessionID != "" ||
-			row.Handling == nil || row.Handling.State != assistant.HandlingWaiting ||
+			row.Handling == nil || row.Handling.State != record.HandlingWaiting ||
 			row.Follow == nil || row.Follow.CheckAt == nil {
 			t.Fatalf("%s hijacked by handPass or missing Agent.Of: agent=%+v handling=%+v follow=%+v", tc.id, row.Agent, row.Handling, row.Follow)
 		}
@@ -974,13 +975,13 @@ func TestHandoffNoTwinFallbackAndVisibilityFailClosedRealPG(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitUntil(t, "both no-twin items surfaced NowCheckDue after 72h", func() bool {
-		d1 := request[assistant.InboxItem](t, svcDue, "GET", "/api/v1/inbox/item:no_twin", "full", nil, 200)
-		d2 := request[assistant.InboxItem](t, svcDue, "GET", "/api/v1/inbox/item:twin_never", "full", nil, 200)
+		d1 := request[record.InboxItem](t, svcDue, "GET", "/api/v1/inbox/item:no_twin", "full", nil, 200)
+		d2 := request[record.InboxItem](t, svcDue, "GET", "/api/v1/inbox/item:twin_never", "full", nil, 200)
 		return d1.Now == assistant.NowCheckDue && d2.Now == assistant.NowCheckDue
 	})
 	for _, id := range []string{"item:no_twin", "item:twin_never"} {
-		detail := request[assistant.InboxItem](t, svcDue, "GET", "/api/v1/inbox/"+id, "full", nil, 200)
-		if detail.Now != assistant.NowCheckDue || detail.Follow == nil || !detail.Follow.Due || detail.Handling == nil || detail.Handling.State != assistant.HandlingDone {
+		detail := request[record.InboxItem](t, svcDue, "GET", "/api/v1/inbox/"+id, "full", nil, 200)
+		if detail.Now != assistant.NowCheckDue || detail.Follow == nil || !detail.Follow.Due || detail.Handling == nil || detail.Handling.State != record.HandlingDone {
 			t.Fatalf("%s did not surface NowCheckDue after 72h: now=%q follow=%+v handling=%+v", id, detail.Now, detail.Follow, detail.Handling)
 		}
 	}
@@ -1044,23 +1045,23 @@ func TestObservedPRCIWaitAndDeferredProgressCoalescingRealPG(t *testing.T) {
 	}
 
 	// Busy slot holds concurrency=1 so progress wakes defer cleanly.
-	seedInboxRow(t, store, assistant.InboxItem{
+	seedInboxRow(t, store, record.InboxItem{
 		ID: "item:busy_slot", Source: "example", Kind: assistant.KindBot, Title: "Busy slot",
-		Tier: assistant.TierFYI, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
-		Agent:    &assistant.InboxAgent{State: assistant.AgentRunning, MachineID: "dev-box", SessionID: "sess_busy_slot", Of: "1"},
-		Handling: &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingLooking},
+		Tier: record.TierFYI, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
+		Agent:    &record.InboxAgent{State: record.AgentRunning, MachineID: "dev-box", SessionID: "sess_busy_slot", Of: "1"},
+		Handling: &assistant.InboxHandling{Owner: record.HandlingOwner, State: record.HandlingLooking},
 	})
 	for _, tc := range []struct{ id, taskID, sid, next string }{
 		{"item:obs_ci", "t_obs_ci", "sess_obs_ci", "Tell customer when PR merges"},
 		{"item:coalesce", "t_coalesce", "sess_coalesce", "Update customer on blockers"},
 		{"item:drop_chain", "t_drop_chain", "sess_drop_chain", ""},
 	} {
-		seedInboxRow(t, store, assistant.InboxItem{
+		seedInboxRow(t, store, record.InboxItem{
 			ID: tc.id, Source: "github", Kind: assistant.KindDM, Title: tc.id,
-			Tier: assistant.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
+			Tier: record.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
 			Connector: &assistant.InboxConnector{Thread: "org/repo#" + tc.id, CanReply: true},
-			Agent:     &assistant.InboxAgent{State: assistant.AgentSkipped, MachineID: "dev-box", SessionID: tc.sid, Of: "1"},
-			Handling:  &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingWaiting},
+			Agent:     &record.InboxAgent{State: record.AgentSkipped, MachineID: "dev-box", SessionID: tc.sid, Of: "1"},
+			Handling:  &assistant.InboxHandling{Owner: record.HandlingOwner, State: record.HandlingWaiting},
 			Follow:    &assistant.InboxFollow{TargetKind: w.FollowTargetTask, TaskID: w.TaskID(tc.taskID), Next: tc.next, CheckAt: &checkAt},
 		})
 		if _, _, _, err := taskapp.PersistGovernedInboxLink(ctx, store, tc.taskID, tc.id, "github", tc.id, "", "",

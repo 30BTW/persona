@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/source"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -41,7 +42,7 @@ func TestInboxSaysWhichMailAccountCouldNotBeRead(t *testing.T) {
 		t.Fatalf("after a round that read both accounts: %d items, triage %+v", len(items), tr)
 	}
 
-	for range mailNoticeFailures {
+	for range source.MailNoticeFailures {
 		collectedJSON(t, h, `{"round":"full","sources":[],`+names+`,"mail":{"accounts":[`+mailAccountJSON("acc-me", "me@example.com", 1)+
 			`],"failed":[{"id":"acc-work","email":"work@example.com","read_error":"timeout"}]}}`)
 	}
@@ -80,7 +81,7 @@ func TestInboxMailAccountReadCodes(t *testing.T) {
 		return len(h.in.changed)
 	}
 	before := pushes()
-	for range mailNoticeFailures {
+	for range source.MailNoticeFailures {
 		collectedJSON(t, h, `{"round":"full","sources":[],`+names+`,"mail":{"accounts":[],"failed":[`+
 			`{"id":"acc-me","email":"me@example.com","read_error":"login_refused"},`+
 			`{"id":"acc-work","email":"work@example.com","read_error":"a_code_from_a_newer_hub"}]}}`)

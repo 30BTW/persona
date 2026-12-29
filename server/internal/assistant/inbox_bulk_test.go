@@ -151,10 +151,10 @@ func TestInboxBulkFilterAsOf(t *testing.T) {
 	mux := h.routes()
 	for _, id := range []string{"a", "b", "c"} {
 		h.Service.inbox.look().Items()[id] = mailItem(id, "shop@example.com", "示例商城")
-		h.Service.inbox.look().Items()[id].Last, h.Service.inbox.look().Items()[id].Tier = "1", TierFYI
+		h.Service.inbox.look().Items()[id].Last, h.Service.inbox.look().Items()[id].Tier = "1", record.TierFYI
 	}
-	h.Service.inbox.look().Items()["c"].Tier = TierAction // another section
-	h.Service.inbox.look().Items()["l"] = &InboxItem{ID: "l", Source: "lark", Kind: "dm", Account: "feishu", Last: "9", Tier: TierFYI, UpdatedAt: time.Now()}
+	h.Service.inbox.look().Items()["c"].Tier = record.TierAction // another section
+	h.Service.inbox.look().Items()["l"] = &record.InboxItem{ID: "l", Source: "lark", Kind: "dm", Account: "feishu", Last: "9", Tier: record.TierFYI, UpdatedAt: time.Now()}
 
 	_, list := inboxCall(t, mux, "GET", "/api/v1/inbox", "")
 	asOf, _ := list["as_of"].(string)
@@ -165,7 +165,7 @@ func TestInboxBulkFilterAsOf(t *testing.T) {
 	h.Service.inbox.Hold()
 	h.Service.inbox.look().Items()["b"].Last = "2" // new mail into b after the list
 	h.Service.inbox.look().Items()["n"] = mailItem("n", "new@example.com", "新的")
-	h.Service.inbox.look().Items()["n"].Last, h.Service.inbox.look().Items()["n"].Tier = "1", TierFYI // a new item, not listed yet
+	h.Service.inbox.look().Items()["n"].Last, h.Service.inbox.look().Items()["n"].Tier = "1", record.TierFYI // a new item, not listed yet
 	h.Service.inbox.Release()
 	before := len(h.in.changes())
 
@@ -537,7 +537,7 @@ func TestSetInboxDoneWriteFailure(t *testing.T) {
 
 // Rows stored before arrivals were stamped count as arrived when they were last updated.
 func TestInboxArrivedOfLegacyRows(t *testing.T) {
-	it := &InboxItem{ID: "a", Last: "1"}
+	it := &record.InboxItem{ID: "a", Last: "1"}
 	if !it.ArrivedAfter(time.Now()) {
 		t.Fatal("an unstamped item counts as arrived")
 	}

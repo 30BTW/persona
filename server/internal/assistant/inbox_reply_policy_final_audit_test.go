@@ -83,12 +83,12 @@ func TestInboxReplyPolicyUnknownAttemptOutranksPolicyFailureLegacySchema(t *test
 	}
 	restarted.inbox.Hold()
 	loaded := restarted.inbox.look().Items()[it.ID]
-	var persisted *InboxSuggestionAttempt
+	var persisted *record.InboxSuggestionAttempt
 	if loaded != nil {
 		persisted = record.SuggestionAttempt(loaded, 1)
 	}
 	restarted.inbox.Release()
-	if persisted == nil || persisted.Status != suggestionUnknown {
+	if persisted == nil || persisted.Status != record.SuggestionUnknown {
 		t.Fatalf("uncertain outcome was not persisted through reload: %+v", persisted)
 	}
 	c.answer(nil)
@@ -235,7 +235,7 @@ func TestInboxReplyPolicyFailedDraftCannotSendAfterStoreRecovery(t *testing.T) {
 }
 
 func checkFailedDraftCannotSendAfterStoreRecovery(t *testing.T, v replyPolicySchema) {
-	newFailedDraft := func(t *testing.T) (*inboxHub, *extensionLark, *InboxItem) {
+	newFailedDraft := func(t *testing.T) (*inboxHub, *extensionLark, *record.InboxItem) {
 		t.Helper()
 		h, lark, it := handledHub(t)
 		v.ordinary(h, it)
@@ -385,7 +385,7 @@ func TestInboxReplyPolicyOmittedSourcesCoverAllStagesLegacySchema(t *testing.T) 
 		it.Source = "lark"
 		it.ReplyCategory, it.ReplyMode = "approval_permission", "owner_only"
 		it.ReplyClassifiedOf, it.ReplyPolicyRev = record.ReplyPolicyContentVersion(it), "test-v1"
-		it.Agent = &InboxAgent{State: AgentQueued}
+		it.Agent = &record.InboxAgent{State: record.AgentQueued}
 		h.Service.inbox.look().Items()[it.ID] = it
 		before := len(conversationStarts(h.f))
 		h.Service.startInboxAgents(context.Background(), InboxAgentConfig{Enabled: true})
@@ -483,12 +483,12 @@ func TestInboxReplyPolicyUnknownAttemptOutranksPolicyFailure(t *testing.T) {
 	}
 	restarted.inbox.Hold()
 	loaded := restarted.inbox.look().Items()[it.ID]
-	var persisted *InboxSuggestionAttempt
+	var persisted *record.InboxSuggestionAttempt
 	if loaded != nil {
 		persisted = record.SuggestionAttempt(loaded, 1)
 	}
 	restarted.inbox.Release()
-	if persisted == nil || persisted.Status != suggestionUnknown {
+	if persisted == nil || persisted.Status != record.SuggestionUnknown {
 		t.Fatalf("uncertain outcome was not persisted through reload: %+v", persisted)
 	}
 	c.answer(nil)
@@ -646,7 +646,7 @@ func TestInboxReplyPolicyOmittedSourcesCoverAllStages(t *testing.T) {
 		it := actionItem("lark:omitted-sources-queue", time.Now())
 		it.Source = "lark"
 		replyPolicyTestClassify(it, "approval_permission", "owner_only", "test-v1")
-		it.Agent = &InboxAgent{State: AgentQueued}
+		it.Agent = &record.InboxAgent{State: record.AgentQueued}
 		h.Service.inbox.look().Items()[it.ID] = it
 		before := len(conversationStarts(h.f))
 		h.Service.startInboxAgents(context.Background(), InboxAgentConfig{Enabled: true})

@@ -22,15 +22,15 @@ func TestInboxRepliesGoToTheirConnector(t *testing.T) {
 	h.in.mail = m
 	rc := &replierConnector{}
 	h.addConnector(rc, false)
-	put := func(it *InboxItem) {
+	put := func(it *record.InboxItem) {
 		it.UpdatedAt = time.Now()
 		h.Service.inbox.Hold()
 		h.Service.inbox.look().Items()[it.ID] = it
 		h.Service.inbox.Release()
 	}
-	put(&InboxItem{ID: "mail:acc1:t:9", Source: "mail", Kind: KindMail, Mail: &InboxMail{AccountID: "acc1", Mailbox: "INBOX", UIDs: []uint32{7, 9}}})
-	put(&InboxItem{ID: "orphan", Kind: KindMail})
-	put(&InboxItem{ID: "example:1", Source: "example", Last: "m2", Connector: &InboxConnector{Thread: "example-org/example-repo#12", CanReply: true}})
+	put(&record.InboxItem{ID: "mail:acc1:t:9", Source: "mail", Kind: record.KindMail, Mail: &record.InboxMail{AccountID: "acc1", Mailbox: "INBOX", UIDs: []uint32{7, 9}}})
+	put(&record.InboxItem{ID: "orphan", Kind: record.KindMail})
+	put(&record.InboxItem{ID: "example:1", Source: "example", Last: "m2", Connector: &InboxConnector{Thread: "example-org/example-repo#12", CanReply: true}})
 
 	if _, err := h.Service.replyInbox(ctx, "mail:acc1:t:9", "收到", DocChange{Ref: "r", Field: "f", Value: "v"}); err == nil {
 		t.Fatal("a mail item moved a status")

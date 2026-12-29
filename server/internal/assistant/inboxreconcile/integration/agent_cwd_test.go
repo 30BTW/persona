@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistant/spaceprofile"
 	"github.com/nwverse/persona/server/internal/assistant/spaceprofile/spaceprofileadapt"
@@ -309,20 +310,20 @@ func seedOpenInboxItemForCwdTest(t *testing.T, st *failingReconcileStore, itemID
 		"title":      "Inspect build failure",
 		"last":       "701",
 		"triaged_at": "701",
-		"tier":       assistant.TierAction,
+		"tier":       record.TierAction,
 		"summary":    "Investigate build failure logs",
 		"context":    "Colleague: can you check why the integration build failed?",
 		"started_at": now,
 		"updated_at": now,
 		"handling": map[string]any{
-			"owner":      assistant.HandlingOwner,
-			"state":      assistant.HandlingLooking,
+			"owner":      record.HandlingOwner,
+			"state":      record.HandlingLooking,
 			"machine_id": "server",
 			"session_id": "s-proc",
 			"since":      now,
 		},
 		"agent": map[string]any{
-			"state":           assistant.AgentRunning,
+			"state":           record.AgentRunning,
 			"machine_id":      "server",
 			"session_id":      "s-proc",
 			"of":              "701",

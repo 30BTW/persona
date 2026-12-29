@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -215,7 +216,7 @@ func TestInboxPostSharedDatabaseDoesNotExposePendingPost(t *testing.T) {
 			if before.Code != 200 {
 				t.Fatalf("Inbox control: %d %s", before.Code, before.Body.String())
 			}
-			var original struct{ Items []InboxItem }
+			var original struct{ Items []record.InboxItem }
 			if err := json.Unmarshal(before.Body.Bytes(), &original); err != nil || saved && len(original.Items) == 0 {
 				t.Fatalf("missing saved-row control: %s %v", before.Body.String(), err)
 			}
@@ -246,7 +247,7 @@ func TestInboxPostSharedDatabaseDoesNotExposePendingPost(t *testing.T) {
 			}
 			select {
 			case pending := <-read():
-				var visible struct{ Items []InboxItem }
+				var visible struct{ Items []record.InboxItem }
 				err := json.Unmarshal(pending.Body.Bytes(), &visible)
 				if pending.Code != 200 || err != nil || strings.Contains(pending.Body.String(), private) || !reflect.DeepEqual(original.Items, visible.Items) {
 					t.Errorf("GET exposed an uncommitted post after deletion acknowledged: %d %s %v", pending.Code, pending.Body.String(), err)
@@ -341,11 +342,11 @@ func TestInboxPostDetachedCommitPreservesConcurrentReadAndNotes(t *testing.T) {
 				t.Fatal("missing existing derived row")
 			}
 			live.Read = true
-			blue.inbox.ChainAdd(live, InboxChainEntry{Kind: ChainInstructed, Text: "concurrent owner note", Via: ViaUser})
+			blue.inbox.ChainAdd(live, record.InboxChainEntry{Kind: ChainInstructed, Text: "concurrent owner note", Via: ViaUser})
 			blue.inbox.Touched(live.ID)
 			blue.inbox.Release()
 			saved := make(chan map[string]bool, 1)
-			go func() { saved <- blue.saveInbox(ctx, []*InboxItem{live}) }()
+			go func() { saved <- blue.inbox.Save(ctx, []*record.InboxItem{live}) }()
 			resumeSave()
 			select {
 			case err := <-posted:
@@ -367,7 +368,7 @@ func TestInboxPostDetachedCommitPreservesConcurrentReadAndNotes(t *testing.T) {
 			if err := database.QueryRow(ctx, `SELECT data FROM inbox_items WHERE id=$1`, prior.id).Scan(&raw); err != nil {
 				t.Fatal(err)
 			}
-			var final InboxItem
+			var final record.InboxItem
 			if err := json.Unmarshal(raw, &final); err != nil || !final.Read || !strings.Contains(string(raw), "concurrent owner note") || strings.Contains(string(raw), "next-result-body") == deleted {
 				t.Errorf("post lost a concurrent read/note or persisted rejected words: %s %v", raw, err)
 			}

@@ -19,32 +19,32 @@ func TestInboxTransientMailNoticeRecovery(t *testing.T) {
 		}}}
 	}
 	for i, code := range []string{assistantwire.ReadTimeout, assistantwire.ReadFailed, assistantwire.ReadRateLimited} {
-		changed := b.recordReads(failed(code))
+		changed := b.sources.RecordReads(failed(code))
 		want := 0
 		if i == 2 {
 			want = 1
 		}
-		if got := len(b.mailReadErrs); got != want || changed != (i == 2) {
+		if got := len(mailErrsOf(b)); got != want || changed != (i == 2) {
 			t.Fatalf("failure %d: notices=%d changed=%v", i+1, got, changed)
 		}
-		if b.recordReads(assistantwire.InboxRound{Names: names}) {
+		if b.sources.RecordReads(assistantwire.InboxRound{Names: names}) {
 			t.Fatal("a non-mail round changed the mail notice")
 		}
 	}
-	if b.mailReadErrs["work"].ReadError != assistantwire.ReadRateLimited {
+	if mailErrsOf(b)["work"].ReadError != assistantwire.ReadRateLimited {
 		t.Fatal("the notice does not carry the latest failure")
 	}
-	if !b.recordReads(assistantwire.InboxRound{Names: names, Mail: &assistantwire.InboxMailRead{}}) || len(b.mailReadErrs) != 0 {
+	if !b.sources.RecordReads(assistantwire.InboxRound{Names: names, Mail: &assistantwire.InboxMailRead{}}) || len(mailErrsOf(b)) != 0 {
 		t.Fatal("recovery did not immediately clear the notice")
 	}
-	if b.recordReads(failed(assistantwire.ReadTimeout)) || len(b.mailReadErrs) != 0 {
+	if b.sources.RecordReads(failed(assistantwire.ReadTimeout)) || len(mailErrsOf(b)) != 0 {
 		t.Fatal("a fresh episode immediately showed a notice")
 	}
-	if !b.recordReads(failed(assistantwire.ReadLoginRefused)) || b.mailReadErrs["work"].ReadError != assistantwire.ReadLoginRefused {
+	if !b.sources.RecordReads(failed(assistantwire.ReadLoginRefused)) || mailErrsOf(b)["work"].ReadError != assistantwire.ReadLoginRefused {
 		t.Fatal("a refused login was not shown immediately")
 	}
-	b.recordReads(failed(assistantwire.ReadTimeout))
-	if len(b.mailReadErrs) != 1 {
+	b.sources.RecordReads(failed(assistantwire.ReadTimeout))
+	if len(mailErrsOf(b)) != 1 {
 		t.Fatal("another failed read cleared an already visible notice")
 	}
 }
@@ -54,25 +54,25 @@ func TestInboxTransientMailNoticeAccountsAndRemoval(t *testing.T) {
 	r := assistantwire.InboxRound{Names: map[string]string{"mail": "Mail"}, Mail: &assistantwire.InboxMailRead{Failed: []assistantwire.InboxMailFailed{
 		{ID: "first", ReadError: assistantwire.ReadTimeout},
 	}}}
-	b.recordReads(r)
-	b.recordReads(r)
+	b.sources.RecordReads(r)
+	b.sources.RecordReads(r)
 	r.Mail.Failed = append(r.Mail.Failed, assistantwire.InboxMailFailed{ID: "second", ReadError: assistantwire.ReadTimeout})
-	b.recordReads(r)
-	if len(b.mailReadErrs) != 1 || b.mailReadErrs["first"].ID != "first" {
-		t.Fatalf("failure counts leaked between accounts: %+v", b.mailReadErrs)
+	b.sources.RecordReads(r)
+	if len(mailErrsOf(b)) != 1 || mailErrsOf(b)["first"].ID != "first" {
+		t.Fatalf("failure counts leaked between accounts: %+v", mailErrsOf(b))
 	}
 	// Removing an account from a complete mail round resets its pending failures.
 	r.Mail.Failed = r.Mail.Failed[:1]
-	b.recordReads(r)
+	b.sources.RecordReads(r)
 	r.Mail.Failed = r.Mail.Failed[0:0]
 	r.Mail.Failed = append(r.Mail.Failed, assistantwire.InboxMailFailed{ID: "second", ReadError: assistantwire.ReadTimeout})
-	b.recordReads(r)
-	if len(b.mailReadErrs) != 0 {
+	b.sources.RecordReads(r)
+	if len(mailErrsOf(b)) != 0 {
 		t.Fatal("a removed account retained its pending failures")
 	}
-	b.recordReads(r)
-	b.recordReads(assistantwire.InboxRound{Names: map[string]string{}})
-	if b.recordReads(r) || len(b.mailReadErrs) != 0 {
+	b.sources.RecordReads(r)
+	b.sources.RecordReads(assistantwire.InboxRound{Names: map[string]string{}})
+	if b.sources.RecordReads(r) || len(mailErrsOf(b)) != 0 {
 		t.Fatal("removing mail did not reset its pending failures")
 	}
 }

@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connectorwire"
@@ -27,7 +29,7 @@ const (
 	replayMuteOwnerContext = "Example Owner: @Example Bot please review this alert"
 )
 
-func newReplayMuteHandoffHub(t *testing.T, mutes ...InboxMute) *inboxHub {
+func newReplayMuteHandoffHub(t *testing.T, mutes ...ledger.InboxMute) *inboxHub {
 	t.Helper()
 	h := newInboxHub(t)
 	if err := h.Service.inboxReady(context.Background()); err != nil {
@@ -36,7 +38,7 @@ func newReplayMuteHandoffHub(t *testing.T, mutes ...InboxMute) *inboxHub {
 	setSettings(t, h.Service, func(s *Settings) { s.Main = "m1" })
 	h.f.setSessions("server", proto.Session{SessionID: "m1", Assistant: true, Status: proto.StatusIdle})
 	h.Service.inbox.Hold()
-	h.Service.inbox.look().SetMutes(append([]InboxMute(nil), mutes...))
+	h.Service.inbox.look().SetMutes(append([]ledger.InboxMute(nil), mutes...))
 	h.Service.inbox.Release()
 	return h
 }
@@ -101,7 +103,7 @@ func waitReplayMuteHandoff(t *testing.T, h *inboxHub) {
 }
 
 func TestInboxReplayAlertMuteKeepsOwnerHandoffOpen(t *testing.T) {
-	mute := InboxMute{ID: "synthetic-alert-mute", Source: replayMuteSource, Tag: connector.TagSender, Value: replayMuteAlertSender, Name: "Example Alert Bot"}
+	mute := ledger.InboxMute{ID: "synthetic-alert-mute", Source: replayMuteSource, Tag: connector.TagSender, Value: replayMuteAlertSender, Name: "Example Alert Bot"}
 	h := newReplayMuteHandoffHub(t, mute)
 	if err := h.Service.InboxCollected(context.Background(), replayMuteRound(replayMuteHandoffThings())); err != nil {
 		t.Fatal(err)
@@ -110,10 +112,10 @@ func TestInboxReplayAlertMuteKeepsOwnerHandoffOpen(t *testing.T) {
 
 	items := replayMuteItemsByThread(h)
 	alert, owner := items[replayMuteAlertThread], items[replayMuteOwnerThread]
-	if !alert.found || !alert.done || alert.doneBy != "read" || alert.tier != TierAction {
+	if !alert.found || !alert.done || alert.doneBy != "read" || alert.tier != record.TierAction {
 		t.Fatalf("alert card did not keep its sender mute filing: %+v", alert)
 	}
-	if !owner.found || !owner.open || owner.tier != TierFYI || owner.done || owner.agent || owner.handoffs != 1 {
+	if !owner.found || !owner.open || owner.tier != record.TierFYI || owner.done || owner.agent || owner.handoffs != 1 {
 		t.Fatalf("owner handoff was filed, promoted, or processed: %+v", owner)
 	}
 	if text := strings.Join(toMain(h.f), "\n"); !strings.Contains(text, replayMuteRootContext) {
@@ -123,7 +125,7 @@ func TestInboxReplayAlertMuteKeepsOwnerHandoffOpen(t *testing.T) {
 		t.Fatalf("processing agent started for replayed items: %+v", starts)
 	}
 	h.Service.inbox.Hold()
-	gotMutes := append([]InboxMute(nil), h.Service.inbox.look().Mutes()...)
+	gotMutes := append([]ledger.InboxMute(nil), h.Service.inbox.look().Mutes()...)
 	h.Service.inbox.Release()
 	if len(gotMutes) != 1 || gotMutes[0] != mute {
 		t.Fatalf("replay changed the configured mute: %+v", gotMutes)
@@ -139,10 +141,10 @@ func TestInboxReplayWithoutMuteKeepsAlertActionableAndHandsOffOwner(t *testing.T
 
 	items := replayMuteItemsByThread(h)
 	alert, owner := items[replayMuteAlertThread], items[replayMuteOwnerThread]
-	if !alert.found || !alert.open || alert.tier != TierAction || alert.done {
+	if !alert.found || !alert.open || alert.tier != record.TierAction || alert.done {
 		t.Fatalf("unmuted alert card was not left actionable and open: %+v", alert)
 	}
-	if !owner.found || !owner.open || owner.tier != TierFYI || owner.done || owner.agent || owner.handoffs != 1 {
+	if !owner.found || !owner.open || owner.tier != record.TierFYI || owner.done || owner.agent || owner.handoffs != 1 {
 		t.Fatalf("owner handoff did not remain FYI/open with one Main handoff: %+v", owner)
 	}
 	if len(toMain(h.f)) != 1 || !strings.Contains(toMain(h.f)[0], replayMuteRootContext) {
@@ -156,7 +158,7 @@ func TestInboxReplayWithoutMuteKeepsAlertActionableAndHandsOffOwner(t *testing.T
 // A replay whose item a sender (owner) mute or a chat mute matches keeps the general mute's priority: read and done,
 // no Main handoff, no processing agent.
 func TestInboxReplayMatchingMuteSuppressesMainHandoff(t *testing.T) {
-	for _, mute := range []InboxMute{
+	for _, mute := range []ledger.InboxMute{
 		{ID: "synthetic-owner-mute", Source: replayMuteSource, Tag: connector.TagSender, Value: replayMuteOwnerSender, Name: "Example Owner"},
 		{ID: "synthetic-chat-mute", Source: replayMuteSource, Tag: connector.TagChat, Value: replayMuteChat, Name: "Example Chat"},
 	} {
@@ -170,7 +172,7 @@ func TestInboxReplayMatchingMuteSuppressesMainHandoff(t *testing.T) {
 			h.Service.forwardLarkMentions(context.Background())
 
 			owner := replayMuteItemsByThread(h)[replayMuteOwnerThread]
-			if !owner.found || !owner.done || owner.doneBy != "read" || owner.tier != TierFYI || owner.handoffs != 0 {
+			if !owner.found || !owner.done || owner.doneBy != "read" || owner.tier != record.TierFYI || owner.handoffs != 0 {
 				t.Fatalf("matching mute did not retain general mute priority: %+v", owner)
 			}
 			if sent := toMain(h.f); len(sent) != 0 {

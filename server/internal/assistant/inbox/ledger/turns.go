@@ -162,7 +162,7 @@ func (t Turn) Retry(cfg assistantwire.InboxAgentConfig, now time.Time) *Write {
 	w := BeginWrite(it)
 	it.WakeForRetry(now)
 	if it.Agent.DeferredAt != nil {
-		b.AdmitFreshWakesLocked(cfg, now, map[*record.InboxItem]bool{it: true})
+		b.admitFreshWakesLocked(cfg, now, map[*record.InboxItem]bool{it: true})
 	}
 	b.Settle(w)
 	return w
@@ -354,7 +354,7 @@ func (b *Book) AgentStopped(ctx context.Context, s AgentStop, cfg assistantwire.
 			writes = append(writes, w)
 		}
 	}
-	b.AdmitFreshWakesLocked(cfg, now, fresh)
+	b.admitFreshWakesLocked(cfg, now, fresh)
 	for _, w := range writes {
 		b.Settle(w)
 	}

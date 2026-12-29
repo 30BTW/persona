@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"os"
 	"path/filepath"
 	"testing"
@@ -17,7 +18,7 @@ func TestInboxItemJSONBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	it := &InboxItem{}
+	it := &record.InboxItem{}
 	if err := json.Unmarshal(stored, it); err != nil {
 		t.Fatal(err)
 	}

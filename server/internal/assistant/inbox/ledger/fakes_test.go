@@ -248,8 +248,8 @@ func loaded(t testing.TB, items ...*item) (*Book, *host, *rowStore) {
 	if err := b.Ready(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	b.Hold()
-	defer b.Release()
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	for _, it := range items {
 		b.Publish(it.ID, it)
 	}
@@ -257,8 +257,8 @@ func loaded(t testing.TB, items ...*item) (*Book, *host, *rowStore) {
 }
 
 func (b *Book) state(it *item) string {
-	b.Hold()
-	defer b.Release()
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	return string(record.StateOf(it))
 }
 

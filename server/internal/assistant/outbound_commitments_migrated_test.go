@@ -11,15 +11,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/channel"
 )
 
-func outwardMigratedInbox(t *testing.T) (*inboxHub, *InboxItem) {
+func outwardMigratedInbox(t *testing.T) (*inboxHub, *record.InboxItem) {
 	t.Helper()
 	return outwardMigratedInboxOn(t, newInboxMemStore())
 }
 
-func outwardMigratedInboxOn(t *testing.T, store Store) (*inboxHub, *InboxItem) {
+func outwardMigratedInboxOn(t *testing.T, store Store) (*inboxHub, *record.InboxItem) {
 	t.Helper()
 	s, f := newQuietServiceOn(t, store)
 	in := newFakeInbox()
@@ -30,8 +31,8 @@ func outwardMigratedInboxOn(t *testing.T, store Store) (*inboxHub, *InboxItem) {
 		t.Fatal(err)
 	}
 	h.addConnector(&extensionLark{}, false)
-	it := &InboxItem{ID: "legacy-example-1", Source: "lark", Account: "feishu", Kind: KindGroup,
-		Title: "Example question", Tier: TierAction, Last: "om_request", UpdatedAt: time.Now(),
+	it := &record.InboxItem{ID: "legacy-example-1", Source: "lark", Account: "feishu", Kind: KindGroup,
+		Title: "Example question", Tier: record.TierAction, Last: "om_request", UpdatedAt: time.Now(),
 		Lark: &InboxLark{AccountID: 1, FeedID: "oc_example", ReplyTo: "om_request", IsGroup: true, ThreadKind: "topic"}}
 	h.Service.inbox.Hold()
 	h.Service.inbox.look().Items()[it.ID] = it

@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxread"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -16,9 +18,9 @@ import (
 // at distinct backing storage. It exercises the reflection kernel against the real
 // root type graph (the subpackage test imports the root only from its external test
 // package, so the production direction stays root -> inboxread).
-func realGraphItem() assistant.InboxItem {
+func realGraphItem() record.InboxItem {
 	at := time.Date(2026, 12, 17, 8, 0, 0, 0, time.UTC)
-	return assistant.InboxItem{
+	return record.InboxItem{
 		ID:           "item-1",
 		Source:       "lark",
 		Title:        "Title",
@@ -26,8 +28,8 @@ func realGraphItem() assistant.InboxItem {
 		ExternalPath: []assistantwire.ExternalRef{{}},
 		MergedFrom:   []assistant.InboxMergeRef{{ID: "m1"}},
 		Follow:       &assistant.InboxFollow{Who: "w", Next: "n", CheckAt: &at},
-		Agent: &assistant.InboxAgent{
-			State:          assistant.AgentDrafted,
+		Agent: &record.InboxAgent{
+			State:          record.AgentDrafted,
 			Lost:           []string{"sid"},
 			StartedAt:      &at,
 			SpawnedTodoIDs: []string{"todo-1"},
@@ -35,9 +37,9 @@ func realGraphItem() assistant.InboxItem {
 		OwnerResponse:       &connectorwire.OwnerResponse{Kind: "reply", Position: "p"},
 		ReplyContentSources: []string{"src-1"},
 		Translations:        map[string]*assistant.InboxTranslation{"en": {Subject: "s", Text: "body"}},
-		Chain:               []assistant.InboxChainEntry{{Kind: "received", Link: &assistant.InboxChainLink{SessionID: "s1"}}},
-		SuggestionAttempts:  []*assistant.InboxSuggestionAttempt{{Mentions: []assistant.InboxMention{{Name: "m"}}, Proposal: &assistant.InboxSuggestion{Text: "z", Mentions: []assistant.InboxMention{{Name: "x"}}}}},
-		ReplyPolicy:         &assistant.InboxReplyPolicySnapshot{Category: "c"},
+		Chain:               []record.InboxChainEntry{{Kind: "received", Link: &record.InboxChainLink{SessionID: "s1"}}},
+		SuggestionAttempts:  []*record.InboxSuggestionAttempt{{Mentions: []assistant.InboxMention{{Name: "m"}}, Proposal: &record.InboxSuggestion{Text: "z", Mentions: []assistant.InboxMention{{Name: "x"}}}}},
+		ReplyPolicy:         &record.InboxReplyPolicySnapshot{Category: "c"},
 	}
 }
 
@@ -122,7 +124,7 @@ func TestCloneRealItemGraphConcurrent(t *testing.T) {
 func TestListedReturnsDeepIndependentClone(t *testing.T) {
 	at := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
 	doneAt := at.Add(time.Minute)
-	src := assistant.InboxItem{
+	src := record.InboxItem{
 		ID:         "listed-1",
 		Source:     "github",
 		Kind:       "pr",
@@ -132,7 +134,7 @@ func TestListedReturnsDeepIndependentClone(t *testing.T) {
 		DoneAt:     &doneAt,
 		DoneBy:     "user",
 		Lark:       &assistant.InboxLark{FeedID: "oc_1", SenderID: "ou_1"},
-		Parent:     &assistant.InboxParent{Kind: assistant.ParentInbox, ID: "parent-1", By: assistant.ParentByUser},
+		Parent:     &record.InboxParent{Kind: ledger.ParentInbox, ID: "parent-1", By: ledger.ParentByUser},
 		MergedFrom: []assistant.InboxMergeRef{{ID: "m-1", Title: "merged"}},
 		Follow:     &assistant.InboxFollow{Who: "alice", Next: "check", CheckAt: &at},
 		Connector: &assistant.InboxConnector{
@@ -144,29 +146,29 @@ func TestListedReturnsDeepIndependentClone(t *testing.T) {
 				RequestID: "om_example_request",
 			},
 		},
-		Agent: &assistant.InboxAgent{
-			State:   assistant.AgentDrafted,
+		Agent: &record.InboxAgent{
+			State:   record.AgentDrafted,
 			Draft:   "looks good",
 			Changes: []assistant.DocChange{{Ref: "r1", Field: "status", Value: "done"}},
 		},
-		Suggestion: &assistant.InboxSuggestion{
+		Suggestion: &record.InboxSuggestion{
 			Version:      1,
-			Kind:         assistant.SuggestReply,
+			Kind:         record.SuggestReply,
 			Text:         "reply",
 			Conversation: &assistant.SessionRef{MachineID: "mac", SessionID: "sess-1"},
 			Mentions:     []assistant.InboxMention{{Name: "bob", ID: "u1"}},
 		},
-		Chain: []assistant.InboxChainEntry{{
+		Chain: []record.InboxChainEntry{{
 			ID:       "c1",
 			At:       at,
-			Kind:     assistant.ChainReceived,
+			Kind:     record.ChainReceived,
 			Text:     "received",
-			Link:     &assistant.InboxChainLink{Type: assistant.LinkSession, SessionID: "sess-1"},
+			Link:     &record.InboxChainLink{Type: assistant.LinkSession, SessionID: "sess-1"},
 			Messages: []assistant.InboxChainMessage{{Sender: "alice", Text: "hello"}},
 		}},
-		Related:      []assistant.InboxRelated{{ID: "rel-1", Title: "Related", Source: "lark"}},
+		Related:      []record.InboxRelated{{ID: "rel-1", Title: "Related", Source: "lark"}},
 		Translations: map[string]*assistant.InboxTranslation{"en": {Subject: "Subj", Preview: "Prev", Of: "m1"}},
-		Mail:         &assistant.InboxMail{AccountID: "acc", UIDs: []uint32{7, 9}},
+		Mail:         &record.InboxMail{AccountID: "acc", UIDs: []uint32{7, 9}},
 		Moment:       &assistant.InboxMoment{Notices: []string{"n1"}},
 		ExternalPath: []assistantwire.ExternalRef{{}},
 	}

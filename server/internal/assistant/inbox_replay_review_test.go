@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -25,12 +26,12 @@ func TestInboxReplayRetainsSelectionBesideOlderOrNewerThreadRow(t *testing.T) {
 			h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = false })
 			thread := "larkcli:chat:oc_example_chat"
 			at := time.Now().UTC().Add(-2 * time.Minute)
-			prior := replayWriteFailureSeed(t, h, thread, "om_existing", "mention", TierAction)
+			prior := replayWriteFailureSeed(t, h, thread, "om_existing", "mention", record.TierAction)
 			h.Service.inbox.Hold()
 			prior.UpdatedAt, prior.Count = at.Add(offset), 4
 			before := record.StateOf(prior)
 			h.Service.inbox.Release()
-			if failed := h.Service.saveInbox(ctx, []*InboxItem{prior}); len(failed) != 0 {
+			if failed := h.Service.inbox.Save(ctx, []*record.InboxItem{prior}); len(failed) != 0 {
 				t.Fatal(failed)
 			}
 			selected := replayWriteFailureThing(thread, "om_selected", "mention", connector.TierFYI)
@@ -44,7 +45,7 @@ func TestInboxReplayRetainsSelectionBesideOlderOrNewerThreadRow(t *testing.T) {
 				h.Service.inbox.Hold()
 				got := h.Service.inbox.look().Items()[replayWriteFailureItemID(selected)]
 				kept := got != nil && got.Last == selected.Last && got.Context == selected.Context &&
-					got.Count == 1 && got.Tier == TierFYI && got.Connector.Thread == thread
+					got.Count == 1 && got.Tier == record.TierFYI && got.Connector.Thread == thread
 				unchanged := string(record.StateOf(prior)) == string(before)
 				count := len(h.Service.inbox.look().Items())
 				h.Service.inbox.Release()
@@ -77,9 +78,9 @@ func TestInboxOrdinaryCollectionAdvancesLatestStoredReplay(t *testing.T) {
 	before := map[string]string{}
 	// Read the persisted representation back, not a transient per-batch selection.
 	h.st.imu.Lock()
-	reloaded := map[string]*InboxItem{}
+	reloaded := map[string]*record.InboxItem{}
 	for _, id := range ids {
-		var it InboxItem
+		var it record.InboxItem
 		if err := json.Unmarshal(h.st.rows[id], &it); err != nil {
 			h.st.imu.Unlock()
 			t.Fatal(err)
@@ -163,7 +164,7 @@ func TestInboxReplayDoesNotEscalateOrdinaryFollowup(t *testing.T) {
 		h.Service.inbox.Hold()
 		defer h.Service.inbox.Release()
 		it := h.Service.inbox.look().Items()[replayWriteFailureItemID(sentinel)]
-		return it != nil && it.Agent != nil && it.Agent.State == AgentQueued
+		return it != nil && it.Agent != nil && it.Agent.State == record.AgentQueued
 	})
 	h.Service.inbox.Hold()
 	defer h.Service.inbox.Release()
@@ -174,7 +175,7 @@ func TestInboxReplayDoesNotEscalateOrdinaryFollowup(t *testing.T) {
 }
 
 func TestInboxReplayHandledCardRefreshesAssignmentAndMuteIdentity(t *testing.T) {
-	mute := InboxMute{ID: "synthetic-sender-mute", Source: "larkcli", Tag: connector.TagSender,
+	mute := ledger.InboxMute{ID: "synthetic-sender-mute", Source: "larkcli", Tag: connector.TagSender,
 		Value: ownerAssignmentSender, Name: "Example Alert Sender"}
 	h := newReplayMuteHandoffHub(t, mute)
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = false })
@@ -205,7 +206,7 @@ func TestInboxReplayHandledCardRefreshesAssignmentAndMuteIdentity(t *testing.T) 
 		t.Fatalf("handled-card replay left stale source facts or changed completion: refreshed=%v handled=%v", refreshed, handled)
 	}
 	h.st.imu.Lock()
-	var stored InboxItem
+	var stored record.InboxItem
 	err := json.Unmarshal(h.st.rows[id], &stored)
 	h.st.imu.Unlock()
 	if err != nil || stored.Connector == nil || stored.Connector.OwnerAssigned ||

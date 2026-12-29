@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/inbox/bulkretry"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/source"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
@@ -47,7 +48,7 @@ type inboxBulkSkip struct {
 
 type inboxBulkResult struct {
 	// Changed are the items this request moved (done or back), as listed now: "Undo" sends these back.
-	Changed []InboxItem `json:"changed"`
+	Changed []record.InboxItem `json:"changed"`
 	// Unchanged were already in the state asked for (a retried request, another device): nothing written.
 	Unchanged []string        `json:"unchanged"`
 	Skipped   []inboxBulkSkip `json:"skipped"`
@@ -113,7 +114,7 @@ func (s *Service) setInboxBulkTodos(ctx context.Context, action string, targets 
 		params = params.WithArchive(undoArchive[0])
 	}
 	res := s.inbox.BulkApply(ctx, params)
-	out := inboxBulkResult{Changed: []InboxItem{}, Unchanged: []string{}, Skipped: []inboxBulkSkip{}, Failed: []string{}}
+	out := inboxBulkResult{Changed: []record.InboxItem{}, Unchanged: []string{}, Skipped: []inboxBulkSkip{}, Failed: []string{}}
 	for _, it := range res.Changed() {
 		out.Changed = append(out.Changed, it)
 	}
@@ -185,7 +186,7 @@ func (s *Service) inboxBulkRoutes() {
 			func(t inboxBulkTarget) string { return t.ID },
 			func(ctx context.Context, kept []inboxBulkTarget) (inboxBulkReply, error) {
 				res := s.setInboxBulk(ctx, action, kept, rf, asOf, now)
-				ids, undoAction, undoIDs := inboxcontext.BuildBulkReply(action, bulkReopen, res.Changed, func(it InboxItem) string { return it.ID })
+				ids, undoAction, undoIDs := inboxcontext.BuildBulkReply(action, bulkReopen, res.Changed, func(it record.InboxItem) string { return it.ID })
 				out := inboxBulkReply{Action: action, inboxBulkResult: res, IDs: ids}
 				if undoAction != "" {
 					out.Undo = &inboxBulkUndo{Action: undoAction, IDs: undoIDs}
@@ -211,19 +212,15 @@ func (s *Service) InboxTaskSources(ctx context.Context, ids []assistantwire.Exte
 		return nil, taskapp.ErrInboxUnavailable
 	}
 	s.restoreInbox(ctx, inboxTaskIDs(ids))
-	b := &s.inbox
-	b.Hold()
-	defer b.Release()
 	items := make([]taskapp.InboxSource, 0, len(ids))
 	for _, id := range ids {
-		if it := b.Held().Items()[string(id)]; it != nil && !it.VisibilityExcluded {
-			snap := *it
-			b.backfillExternalPath(&snap)
-			event := inboxExternalUpdate(&snap)
+		if it, ok := s.inbox.ItemCopy(string(id)); ok && !it.VisibilityExcluded {
+			s.inbox.sources.BackfillExternalPath(&it)
+			event := source.Update(&it)
 			event.Title = clipRunesTo(strings.TrimSpace(it.Title), 200)
 			event.Summary = strings.TrimSpace(firstNonEmpty(it.Summary, it.Preview))
 			event.Path = slices.Clone(event.Path)
-			version := assistantwire.TaskInboxVersion(record.VersionOf(it))
+			version := assistantwire.TaskInboxVersion(record.VersionOf(&it))
 			items = append(items, taskapp.NewInboxSource(event, version, it.Source, it.EntityContext()))
 		}
 	}
@@ -278,56 +275,9 @@ func (s *Service) SyncInboxTaskLink(ctx context.Context, item assistantwire.Exte
 	if s.inboxReady(ctx) != nil {
 		return
 	}
-	b := &s.inbox
-	var w *ledger.Write
-	var notify []assistantwire.InboxChangedItem
-	b.Hold()
-	if it := b.Held().Items()[string(item)]; it != nil {
-		b.Relist(it.ID)
-		changed := false
-		if clearTask != "" {
-			if it.Agent != nil && it.Agent.TodoID == string(clearTask) {
-				w = ledger.BeginWrite(it)
-				it.Agent.TodoID, it.Agent.TaskMatchOf, it.Agent.TaskMatchHigh = "", "", false
-				changed = true
-			}
-			if it.TodoForward != nil && it.TodoForward.TodoID == string(clearTask) {
-				if w == nil {
-					w = ledger.BeginWrite(it)
-				}
-				it.TodoForward = nil
-				changed = true
-			}
-			if it.Follow != nil && it.Follow.TargetKind == assistantwire.FollowTargetTask && it.Follow.TaskID == clearTask {
-				if w == nil {
-					w = ledger.BeginWrite(it)
-				}
-				it.Follow = nil
-				if it.Handling != nil && it.Handling.State == HandlingWaiting {
-					it.SetHandling(HandlingDone, "", time.Now())
-				}
-				changed = true
-			}
-		}
-		if setTask != "" && it.Agent != nil && (it.Agent.TodoID == "" || it.Agent.TodoID == string(setTask)) {
-			if it.Agent.TodoID != string(setTask) || it.Agent.TaskMatchOf != "" || it.Agent.TaskMatchHigh {
-				if w == nil {
-					w = ledger.BeginWrite(it)
-				}
-				it.Agent.TodoID = string(setTask)
-				it.Agent.TaskMatchOf, it.Agent.TaskMatchHigh = "", false
-				changed = true
-			}
-		}
-		if changed && w != nil {
-			b.Settle(w)
-		} else {
-			notify = []assistantwire.InboxChangedItem{{ID: it.ID, Source: it.Source, Kind: it.Kind, Title: it.Title}}
-		}
-	}
-	b.Release()
+	w, notify := s.inboxLinks().Rebind(string(item), string(clearTask), string(setTask), time.Now())
 	if w != nil {
-		s.saveWrites(ctx, []*ledger.Write{w}, "its task link update")
+		s.inbox.SaveWrites(ctx, []*ledger.Write{w}, "its task link update")
 	} else if len(notify) > 0 {
 		s.inboxChanged(ctx, notify)
 	}
@@ -439,8 +389,8 @@ func (h inboxReconcileHost) Apply(ctx context.Context, req inboxreconcile.Parsed
 		return res, nil
 	}
 	w := stage.Write()
-	if h.s.saveWrites(ctx, []*ledger.Write{w}, "its inbox reconciliation")[id] {
-		return assistantwire.InboxReconcileResult{}, errInboxNotPersisted
+	if h.s.inbox.SaveWrites(ctx, []*ledger.Write{w}, "its inbox reconciliation")[id] {
+		return assistantwire.InboxReconcileResult{}, ledger.ErrNotPersisted
 	}
 	if stage.Tell() {
 		h.s.tellSoon(ctx, stage.Item())

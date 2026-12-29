@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -729,7 +730,7 @@ func TestAnExtensionReadsTheSameUnderAnyTodoItIsNotShown(t *testing.T) {
 	store := repositorystore.New(openIsolatedManagerDB(t))
 	mustSeedSetting(t, store.PutSetting(ctx, "assistant", map[string]any{"machine_id": "server", "main": apartChat, "tasks_kernel": true}))
 	for _, id := range []string{"shown", "hidden", "deleted", "never"} {
-		raw, err := json.Marshal(assistant.InboxItem{ID: "item_" + id, Source: "github", Title: "Look at this", UpdatedAt: time.Now().UTC()})
+		raw, err := json.Marshal(record.InboxItem{ID: "item_" + id, Source: "github", Title: "Look at this", UpdatedAt: time.Now().UTC()})
 		mustSeedSetting(t, err)
 		mustSeedSetting(t, store.PutInboxItem(ctx, "item_"+id, raw, time.Now().UTC(), nil))
 	}
@@ -812,8 +813,8 @@ func TestAnExtensionIsNotToldOfATodoItWasNotShownOnceItIsDeleted(t *testing.T) {
 		if ids[name] = staleTodoIDPattern.FindString(out); err != nil || ids[name] == "" {
 			t.Fatalf("%s: %v %s", name, err, out)
 		}
-		raw, err := json.Marshal(assistant.InboxItem{ID: "item_" + name, Source: "github", Title: "Look at this", UpdatedAt: time.Now().UTC(),
-			TodoForward: &assistant.InboxTodoForward{TodoID: ids[name], TodoTitle: title, Status: assistant.TodoForwardSent, ForwardedAt: time.Now().UTC()}})
+		raw, err := json.Marshal(record.InboxItem{ID: "item_" + name, Source: "github", Title: "Look at this", UpdatedAt: time.Now().UTC(),
+			TodoForward: &record.InboxTodoForward{TodoID: ids[name], TodoTitle: title, Status: assistant.TodoForwardSent, ForwardedAt: time.Now().UTC()}})
 		mustSeedSetting(t, err)
 		mustSeedSetting(t, store.PutInboxItem(ctx, "item_"+name, raw, time.Now().UTC(), nil))
 	}
@@ -915,8 +916,8 @@ func TestADeletedRequestWaitsForItsStepToBeJudged(t *testing.T) {
 		if err != nil || id == "" {
 			t.Fatalf("%s: %v %s", title, err, out)
 		}
-		raw, err := json.Marshal(assistant.InboxItem{ID: "item_" + id, Source: "github", Title: "Look at this", UpdatedAt: time.Now().UTC(),
-			TodoForward: &assistant.InboxTodoForward{TodoID: id, TodoTitle: title, Status: assistant.TodoForwardSent, ForwardedAt: time.Now().UTC()}})
+		raw, err := json.Marshal(record.InboxItem{ID: "item_" + id, Source: "github", Title: "Look at this", UpdatedAt: time.Now().UTC(),
+			TodoForward: &record.InboxTodoForward{TodoID: id, TodoTitle: title, Status: assistant.TodoForwardSent, ForwardedAt: time.Now().UTC()}})
 		mustSeedSetting(t, err)
 		mustSeedSetting(t, store.PutInboxItem(t.Context(), "item_"+id, raw, time.Now().UTC(), nil))
 		return id
@@ -1045,7 +1046,7 @@ func TestAnExtensionPutsAnItemOnlyUnderATodoItIsShown(t *testing.T) {
 	ctx := t.Context()
 	store := repositorystore.New(openIsolatedManagerDB(t))
 	mustSeedSetting(t, store.PutSetting(ctx, "assistant", map[string]any{"machine_id": "server", "main": apartChat, "tasks_kernel": true}))
-	raw, err := json.Marshal(assistant.InboxItem{ID: "item", Source: "github", Title: "Look at this", UpdatedAt: time.Now().UTC()})
+	raw, err := json.Marshal(record.InboxItem{ID: "item", Source: "github", Title: "Look at this", UpdatedAt: time.Now().UTC()})
 	mustSeedSetting(t, err)
 	mustSeedSetting(t, store.PutInboxItem(ctx, "item", raw, time.Now().UTC(), nil))
 	hub := apartHub{&reopenDeadlockHub{settleIntegrationHub: newSettleIntegrationHub(t, "")}, &apartEvents{}}
@@ -1078,7 +1079,7 @@ func TestAnExtensionPutsAnItemOnlyUnderATodoItIsShown(t *testing.T) {
 		return w.Code, strings.ReplaceAll(w.Body.String(), id, "<id>")
 	}
 	under := func() string {
-		var item assistant.InboxItem
+		var item record.InboxItem
 		var raw []byte
 		if err := store.DB.QueryRow(ctx, `SELECT data FROM inbox_items WHERE id = 'item'`).Scan(&raw); err != nil {
 			t.Fatal(err)

@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
@@ -76,9 +77,9 @@ func TestRestartedExternalGateJudgesExtensionMuteOnVisibleRowPostgres(t *testing
 			svc, st, hub, seedPG := newPGWorkContextHarness(t, cfg)
 			now := time.Now().UTC().Truncate(time.Second)
 			path := []w.ExternalRef{{Provider: "lark", Container: w.ExternalRefNode{Kind: "chat", ID: "chat-n1"}}}
-			vis := &assistant.InboxItem{
+			vis := &record.InboxItem{
 				ID: "lark:n1:vis", Source: "lark", Kind: assistant.KindGroup, Account: "feishu",
-				Title: "N1 visible", Where: "N1 chat", Preview: "N1 visible preview", Tier: assistant.TierAction,
+				Title: "N1 visible", Where: "N1 chat", Preview: "N1 visible preview", Tier: record.TierAction,
 				StartedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour), Last: "om_n1",
 				Lark:         &assistant.InboxLark{FeedID: "chat-n1", IsGroup: true, SenderID: "ou_n1"},
 				ExternalPath: path,
@@ -144,9 +145,9 @@ func TestRestartedInboxHonoursExtensionTwinPolicyOnVisibleRowPostgres(t *testing
 		Visibility: &w.InboxVisibilityConfig{Sources: []string{"lark"}, Chats: []string{"chat-hidden"}}}
 	svc, st, hub, seedPG := newPGWorkContextHarness(t, cfg)
 	now := time.Now().UTC().Truncate(time.Second)
-	failed := &assistant.InboxItem{
+	failed := &record.InboxItem{
 		ID: "lark:n1:failed", Source: "lark", Kind: assistant.KindGroup, Account: "feishu",
-		Title: "N1 failed", Where: "N1 twin chat", Preview: "N1 failed preview", Tier: assistant.TierAction,
+		Title: "N1 failed", Where: "N1 twin chat", Preview: "N1 failed preview", Tier: record.TierAction,
 		StartedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour), Last: "om_n1_failed",
 		Lark:     &assistant.InboxLark{FeedID: "chat-n1-twin", IsGroup: true, SenderID: "ou_n1"},
 		Handling: &assistant.InboxHandling{State: assistant.HandlingFailed, Error: "timed out"},
@@ -202,10 +203,10 @@ func TestExtensionSeesOnlyItsOwnRuleCreatorPostgres(t *testing.T) {
 	svc, _, _, seedPG := newPGWorkContextHarness(t, w.InboxConfig{})
 	now := time.Now().UTC().Truncate(time.Second)
 	extA, extB := followupExt, map[string]string{assistant.RoleHeader: "extension", assistant.ExtensionHeader: "ext-b"}
-	item := func(chat string) *assistant.InboxItem {
-		it := &assistant.InboxItem{
+	item := func(chat string) *record.InboxItem {
+		it := &record.InboxItem{
 			ID: "lark:n4:" + chat, Source: "lark", Kind: assistant.KindGroup, Account: "feishu",
-			Title: chat, Where: chat, Preview: chat + " preview", Tier: assistant.TierAction,
+			Title: chat, Where: chat, Preview: chat + " preview", Tier: record.TierAction,
 			StartedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour),
 			Lark: &assistant.InboxLark{FeedID: chat, IsGroup: true, SenderID: "ou_" + chat},
 		}
@@ -222,7 +223,7 @@ func TestExtensionSeesOnlyItsOwnRuleCreatorPostgres(t *testing.T) {
 		return out
 	}
 	for _, kind := range []string{"mutes", "policies"} {
-		body := func(it *assistant.InboxItem) string {
+		body := func(it *record.InboxItem) string {
 			if kind == "policies" {
 				return `{"item_id":"` + it.ID + `","tag":"chat","tier":"fyi"}`
 			}
@@ -290,9 +291,9 @@ func TestExtensionDoneHistoryExactLastPageNotTruncatedPostgres(t *testing.T) {
 		for range n {
 			at := base.Add(-time.Duration(seeded) * time.Second)
 			id := fmt.Sprintf("lark:n7:%03d", seeded)
-			seedPG(&assistant.InboxItem{
+			seedPG(&record.InboxItem{
 				ID: id, Source: "lark", Kind: assistant.KindGroup, Account: "feishu",
-				Title: "N7 " + feed, Preview: "done", Tier: assistant.TierFYI,
+				Title: "N7 " + feed, Preview: "done", Tier: record.TierFYI,
 				StartedAt: at.Add(-time.Minute), UpdatedAt: at, DoneAt: &at, DoneBy: "user",
 				Lark: &assistant.InboxLark{FeedID: feed, IsGroup: true},
 			})
@@ -334,10 +335,10 @@ func TestExtensionPublishedDraftCapsLongExtensionNamePostgres(t *testing.T) {
 	long := strings.Repeat("长名", 60) + "\nsecond line"
 	svc.SetExtensions(fakeNamedExtTools{names: map[string]string{"ext-a": long}})
 	now := time.Now().UTC().Truncate(time.Second)
-	item := &assistant.InboxItem{
+	item := &record.InboxItem{
 		ID: "lark:n8:pub", Source: "lark", Kind: assistant.KindGroup, Account: "feishu",
 		Title: "Design Sync", Preview: "Can you review today?", Context: "Alex: Can you review today?",
-		Tier: assistant.TierAction, StartedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Minute),
+		Tier: record.TierAction, StartedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Minute),
 		Lark: &assistant.InboxLark{FeedID: "chat-public", IsGroup: true, SenderID: "ou_alex"},
 	}
 	seedPG(item)

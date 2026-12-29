@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/nodeproto"
@@ -45,7 +46,7 @@ func TestServiceInboxTiming(t *testing.T) {
 				prev := now.Add(-time.Minute)
 				seedGenericDMItem(t, st, "private-old", thread, "private old message", prev, func(row map[string]any) {
 					row["done_at"], row["done_by"] = prev, "replied"
-					row["agent"] = map[string]any{"state": assistant.AgentRunning, "machine_id": "server", "session_id": sid, "of": "m1", "processing_turn": "private-old-turn"}
+					row["agent"] = map[string]any{"state": record.AgentRunning, "machine_id": "server", "session_id": sid, "of": "m1", "processing_turn": "private-old-turn"}
 				})
 				hub.setSession("server", proto.Session{SessionID: sid, MachineID: "server", Assistant: true, Origin: "inbox", Status: proto.StatusIdle, UpdatedAt: prev})
 			}

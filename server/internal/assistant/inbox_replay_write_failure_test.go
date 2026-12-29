@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -31,10 +32,10 @@ func replayWriteFailureRound(things ...connector.InboxThing) assistantwire.Inbox
 	}
 }
 
-func replayWriteFailureSeed(t *testing.T, h *inboxHub, thread, last, kind, tier string) *InboxItem {
+func replayWriteFailureSeed(t *testing.T, h *inboxHub, thread, last, kind, tier string) *record.InboxItem {
 	t.Helper()
 	sum := sha1.Sum([]byte(thread + "\n" + last))
-	it := &InboxItem{
+	it := &record.InboxItem{
 		ID: "larkcli:" + hex.EncodeToString(sum[:8]), Source: "larkcli", Kind: kind,
 		Title: "Synthetic inbox item", Sender: "Synthetic sender", Preview: "Synthetic message",
 		Last: last, Count: 1, Tier: tier, TriagedAt: last, Context: "A synthetic message for a focused test.",
@@ -43,7 +44,7 @@ func replayWriteFailureSeed(t *testing.T, h *inboxHub, thread, last, kind, tier 
 	h.Service.inbox.Hold()
 	h.Service.inbox.look().Items()[it.ID] = it
 	h.Service.inbox.Release()
-	if failed := h.Service.saveInbox(context.Background(), []*InboxItem{it}); len(failed) != 0 {
+	if failed := h.Service.inbox.Save(context.Background(), []*record.InboxItem{it}); len(failed) != 0 {
 		t.Fatalf("could not seed synthetic inbox item: %v", failed)
 	}
 	return it
@@ -70,7 +71,7 @@ func replayWriteFailureStoredLast(st *inboxMemStore, id string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	var item InboxItem
+	var item record.InboxItem
 	if err := json.Unmarshal(raw, &item); err != nil {
 		return "", false
 	}
@@ -86,8 +87,8 @@ func TestInboxReplayWriteFailureReturnsErrorAndStopsFollowup(t *testing.T) {
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = true })
 	setSettings(t, h.Service, func(s *Settings) { s.Main = "main" })
 	h.f.setSessions("server", proto.Session{SessionID: "main", Assistant: true, Status: proto.StatusIdle})
-	replayWriteFailureSeed(t, h, "chat:handoff", "old:handoff", "bot_handoff", TierFYI)
-	replayWriteFailureSeed(t, h, "chat:action", "old:action", "mention", TierAction)
+	replayWriteFailureSeed(t, h, "chat:handoff", "old:handoff", "bot_handoff", record.TierFYI)
+	replayWriteFailureSeed(t, h, "chat:action", "old:action", "mention", record.TierAction)
 	things := []connector.InboxThing{
 		replayWriteFailureThing("chat:handoff", "new:handoff", "bot_handoff", connector.TierFYI),
 		replayWriteFailureThing("chat:action", "new:action", "mention", connector.TierAction),
@@ -123,8 +124,8 @@ func TestInboxReplayPartialWriteFailureKeepsSavedRowsAndReturnsError(t *testing.
 	if err := h.Service.inboxReady(ctx); err != nil {
 		t.Fatal(err)
 	}
-	failedOld := replayWriteFailureSeed(t, h, "chat:failed", "old:failed", "group", TierFYI)
-	savedOld := replayWriteFailureSeed(t, h, "chat:saved", "old:saved", "group", TierFYI)
+	failedOld := replayWriteFailureSeed(t, h, "chat:failed", "old:failed", "group", record.TierFYI)
+	savedOld := replayWriteFailureSeed(t, h, "chat:saved", "old:saved", "group", record.TierFYI)
 	failed := replayWriteFailureThing("chat:failed", "new:failed", "group", connector.TierFYI)
 	saved := replayWriteFailureThing("chat:saved", "new:saved", "group", connector.TierFYI)
 	failedID, savedID := replayWriteFailureItemID(failed), replayWriteFailureItemID(saved)

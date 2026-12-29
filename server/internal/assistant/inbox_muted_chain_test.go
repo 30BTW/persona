@@ -6,6 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/source"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -28,11 +31,11 @@ func TestInboxMutedChain(t *testing.T) {
 					b := &h.Service.inbox
 					speak(b, locale.lang)
 					now := time.Now().UTC()
-					mute := InboxMute{Source: "example", Tag: connector.TagRepo, Value: "example/repository", Name: "Repository"}
-					b.look().SetMutes([]InboxMute{mute})
+					mute := ledger.InboxMute{Source: "example", Tag: connector.TagRepo, Value: "example/repository", Name: "Repository"}
+					b.look().SetMutes([]ledger.InboxMute{mute})
 					tags := []connector.Tag{{Key: mute.Tag, Value: mute.Value, Name: mute.Name}}
-					it := &InboxItem{ID: "item", Source: mute.Source, Last: "1", Title: "Example", Context: "New activity",
-						Tier: TierAction, UpdatedAt: now, Connector: &InboxConnector{Tags: tags}}
+					it := &record.InboxItem{ID: "item", Source: mute.Source, Last: "1", Title: "Example", Context: "New activity",
+						Tier: record.TierAction, UpdatedAt: now, Connector: &InboxConnector{Tags: tags}}
 					want := locale.muted
 					switch path {
 					case "applyMutes":
@@ -47,15 +50,15 @@ func TestInboxMutedChain(t *testing.T) {
 						b.Hold()
 						batch := b.BeginRound(false)
 						batch.Stage(it, "")
+						kept, todo := b.bare().LetIn(nil, now)
 						b.EndRound()
-						kept, todo := b.sortBatch(batch, nil, now)
 						b.Release()
 						if len(kept) != 1 || len(todo) != 0 {
 							t.Fatalf("muted admission: kept=%d todo=%d", len(kept), len(todo))
 						}
 					case "putEvent":
-						it = h.Service.putEvent(assistantwire.InboxSource{ID: mute.Source}, "thread",
-							plannedEvent{messages: []string{"message"}, title: "Example", tier: TierAction},
+						it = putEvent(h.Service, assistantwire.InboxSource{ID: mute.Source}, "thread",
+							source.Plan("", "message").Worded("Example", "", "").Ranked(record.TierAction, "", false),
 							connector.InboxThing{ID: it.ID, Last: it.Last, At: now, Tags: tags}, true)
 						if it == nil {
 							t.Fatal("muted event was not kept")
@@ -74,7 +77,7 @@ func TestInboxMutedChain(t *testing.T) {
 					}
 					done := 0
 					for _, e := range it.Chain {
-						if e.Kind == ChainDone {
+						if e.Kind == record.ChainDone {
 							done++
 							if e.Text != want || !e.At.Equal(*it.DoneAt) {
 								t.Errorf("done entry = %+v, want text %q at %v", e, want, it.DoneAt)

@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/clientapps"
 	"github.com/nwverse/persona/server/internal/assistant/convpins"
 	"github.com/nwverse/persona/server/internal/assistant/feed"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxread"
 	"github.com/nwverse/persona/server/internal/assistant/kbtools"
 	"github.com/nwverse/persona/server/internal/assistant/livesnapshot"
@@ -602,7 +603,7 @@ func snapshotCalendar(live []connector.SnapshotData, now time.Time) *prompts.Sna
 }
 
 // followingViews maps listed following copies to the read package's pure view.
-func followingViews(items []InboxItem) []inboxread.FollowView {
+func followingViews(items []record.InboxItem) []inboxread.FollowView {
 	views := make([]inboxread.FollowView, 0, len(items))
 	for _, it := range items {
 		var since *time.Time

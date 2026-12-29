@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/kb"
@@ -23,8 +24,8 @@ func TestARoundSaysWhatASubscriptionReads(t *testing.T) {
 	if err := h.Service.InboxCollected(ctx, round); err != nil {
 		t.Fatal(err)
 	}
-	it := &InboxItem{ID: "sub_x:1", Source: "sub_x", Connector: &InboxConnector{Thread: "sub:sub_x:t1"}, Agent: &InboxAgent{}}
-	if got := h.Service.inbox.kbChatOf(it); got != kb.ChatID("sub_x", "tabc") {
+	it := &record.InboxItem{ID: "sub_x:1", Source: "sub_x", Connector: &InboxConnector{Thread: "sub:sub_x:t1"}, Agent: &record.InboxAgent{}}
+	if got := h.Service.inbox.sources.KBChat(it); got != kb.ChatID("sub_x", "tabc") {
 		t.Fatalf("the row's chat: %q", got)
 	}
 	a := h.Service.inbox.inboxAgentFor(it, "示例用户", nil, 1, time.UTC)
@@ -35,10 +36,10 @@ func TestARoundSaysWhatASubscriptionReads(t *testing.T) {
 	if err := h.Service.InboxCollected(ctx, round); err != nil {
 		t.Fatal(err)
 	}
-	if got := h.Service.inbox.kbChatOf(it); got != "" {
+	if got := h.Service.inbox.sources.KBChat(it); got != "" {
 		t.Fatalf("a chat after the knowledge base was turned off: %q", got)
 	}
-	if got := h.Service.inbox.kbChatOf(&InboxItem{Source: "example", Connector: &InboxConnector{Thread: "x"}}); got != "" {
+	if got := h.Service.inbox.sources.KBChat(&record.InboxItem{Source: "example", Connector: &InboxConnector{Thread: "x"}}); got != "" {
 		t.Fatalf("a connector's own row has a chat: %q", got)
 	}
 }

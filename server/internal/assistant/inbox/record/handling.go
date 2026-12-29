@@ -27,6 +27,7 @@ const (
 	DoneByManager     = "manager"
 	NowDoneSuperseded = "done_superseded" // done: a newer item took its place
 	NowDoneAgedOut    = "done_aged_out"   // done: folded noise aged out
+	NowDoneMuted      = "done_muted"      // done: muted (done_by read; the newest done entry has By "muted")
 )
 
 // SetHandling moves the item's processing state, and mirrors it on Agent for the apps from before (an Agent's running,

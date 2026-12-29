@@ -8,6 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/source"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connectorwire"
@@ -68,14 +71,14 @@ func ownerAssignmentState(h *inboxHub, source, thread string) ownerAssignmentIte
 	return ownerAssignmentItemState{}
 }
 
-func ownerAssignmentMutes(h *inboxHub) []InboxMute {
+func ownerAssignmentMutes(h *inboxHub) []ledger.InboxMute {
 	h.Service.inbox.Hold()
 	defer h.Service.inbox.Release()
-	return append([]InboxMute(nil), h.Service.inbox.look().Mutes()...)
+	return append([]ledger.InboxMute(nil), h.Service.inbox.look().Mutes()...)
 }
 
 func TestInboxOwnerAssignedSenderMuteExceptionInNormalCollection(t *testing.T) {
-	mute := InboxMute{ID: "synthetic-sender-mute", Source: ownerAssignmentSource, Tag: connector.TagSender,
+	mute := ledger.InboxMute{ID: "synthetic-sender-mute", Source: ownerAssignmentSource, Tag: connector.TagSender,
 		Value: ownerAssignmentSender, Name: "Example Alert Sender"}
 	h := newReplayMuteHandoffHub(t, mute)
 	if err := h.Service.InboxCollected(context.Background(), ownerAssignmentRoundMode(ownerAssignmentSource, 1, false,
@@ -84,7 +87,7 @@ func TestInboxOwnerAssignedSenderMuteExceptionInNormalCollection(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := ownerAssignmentState(h, ownerAssignmentSource, ownerAssignmentThread)
-	if !got.found || !got.open || got.done || got.tier != TierAction || !got.assigned {
+	if !got.found || !got.open || got.done || got.tier != record.TierAction || !got.assigned {
 		t.Fatalf("normal collection did not preserve the explicitly assigned card: %+v", got)
 	}
 	if mutes := ownerAssignmentMutes(h); len(mutes) != 1 || mutes[0] != mute {
@@ -106,10 +109,10 @@ func TestInboxOwnerAssignedMuteDoesNotReopenAlreadyHandledCard(t *testing.T) {
 		t.Fatalf("mark the synthetic item handled: %d %v", code, out)
 	}
 
-	mute := InboxMute{ID: "synthetic-sender-mute", Source: ownerAssignmentSource, Tag: connector.TagSender,
+	mute := ledger.InboxMute{ID: "synthetic-sender-mute", Source: ownerAssignmentSource, Tag: connector.TagSender,
 		Value: ownerAssignmentSender, Name: "Example Alert Sender"}
 	h.Service.inbox.Hold()
-	h.Service.inbox.look().SetMutes([]InboxMute{mute})
+	h.Service.inbox.look().SetMutes([]ledger.InboxMute{mute})
 	h.Service.inbox.Release()
 	if err := h.Service.InboxCollected(context.Background(), ownerAssignmentRound(ownerAssignmentSource, 2, thing)); err != nil {
 		t.Fatal(err)
@@ -124,7 +127,7 @@ func TestInboxOwnerAssignedMuteDoesNotReopenAlreadyHandledCard(t *testing.T) {
 }
 
 func TestInboxOwnerAssignedBypassesOnlyLarkCLISenderMute(t *testing.T) {
-	mute := InboxMute{ID: "synthetic-sender-mute", Source: ownerAssignmentSource, Tag: connector.TagSender,
+	mute := ledger.InboxMute{ID: "synthetic-sender-mute", Source: ownerAssignmentSource, Tag: connector.TagSender,
 		Value: ownerAssignmentSender, Name: "Example Alert Sender"}
 	h := newReplayMuteHandoffHub(t, mute)
 	now := time.Now().UTC()
@@ -137,10 +140,10 @@ func TestInboxOwnerAssignedBypassesOnlyLarkCLISenderMute(t *testing.T) {
 
 	assigned := ownerAssignmentState(h, ownerAssignmentSource, ownerAssignmentThread)
 	ordinary := ownerAssignmentState(h, ownerAssignmentSource, ownerAssignmentUnflagged)
-	if !assigned.found || !assigned.open || assigned.done || assigned.tier != TierAction || !assigned.assigned {
+	if !assigned.found || !assigned.open || assigned.done || assigned.tier != record.TierAction || !assigned.assigned {
 		t.Fatalf("explicitly assigned responsibility card did not stay actionable/open: %+v", assigned)
 	}
-	if !ordinary.found || ordinary.open || !ordinary.done || ordinary.doneBy != "read" || ordinary.tier != TierAction || ordinary.assigned {
+	if !ordinary.found || ordinary.open || !ordinary.done || ordinary.doneBy != "read" || ordinary.tier != record.TierAction || ordinary.assigned {
 		t.Fatalf("otherwise-identical ordinary card escaped its sender mute: %+v", ordinary)
 	}
 	if got := ownerAssignmentMutes(h); len(got) != 1 || got[0] != mute {
@@ -168,7 +171,7 @@ func TestInboxOwnerAssignedBypassesOnlyLarkCLISenderMute(t *testing.T) {
 }
 
 func TestInboxOwnerAssignedDoesNotBypassChatMute(t *testing.T) {
-	mute := InboxMute{ID: "synthetic-chat-mute", Source: ownerAssignmentSource, Tag: connector.TagChat,
+	mute := ledger.InboxMute{ID: "synthetic-chat-mute", Source: ownerAssignmentSource, Tag: connector.TagChat,
 		Value: ownerAssignmentChat, Name: "Example Chat"}
 	h := newReplayMuteHandoffHub(t, mute)
 	if err := h.Service.InboxCollected(context.Background(), ownerAssignmentRound(ownerAssignmentSource, 1,
@@ -186,7 +189,7 @@ func TestInboxOwnerAssignedDoesNotBypassChatMute(t *testing.T) {
 }
 
 func TestInboxOwnerAssignedFromOtherSourceStillMatchesSenderMute(t *testing.T) {
-	mute := InboxMute{ID: "synthetic-other-source-mute", Source: ownerAssignmentOtherSource, Tag: connector.TagSender,
+	mute := ledger.InboxMute{ID: "synthetic-other-source-mute", Source: ownerAssignmentOtherSource, Tag: connector.TagSender,
 		Value: ownerAssignmentSender, Name: "Example Alert Sender"}
 	h := newReplayMuteHandoffHub(t, mute)
 	if err := h.Service.InboxCollected(context.Background(), ownerAssignmentRound(ownerAssignmentOtherSource, 1,
@@ -223,8 +226,8 @@ func TestInboxOwnerAssignedWireFieldAndConnectorCopy(t *testing.T) {
 		t.Fatalf("owner_assigned wire field did not round trip: json=%s value=%+v err=%v", raw, roundTripped, err)
 	}
 
-	item := &InboxItem{}
-	fillConnectorItem(item, roundTripped)
+	item := &record.InboxItem{}
+	source.FillConnector(item, roundTripped)
 	if item.Connector == nil || !item.Connector.OwnerAssigned {
 		t.Fatalf("connector item did not retain owner assignment: %+v", item.Connector)
 	}

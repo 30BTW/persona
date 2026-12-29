@@ -20,6 +20,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/managedworkspace"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
@@ -2277,7 +2278,7 @@ func existingInboxCall(t *testing.T, s *Service, name string, args map[string]an
 func assertExistingInboxLink(t *testing.T, s *Service, id string, todo Todo) {
 	t.Helper()
 	raw, ok := s.InboxItemJSON(t.Context(), id)
-	var item InboxItem
+	var item record.InboxItem
 	if !ok || json.Unmarshal(raw, &item) != nil {
 		t.Fatal("Inbox detail is unavailable", string(raw))
 	}
@@ -2295,18 +2296,18 @@ func assertExistingInboxLink(t *testing.T, s *Service, id string, todo Todo) {
 	}
 }
 
-func taskInboxItem(t *testing.T, s *Service, id, machine, conversation string) *InboxItem {
+func taskInboxItem(t *testing.T, s *Service, id, machine, conversation string) *record.InboxItem {
 	t.Helper()
 	ctx := context.Background()
 	if err := s.inboxReady(ctx); err != nil {
 		t.Fatal(err)
 	}
-	it := &InboxItem{ID: id, Source: "example", Kind: KindDM, Title: "Investigate a report", Tier: TierAction, Last: "1"}
+	it := &record.InboxItem{ID: id, Source: "example", Kind: KindDM, Title: "Investigate a report", Tier: record.TierAction, Last: "1"}
 	s.inbox.Hold()
 	s.inbox.look().Items()[id] = it
 	s.inbox.noteHandoff(it, SessionRef{MachineID: machine, SessionID: conversation}, namedClientID(id), time.Now())
 	s.inbox.Release()
-	if s.saveInbox(ctx, []*InboxItem{it})[id] {
+	if s.inbox.Save(ctx, []*record.InboxItem{it})[id] {
 		t.Fatal("save handed item")
 	}
 	return it

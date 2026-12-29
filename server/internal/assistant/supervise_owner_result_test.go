@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -51,7 +52,7 @@ func TestSupervisorReviewKeepsOwnerResultOpen(t *testing.T) {
 					t.Fatal(err)
 				}
 				s.inbox.Hold()
-				s.inbox.look().Items()[id] = &InboxItem{ID: id, Kind: tc.inboxKind}
+				s.inbox.look().Items()[id] = &record.InboxItem{ID: id, Kind: tc.inboxKind}
 				s.inbox.Release()
 				if _, err := s.editTodo(ctx, todo.ID, db.TodoEdit{InboxItem: &id}); err != nil {
 					t.Fatal(err)

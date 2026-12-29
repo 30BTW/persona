@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/reqbody"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
@@ -59,7 +60,7 @@ func newHandoffImageHarness(t *testing.T, withMain bool) (*assistant.Service, *h
 	st.inbox = map[string][]byte{}
 	st.done = map[string]*time.Time{}
 	now := time.Now().UTC()
-	seedInboxItem(t, &st.draftServiceMemStore, &assistant.InboxItem{
+	seedInboxItem(t, &st.draftServiceMemStore, &record.InboxItem{
 		ID: "gh:o/r#42", Source: "github", Kind: "mention", Account: "gh",
 		Title: "Check screenshot", Preview: "See attached", UpdatedAt: now,
 	})

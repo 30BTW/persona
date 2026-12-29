@@ -22,6 +22,8 @@ import (
 	"github.com/nwverse/persona/server/internal/aiwire"
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/dbpools/pooltest"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/triagepace"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
@@ -307,7 +309,7 @@ type env struct {
 type settings map[string]any
 
 // newEnv is an Inbox over a new database with settings s and the owner's policies.
-func newEnv(t *testing.T, s settings, policies ...assistant.InboxPolicy) *env {
+func newEnv(t *testing.T, s settings, policies ...ledger.InboxPolicy) *env {
 	t.Helper()
 	if os.Getenv(dbtest.Env) == "" {
 		t.Skip("requires " + dbtest.Env)
@@ -417,11 +419,11 @@ func (e *env) relate() bool {
 }
 
 // item is the stored row of the item conversation c made, from the database.
-func (e *env) item(c *convo) assistant.InboxItem {
+func (e *env) item(c *convo) record.InboxItem {
 	e.t.Helper()
-	var found *assistant.InboxItem
+	var found *record.InboxItem
 	if err := e.db.InboxItems(e.t.Context(), time.Time{}, func(raw []byte) error {
-		var it assistant.InboxItem
+		var it record.InboxItem
 		if err := json.Unmarshal(raw, &it); err != nil {
 			return err
 		}
@@ -441,7 +443,7 @@ func (e *env) item(c *convo) assistant.InboxItem {
 func (e *env) stored(c *convo) bool {
 	found := false
 	_ = e.db.InboxItems(e.t.Context(), time.Time{}, func(raw []byte) error {
-		var it assistant.InboxItem
+		var it record.InboxItem
 		if json.Unmarshal(raw, &it) == nil && c.owns(it) {
 			found = true
 		}
@@ -646,7 +648,7 @@ func (c *convo) relateAnswer(aimed func(text string) bool) string {
 	return string(raw)
 }
 
-func (c *convo) owns(it assistant.InboxItem) bool {
+func (c *convo) owns(it record.InboxItem) bool {
 	if c.lark != nil {
 		return it.Lark != nil && it.Lark.FeedID == c.feed && it.DoneAt == nil
 	}

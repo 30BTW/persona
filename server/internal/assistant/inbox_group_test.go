@@ -14,6 +14,9 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/source"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -34,7 +37,7 @@ func setGroupConversationKind(g *groupLark, h *inboxHub, kind string) {
 }
 
 // groupDMJoinFixture supplies two direct-chat candidates and deterministic append activity times.
-func groupDMJoinFixture(t *testing.T, fallback connector.GroupFallbackResult) (*groupLark, *inboxHub, *InboxItem, *InboxItem) {
+func groupDMJoinFixture(t *testing.T, fallback connector.GroupFallbackResult) (*groupLark, *inboxHub, *record.InboxItem, *record.InboxItem) {
 	t.Helper()
 	now := time.Now()
 	g := &groupLark{batch: groupBatch(), placed: map[string]bool{}, fallback: fallback, at: now}
@@ -63,8 +66,8 @@ func TestInboxGroupByTheModel(t *testing.T) {
 		t.Fatalf("%d model calls", len(calls))
 	}
 	sys := calls[0].System
-	quotaClause := "这个会话里还开着的事（最多 " + fmt.Sprint(groupOpenMax) + " 件）和 " +
-		fmt.Sprint(int(groupDoneFor/(24*time.Hour))) + " 天内处理过的事（最多 " + fmt.Sprint(groupDoneMax) +
+	quotaClause := "这个会话里还开着的事（最多 " + fmt.Sprint(source.GroupOpenMax) + " 件）和 " +
+		fmt.Sprint(int(source.GroupDoneFor/(24*time.Hour))) + " 天内处理过的事（最多 " + fmt.Sprint(source.GroupDoneMax) +
 		" 件），开着的在前（id、title、summary、tier、version、done、meta）"
 	for _, want := range []string{"示例 meta 说明：messages 是这件事的消息", "示例来源规则：接口变更都需要我", "noise（噪音）", "最多 4 次", quotaClause} {
 		if !strings.Contains(sys, want) {
@@ -91,11 +94,11 @@ func TestInboxGroupByTheModel(t *testing.T) {
 		t.Fatalf("appends %+v", g.appends)
 	}
 	old, fresh := h.Service.inbox.look().Items()["lark:F1:1051"], h.Service.inbox.look().Items()["lark:F1:1061"]
-	if old.Title != "示例 A 方案周四下午评审" || old.Summary != "丙说周四下午可以，等你确认" || old.Tier != TierAction || old.TriagedBy != "model" ||
+	if old.Title != "示例 A 方案周四下午评审" || old.Summary != "丙说周四下午可以，等你确认" || old.Tier != record.TierAction || old.TriagedBy != "model" ||
 		old.TitleBy != TitleByModel || old.Last != "1060" || old.TriagedAt != old.Last || string(old.Meta) != `{"messages":["m1051","m1060"]}` || old.Count != 2 {
 		t.Fatalf("existing event %+v", old)
 	}
-	if fresh == nil || fresh.Tier != TierFYI || fresh.Title != "示例 B 接口变更" || fresh.TriagedBy != "model" || fresh.TitleBy != TitleByModel || fresh.TriagedAt != fresh.Last ||
+	if fresh == nil || fresh.Tier != record.TierFYI || fresh.Title != "示例 B 接口变更" || fresh.TriagedBy != "model" || fresh.TitleBy != TitleByModel || fresh.TriagedAt != fresh.Last ||
 		fresh.Group == nil || fresh.Group.Thread != "chat:F1" || fresh.Lark == nil || fresh.Lark.FeedID != "F1" || fresh.Source != "lark" ||
 		!strings.Contains(string(fresh.Meta), `"continues":"lark:F1:900"`) {
 		t.Fatalf("new event %+v", fresh)
@@ -212,7 +215,7 @@ func TestInboxGroupCorrectionSpendsAnAllowance(t *testing.T) {
 		g := &groupLark{batch: groupBatch(), placed: map[string]bool{}, fallback: connector.GroupFallbackResult{
 			New: []connector.GroupNew{{Key: "k1", Messages: []string{"m1060", "m1061"}, RuleTier: connector.TierFYI}}}}
 		h, _ := groupHub(t, g, client)
-		plan, why := h.Service.askGroup(context.Background(), sourceOf(g), *groupBatch(), h.Service.groupEvents("lark", "chat:F1", ""))
+		plan, why := h.Service.askGroup(context.Background(), sourceOf(g), *groupBatch(), h.Service.groupEvents("lark", "chat:F1", "", nil))
 		if plan != nil || !strings.Contains(why, "还要查") {
 			t.Fatalf("plan %+v, why %q", plan, why)
 		}
@@ -377,7 +380,7 @@ func TestInboxGroupFallsBackOnABadAnswer(t *testing.T) {
 		t.Fatalf("fallback asked %+v", g.fallbacks)
 	}
 	old, fresh := h.Service.inbox.look().Items()["lark:F1:1051"], h.Service.inbox.look().Items()["lark:F1:1061"]
-	if old.Tier != TierAction || old.Reason != "示例" || old.TriagedBy != "model" || old.Summary != "等你定时间" ||
+	if old.Tier != record.TierAction || old.Reason != "示例" || old.TriagedBy != "model" || old.Summary != "等你定时间" ||
 		old.Title != "示例 A 方案评审" || old.Count != 2 || old.Last != "1060" || old.TriagedAt != "1051" || !old.Tiered() {
 		t.Fatalf("existing event %+v", old)
 	}
@@ -389,7 +392,7 @@ func TestInboxGroupFallsBackOnABadAnswer(t *testing.T) {
 	h.Service.triageInbox(context.Background())
 	waitTriage(h)
 	if calls := triage.asked(); len(calls) != 1 || !strings.Contains(calls[0].User, "m1060") ||
-		old.Summary != "Thursday works" || old.Tier != TierAction || old.TriagedAt != old.Last || old.TriageRev != inboxTriageRev {
+		old.Summary != "Thursday works" || old.Tier != record.TierAction || old.TriagedAt != old.Last || old.TriageRev != inboxTriageRev {
 		t.Fatalf("fallback summary did not catch up while keeping the tier: calls=%d item=%+v", len(calls), old)
 	}
 }
@@ -413,16 +416,17 @@ func TestInboxGroupTitlePrefixOnlyChangesFallbackNewEvents(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			g := &groupLark{placed: map[string]bool{}}
 			h, _ := groupHub(t, g, nil)
-			planned := plannedEvent{messages: []string{"m1060"}, title: tc.title, tier: TierFYI}
+			existing := ""
 			if tc.existing {
-				planned.existing = "lark:F1:1051"
+				existing = "lark:F1:1051"
 			}
-			thing, err := g.GroupAppend(context.Background(), connector.GroupAppend{Thread: "chat:F1", Event: planned.existing, Messages: planned.messages})
+			planned := source.Plan(existing, "m1060").Worded(tc.title, "", "").Ranked(record.TierFYI, "", false)
+			thing, err := g.GroupAppend(context.Background(), connector.GroupAppend{Thread: "chat:F1", Event: existing, Messages: planned.Messages()})
 			if err != nil {
 				t.Fatal(err)
 			}
 			thing.Tags = []connector.Tag{{Key: connector.TagChat, Name: tc.where}}
-			got := h.Service.putEvent(sourceOf(g), "chat:F1", planned, thing, tc.byModel)
+			got := putEvent(h.Service, sourceOf(g), "chat:F1", planned, thing, tc.byModel)
 			if got == nil || got.Title != tc.want {
 				t.Fatalf("event %+v, want title %q", got, tc.want)
 			}
@@ -438,8 +442,8 @@ func TestInboxGroupFallbackKeepsExistingTriage(t *testing.T) {
 		urgent                                        bool
 	}{
 		{name: "noise", title: "示例折叠标题", summary: "示例折叠总结", tier: TierNoise, reason: "示例折叠理由", triagedBy: "model"},
-		{name: "rules", title: "示例规则标题", summary: "示例规则总结", tier: TierFYI, reason: "按规则", triagedBy: "rules"},
-		{name: "urgent", title: "示例紧急标题", summary: "示例紧急总结", tier: TierAction, reason: "示例紧急理由", triagedBy: "model", urgent: true},
+		{name: "rules", title: "示例规则标题", summary: "示例规则总结", tier: record.TierFYI, reason: "按规则", triagedBy: "rules"},
+		{name: "urgent", title: "示例紧急标题", summary: "示例紧急总结", tier: record.TierAction, reason: "示例紧急理由", triagedBy: "model", urgent: true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -476,11 +480,11 @@ func TestInboxGroupFallbackKeepsExistingTriageWithoutMeta(t *testing.T) {
 	if g.fallbacks != 1 {
 		t.Fatalf("%d fallback call(s)", g.fallbacks)
 	}
-	if it.Title != "示例 A 方案评审" || it.Summary != "示例总结：等你定时间" || it.Tier != TierAction || it.Reason != "示例理由：等你定时间" ||
+	if it.Title != "示例 A 方案评审" || it.Summary != "示例总结：等你定时间" || it.Tier != record.TierAction || it.Reason != "示例理由：等你定时间" ||
 		it.TriagedBy != "model" || it.Count != 3 || it.Last != "3" || it.TriagedAt != "1" || !it.Tiered() {
 		t.Fatalf("existing event %+v", it)
 	}
-	if k := chainKinds(it); slices.Contains(k, ChainTriaged) {
+	if k := chainKinds(it); slices.Contains(k, record.ChainTriaged) {
 		t.Fatalf("the event's rule tier was recorded as a retriage: %v", k)
 	}
 }
@@ -492,17 +496,17 @@ func TestInboxGroupFallbackKeepsPolicyTier(t *testing.T) {
 		Assign: []connector.GroupAssign{{Message: "m1060", Event: "lark:F1:1051"}, {Message: "m1061", Event: "lark:F1:1051"}}}}
 	h, _ := groupHub(t, g, nil)
 	it := h.Service.inbox.look().Items()["lark:F1:1051"]
-	it.Tier, it.Reason = TierFYI, "示例理由：同步"
+	it.Tier, it.Reason = record.TierFYI, "示例理由：同步"
 	h.Service.inbox.Hold()
-	h.Service.inbox.look().SetPolicies([]InboxPolicy{{ID: "p1", Source: "lark", Tag: connector.TagChat, Value: "F1", Name: "示例项目群", Tier: TierAction}})
+	h.Service.inbox.look().SetPolicies([]ledger.InboxPolicy{{ID: "p1", Source: "lark", Tag: connector.TagChat, Value: "F1", Name: "示例项目群", Tier: record.TierAction}})
 	h.Service.inbox.Release()
 	h.pollAndGroup()
 
-	if it.Tier != TierAction || it.Reason == "示例理由：同步" || it.Title != "示例 A 方案评审" || it.Summary != "等你定时间" ||
+	if it.Tier != record.TierAction || it.Reason == "示例理由：同步" || it.Title != "示例 A 方案评审" || it.Summary != "等你定时间" ||
 		it.TriagedBy != "model" || it.Count != 3 || it.TriagedAt != "1051" || !it.Tiered() {
 		t.Fatalf("existing event %+v", it)
 	}
-	if k := chainKinds(it); k[len(k)-1] != ChainTriaged {
+	if k := chainKinds(it); k[len(k)-1] != record.ChainTriaged {
 		t.Fatalf("the policy's tier was not recorded: %v", k)
 	}
 }
@@ -518,14 +522,14 @@ func TestInboxGroupHandledEventKeepsItsTriage(t *testing.T) {
 		h, _ := groupHub(t, g, nil)
 		it := h.Service.inbox.look().Items()["lark:F1:1051"]
 		it.Urgent = true
-		it.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingWaiting}
+		it.Handling = &InboxHandling{Owner: record.HandlingOwner, State: record.HandlingWaiting}
 		h.pollAndGroup()
 
-		if it.Title != "示例 A 方案评审" || it.Summary != "等你定时间" || it.Tier != TierAction || it.Reason != "示例" ||
+		if it.Title != "示例 A 方案评审" || it.Summary != "等你定时间" || it.Tier != record.TierAction || it.Reason != "示例" ||
 			it.TriagedBy != "model" || !it.Urgent || it.Count != 3 || it.Last != "1061" || it.TriagedAt != it.Last {
 			t.Fatalf("handled event %+v", it)
 		}
-		if k := chainKinds(it); slices.Contains(k, ChainTriaged) {
+		if k := chainKinds(it); slices.Contains(k, record.ChainTriaged) {
 			t.Fatalf("the batch's rule tier was recorded as a retriage: %v", k)
 		}
 	})
@@ -539,14 +543,14 @@ func TestInboxGroupHandledEventKeepsItsTriage(t *testing.T) {
 		h := chatHub(t, g, client)
 		it := h.Service.inbox.look().Items()["examplechat:chat:C1#m1"]
 		it.Summary, it.Reason = "示例总结：等你定时间", "示例理由：等你定时间"
-		it.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingWaiting}
+		it.Handling = &InboxHandling{Owner: record.HandlingOwner, State: record.HandlingWaiting}
 		h.pollAndGroup()
 
-		if it.Title != "示例 A 方案评审" || it.Summary != "示例总结：等你定时间" || it.Tier != TierAction ||
+		if it.Title != "示例 A 方案评审" || it.Summary != "示例总结：等你定时间" || it.Tier != record.TierAction ||
 			it.Reason != "示例理由：等你定时间" || it.TriagedBy != "model" || it.Count != 3 || it.Last != "3" || it.TriagedAt != it.Last {
 			t.Fatalf("handled event %+v", it)
 		}
-		if k := chainKinds(it); slices.Contains(k, ChainTriaged) {
+		if k := chainKinds(it); slices.Contains(k, record.ChainTriaged) {
 			t.Fatalf("the batch's rule tier was recorded as a retriage: %v", k)
 		}
 	})
@@ -566,7 +570,7 @@ func TestInboxGroupFallsBackWithoutTheModel(t *testing.T) {
 			h, _ := groupHub(t, g, client)
 			h.pollAndGroup()
 			fresh := h.Service.inbox.look().Items()["lark:F1:1060"]
-			if len(g.fallbacks) != 1 || fresh == nil || fresh.Tier != TierAction || fresh.TriagedBy != "rules" || fresh.Count != 2 ||
+			if len(g.fallbacks) != 1 || fresh == nil || fresh.Tier != record.TierAction || fresh.TriagedBy != "rules" || fresh.Count != 2 ||
 				fresh.Title != "示例兜底标题 lark:F1:1060" {
 				t.Fatalf("%d fallback(s), event %+v", len(g.fallbacks), fresh)
 			}
@@ -587,7 +591,7 @@ func TestInboxGroupDoesNotReaskWhenNoCallsRemain(t *testing.T) {
 	bad := `{"assign":[{"message":"m1060","event":"lark:F1:1051"}],"events":[{"event":"lark:F1:1051","title":"示例","tier":"fyi"}]}`
 	model, client := newGroupModel(t, tool, tool, tool, tool, bad, groupAnswerOK)
 	h, _ := groupHub(t, g, client)
-	plan, why := h.Service.askGroup(context.Background(), sourceOf(g), *groupBatch(), h.Service.groupEvents("lark", "chat:F1", ""))
+	plan, why := h.Service.askGroup(context.Background(), sourceOf(g), *groupBatch(), h.Service.groupEvents("lark", "chat:F1", "", nil))
 	if plan != nil || !strings.Contains(why, "模型的结果不合格") {
 		t.Fatalf("plan %+v, why %q", plan, why)
 	}
@@ -659,7 +663,7 @@ func TestInboxGroupPassesOutputBudget(t *testing.T) {
 	g := &groupLark{batch: batch, placed: map[string]bool{}}
 	model, client := newGroupModel(t, answer)
 	h, _ := groupHub(t, g, client)
-	events := h.Service.groupEvents("lark", batch.Thread, "")
+	events := h.Service.groupEvents("lark", batch.Thread, "", nil)
 	plan, why := h.Service.askGroup(context.Background(), sourceOf(g), *batch, events)
 	if plan == nil || why != "" {
 		t.Fatalf("plan %+v, why %q", plan, why)
@@ -707,55 +711,27 @@ func TestInboxGroupAnswerChecks(t *testing.T) {
 	_ = json.Unmarshal([]byte(`{"assign":[{"message":"m1","event":"new:1"},{"message":"m2","event":"new:2"},{"message":"m3","event":"new:3"},
 		{"message":"m4","event":"new:4"}],"events":[`+ev("new:1", "fyi")+`,`+ev("new:2", "fyi")+`,`+ev("new:3", "fyi")+`,`+ev("new:4", "fyi")+`]}`), &a)
 	plan, err := checkGroupAnswer(a, []string{"m1", "m2", "m3", "m4"}, seen)
-	if err != nil || len(plan.events) != 4 {
+	if err != nil || len(plan.Events()) != 4 {
 		t.Errorf("four new events: plan %+v, err %v", plan, err)
 	}
 }
 
-// The events tool: the conversation's events only (not another chat whose id starts the same), open ones first,
-// recent done ones included and old done ones excluded; a query narrows them.
-func TestInboxGroupEvents(t *testing.T) {
-	h, _ := admitHub(t, nil)
-	now := time.Now()
-	long := now.Add(-4 * 24 * time.Hour)
-	add := func(id, thread, title string, done *time.Time, at time.Time) {
-		h.Service.inbox.look().Items()[id] = &InboxItem{ID: id, Title: title, UpdatedAt: at, DoneAt: done, Group: &InboxGroup{Connector: "lark", Thread: thread}}
-	}
-	add("a", "chat:F1", "示例甲", nil, now.Add(-time.Hour))
-	add("b", "chat:F1", "示例乙", &now, now)
-	add("c", "chat:F1", "示例丙", &long, long)
-	add("d", "chat:F10", "示例丁", nil, now)
-	add("e", "chat:F1#t1", "示例戊", nil, now.Add(-2*time.Hour))
-	for i := range 12 {
-		add(fmt.Sprintf("x%d", i), "chat:F2", "示例", nil, now)
-	}
-	ids := func(evs []groupEvent) (out []string) {
-		for _, e := range evs {
-			out = append(out, e.ID)
-		}
-		return out
-	}
-	if got := ids(h.Service.groupEvents("lark", "chat:F1", "")); !slices.Equal(got, []string{"a", "e", "b"}) {
-		t.Fatalf("events %v", got)
-	}
-	if got := ids(h.Service.groupEvents("lark", "chat:F1", "乙")); !slices.Equal(got, []string{"b"}) {
-		t.Fatalf("query %v", got)
-	}
-	if got := h.Service.groupEvents("lark", "chat:F2", ""); len(got) != groupOpenMax {
-		t.Fatalf("%d listed", len(got))
-	}
-	if got := h.Service.groupEvents("github", "chat:F1", ""); len(got) != 0 {
-		t.Fatalf("another connector's: %v", ids(got))
-	}
-}
-
 func addGroupCandidate(h *inboxHub, id, title string, at time.Time, done bool) {
-	it := &InboxItem{ID: id, Title: title, Tier: TierFYI, Count: 1, UpdatedAt: at,
+	it := &record.InboxItem{ID: id, Title: title, Tier: record.TierFYI, Count: 1, UpdatedAt: at,
 		Group: &InboxGroup{Connector: "lark", Thread: "chat:F1"}}
 	if done {
 		it.DoneAt = &at
 	}
 	h.Service.inbox.look().Items()[id] = it
+}
+
+// putEvent writes one planned event.
+func putEvent(s *Service, c assistantwire.InboxSource, thread string, e source.Planned, thing connector.InboxThing, byModel bool) *record.InboxItem {
+	plan := source.RulePlan(nil, e)
+	if byModel {
+		plan = source.ModelPlan(e)
+	}
+	return s.inbox.sources.Grouping(c, connector.InboxThing{Thread: thread}, plan, false).Put(e, connector.GroupAppend{}, thing)
 }
 
 func groupCandidateIDs(events []groupEvent) []string {
@@ -766,114 +742,6 @@ func groupCandidateIDs(events []groupEvent) []string {
 	return ids
 }
 
-// Open and recently done events have independent quotas. Each retained group is newest first, with all open events first.
-func TestInboxGroupEventsIndependentQuotas(t *testing.T) {
-	tests := []struct {
-		name               string
-		open, done         int
-		wantOpen, wantDone int
-	}{
-		{name: "open events do not consume the done quota", open: 12, done: 4, wantOpen: groupOpenMax, wantDone: 4},
-		{name: "done events do not consume the open quota", open: 3, done: 9, wantOpen: 3, wantDone: groupDoneMax},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			h, _ := admitHub(t, nil)
-			now := time.Now()
-			add := func(prefix string, count int, done bool, start time.Time) []string {
-				ids := make([]string, 0, count)
-				for i := range count {
-					id := fmt.Sprintf("%s-%02d", prefix, i)
-					at := start.Add(-time.Duration(i) * time.Minute)
-					addGroupCandidate(h, id, "示例", at, done)
-					ids = append(ids, id)
-				}
-				return ids
-			}
-			open := add("open", tc.open, false, now)
-			done := add("done", tc.done, true, now.Add(-time.Hour))
-			want := slices.Clone(open[:tc.wantOpen])
-			want = append(want, done[:tc.wantDone]...)
-
-			got := h.Service.groupEvents("lark", "chat:F1", "")
-			if ids := groupCandidateIDs(got); !slices.Equal(ids, want) {
-				t.Fatalf("candidates %v, want %v", ids, want)
-			}
-			for i, event := range got {
-				if wantDone := i >= tc.wantOpen; event.Done != wantDone {
-					t.Errorf("candidate %d %s: done %v, want %v", i, event.ID, event.Done, wantDone)
-				}
-			}
-		})
-	}
-}
-
-// Equal activity times use the same id tie-break as NewerItem, so repeated candidate lists keep their exact order.
-func TestInboxGroupEventsEqualActivityOrder(t *testing.T) {
-	h, _ := admitHub(t, nil)
-	now := time.Now()
-	for _, id := range []string{"open-a", "open-b"} {
-		addGroupCandidate(h, id, "示例", now, false)
-	}
-	doneAt := now.Add(-time.Hour)
-	for _, id := range []string{"done-a", "done-b"} {
-		addGroupCandidate(h, id, "示例", doneAt, true)
-	}
-	want := []string{"open-b", "open-a", "done-b", "done-a"}
-	for range 20 {
-		if ids := groupCandidateIDs(h.Service.groupEvents("lark", "chat:F1", "")); !slices.Equal(ids, want) {
-			t.Fatalf("candidates %v, want the deterministic order %v", ids, want)
-		}
-	}
-}
-
-// Query filtering happens before either cap: newer non-matches take no slots, and both matching groups still truncate.
-func TestInboxGroupEventsQueryPrecedesIndependentCaps(t *testing.T) {
-	h, _ := admitHub(t, nil)
-	now := time.Now()
-	wantOpen := make([]string, 0, groupOpenMax)
-	for i := 0; i < groupOpenMax+2; i++ {
-		id := fmt.Sprintf("open-%02d", i)
-		title := "unrelated"
-		if i > 0 {
-			title = "needle open"
-			if i <= groupOpenMax {
-				wantOpen = append(wantOpen, id)
-			}
-		}
-		addGroupCandidate(h, id, title, now.Add(-time.Duration(i)*time.Minute), false)
-	}
-	wantDone := make([]string, 0, groupDoneMax)
-	for i := 0; i < groupDoneMax+2; i++ {
-		id := fmt.Sprintf("done-%02d", i)
-		title := "unrelated"
-		if i > 0 {
-			title = "needle done"
-			if i <= groupDoneMax {
-				wantDone = append(wantDone, id)
-			}
-		}
-		addGroupCandidate(h, id, title, now.Add(-time.Hour-time.Duration(i)*time.Minute), true)
-	}
-	want := append(wantOpen, wantDone...)
-
-	got := h.Service.groupEvents("lark", "chat:F1", "needle")
-	if ids := groupCandidateIDs(got); !slices.Equal(ids, want) {
-		t.Fatalf("query candidates %v, want %v", ids, want)
-	}
-	var open, done int
-	for _, event := range got {
-		if event.Done {
-			done++
-		} else {
-			open++
-		}
-	}
-	if open != groupOpenMax || done != groupDoneMax {
-		t.Fatalf("query retained %d open and %d done, want %d and %d", open, done, groupOpenMax, groupDoneMax)
-	}
-}
-
 // The fallback receives the same independently capped candidates as the model, including done events that an aggregate
 // open-first cap would have hidden. IDs, order, done flags and meta all match groupEvents.
 func TestInboxGroupFallbackGetsIndependentCandidates(t *testing.T) {
@@ -881,14 +749,14 @@ func TestInboxGroupFallbackGetsIndependentCandidates(t *testing.T) {
 		New: []connector.GroupNew{{Key: "k1", Messages: []string{"m1060", "m1061"}, Title: "示例结构分组"}}}}
 	h, _ := groupHub(t, g, nil)
 	now := time.Now()
-	for i := 1; i < groupOpenMax; i++ {
+	for i := 1; i < source.GroupOpenMax; i++ {
 		addGroupCandidate(h, fmt.Sprintf("open-%02d", i), "示例", now.Add(-time.Duration(i+1)*time.Hour), false)
 	}
-	for i := 1; i <= groupDoneMax; i++ {
+	for i := 1; i <= source.GroupDoneMax; i++ {
 		at := now.Add(-24*time.Hour - time.Duration(i)*time.Hour)
 		addGroupCandidate(h, fmt.Sprintf("done-%02d", i), "示例", at, true)
 	}
-	want := h.Service.groupEvents("lark", "chat:F1", "")
+	want := h.Service.groupEvents("lark", "chat:F1", "", nil)
 	var open, done int
 	for _, event := range want {
 		if event.Done {
@@ -897,8 +765,8 @@ func TestInboxGroupFallbackGetsIndependentCandidates(t *testing.T) {
 			open++
 		}
 	}
-	if open != groupOpenMax || done != groupDoneMax {
-		t.Fatalf("fixture retained %d open and %d done, want %d and %d", open, done, groupOpenMax, groupDoneMax)
+	if open != source.GroupOpenMax || done != source.GroupDoneMax {
+		t.Fatalf("fixture retained %d open and %d done, want %d and %d", open, done, source.GroupOpenMax, source.GroupDoneMax)
 	}
 
 	h.pollAndGroup()
@@ -992,7 +860,7 @@ func chatBatch() *connector.InboxThing {
 func chatHub(t *testing.T, g *groupChat, model *ai.Client) *inboxHub {
 	t.Helper()
 	h, _ := admitHub(t, model, g)
-	it := &InboxItem{ID: "examplechat:chat:C1#m1", Source: "examplechat", Kind: KindGroup, Title: "示例 A 方案评审", Tier: TierAction,
+	it := &record.InboxItem{ID: "examplechat:chat:C1#m1", Source: "examplechat", Kind: KindGroup, Title: "示例 A 方案评审", Tier: record.TierAction,
 		Last: "1", TriagedAt: "1", TriagedBy: "model", Count: 1, UpdatedAt: time.Now().Add(-time.Hour),
 		Context: "示例群\n[10:01] 甲：示例 A 方案什么时候评审 (id=m1)", Group: &InboxGroup{Connector: "examplechat", Thread: "chat:C1"},
 		Connector: &InboxConnector{Thread: "chat:C1"}}
@@ -1016,29 +884,16 @@ func TestInboxGroupWithoutMeta(t *testing.T) {
 	old, fresh := h.Service.inbox.look().Items()["examplechat:chat:C1#m1"], h.Service.inbox.look().Items()["examplechat:chat:C1#m3"]
 	if old.Context != "示例群\n[10:01] 甲：示例 A 方案什么时候评审 (id=m1)\n[10:05] 丙：示例 A 那个周四下午可以 (id=m2, 回复 m1)\n  第二行" ||
 		old.Last != "3" || old.Preview != "示例 B 的接口改了" || old.Count != 2 || old.Title != "示例 A 方案周四评审" ||
-		old.Tier != TierFYI || old.TriagedBy != "model" || old.Meta != nil {
+		old.Tier != record.TierFYI || old.TriagedBy != "model" || old.Meta != nil {
 		t.Fatalf("existing event %+v", old)
 	}
-	if fresh == nil || fresh.Context != "示例群\n[10:06] 丁：示例 B 的接口改了 (id=m3)" || fresh.Tier != TierAction ||
+	if fresh == nil || fresh.Context != "示例群\n[10:06] 丁：示例 B 的接口改了 (id=m3)" || fresh.Tier != record.TierAction ||
 		fresh.Title != "示例 B 接口变更" || fresh.Connector == nil || fresh.Connector.Thread != "chat:C1" || fresh.Count != 1 ||
 		fresh.Group == nil || fresh.Source != "examplechat" || fresh.Meta != nil || fresh.TriagedAt != fresh.Last {
 		t.Fatalf("new event %+v", fresh)
 	}
 	if len(h.Service.inbox.look().Items()) != 2 {
 		t.Fatalf("%d items", len(h.Service.inbox.look().Items()))
-	}
-}
-
-// A batch's last_text is its newest message, which may belong to another event split from the batch: no event the hub
-// writes from it, new or existing, carries it, so watch rules match those events on the preview.
-func TestInboxGroupComposedEventsDropTheBatchLastText(t *testing.T) {
-	batch := chatBatch()
-	batch.LastText, batch.Mentioned = "Please review https://git.example.com/group/repo/-/merge_requests/1", true
-	s := withKnowledge(&Service{})
-	for _, a := range []connector.GroupAppend{{Messages: []string{"m2"}}, {Event: "examplechat:chat:C1#m1", Messages: []string{"m3"}}} {
-		if got := s.composeEvent("examplechat", *batch, a); got.LastText != "" || got.Mentioned || got.Preview != batch.Preview {
-			t.Fatalf("event for %v has last_text %q, mentioned %v and preview %q; want neither and the batch's preview", a.Messages, got.LastText, got.Mentioned, got.Preview)
-		}
 	}
 }
 
@@ -1107,7 +962,7 @@ func TestInboxGroupEventCount(t *testing.T) {
 	g := &groupLark{batch: batch("1061", "m1060", "m1061"), placed: map[string]bool{}, count: 99}
 	_, client := newGroupModel(t, assign("new:1", "m1060", "m1061"), assign("lark:F1:1060", "m1062"), assign("lark:F1:1060", "m1063", "m1064"))
 	h, _ := groupHub(t, g, client)
-	round := func(next *connector.InboxThing) *InboxItem {
+	round := func(next *connector.InboxThing) *record.InboxItem {
 		t.Helper()
 		h.pollAndGroup()
 		g.mu.Lock()
@@ -1146,10 +1001,10 @@ func TestInboxGroupAnswerReopen(t *testing.T) {
 				t.Fatal(err)
 			}
 			plan, err := checkGroupAnswer(out, []string{"m1"}, seen)
-			if err != nil || len(plan.events) != 1 {
+			if err != nil || len(plan.Events()) != 1 {
 				t.Fatalf("plan %+v, err %v", plan, err)
 			}
-			got := plan.events[0].reopen
+			got := plan.Events()[0].Reopens()
 			if (got == nil) != (tc.want == nil) || got != nil && *got != *tc.want {
 				t.Fatalf("reopen %v, want %v", got, tc.want)
 			}
@@ -1177,12 +1032,12 @@ func TestInboxGroupReopensADoneEvent(t *testing.T) {
 		t.Fatalf("a continuation was opened instead: %v", h.Service.inbox.look().Items())
 	}
 	if !it.Open() || it.DoneBy != "" || it.Title != "示例发布跟进" || it.Summary != "对方补充了时间" ||
-		it.Tier != TierAction || it.Reason != "继续追问" || it.TriagedBy != "model" || it.TitleBy != TitleByModel || !it.Urgent ||
+		it.Tier != record.TierAction || it.Reason != "继续追问" || it.TriagedBy != "model" || it.TitleBy != TitleByModel || !it.Urgent ||
 		it.Count != 3 || it.Last != "1061" || it.TriagedAt != "1061" || it.Read {
 		t.Fatalf("reopened event %+v", it)
 	}
 	kinds := chainKinds(it)
-	if len(kinds) < 3 || kinds[0] != ChainReceived || kinds[1] != ChainReopened || !slices.Contains(kinds, ChainTriaged) {
+	if len(kinds) < 3 || kinds[0] != record.ChainReceived || kinds[1] != ChainReopened || !slices.Contains(kinds, record.ChainTriaged) {
 		t.Fatalf("chain %v", kinds)
 	}
 	if got := it.Chain[1]; got.Via != "lark" || got.Text != "又有新消息，重新打开" {
@@ -1204,12 +1059,12 @@ func TestInboxGroupCloseoutKeepsADoneEvent(t *testing.T) {
 	h.pollAndGroup()
 
 	if it.Open() || it.DoneAt == nil || !it.DoneAt.Equal(doneAt) || it.DoneBy != "user" ||
-		it.Title != "示例上周的发布" || it.Summary != "示例原总结" || it.Tier != TierFYI || it.Reason != "示例原理由" ||
+		it.Title != "示例上周的发布" || it.Summary != "示例原总结" || it.Tier != record.TierFYI || it.Reason != "示例原理由" ||
 		it.TriagedBy != "model" || it.Urgent || !it.Read || it.Count != 3 || it.Last != "1061" || it.TriagedAt != "1061" ||
 		it.Preview != "示例预览" || string(it.Meta) != `{"messages":["m900","m1060","m1061"]}` {
 		t.Fatalf("closeout event %+v", it)
 	}
-	if kinds := chainKinds(it); len(kinds) != 1 || kinds[0] != ChainReceived {
+	if kinds := chainKinds(it); len(kinds) != 1 || kinds[0] != record.ChainReceived {
 		t.Fatalf("closeout chain %v", kinds)
 	}
 	if h.Service.inbox.look().Items()["lark:F1:1060"] != nil {
@@ -1226,14 +1081,14 @@ func TestInboxGroupMutedDoneEventStaysDone(t *testing.T) {
 	h, _ := groupHub(t, g, client)
 	it := h.Service.inbox.look().Items()["lark:F1:900"]
 	it.Count, it.Read, it.Reason = 1, true, "示例原理由"
-	h.Service.inbox.look().SetMutes([]InboxMute{{ID: "m1", Source: "lark", Tag: connector.TagChat, Value: "F1", Name: "示例群"}})
+	h.Service.inbox.look().SetMutes([]ledger.InboxMute{{ID: "m1", Source: "lark", Tag: connector.TagChat, Value: "F1", Name: "示例群"}})
 	h.pollAndGroup()
 
-	if it.Open() || it.DoneBy != "user" || it.Title != "示例上周的发布" || it.Tier != TierFYI ||
+	if it.Open() || it.DoneBy != "user" || it.Title != "示例上周的发布" || it.Tier != record.TierFYI ||
 		it.Reason != "示例原理由" || !it.Read || it.Count != 3 || it.TriagedAt != "1061" {
 		t.Fatalf("muted event %+v", it)
 	}
-	if kinds := chainKinds(it); len(kinds) != 1 || kinds[0] != ChainReceived {
+	if kinds := chainKinds(it); len(kinds) != 1 || kinds[0] != record.ChainReceived {
 		t.Fatalf("muted chain %v", kinds)
 	}
 }
@@ -1248,11 +1103,11 @@ func TestInboxGroupModelKeepsEstablishedTitle(t *testing.T) {
 			_, client := newGroupModel(t, groupAnswerOK)
 			h, _ := groupHub(t, g, client)
 			it := h.Service.inbox.look().Items()["lark:F1:1051"]
-			it.Tier, it.TitleBy, it.Summary = TierFYI, tc.by, "已经写过的总结"
+			it.Tier, it.TitleBy, it.Summary = record.TierFYI, tc.by, "已经写过的总结"
 			h.pollAndGroup()
 
 			if it.Title != "示例 A 方案评审" || it.Summary != tc.summary || it.TitleBy != tc.by ||
-				it.Tier != TierAction || it.Reason != "等你确认" || it.TriagedBy != "model" {
+				it.Tier != record.TierAction || it.Reason != "等你确认" || it.TriagedBy != "model" {
 				t.Fatalf("open event %+v", it)
 			}
 		})
@@ -1275,7 +1130,7 @@ func TestInboxGroupReopenKeepsEstablishedTitle(t *testing.T) {
 			h.pollAndGroup()
 
 			if !it.Open() || it.Title != "示例上周的发布" || it.Summary != tc.summary || it.TitleBy != tc.by ||
-				it.Tier != TierAction || it.Reason != "继续追问" || !slices.Contains(chainKinds(it), ChainReopened) {
+				it.Tier != record.TierAction || it.Reason != "继续追问" || !slices.Contains(chainKinds(it), ChainReopened) {
 				t.Fatalf("reopened event %+v", it)
 			}
 		})
@@ -1285,22 +1140,22 @@ func TestInboxGroupReopenKeepsEstablishedTitle(t *testing.T) {
 // An established handling conversation receives a reopened event's messages even when the new tier is only FYI.
 // putEvent marks it looking so the unchanged escalate handled branch, rather than the new-conversation tier gate, takes it.
 func TestInboxGroupReopenReturnsToHandlingConversation(t *testing.T) {
-	for _, tier := range []string{TierAction, TierFYI} {
+	for _, tier := range []string{record.TierAction, record.TierFYI} {
 		t.Run(tier, func(t *testing.T) {
 			g := &groupLark{placed: map[string]bool{}}
 			h, _ := groupHub(t, g, nil)
 			it := h.Service.inbox.look().Items()["lark:F1:900"]
 			it.Count = 1
-			it.Agent = &InboxAgent{State: AgentSkipped, MachineID: "server", SessionID: "s1", Of: it.Last,
-				Pending: []inboxNote{{Name: prompts.NoteClosed}}}
-			it.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingDone, MachineID: "server", SessionID: "s1"}
-			h.Service.inbox.look().SetItems(map[string]*InboxItem{it.ID: it})
+			it.Agent = &record.InboxAgent{State: record.AgentSkipped, MachineID: "server", SessionID: "s1", Of: it.Last,
+				Pending: []record.InboxNote{{Name: prompts.NoteClosed}}}
+			it.Handling = &InboxHandling{Owner: record.HandlingOwner, State: record.HandlingDone, MachineID: "server", SessionID: "s1"}
+			h.Service.inbox.look().SetItems(map[string]*record.InboxItem{it.ID: it})
 			thing, err := g.GroupAppend(context.Background(), connector.GroupAppend{Thread: "chat:F1", Event: it.ID, Meta: it.Meta, Messages: []string{"m1060"}})
 			if err != nil {
 				t.Fatal(err)
 			}
-			planned := plannedEvent{existing: it.ID, messages: []string{"m1060"}, title: "示例重开", summary: "示例新进展", tier: tier, reason: "继续"}
-			if got := h.Service.putEvent(sourceOf(g), "chat:F1", planned, thing, true); got != it {
+			planned := source.Plan(it.ID, "m1060").Worded("示例重开", "示例新进展", "继续").Ranked(tier, "", false)
+			if got := putEvent(h.Service, sourceOf(g), "chat:F1", planned, thing, true); got != it {
 				t.Fatalf("putEvent %p, want %p", got, it)
 			}
 			if len(it.Agent.Pending) != 0 {
@@ -1310,7 +1165,7 @@ func TestInboxGroupReopenReturnsToHandlingConversation(t *testing.T) {
 			writes := h.Service.inbox.escalate(now.Add(-time.Hour), now)
 			if len(writes) != 1 || it.Agent.SessionID != "s1" || it.Agent.Of != "1060" || !it.Agent.Wake ||
 				len(it.Agent.Pending) != 1 || it.Agent.Pending[0].Name != prompts.NoteNewMessages ||
-				it.Handling.State != HandlingLooking {
+				it.Handling.State != record.HandlingLooking {
 				t.Fatalf("escalation %+v, agent %+v, handling %+v", writes, it.Agent, it.Handling)
 			}
 		})
@@ -1325,8 +1180,7 @@ func TestInboxGroupAppendsToEventDoneMeanwhile(t *testing.T) {
 	it := h.Service.inbox.look().Items()["lark:F1:1051"]
 	now := time.Now()
 	it.DoneAt, it.DoneBy, it.Count = &now, "user", 1
-	plan := &groupPlan{model: true, events: []plannedEvent{{existing: it.ID, messages: []string{"m1060"},
-		title: "示例归档后继续", summary: "示例新进展", tier: TierFYI, reason: "补充"}}}
+	plan := source.ModelPlan(source.Plan(it.ID, "m1060").Worded("示例归档后继续", "示例新进展", "补充").Ranked(record.TierFYI, "", false))
 	h.Service.writeGroup(context.Background(), sourceOf(g), *groupBatch(), plan)
 
 	if len(g.appends) != 1 || g.appends[0].Event != it.ID || g.appends[0].Continues != "" {
@@ -1335,74 +1189,6 @@ func TestInboxGroupAppendsToEventDoneMeanwhile(t *testing.T) {
 	if h.Service.inbox.look().Items()["lark:F1:1060"] != nil || !it.Open() || it.DoneBy != "" || it.Title != "示例归档后继续" ||
 		!slices.Contains(chainKinds(it), ChainReopened) {
 		t.Fatalf("event done meanwhile %+v", it)
-	}
-}
-
-// Done noise and done stream events are not reopen candidates. Open events of the same shapes remain visible.
-func TestInboxGroupEventsSkipsDoneStreams(t *testing.T) {
-	h, _ := admitHub(t, nil)
-	now := time.Now()
-	add := func(id string, done bool, tier string, count int) {
-		it := &InboxItem{ID: id, UpdatedAt: now, Tier: tier, Count: count, Group: &InboxGroup{Connector: "lark", Thread: "chat:F1"}}
-		if done {
-			it.DoneAt = &now
-		}
-		h.Service.inbox.look().Items()[id] = it
-	}
-	add("done-noise", true, TierNoise, 1)
-	add("done-large", true, TierFYI, groupDoneCountMax)
-	add("done-ok", true, TierFYI, groupDoneCountMax-1)
-	add("open-noise", false, TierNoise, 1)
-	add("open-large", false, TierFYI, groupDoneCountMax)
-	got := map[string]bool{}
-	for _, e := range h.Service.groupEvents("lark", "chat:F1", "") {
-		got[e.ID] = true
-	}
-	for _, id := range []string{"done-ok", "open-noise", "open-large"} {
-		if !got[id] {
-			t.Errorf("%s missing from %v", id, got)
-		}
-	}
-	for _, id := range []string{"done-noise", "done-large"} {
-		if got[id] {
-			t.Errorf("%s should be excluded from %v", id, got)
-		}
-	}
-}
-
-// Noise folding leaves every plan entry aimed at a done event alone: it neither absorbs those messages nor redirects
-// them to a new event, while unrelated new noise still folds into the conversation's open noise event.
-func TestInboxGroupFoldNoiseSkipsDoneEvents(t *testing.T) {
-	h, _ := admitHub(t, nil)
-	now := time.Now()
-	add := func(id string, done bool, tier string) {
-		it := &InboxItem{ID: id, Tier: tier, Group: &InboxGroup{Connector: "lark", Thread: "chat:F1"}}
-		if done {
-			it.DoneAt = &now
-		}
-		h.Service.inbox.look().Items()[id] = it
-	}
-	add("open-noise", false, TierNoise)
-	add("done-noise", true, TierNoise)
-	add("done-action", true, TierAction)
-	add("done-noise-high", true, TierNoise)
-	plan := &groupPlan{events: []plannedEvent{
-		{existing: "done-noise", messages: []string{"m1"}, tier: TierNoise},
-		{messages: []string{"m2"}, tier: TierNoise},
-		{existing: "done-action", messages: []string{"m3"}, tier: TierNoise},
-		{existing: "done-noise-high", messages: []string{"m4"}, tier: TierAction},
-	}}
-	h.Service.inbox.Hold()
-	h.Service.inbox.foldNoise("lark", "chat:F1", plan)
-	h.Service.inbox.Release()
-
-	if len(plan.events) != 4 {
-		t.Fatalf("folded plan %+v", plan.events)
-	}
-	for i, id := range []string{"done-noise", "open-noise", "done-action", "done-noise-high"} {
-		if plan.events[i].existing != id || len(plan.events[i].messages) != 1 || plan.events[i].messages[0] != fmt.Sprintf("m%d", i+1) {
-			t.Errorf("plan %d %+v, want only %s's own message", i, plan.events[i], id)
-		}
 	}
 }
 
@@ -1416,15 +1202,15 @@ func TestInboxGroupReopensDoneEventWithoutMeta(t *testing.T) {
 	h := chatHub(t, g, client)
 	it := h.Service.inbox.look().Items()["examplechat:chat:C1#m1"]
 	done := time.Now().Add(-2 * time.Hour)
-	it.DoneAt, it.DoneBy, it.Count, it.Tier = &done, "user", 1, TierFYI
+	it.DoneAt, it.DoneBy, it.Count, it.Tier = &done, "user", 1, record.TierFYI
 	h.pollAndGroup()
 
 	if !it.Open() || it.DoneBy != "" || it.Title != "示例 A 方案回到评审" || it.Summary != "丙说周四下午可以" ||
-		it.Tier != TierAction || it.Reason != "等你定" || it.TriagedBy != "model" || it.TitleBy != TitleByModel ||
+		it.Tier != record.TierAction || it.Reason != "等你定" || it.TriagedBy != "model" || it.TitleBy != TitleByModel ||
 		it.Count != 3 || it.Meta != nil || !strings.Contains(it.Context, "m2") || !strings.Contains(it.Context, "m3") {
 		t.Fatalf("reopened event %+v", it)
 	}
-	if kinds := chainKinds(it); len(kinds) != 3 || kinds[0] != ChainReceived || kinds[1] != ChainReopened || kinds[2] != ChainTriaged {
+	if kinds := chainKinds(it); len(kinds) != 3 || kinds[0] != record.ChainReceived || kinds[1] != ChainReopened || kinds[2] != record.ChainTriaged {
 		t.Fatalf("chain %v", kinds)
 	}
 	if len(h.Service.inbox.look().Items()) != 1 || h.Service.inbox.look().Items()["examplechat:chat:C1#m3"] != nil {
@@ -1443,7 +1229,7 @@ func TestInboxGroupReopenFalseOnAnOpenEvent(t *testing.T) {
 	it := h.Service.inbox.look().Items()["lark:F1:1051"]
 	h.pollAndGroup()
 
-	if !it.Open() || it.Title != "示例 A 方案周四下午" || it.Tier != TierFYI || it.Reason != "同步" || it.TriagedBy != "model" {
+	if !it.Open() || it.Title != "示例 A 方案周四下午" || it.Tier != record.TierFYI || it.Reason != "同步" || it.TriagedBy != "model" {
 		t.Fatalf("open event %+v", it)
 	}
 	if kinds := chainKinds(it); slices.Contains(kinds, ChainReopened) {
@@ -1460,13 +1246,13 @@ func TestInboxGroupFallbackReopensAnEventDoneMeanwhile(t *testing.T) {
 	it := h.Service.inbox.look().Items()["lark:F1:1051"]
 	now := time.Now()
 	it.DoneAt, it.DoneBy, it.Count = &now, "user", 1
-	plan := &groupPlan{events: []plannedEvent{{existing: it.ID, messages: []string{"m1060"}}}}
+	plan := source.RulePlan(nil, source.Plan(it.ID, "m1060"))
 	h.Service.writeGroup(context.Background(), sourceOf(g), *groupBatch(), plan)
 
 	if len(g.appends) != 1 || g.appends[0].Event != it.ID || g.appends[0].Continues != "" {
 		t.Fatalf("appends %+v", g.appends)
 	}
-	if !it.Open() || it.Title != "示例 A 方案评审" || it.Summary != "等你定时间" || it.Tier != TierAction ||
+	if !it.Open() || it.Title != "示例 A 方案评审" || it.Summary != "等你定时间" || it.Tier != record.TierAction ||
 		it.TriagedBy != "model" || !slices.Contains(chainKinds(it), ChainReopened) {
 		t.Fatalf("fallback race %+v", it)
 	}
@@ -1478,8 +1264,7 @@ func TestInboxGroupReopenOnce(t *testing.T) {
 	h, _ := groupHub(t, g, nil)
 	it := h.Service.inbox.look().Items()["lark:F1:900"]
 	it.Count = 1
-	plan := &groupPlan{model: true, events: []plannedEvent{{existing: it.ID, messages: []string{"m1060"},
-		title: "示例重开", summary: "示例进展", tier: TierAction, reason: "继续"}}}
+	plan := source.ModelPlan(source.Plan(it.ID, "m1060").Worded("示例重开", "示例进展", "继续").Ranked(record.TierAction, "", false))
 	h.Service.writeGroup(context.Background(), sourceOf(g), *groupBatch(), plan)
 	h.Service.writeGroup(context.Background(), sourceOf(g), *groupBatch(), plan)
 	n := 0
@@ -1501,19 +1286,18 @@ func TestInboxGroupReopenDropsTheClosedNote(t *testing.T) {
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = true })
 	it := h.Service.inbox.look().Items()["lark:F1:900"]
 	it.Count, it.Context = 1, "示例群：m900"
-	it.Agent = &InboxAgent{State: AgentRunning, MachineID: "server", SessionID: "s1", Of: it.Last,
-		Pending: []inboxNote{{Name: prompts.NoteClosed, Text: "user"}}}
-	it.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingDone, MachineID: "server", SessionID: "s1"}
+	it.Agent = &record.InboxAgent{State: record.AgentRunning, MachineID: "server", SessionID: "s1", Of: it.Last,
+		Pending: []record.InboxNote{{Name: prompts.NoteClosed, Text: "user"}}}
+	it.Handling = &InboxHandling{Owner: record.HandlingOwner, State: record.HandlingDone, MachineID: "server", SessionID: "s1"}
 	thing, err := g.GroupAppend(context.Background(), connector.GroupAppend{Thread: "chat:F1", Event: it.ID, Meta: it.Meta,
 		Messages: []string{"m1060", "m1061"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	planned := plannedEvent{existing: it.ID, messages: []string{"m1060", "m1061"}, title: "示例发布跟进",
-		summary: "对方补充了时间", tier: TierAction, reason: "继续追问"}
+	planned := source.Plan(it.ID, "m1060", "m1061").Worded("示例发布跟进", "对方补充了时间", "继续追问").Ranked(record.TierAction, "", false)
 	// The batch the connector hands over is the one groupBatch's messages make: the append's answer carries its last.
 	thing.Last = "1061"
-	if got := h.Service.putEvent(sourceOf(g), "chat:F1", planned, thing, true); got != it {
+	if got := putEvent(h.Service, sourceOf(g), "chat:F1", planned, thing, true); got != it {
 		t.Fatalf("putEvent %p, want %p", got, it)
 	}
 	h.Service.inbox.Hold()
@@ -1540,7 +1324,7 @@ func TestInboxGroupReopenDropsTheClosedNote(t *testing.T) {
 	}
 	h.Service.inbox.Hold()
 	defer h.Service.inbox.Release()
-	if !it.Open() || it.Handling.State != HandlingLooking {
+	if !it.Open() || it.Handling.State != record.HandlingLooking {
 		t.Fatalf("reopened event %+v, handling %+v", it, it.Handling)
 	}
 }
@@ -1565,19 +1349,19 @@ func TestInboxGroupReopenLeavesTheTwinAlone(t *testing.T) {
 			h.setConfig(func(cfg *assistantwire.InboxConfig) { cfg.Agent.Enabled = c.enable })
 			it := h.Service.inbox.look().Items()["lark:F1:900"]
 			it.Count, it.Context = 1, "示例群：m900"
-			it.Agent = &InboxAgent{State: AgentRunning, MachineID: "server", SessionID: "s1", Of: it.Last}
-			it.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingDone, MachineID: "server", SessionID: "s1"}
+			it.Agent = &record.InboxAgent{State: record.AgentRunning, MachineID: "server", SessionID: "s1", Of: it.Last}
+			it.Handling = &InboxHandling{Owner: record.HandlingOwner, State: record.HandlingDone, MachineID: "server", SessionID: "s1"}
 			if c.twin != "" {
 				h.Service.inbox.Hold()
-				h.Service.inbox.look().SetPolicies([]InboxPolicy{{ID: "p1", Source: "lark", Tag: connector.TagChat, Value: "F1", Name: "示例群", Twin: c.twin}})
+				h.Service.inbox.look().SetPolicies([]ledger.InboxPolicy{{ID: "p1", Source: "lark", Tag: connector.TagChat, Value: "F1", Name: "示例群", Twin: c.twin}})
 				h.Service.inbox.Release()
 			}
 			h.pollAndGroup()
 
-			if !it.Open() || it.DoneBy != "" || it.Tier != TierAction || !slices.Contains(chainKinds(it), ChainReopened) {
+			if !it.Open() || it.DoneBy != "" || it.Tier != record.TierAction || !slices.Contains(chainKinds(it), ChainReopened) {
 				t.Fatalf("reopened event %+v", it)
 			}
-			if it.Handling.State == HandlingLooking || it.Section() != StatusAction {
+			if it.Handling.State == record.HandlingLooking || it.Section() != StatusAction {
 				t.Fatalf("the twin was woken on a reopened event: handling %+v, status %q", it.Handling, it.Section())
 			}
 			h.Service.inbox.Hold()
@@ -1594,8 +1378,8 @@ func TestInboxGroupReopenLeavesTheTwinAlone(t *testing.T) {
 			h.Service.handPass(context.Background()) // the twin's pass: nothing it did on the item is released
 			h.Service.inbox.Hold()
 			defer h.Service.inbox.Release()
-			if it.Handling.State == HandlingLooking || it.Handling.State == HandlingFailed || !it.Open() ||
-				it.Section() != StatusAction || it.Tier != TierAction {
+			if it.Handling.State == record.HandlingLooking || it.Handling.State == HandlingFailed || !it.Open() ||
+				it.Section() != StatusAction || it.Tier != record.TierAction {
 				t.Fatalf("after the twin's pass: event %+v, handling %+v, status %q", it, it.Handling, it.Section())
 			}
 			if got := notesOf(h.f, "s1"); len(got) != 0 {
@@ -1615,14 +1399,14 @@ func TestInboxGroupReopenWakesTheTwin(t *testing.T) {
 	h.setConfig(func(cfg *assistantwire.InboxConfig) { cfg.Agent.Enabled = true })
 	it := h.Service.inbox.look().Items()["lark:F1:900"]
 	it.Count, it.Context = 1, "示例群：m900"
-	it.Agent = &InboxAgent{State: AgentRunning, MachineID: "server", SessionID: "s1", Of: it.Last}
-	it.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingDone, MachineID: "server", SessionID: "s1"}
+	it.Agent = &record.InboxAgent{State: record.AgentRunning, MachineID: "server", SessionID: "s1", Of: it.Last}
+	it.Handling = &InboxHandling{Owner: record.HandlingOwner, State: record.HandlingDone, MachineID: "server", SessionID: "s1"}
 	h.pollAndGroup()
 
 	func() {
 		h.Service.inbox.Hold()
 		defer h.Service.inbox.Release()
-		if !it.Open() || it.Handling.State != HandlingLooking || it.Agent.SessionID != "s1" {
+		if !it.Open() || it.Handling.State != record.HandlingLooking || it.Agent.SessionID != "s1" {
 			t.Fatalf("reopened event %+v, handling %+v", it, it.Handling)
 		}
 	}()
@@ -1637,7 +1421,7 @@ func TestInboxGroupDMFallbackNewJoinsLatestOpen(t *testing.T) {
 	g, h, it, _ := groupDMJoinFixture(t, connector.GroupFallbackResult{
 		New: []connector.GroupNew{{Key: "k1", Messages: []string{"m1060", "m1061"}, RuleTier: connector.TierAction, Title: "示例结构标题"}},
 	})
-	it.Tier, it.Reason = TierFYI, "示例原理由"
+	it.Tier, it.Reason = record.TierFYI, "示例原理由"
 	h.pollAndGroup()
 
 	if len(g.appends) != 1 || g.appends[0].Event != it.ID ||
@@ -1647,13 +1431,13 @@ func TestInboxGroupDMFallbackNewJoinsLatestOpen(t *testing.T) {
 	if len(h.Service.inbox.look().Items()) != 2 || h.Service.inbox.look().Items()["lark:F1:1060"] != nil {
 		t.Fatalf("the fallback opened another event: %v", h.Service.inbox.look().Items())
 	}
-	if it.Title != "示例 A 方案评审" || it.Summary != "等你定时间" || it.Tier != TierAction || it.Reason != "按规则" ||
+	if it.Title != "示例 A 方案评审" || it.Summary != "等你定时间" || it.Tier != record.TierAction || it.Reason != "按规则" ||
 		it.TriagedBy != "model" || it.Count != 3 || it.Last != "1061" || it.TriagedAt != "1051" || !it.Tiered() ||
 		string(it.Meta) != `{"messages":["m1051","m1060","m1061"]}` {
 		t.Fatalf("joined event %+v", it)
 	}
 	kinds := chainKinds(it)
-	if len(kinds) == 0 || kinds[0] != ChainReceived || slices.Contains(kinds, ChainReopened) {
+	if len(kinds) == 0 || kinds[0] != record.ChainReceived || slices.Contains(kinds, ChainReopened) {
 		t.Fatalf("chain %v", kinds)
 	}
 }
@@ -1683,12 +1467,12 @@ func TestInboxGroupDMFallbackNewReopensLatestDone(t *testing.T) {
 		t.Fatalf("the fallback opened another event: %v", h.Service.inbox.look().Items())
 	}
 	if !done.Open() || done.DoneBy != "" || done.Read || done.Title != "示例上周的发布" || done.Summary != "示例原总结" ||
-		done.Tier != TierAction || done.Reason != "按规则" || done.TriagedBy != "model" || done.Count != 3 ||
+		done.Tier != record.TierAction || done.Reason != "按规则" || done.TriagedBy != "model" || done.Count != 3 ||
 		done.Last != "1061" || string(done.Meta) != `{"messages":["m900","m1060","m1061"]}` {
 		t.Fatalf("reopened event %+v", done)
 	}
 	kinds := chainKinds(done)
-	if len(kinds) < 2 || kinds[0] != ChainReceived || kinds[1] != ChainReopened {
+	if len(kinds) < 2 || kinds[0] != record.ChainReceived || kinds[1] != ChainReopened {
 		t.Fatalf("chain %v", kinds)
 	}
 }
@@ -1707,7 +1491,7 @@ func TestInboxGroupDMFallbackNewOutsideWindowOpensEvent(t *testing.T) {
 		t.Fatalf("appends %+v", g.appends)
 	}
 	fresh := h.Service.inbox.look().Items()["lark:F1:1060"]
-	if fresh == nil || fresh.Title != "示例独立事件" || fresh.Tier != TierAction || fresh.TriagedBy != "rules" || fresh.Count != 2 {
+	if fresh == nil || fresh.Title != "示例独立事件" || fresh.Tier != record.TierAction || fresh.TriagedBy != "rules" || fresh.Count != 2 {
 		t.Fatalf("new event %+v", fresh)
 	}
 	if len(h.Service.inbox.look().Items()) != 3 || open.Count != 1 || open.Last != "1051" || done.Count != 1 || done.Last != "900" {
@@ -1772,19 +1556,19 @@ func TestInboxGroupDMFallbackNewMutedDoneStaysDone(t *testing.T) {
 	open.UpdatedAt = now.Add(-time.Hour)
 	done.UpdatedAt = now.Add(-30 * time.Minute)
 	done.Summary, done.Read = "示例原总结", true
-	h.Service.inbox.look().SetMutes([]InboxMute{{ID: "m1", Source: "lark", Tag: connector.TagChat, Value: "F1", Name: "示例对话"}})
+	h.Service.inbox.look().SetMutes([]ledger.InboxMute{{ID: "m1", Source: "lark", Tag: connector.TagChat, Value: "F1", Name: "示例对话"}})
 	h.pollAndGroup()
 
 	if len(g.appends) != 1 || g.appends[0].Event != done.ID {
 		t.Fatalf("appends %+v", g.appends)
 	}
 	if done.Open() || done.DoneBy != "user" || !done.Read || done.Title != "示例上周的发布" || done.Summary != "示例原总结" ||
-		done.Tier != TierAction || done.Reason != "按规则" || done.Count != 3 || done.Last != "1061" ||
+		done.Tier != record.TierAction || done.Reason != "按规则" || done.Count != 3 || done.Last != "1061" ||
 		string(done.Meta) != `{"messages":["m900","m1060","m1061"]}` {
 		t.Fatalf("muted event %+v", done)
 	}
 	kinds := chainKinds(done)
-	if !slices.Contains(kinds, ChainReceived) || slices.Contains(kinds, ChainReopened) {
+	if !slices.Contains(kinds, record.ChainReceived) || slices.Contains(kinds, ChainReopened) {
 		t.Fatalf("chain %v", kinds)
 	}
 	if len(h.Service.inbox.look().Items()) != 2 || h.Service.inbox.look().Items()["lark:F1:1060"] != nil {
@@ -1802,14 +1586,14 @@ func TestInboxGroupDMFallbackNewReopenLeavesTwinDisabled(t *testing.T) {
 	done.UpdatedAt = now.Add(-30 * time.Minute)
 	h.setConfig(func(cfg *assistantwire.InboxConfig) { cfg.Agent.Enabled = false })
 	done.Context = "示例对话：m900"
-	done.Agent = &InboxAgent{State: AgentRunning, MachineID: "server", SessionID: "s1", Of: done.Last}
-	done.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingDone, MachineID: "server", SessionID: "s1"}
+	done.Agent = &record.InboxAgent{State: record.AgentRunning, MachineID: "server", SessionID: "s1", Of: done.Last}
+	done.Handling = &InboxHandling{Owner: record.HandlingOwner, State: record.HandlingDone, MachineID: "server", SessionID: "s1"}
 	h.pollAndGroup()
 
 	if !done.Open() || done.DoneBy != "" || !slices.Contains(chainKinds(done), ChainReopened) {
 		t.Fatalf("reopened event %+v", done)
 	}
-	if done.Handling.State == HandlingLooking {
+	if done.Handling.State == record.HandlingLooking {
 		t.Fatalf("the disabled twin was woken: %+v", done.Handling)
 	}
 	h.Service.inbox.Hold()
@@ -1824,7 +1608,7 @@ func TestInboxGroupDMFallbackNewReopenLeavesTwinDisabled(t *testing.T) {
 // Fallback validation accepts a direct assignment to any supplied done candidate, independently of the direct-chat
 // fallback-new rewrite. Its messages follow the same default reopen path and monotonic fallback tier floor.
 func TestInboxGroupFallbackAssignsDoneEvent(t *testing.T) {
-	g := &groupLark{batch: groupBatch(), placed: map[string]bool{}, ruleTier: TierAction, fallback: connector.GroupFallbackResult{
+	g := &groupLark{batch: groupBatch(), placed: map[string]bool{}, ruleTier: record.TierAction, fallback: connector.GroupFallbackResult{
 		Assign: []connector.GroupAssign{{Message: "m1060", Event: "lark:F1:900"}, {Message: "m1061", Event: "lark:F1:900"}}}}
 	h, _ := groupHub(t, g, nil)
 	it := h.Service.inbox.look().Items()["lark:F1:900"]
@@ -1841,11 +1625,11 @@ func TestInboxGroupFallbackAssignsDoneEvent(t *testing.T) {
 		t.Fatalf("appends %+v", g.appends)
 	}
 	if !it.Open() || it.DoneBy != "" || it.Read || it.Title != "示例上周的发布" || it.Summary != "示例原总结" ||
-		it.Tier != TierAction || it.Reason != "按规则" || it.TriagedBy != "model" || it.Count != 3 || it.Last != "1061" {
+		it.Tier != record.TierAction || it.Reason != "按规则" || it.TriagedBy != "model" || it.Count != 3 || it.Last != "1061" {
 		t.Fatalf("reopened event %+v", it)
 	}
 	kinds := chainKinds(it)
-	if len(kinds) != 3 || kinds[0] != ChainReceived || kinds[1] != ChainReopened || kinds[2] != ChainTriaged {
+	if len(kinds) != 3 || kinds[0] != record.ChainReceived || kinds[1] != ChainReopened || kinds[2] != record.ChainTriaged {
 		t.Fatalf("chain %v", kinds)
 	}
 	if len(h.Service.inbox.look().Items()) != 2 || h.Service.inbox.look().Items()["lark:F1:1060"] != nil {
@@ -1860,8 +1644,8 @@ func TestInboxGroupDMFallbackNewNeverDowngradesTier(t *testing.T) {
 		name, existing, rule string
 		urgent               bool
 	}{
-		{name: "higher existing tier", existing: TierAction, rule: TierFYI, urgent: true},
-		{name: "existing noise", existing: TierNoise, rule: TierAction},
+		{name: "higher existing tier", existing: record.TierAction, rule: record.TierFYI, urgent: true},
+		{name: "existing noise", existing: TierNoise, rule: record.TierAction},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			g, h, it, _ := groupDMJoinFixture(t, connector.GroupFallbackResult{
@@ -1890,18 +1674,18 @@ func TestInboxGroupDMFallbackNewHandledKeepsTier(t *testing.T) {
 	g, h, it, _ := groupDMJoinFixture(t, connector.GroupFallbackResult{
 		New: []connector.GroupNew{{Key: "k1", Messages: []string{"m1060", "m1061"}, RuleTier: connector.TierAction}},
 	})
-	it.Tier, it.Reason = TierFYI, "示例原理由"
-	it.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingWaiting}
+	it.Tier, it.Reason = record.TierFYI, "示例原理由"
+	it.Handling = &InboxHandling{Owner: record.HandlingOwner, State: record.HandlingWaiting}
 	h.pollAndGroup()
 
 	if len(g.appends) != 1 || g.appends[0].Event != it.ID {
 		t.Fatalf("appends %+v", g.appends)
 	}
-	if it.Tier != TierFYI || it.Reason != "示例原理由" || it.TriagedBy != "model" ||
+	if it.Tier != record.TierFYI || it.Reason != "示例原理由" || it.TriagedBy != "model" ||
 		it.Title != "示例 A 方案评审" || it.Summary != "等你定时间" || it.Count != 3 || it.Last != "1061" {
 		t.Fatalf("handled event %+v", it)
 	}
-	if kinds := chainKinds(it); slices.Contains(kinds, ChainTriaged) {
+	if kinds := chainKinds(it); slices.Contains(kinds, record.ChainTriaged) {
 		t.Fatalf("the rule floor retriaged a handled event: %v", kinds)
 	}
 	if len(h.Service.inbox.look().Items()) != 2 || h.Service.inbox.look().Items()["lark:F1:1060"] != nil {
@@ -1909,37 +1693,12 @@ func TestInboxGroupDMFallbackNewHandledKeepsTier(t *testing.T) {
 	}
 }
 
-// The events tool's quotas never hide an open event: ten open events stay ten when many done ones are eligible too, and
-// the done side fills its own six slots from the newest eligible ones, not from slots the open side left over.
-func TestInboxGroupEventsOpenQuotaSurvivesManyDone(t *testing.T) {
-	h, _ := admitHub(t, nil)
-	now := time.Now()
-	for i := range 10 {
-		addGroupCandidate(h, fmt.Sprintf("open-%02d", i), "示例", now.Add(-time.Duration(i)*time.Minute), false)
-	}
-	for i := range 12 {
-		at := now.Add(-24*time.Hour - time.Duration(i)*time.Minute)
-		addGroupCandidate(h, fmt.Sprintf("done-%02d", i), "示例", at, true)
-	}
-	got := h.Service.groupEvents("lark", "chat:F1", "")
-	want := make([]string, 0, groupOpenMax+groupDoneMax)
-	for i := range groupOpenMax {
-		want = append(want, fmt.Sprintf("open-%02d", i))
-	}
-	for i := range groupDoneMax {
-		want = append(want, fmt.Sprintf("done-%02d", i))
-	}
-	if ids := groupCandidateIDs(got); !slices.Equal(ids, want) {
-		t.Fatalf("candidates %v, want %v", ids, want)
-	}
-}
-
 // The prompt's numbers come from the constants: changing the constant changes the rendered prompt, and rendering zero
 // values (as a caller that forgets them would) shows the numbers unset rather than silently keeping the old sentence.
 func TestInboxGroupPromptNumbersBindToConstants(t *testing.T) {
 	text := prompts.RenderInboxGroup(prompts.InboxGroup{MaxCalls: groupCalls, NewMax: inboxreconcile.GroupNewMax,
-		OpenMax: groupOpenMax, DoneMax: groupDoneMax, DoneDays: int(groupDoneFor / (24 * time.Hour))})
-	want := fmt.Sprintf("还开着的事（最多 %d 件）和 %d 天内处理过的事（最多 %d 件）", groupOpenMax, int(groupDoneFor/(24*time.Hour)), groupDoneMax)
+		OpenMax: source.GroupOpenMax, DoneMax: source.GroupDoneMax, DoneDays: int(source.GroupDoneFor / (24 * time.Hour))})
+	want := fmt.Sprintf("还开着的事（最多 %d 件）和 %d 天内处理过的事（最多 %d 件）", source.GroupOpenMax, int(source.GroupDoneFor/(24*time.Hour)), source.GroupDoneMax)
 	if !strings.Contains(text, want) {
 		t.Fatalf("prompt lacks %q:\n%s", want, text)
 	}

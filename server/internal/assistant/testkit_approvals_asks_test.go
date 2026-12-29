@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/direction/directiontest"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connectorwire"
@@ -848,7 +849,7 @@ func (c *outboundConnector) ReplyRef(ctx context.Context, reply connector.InboxR
 	return fmt.Sprintf("om_example_sent_%d", len(c.got)), nil
 }
 
-func outboundTestHub(t *testing.T) (*inboxHub, *outboundMemoryStore, *outboundConnector, *InboxItem) {
+func outboundTestHub(t *testing.T) (*inboxHub, *outboundMemoryStore, *outboundConnector, *record.InboxItem) {
 	t.Helper()
 	h, _, it := handledHub(t)
 	st := &outboundMemoryStore{inboxMemStore: h.st}

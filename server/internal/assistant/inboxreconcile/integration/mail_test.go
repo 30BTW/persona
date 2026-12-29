@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
@@ -21,12 +21,12 @@ func TestMailReplayAfterReload(t *testing.T) {
 	if len(uids) != 1 || uids[0] != 2 || inboxreconcile.NewestUID(thread) != 2 || inboxreconcile.NewestUID(nil) != 0 {
 		t.Fatalf("wrong current targets %v", uids)
 	}
-	item := assistant.InboxItem{MailReceipts: receipts}
+	item := record.InboxItem{MailReceipts: receipts}
 	raw, err := json.Marshal(item)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var restored assistant.InboxItem
+	var restored record.InboxItem
 	if err := json.Unmarshal(raw, &restored); err != nil {
 		t.Fatal(err)
 	}

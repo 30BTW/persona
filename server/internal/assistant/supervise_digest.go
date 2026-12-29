@@ -1632,7 +1632,7 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 		_ = s.inboxReady(ctx) // the item's PRs now when the Inbox reads back; the ones the signal carries when it does not
 		if g.Inbox == nil || !s.supervise.inboxReminders.remindersEnabled(ctx) {
 			return prompts.SuperviseEntry{}, false, false // switch went off meanwhile
-		} else if foreign, err := s.inboxForeignPRChecked(ctx, t, g.Inbox.Item, s.inboxItemLinksNow(g.Inbox.Item, g.Inbox.URL, g.Inbox.PRs...)); foreign || err != nil {
+		} else if foreign, err := s.inboxForeignPRChecked(ctx, t, g.Inbox.Item, s.inboxLinks().PRsNow(g.Inbox.Item, g.Inbox.URL, g.Inbox.PRs...)); foreign || err != nil {
 			return prompts.SuperviseEntry{}, false, err != nil // another task's PR, or its PR roles unread now
 		}
 		if !s.supervise.inboxReminders.taskReceivesReminder(t, g.Inbox) {

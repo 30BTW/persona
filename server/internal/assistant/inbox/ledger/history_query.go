@@ -75,3 +75,13 @@ func (b *Book) DoneItemsLocked(q db.InboxDoneQuery, extVis bool, visCfg *assista
 	}
 	return out
 }
+
+// Restored lets in a row read from the store, unless the Inbox has the item by now.
+func (b *Book) Restored(row *record.InboxItem) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.items[row.ID] == nil {
+		b.Stored(row)
+		b.Publish(row.ID, row)
+	}
+}

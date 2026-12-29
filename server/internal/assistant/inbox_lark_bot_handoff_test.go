@@ -11,16 +11,18 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
-func larkBotHandoffHub(t *testing.T) (*inboxHub, *InboxItem) {
+func larkBotHandoffHub(t *testing.T) (*inboxHub, *record.InboxItem) {
 	t.Helper()
 	h, _, it := handoffHub(t)
 	h.Service.inbox.Hold()
-	it.Source, it.Kind, it.Tier = "larkcli", "bot_handoff", TierFYI
+	it.Source, it.Kind, it.Tier = "larkcli", "bot_handoff", record.TierFYI
 	it.Context = "Alert: On-call: Example User\nExample User: @Example Bot check this alert"
 	h.Service.inbox.Release()
 	return h, it
@@ -35,7 +37,7 @@ func TestLarkBotMentionHandoffReusesMainAndDoesNotNeedUser(t *testing.T) {
 		t.Fatalf("main handoff = %v", sent)
 	}
 	h.Service.inbox.Hold()
-	if it.Tier != TierFYI || len(it.Handoffs) != 1 || it.Suggestion != nil || it.Agent != nil {
+	if it.Tier != record.TierFYI || len(it.Handoffs) != 1 || it.Suggestion != nil || it.Agent != nil {
 		t.Fatalf("handoff created a request or second agent: %+v", it)
 	}
 	h.Service.inbox.Release()
@@ -85,11 +87,11 @@ func TestLarkBotHandoffIgnoresOrdinaryAndAlreadyFiledItems(t *testing.T) {
 func TestLarkBotHandoffDoesNotBecomeActionableThroughChatPolicy(t *testing.T) {
 	h, it := larkBotHandoffHub(t)
 	it.Connector = &InboxConnector{Tags: []connector.Tag{{Key: connector.TagChat, Value: "example-chat"}}}
-	h.Service.inbox.look().SetPolicies([]InboxPolicy{{Source: "larkcli", Tag: connector.TagChat, Value: "example-chat", Tier: TierAction, Twin: TwinFirst}})
+	h.Service.inbox.look().SetPolicies([]ledger.InboxPolicy{{Source: "larkcli", Tag: connector.TagChat, Value: "example-chat", Tier: record.TierAction, Twin: TwinFirst}})
 	h.Service.inbox.Hold()
 	changed := h.Service.inbox.ApplyPolicyTierLocked(it)
 	h.Service.inbox.Release()
-	if changed || it.Tier != TierFYI {
+	if changed || it.Tier != record.TierFYI {
 		t.Fatal("an actionable chat policy turned an owner handoff into Needs You")
 	}
 	if writes := h.Service.inbox.escalate(time.Now().Add(-time.Hour), time.Now()); len(writes) != 0 {
@@ -138,7 +140,7 @@ func TestLarkBotHandoffConcurrentReplayWaitsForGlobalSnapshot(t *testing.T) {
 
 	selected := replayWriteFailureThing("thread:selected-handoff", "om_selected_handoff", "bot_handoff", connector.TierFYI)
 	unrelated := replayScopeItem("unrelated-handoff", "larkcli", "thread:unrelated-handoff", "om_unrelated", "Example", time.Now())
-	unrelated.Kind, unrelated.Tier, unrelated.Context = "bot_handoff", TierFYI, "Unselected pending handoff"
+	unrelated.Kind, unrelated.Tier, unrelated.Context = "bot_handoff", record.TierFYI, "Unselected pending handoff"
 	h.Service.inbox.Hold()
 	h.Service.inbox.look().Items()[unrelated.ID] = unrelated
 	h.Service.inbox.Release()
@@ -162,7 +164,7 @@ func TestLarkBotHandoffConcurrentReplayWaitsForGlobalSnapshot(t *testing.T) {
 	h.Service.inbox.Hold()
 	defer h.Service.inbox.Release()
 	it := h.Service.inbox.look().Items()[id]
-	if len(unrelated.Handoffs) != 0 || it.Tier != TierFYI || it.Agent != nil || it.Suggestion != nil {
+	if len(unrelated.Handoffs) != 0 || it.Tier != record.TierFYI || it.Agent != nil || it.Suggestion != nil {
 		t.Fatalf("scoped recovery forwarded unrelated work or created Needs You: selected=%+v unrelated=%+v", it, unrelated)
 	}
 }

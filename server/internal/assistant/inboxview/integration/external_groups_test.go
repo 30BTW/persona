@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -279,7 +280,7 @@ func TestInboxGroupsHTTPReadOnlyNoContextTruncationAndConcurrentRace(t *testing.
 	listReq.Header.Set(assistant.RoleHeader, "full")
 	svc.ServeHTTP(listRec, listReq)
 	var list struct {
-		Items []assistant.InboxItem `json:"items"`
+		Items []record.InboxItem `json:"items"`
 	}
 	if err := json.Unmarshal(listRec.Body.Bytes(), &list); err != nil {
 		t.Fatalf("decode inbox list: %v", err)

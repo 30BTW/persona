@@ -48,7 +48,7 @@ func (s *Service) workbenchInbox(ctx context.Context, lang i18n.Lang, projectLim
 	ids = ids[:0]
 	for i := range readable {
 		ids = append(ids, readable[i].ID)
-		hints.Capture(readable[i].ID, inboxViewItem(&readable[i]))
+		hints.Capture(readable[i].ID, readable[i].Viewed())
 	}
 	if len(ids) == 0 {
 		return out
@@ -64,7 +64,7 @@ func (s *Service) workbenchInbox(ctx context.Context, lang i18n.Lang, projectLim
 
 // workbenchItem is the item a card's button names, as listed, while it is open or done within ledger.KeepDone (the list
 // carries only the newest of those, inbox_list_done.go, so it is looked up by id rather than in a list).
-func (s *Service) workbenchItem(id string) (InboxItem, bool) {
+func (s *Service) workbenchItem(id string) (record.InboxItem, bool) {
 	return s.inbox.SnapshotListed(id, time.Now())
 }
 
@@ -81,7 +81,7 @@ func (s *Service) draftWorkbenchReply(ctx context.Context, id, instruction strin
 		// Render only the exact text/version pair created by this generation. A replacement installed before this
 		// reload must never lend its newer version to the older generated text.
 		g := record.CurrentSuggestion(&live)
-		if !liveOK || g == nil || g.Kind != SuggestReply || g.Version != publishedVersion || g.Text != text {
+		if !liveOK || g == nil || g.Kind != record.SuggestReply || g.Version != publishedVersion || g.Text != text {
 			err = record.ErrSuggestionStale
 		}
 	}

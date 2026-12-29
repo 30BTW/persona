@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/kernel/assembly"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/pageroutine"
@@ -410,8 +411,8 @@ func (s *Service) externalAgentOriginOf(ctx context.Context, canonMachine, sessi
 
 // originEvidence is what the hub still knows about the conversations it started before origins were noted.
 type originEvidence struct {
-	inbox map[string]*InboxItem // the AI twin's conversations, by session id
-	tasks map[string]string     // a task's own conversations → the task's id
+	inbox map[string]*record.InboxItem // the AI twin's conversations, by session id
+	tasks map[string]string            // a task's own conversations → the task's id
 }
 
 // gatherOriginEvidence reads the inbox's agents and the tasks' conversations (their own, and those in the history).

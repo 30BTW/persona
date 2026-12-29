@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxread"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -33,7 +34,7 @@ func TestInboxNotificationMatchesExactParkedObject(t *testing.T) {
 				other.ID = "other-task"
 				idx.add(other, nil, nil)
 			}
-			it := &InboxItem{Source: "connector", Kind: KindBot, Preview: tc.text, UpdatedAt: at.Add(time.Second)}
+			it := &record.InboxItem{Source: "connector", Kind: KindBot, Preview: tc.text, UpdatedAt: at.Add(time.Second)}
 			if tc.old {
 				it.UpdatedAt = at.Add(-time.Second)
 			}
@@ -55,7 +56,7 @@ func TestInboxParkedEventWakesSupervisorWithoutStartingWorker(t *testing.T) {
 	s.todos.mu.Lock()
 	s.todos.todos[task.ID].Supervision = task.Supervision
 	s.todos.mu.Unlock()
-	it := &InboxItem{ID: "notification-42", Source: "connector", Last: "finished", Context: "Release finished; verify the approval before continuing."}
+	it := &record.InboxItem{ID: "notification-42", Source: "connector", Last: "finished", Context: "Release finished; verify the approval before continuing."}
 	envelope := formatInboxTodoForwardEnvelope(it, task, "https://release.example.org/tickets/42", todoForwardMatchLink)
 	before := len(sentToAgent(f))
 	result := s.deliverInboxForwardToTodo(t.Context(), it, task, "https://release.example.org/tickets/42", envelope, nil)
@@ -93,9 +94,9 @@ func TestInboxNotificationOnlyCurrentSourceContentWakes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			idx := newInboxForwardTodoIndex()
 			idx.add(task, nil, nil)
-			item := &InboxItem{Source: tc.source, Kind: KindBot, Context: tc.context, UpdatedAt: at, Last: "event-current", BodyOf: tc.bodyOf}
+			item := &record.InboxItem{Source: tc.source, Kind: KindBot, Context: tc.context, UpdatedAt: at, Last: "event-current", BodyOf: tc.bodyOf}
 			if tc.mail {
-				item.Mail = &InboxMail{}
+				item.Mail = &record.InboxMail{}
 			}
 			_, ok := idx.match(item)
 			if ok != tc.want {
@@ -142,7 +143,7 @@ func TestMutedInboxOnlyExactWaitWakesSupervisor(t *testing.T) {
 				s.todos.todos[other.ID] = &other
 			}
 			s.todos.mu.Unlock()
-			it := &InboxItem{ID: "muted-notification", Source: "connector", Kind: KindBot, Sender: "Release bot", Last: "finished", Preview: "Release update: " + object, UpdatedAt: at.Add(time.Second)}
+			it := &record.InboxItem{ID: "muted-notification", Source: "connector", Kind: KindBot, Sender: "Release bot", Last: "finished", Preview: "Release update: " + object, UpdatedAt: at.Add(time.Second)}
 			switch scenario {
 			case "different object":
 				it.Preview = object + "0"
@@ -168,7 +169,7 @@ func TestMutedInboxOnlyExactWaitWakesSupervisor(t *testing.T) {
 			}
 			if scenario == "manual read" {
 				it.Done(at.Add(3*time.Second), "read")
-				s.inbox.ChainAdd(it, InboxChainEntry{Kind: ChainDone, At: at.Add(3 * time.Second), By: "user"})
+				s.inbox.ChainAdd(it, record.InboxChainEntry{Kind: record.ChainDone, At: at.Add(3 * time.Second), By: "user"})
 			}
 			s.inbox.Release()
 			before := len(sentToAgent(f))

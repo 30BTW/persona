@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/startops"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
@@ -155,7 +156,7 @@ func (s *busHeaderTestStore) startOpCaller(opID proto.StartOpID) string {
 func seededLarkInboxItemJSON(t *testing.T, id string) []byte {
 	t.Helper()
 	now := time.Now().UTC()
-	raw, err := json.Marshal(assistant.InboxItem{
+	raw, err := json.Marshal(record.InboxItem{
 		ID:        id,
 		Source:    "lark",
 		Kind:      assistant.KindGroup,
@@ -166,9 +167,9 @@ func seededLarkInboxItemJSON(t *testing.T, id string) []byte {
 			FeedID:    "700123456",
 			ReplyTo:   "700999",
 		},
-		Suggestion: &assistant.InboxSuggestion{
+		Suggestion: &record.InboxSuggestion{
 			Version: 1,
-			Kind:    assistant.SuggestReply,
+			Kind:    record.SuggestReply,
 			Text:    "Draft reply",
 		},
 	})

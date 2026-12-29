@@ -17,7 +17,6 @@ const (
 	NowConfirmAgent = "confirm_agent"
 	NowConfirmReply = "confirm_reply"
 	NowDecide       = "decide"
-	NowDoneMuted    = "done_muted"
 	NowDoneRead     = "done_read"
 	NowDoneReplied  = "done_replied"
 	NowDoneUser     = "done_user"

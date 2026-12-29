@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -26,7 +27,7 @@ func TestTaskPlanInboxExplicitSourceUsesTheActualHandoff(t *testing.T) {
 	if err := s.inboxReady(ctx); err != nil {
 		t.Fatal(err)
 	}
-	it := &InboxItem{ID: "example:handoff", Source: "example", Kind: KindDM, Title: "A report", Tier: TierAction}
+	it := &record.InboxItem{ID: "example:handoff", Source: "example", Kind: KindDM, Title: "A report", Tier: record.TierAction}
 	s.inbox.Hold()
 	s.inbox.look().Items()[it.ID] = it
 	s.inbox.Release()
@@ -179,7 +180,7 @@ func TestTaskPlanInboxReusePreservesSourceAndCorrectsTheLegacyLink(t *testing.T)
 		t.Fatal(err)
 	}
 	s.inbox.Hold()
-	it.Agent = &InboxAgent{State: AgentDrafted, TodoID: old.ID, Draft: "Do not change this draft"}
+	it.Agent = &record.InboxAgent{State: record.AgentDrafted, TodoID: old.ID, Draft: "Do not change this draft"}
 	chain := len(it.Chain)
 	s.inbox.Release()
 	var args map[string][]map[string]any
@@ -202,7 +203,7 @@ func TestTaskPlanInboxReusePreservesSourceAndCorrectsTheLegacyLink(t *testing.T)
 	}
 	s.inbox.Hold()
 	defer s.inbox.Release()
-	if it.Agent.TodoID != td.ID || it.Agent.Draft != "Do not change this draft" || it.Agent.State != AgentDrafted ||
+	if it.Agent.TodoID != td.ID || it.Agent.Draft != "Do not change this draft" || it.Agent.State != record.AgentDrafted ||
 		!it.Open() || len(it.Chain) != chain {
 		t.Fatalf("binding changed processing or duplicated history: %+v", it)
 	}
@@ -259,7 +260,7 @@ func TestTaskPlanInboxConcurrentWriteCannotLeaveADeletedTarget(t *testing.T) {
 		t.Fatalf("expected a visible admission failure: %+v %v", p, err)
 	}
 	// The concurrent writer runs after the failed save releases the saving window.
-	if s.saveInbox(ctx, []*InboxItem{it})[it.ID] {
+	if s.inbox.Save(ctx, []*record.InboxItem{it})[it.ID] {
 		t.Fatal("persist newer Inbox write")
 	}
 	s.inbox.Hold()
@@ -415,13 +416,13 @@ func TestTaskPlanInboxOneFinishedTaskDoesNotFileOtherWork(t *testing.T) {
 		}
 	}
 	s.inbox.Hold()
-	it.Agent = &InboxAgent{State: AgentSkipped, TodoID: last.ID}
+	it.Agent = &record.InboxAgent{State: record.AgentSkipped, TodoID: last.ID}
 	s.inbox.Release()
 	done := true
 	if _, err := s.editTodo(ctx, last.ID, db.TodoEdit{Done: &done}); err != nil {
 		t.Fatal(err)
 	}
-	s.fileTaskDone(ctx, []*InboxItem{it})
+	s.fileTaskDone(ctx, []*record.InboxItem{it})
 	s.inbox.Hold()
 	open := it.Open()
 	s.inbox.Release()
@@ -431,7 +432,7 @@ func TestTaskPlanInboxOneFinishedTaskDoesNotFileOtherWork(t *testing.T) {
 	if _, err := s.editTodo(ctx, first.ID, db.TodoEdit{Done: &done}); err != nil {
 		t.Fatal(err)
 	}
-	s.fileTaskDone(ctx, []*InboxItem{it})
+	s.fileTaskDone(ctx, []*record.InboxItem{it})
 	s.inbox.Hold()
 	defer s.inbox.Release()
 	if it.Open() {
@@ -461,7 +462,7 @@ func TestTaskPlanCanDeclineInboxSourceWithSeveralHandoffs(t *testing.T) {
 	}
 	s.inbox.Hold()
 	defer s.inbox.Release()
-	for _, it := range []*InboxItem{a, b} {
+	for _, it := range []*record.InboxItem{a, b} {
 		if it.Agent != nil && it.Agent.TodoID != "" {
 			t.Fatalf("handoff %s was attached to %s", it.ID, it.Agent.TodoID)
 		}
@@ -481,7 +482,7 @@ func TestExistingTaskToolsLeaveUnrelatedInboxSources(t *testing.T) {
 				args, owner := map[string]any{"inbox_item": "none"}, ""
 				if source == "omitted" {
 					s.inbox.Hold()
-					a.Agent = &InboxAgent{TodoID: "another-task"}
+					a.Agent = &record.InboxAgent{TodoID: "another-task"}
 					now := time.Now()
 					b.DoneAt = &now
 					s.inbox.Release()
@@ -505,7 +506,7 @@ func TestExistingTaskToolsLeaveUnrelatedInboxSources(t *testing.T) {
 				}
 				s.inbox.Hold()
 				defer s.inbox.Release()
-				for _, it := range []*InboxItem{a, b} {
+				for _, it := range []*record.InboxItem{a, b} {
 					if it.Agent != nil && it.Agent.TodoID != owner {
 						t.Fatalf("handoff %s was attached to %s", it.ID, it.Agent.TodoID)
 					}
@@ -522,12 +523,12 @@ func TestTaskPlanSoftMatchTombstoneDoesNotDirtyInboxItem(t *testing.T) {
 		t.Fatal(err)
 	}
 	todo := e.create("Example Review")
-	it := &InboxItem{ID: "example:soft-rej", Source: "example", Kind: KindMention, Where: "Example Review", Title: "Upload failure",
-		Sender: "Alice Example", Tier: TierAction, Last: "m-7", UpdatedAt: now, ArrivedAt: now}
+	it := &record.InboxItem{ID: "example:soft-rej", Source: "example", Kind: KindMention, Where: "Example Review", Title: "Upload failure",
+		Sender: "Alice Example", Tier: record.TierAction, Last: "m-7", UpdatedAt: now, ArrivedAt: now}
 	e.s.inbox.Hold()
 	e.s.inbox.look().Items()[it.ID] = it
-	ver := e.s.inbox.softInboxVersion([]string{it.ID})
 	e.s.inbox.Release()
+	ver := e.s.inboxLinks().Version([]string{it.ID})
 	if _, err := st.TaskLinks().RejectInboxTaskLink(ctx, todo.ID, "link-soft-rej", it.ID, now); err != nil {
 		t.Fatal(err)
 	}

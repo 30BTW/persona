@@ -20,105 +20,19 @@ const inboxListMemoOn = true
 // fails the run.
 var inboxMemoVerify bool
 
-// leanListed is a listed copy as a list asked with chain=last lists it (#4742): a done item keeps its newest chain
-// entry and says how many it has. nil when the copy is listed the same either way.
-func leanListed(c *InboxItem) *InboxItem {
-	chain, count, ok := inboxview.LeanChain(c.DoneAt != nil, c.Chain)
-	if !ok {
-		return nil
-	}
-	l := *c
-	l.Chain, l.ChainCount = chain, count
-	return &l
-}
-
-// inboxListRaw is inboxListAt as GET /api/v1/inbox writes it: each item's JSON, newest first, and as_of. Only the
-// items without kept bytes are copied (under b.mu) and encoded (after it). False when an item cannot be encoded.
-func (s *Service) inboxListRaw(all bool) ([][]byte, time.Time, bool) {
-	out, _, now, ok := s.inboxListBytes(inboxShape{all: all}, false, nil)
-	return out, now, ok
-}
-
-// inboxListBytes returns the base JSON. Projection inputs, when requested, are captured under the same lock.
-func (s *Service) inboxListBytes(shape inboxShape, withIDs bool, hints *inboxview.Hints) ([][]byte, []string, time.Time, bool) {
-	all := shape.all
-	b := &s.inbox
-	b.Hold()
-	m := b.Held().Memo()
-	now := time.Now()
-	shape.read.Acquired(now)
-	cutoff := now.Add(-ledger.KeepDone)
-	var verify func(*InboxItem, []byte, []byte)
+// inboxListing is the list of all (or not) as the bytes of an answer.
+func inboxListing(all bool) ledger.Listing {
 	if inboxMemoVerify {
-		verify = verifyListed
+		return ledger.NewListing(all).Verifying(verifyListed)
 	}
-	if verify != nil && shape.read != nil {
-		m.VerifyKept(b.Held().Items(), verify)
-	}
-	if raw, ids, hit := m.LookupList(shape.read, shape.view(), len(b.Held().Items()), cutoff, hints); hit {
-		b.Release()
-		shape.read.Released()
-		return raw, ids, now, true
-	}
-	var cut inboxview.DoneCut
-	var duplicates record.DuplicateIndex
-	items := inboxview.SingleEdit(shape.read, b.Held().Items(), func(it *InboxItem) (string, bool) {
-		return it.Source, it.DoneAt == nil && inboxShows(it, cutoff, cut, all) && (!shape.omitFolded || it.KeepWithoutFoldedNoise())
-	}, func(it *InboxItem) time.Time { return it.UpdatedAt })
-	if items == nil {
-		items = b.Held().Items()
-		cut = b.ListedDoneCut(cutoff, all)
-		duplicates = record.BuildDuplicateIndex(items, all, cutoff, cut)
-	}
-	visible := func(it *InboxItem) bool { return !duplicates.Hidden(it.ID) && inboxShows(it, cutoff, cut, all) }
-	items = inboxview.SelectInitial(shape.read, items, visible, func(it *InboxItem) (time.Time, bool) { return it.UpdatedAt, it.Section() == StatusAction })
-	batch := m.BeginBatch(len(b.Held().Items()), len(items), shape.lean)
-	var hitVerify func(*InboxItem, []byte, []byte)
-	if verify != nil && shape.read == nil {
-		hitVerify = verify
-	}
-	for _, it := range items {
-		shape.read.Observe(it.ID, it.Source, it.DoneAt)
-		if !visible(it) {
-			continue
-		}
-		it.Arrived(now)
-		if shape.omitFolded && !it.KeepWithoutFoldedNoise() {
-			continue
-		}
-		if shape.owner {
-			hints.Capture(it.ID, inboxViewItem(it))
-		}
-		if duplicates.Linked(it.ID) {
-			// This copy depends on another row. Keep the ordinary memo item-local.
-			c := it.Listed()
-			record.ApplyDuplicateLink(&c, duplicates)
-			batch.AddUncached(it.ID, it.UpdatedAt, &c)
-		} else {
-			m.Reserve(batch, it.ID, it, it.UpdatedAt, (*InboxItem).Listed, hitVerify)
-		}
-	}
-	m.Sweep(b.Held().Items())
-	b.Release()
-	shape.read.Released()
-	withIDs = withIDs || shape.owner && len(*hints) > 0
-	ids, out, encoded, ok := batch.Encode(withIDs, shape.read, hints, leanListed)
-	if !ok {
-		return nil, nil, now, false
-	}
-	if batch.NeedsCommit(shape.read) {
-		b.Hold()
-		m.Commit(encoded, batch.Misses(), shape.read, ids, out, hints)
-		b.Release()
-	}
-	return out, ids, now, true
+	return ledger.NewListing(all)
 }
 
 // inboxListResponse is GET /api/v1/inbox's typed answer when the item memo is off. stored_sources is unknown when the
 // store could not supply it; an older client ignores it either way.
 type inboxListResponse struct {
 	AsOf          time.Time                         `json:"as_of"`
-	Items         []InboxItem                       `json:"items"`
+	Items         []record.InboxItem                `json:"items"`
 	StoredSources *assistantwire.InboxStoredSources `json:"stored_sources,omitempty"`
 	Triage        InboxTriage                       `json:"triage"`
 	AIVisible     bool                              `json:"ai_visible,omitempty"`
@@ -133,8 +47,7 @@ func (s *Service) writeInboxList(w http.ResponseWriter, r *http.Request, all, om
 	if inboxListMemoOn {
 		var hints inboxview.Hints
 		owner := fullRole(r)
-		shape := inboxShape{all: all, owner: owner, omitFolded: omitFolded}
-		items, ids, asOf, ok := s.inboxListBytes(shape, owner && s.inboxTodoLinkReader() != nil, &hints)
+		items, ids, asOf, ok := s.inbox.ListBytes(inboxListing(all).Owner(owner).WithoutFolded(omitFolded), owner && s.inboxTodoLinkReader() != nil, &hints)
 		collected(len(items))
 		if ok {
 			if !s.projectInboxBytes(w, r, ids, hints, items) || inboxview.WriteList(w, items, asOf, s.inboxTriageJSON(), presence) {
@@ -170,11 +83,6 @@ func (s *Service) projectInboxBytes(w http.ResponseWriter, r *http.Request, ids 
 // Tests check memoized rows against fresh encodings even when the whole list hits.
 var inboxMemoStale inboxview.Verification
 
-func verifyListed(it *InboxItem, kept, keptLean []byte) {
-	inboxview.VerifyListed(&inboxMemoStale, it.ID, kept, keptLean, it.Listed(), leanListed)
-}
-
-// inboxShows says whether a list of all (or not) made with cutoff and cut shows the item.
-func inboxShows(it *InboxItem, cutoff time.Time, cut inboxview.DoneCut, all bool) bool {
-	return cut.Shows(it.ID, it.MergedInto, it.DoneAt, it.Connector != nil, cutoff, all)
+func verifyListed(it *record.InboxItem, kept, keptLean []byte) {
+	inboxview.VerifyListed(&inboxMemoStale, it.ID, kept, keptLean, it.Listed(), (*record.InboxItem).Lean)
 }

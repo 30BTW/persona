@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 )
@@ -18,15 +20,15 @@ func wireInboxEveryBlock(t *testing.T, add wireAdder, httpJSON func(any) json.Ra
 	t.Helper()
 	earlier := now.Add(-time.Hour)
 	later := now.Add(time.Hour)
-	it := assistant.InboxItem{
+	it := record.InboxItem{
 		ID: "lark:feed_blocks:20", Source: "lark", Kind: assistant.KindMention, Account: "feishu", AccountName: "Lark",
 		Title: "Example discussion", Sender: "Example sender", Avatar: "https://example.com/avatar.png",
-		Preview: "Please confirm the example.", Count: 2, StartedAt: earlier, UpdatedAt: now, Tier: assistant.TierAction,
+		Preview: "Please confirm the example.", Count: 2, StartedAt: earlier, UpdatedAt: now, Tier: record.TierAction,
 		Summary: "An example asks for a confirmation.", Body: "**Example** body", Reason: "Someone asks you directly.",
 		Lark: &assistant.InboxLark{AccountID: 2, OLAccount: 2, FeedID: "feed_blocks", IsGroup: true,
 			IsTopic: true, StartPosition: "19", ReadPosition: "18", MentionPosition: "20", AtAll: true, AtMe: true,
 			ReplyTo: "message_example", ThreadKind: assistant.LarkThreadTopic, SenderID: "sender_example"},
-		Mail: &assistant.InboxMail{AccountID: "account_example", Mailbox: "INBOX", Generation: 3, UIDs: []uint32{21, 22},
+		Mail: &record.InboxMail{AccountID: "account_example", Mailbox: "INBOX", Generation: 3, UIDs: []uint32{21, 22},
 			MessageID: "message_example", From: assistant.MailAddress{Name: "Example sender", Email: "sender@example.com"},
 			Direct: true, Thread: "thread_example"},
 		Doc: &assistant.InboxDoc{URL: "https://example.com/docx/doc_example", Link: "https://example.com/docx/doc_example",
@@ -42,9 +44,9 @@ func wireInboxEveryBlock(t *testing.T, add wireAdder, httpJSON func(any) json.Ra
 			ReplyTo: "comment_example", MyPost: true, PostText: "An example post", Anonymous: true, ReadAt: &earlier},
 		Connector: &assistant.InboxConnector{Thread: "thread_example", Label: "Review requested",
 			URL: "https://example.com/pull/1", OpenURL: "sms:example", ReplyTo: "Example repository",
-			CanReply: true, Avatar: "media_example", RuleTier: assistant.TierFYI,
+			CanReply: true, Avatar: "media_example", RuleTier: record.TierFYI,
 			Tags: []connectorwire.Tag{{Key: connectorwire.TagRepo, Value: "example/repo", Name: "example/repo"}}},
-		Agent: &assistant.InboxAgent{State: assistant.AgentDrafted, Task: "Draft a short confirmation.",
+		Agent: &record.InboxAgent{State: record.AgentDrafted, Task: "Draft a short confirmation.",
 			Reason: "A direct question.", MachineID: "m1", SessionID: "s1", Draft: "Confirmed.", Note: "The example says so.",
 			Of: "20", Changes: []assistant.DocChange{{Ref: "tbl_example/rec_example", Field: "fld_example", Value: "Done"}},
 			TodoID: "todo_example", StartedAt: &earlier, DraftedAt: &now, Attempts: 1,
@@ -54,31 +56,31 @@ func wireInboxEveryBlock(t *testing.T, add wireAdder, httpJSON func(any) json.Ra
 		Follow: &assistant.InboxFollow{Who: "Example sender", Next: "Check the answer.", CheckAt: &later, Checks: 1, Due: true},
 		MergedFrom: []assistant.InboxMergeRef{{ID: "lark:feed_other:5", Source: "lark", AccountName: "Lark",
 			Title: "Another example"}},
-		PreMergeTier: assistant.TierFYI, PreMergeTitle: "Old title", PreMergeTitleBy: "model", MergeTitle: "Merged title",
-		Parent: &assistant.InboxParent{Kind: assistant.ParentTodo, ID: "todo_example", By: assistant.ParentByUser},
+		PreMergeTier: record.TierFYI, PreMergeTitle: "Old title", PreMergeTitleBy: "model", MergeTitle: "Merged title",
+		Parent: &record.InboxParent{Kind: record.ParentTodo, ID: "todo_example", By: ledger.ParentByUser},
 		Folder: "work/examples", FolderBy: "user", Urgent: true, Recap: "The example waits for a confirmation.",
-		Handling: &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingDone, MachineID: "m1",
+		Handling: &assistant.InboxHandling{Owner: record.HandlingOwner, State: record.HandlingDone, MachineID: "m1",
 			SessionID: "s1", Since: &earlier},
-		Suggestion: &assistant.InboxSuggestion{Version: 2, Kind: assistant.SuggestReply, Text: "Confirmed.",
+		Suggestion: &record.InboxSuggestion{Version: 2, Kind: record.SuggestReply, Text: "Confirmed.",
 			Note: "The example says so.", Handback: true, Due: "2026-01-03", MachineID: "m1",
 			Changes: []assistant.DocChange{{Ref: "tbl_example/rec_example", Field: "fld_example", Value: "Done"}}, At: now,
 			Cwd: "~/example", Conversation: &assistantwire.SessionRef{MachineID: "m1", SessionID: "s2"},
 			Owner: &assistantwire.SessionRef{MachineID: "m1", SessionID: "s1"}, SourceOf: "20"},
-		SuggestionAttempts: []*assistant.InboxSuggestionAttempt{{Version: 1, Status: "failed", Retryable: true,
+		SuggestionAttempts: []*record.InboxSuggestionAttempt{{Version: 1, Status: "failed", Retryable: true,
 			Code: "send_failed", Text: "Confirmed?", At: earlier,
 			Conversation: &assistantwire.SessionRef{MachineID: "m1", SessionID: "s1"}, RetryAfter: 30,
 			ClientID: "client_example", Target: "message_example"}},
-		Chain: []assistant.InboxChainEntry{
-			{ID: "c1", At: earlier, TurnAt: &earlier, Kind: assistant.ChainReceived, Text: "2 new messages", Count: 2,
+		Chain: []record.InboxChainEntry{
+			{ID: "c1", At: earlier, TurnAt: &earlier, Kind: record.ChainReceived, Text: "2 new messages", Count: 2,
 				Sender: "Example sender", Messages: []assistant.InboxChainMessage{{Sender: "Example sender",
 					Text: "Please confirm the example.", At: &earlier}},
-				Link: &assistant.InboxChainLink{Type: "lark", Position: "19"}, Via: "lark"},
+				Link: &record.InboxChainLink{Type: "lark", Position: "19"}, Via: "lark"},
 			{ID: "c2", At: now, Kind: assistant.ChainHandling, Text: "Looking into it", Edited: true, Detail: "A detail",
-				Link: &assistant.InboxChainLink{Type: "session", MachineID: "m1", SessionID: "s1", ID: "item_example",
-					UID: 21, URL: "https://example.com/item"}, Via: assistant.ViaAssistant},
-			{ID: "c3", At: now, Kind: assistant.ChainDone, Text: "Marked as done", Via: assistant.ViaUser, By: "user"},
+				Link: &record.InboxChainLink{Type: "session", MachineID: "m1", SessionID: "s1", ID: "item_example",
+					UID: 21, URL: "https://example.com/item"}, Via: record.ViaAssistant},
+			{ID: "c3", At: now, Kind: record.ChainDone, Text: "Marked as done", Via: assistant.ViaUser, By: "user"},
 		},
-		ChainCount: 3, Related: []assistant.InboxRelated{{ID: "mail:account_example:thread_other:9", Title: "A related mail",
+		ChainCount: 3, Related: []record.InboxRelated{{ID: "mail:account_example:thread_other:9", Title: "A related mail",
 			Source: "mail"}},
 		Handoffs: []assistant.InboxHandoff{{MachineID: "m1", SessionID: "s2", At: now, Op: "op_example",
 			PendingSuggestion: true, SourceOf: "19"}},
@@ -89,7 +91,7 @@ func wireInboxEveryBlock(t *testing.T, add wireAdder, httpJSON func(any) json.Ra
 	}
 	add("inbox", "inbox_every_block", "Every block an Inbox item can carry, on one made-up item, as the list shows it: "+
 		"the item's bookkeeping and each block's internal fields are left out.", "inbox",
-		httpJSON(map[string]any{"items": []assistant.InboxItem{it.Listed()}}),
+		httpJSON(map[string]any{"items": []record.InboxItem{it.Listed()}}),
 		map[string]any{"/items/0/id": "lark:feed_blocks:20", "/items/0/source": "lark", "/items/0/context": nil,
 			"/items/0/lark/feed_id": "feed_blocks", "/items/0/mail/thread": "thread_example",
 			"/items/0/moment/post_id": "post_example", "/items/0/agent/state": "drafted", "/items/0/status": "action",

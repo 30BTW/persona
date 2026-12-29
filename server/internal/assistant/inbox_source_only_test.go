@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -38,7 +39,7 @@ func assertKnowledgeContextSkipped(t *testing.T, freshProfile, queuedProfile str
 		c.Agent.ConnectorTools = []string{"lark_messages"}
 	})
 	it := *goldenItems(t)["mention"]
-	it.Agent = &InboxAgent{State: AgentQueued}
+	it.Agent = &record.InboxAgent{State: record.AgentQueued}
 	h.Service.inbox.look().Items()[it.ID] = &it
 	h.Service.startInboxAgents(ctx, InboxAgentConfig{Enabled: true, ReadProfile: queuedProfile, ConnectorTools: []string{"lark_messages"}})
 	if it.Agent.SessionID == "" {

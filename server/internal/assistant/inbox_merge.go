@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -41,9 +42,9 @@ const (
 
 type inboxMergeReply struct {
 	// Item is the merged row as listed now; Members are the ids that went into it (gone from the list).
-	Item    InboxItem       `json:"item"`
-	Members []string        `json:"members"`
-	Skipped []inboxBulkSkip `json:"skipped"`
+	Item    record.InboxItem `json:"item"`
+	Members []string         `json:"members"`
+	Skipped []inboxBulkSkip  `json:"skipped"`
 	// Undo is the request body of POST /api/v1/inbox/merge/undo.
 	Undo struct {
 		ID string `json:"id"`
@@ -92,7 +93,7 @@ var (
 	errMergeFailed = i18n.ErrEnglish("inbox-errors.merge_failed")
 )
 
-func (s *Service) unmergeInbox(ctx context.Context, id string, now time.Time) ([]InboxItem, error) {
+func (s *Service) unmergeInbox(ctx context.Context, id string, now time.Time) ([]record.InboxItem, error) {
 	changed, err := s.inbox.UnmergeBatch(ctx, id, now)
 	if err != nil {
 		return nil, err
@@ -123,7 +124,7 @@ func (s *Service) inboxMergeRoutes() {
 			func(_ context.Context, id string, visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool) bool {
 				return s.inbox.ItemMembersAllowed(id, visCfg, allowed)
 			},
-			func(ctx context.Context, id string) ([]InboxItem, error) {
+			func(ctx context.Context, id string) ([]record.InboxItem, error) {
 				return s.unmergeInbox(ctx, id, time.Now())
 			})
 	})
@@ -161,35 +162,20 @@ func (s *Service) titleMerged(ctx context.Context, id string) {
 // rewriteMergedTitle asks the model for the merged row's title and writes it when the row is still the same merge.
 func (s *Service) rewriteMergedTitle(ctx context.Context, id string) {
 	b := &s.inbox
-	b.Hold()
-	sv := b.Held().Items()[id]
-	if sv == nil || len(sv.MergedFrom) == 0 || sv.TitleBy == TitleByUser {
-		b.Release()
+	row := b.MergedRow(id)
+	if row == nil {
 		return
 	}
-	merged := len(sv.MergedFrom)
-	b.Release()
-	allowed, visibilityErr := s.inboxVisibilityModelAllowed(ctx, sv)
-	if visibilityErr != nil || !allowed {
-		return
-	}
-	b.Hold()
-	if b.Held().Items()[id] != sv || len(sv.MergedFrom) != merged || sv.TitleBy == TitleByUser {
-		b.Release()
+	if allowed, err := s.inboxItemModelAllowed(ctx, id); err != nil || !allowed {
 		return
 	}
 	in := prompts.InboxMergeTitleInput{}
-	rows := []*InboxItem{sv}
-	for _, ref := range sv.MergedFrom {
-		if m := b.Held().Items()[ref.ID]; m != nil && m.MergedInto == sv.ID {
-			rows = append(rows, m)
-		}
+	for _, it := range row.Rows() {
+		in.Items = append(in.Items, folderItemOf(b, it, 200))
 	}
-	for _, it := range rows {
-		in.Items = append(in.Items, prompts.InboxFolderItem{ID: it.ID, Kind: it.Kind, Source: b.sourceName(it.Source), Title: oneLine(it.Title),
-			Sender: oneLine(it.Sender), Summary: oneLine(it.Summary), Preview: clip(oneLine(it.Preview), 200)})
+	if len(in.Items) == 0 {
+		return
 	}
-	b.Release()
 	hello := s.hello(ctx)
 	in.Language = answerLanguage(hello.Locale)
 	system := prompts.RenderInboxMergeTitle(prompts.InboxMergeTitle{Owner: hello.Owner, Language: answerLanguage(hello.Locale)})
@@ -206,17 +192,5 @@ func (s *Service) rewriteMergedTitle(ctx context.Context, id string) {
 		}
 		return
 	}
-	b.Hold()
-	// Gone, undone, merged with others since, or retitled by the user meanwhile: the answer is about another row.
-	if b.Held().Items()[id] != sv || len(sv.MergedFrom) != merged || sv.TitleBy == TitleByUser || title == sv.Title {
-		b.Release()
-		return
-	}
-	w := ledger.BeginWrite(sv)
-	ledger.NoteMergeTitle(sv)
-	sv.Title, sv.TitleBy, sv.MergeTitle = title, TitleByMerged, title
-	b.Settle(w)
-	b.ForgetListed([]*InboxItem{sv})
-	b.Release()
-	s.saveWrites(ctx, []*ledger.Write{w}, "its merged title")
+	row.Retitle(ctx, title)
 }

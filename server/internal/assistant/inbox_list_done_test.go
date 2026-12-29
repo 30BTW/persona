@@ -13,17 +13,18 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 )
 
 // cappedItems are two open items, ledger.ListDone+20 mail items done within the window a second apart (with two pairs
 // done at the same moment, one pair across the cut), a GitHub item done last, and a mail item done past the window.
-func cappedItems(now time.Time) []*InboxItem {
-	items := []*InboxItem{
-		{ID: "mail:open-1", Source: "mail", Kind: KindMail, Title: "open", Last: "o1"},
-		{ID: "mail:open-2", Source: "mail", Kind: KindMail, Title: "open", Last: "o2"},
+func cappedItems(now time.Time) []*record.InboxItem {
+	items := []*record.InboxItem{
+		{ID: "mail:open-1", Source: "mail", Kind: record.KindMail, Title: "open", Last: "o1"},
+		{ID: "mail:open-2", Source: "mail", Kind: record.KindMail, Title: "open", Last: "o2"},
 	}
 	gh := now.Add(-time.Second)
-	items = append(items, &InboxItem{ID: "github:done", Source: "github", Kind: "pr", Title: "pr", Last: "g", DoneAt: &gh,
+	items = append(items, &record.InboxItem{ID: "github:done", Source: "github", Kind: "pr", Title: "pr", Last: "g", DoneAt: &gh,
 		Connector: &InboxConnector{Thread: "t"}})
 	for i := range ledger.ListDone + 20 {
 		at := now.Add(-time.Minute - time.Duration(i)*time.Second)
@@ -31,18 +32,18 @@ func cappedItems(now time.Time) []*InboxItem {
 		case 5, ledger.ListDone: // done at the same moment as the one before it (the second pair across the cut)
 			at = now.Add(-time.Minute - time.Duration(i-1)*time.Second)
 		}
-		items = append(items, &InboxItem{ID: fmt.Sprintf("mail:d%03d", i), Source: "mail", Kind: KindMail, Title: "filed",
+		items = append(items, &record.InboxItem{ID: fmt.Sprintf("mail:d%03d", i), Source: "mail", Kind: record.KindMail, Title: "filed",
 			Last: "d", DoneAt: &at, DoneBy: "user"})
 	}
 	aged := now.Add(-ledger.KeepDone - time.Minute)
-	return append(items, &InboxItem{ID: "mail:aged", Source: "mail", Kind: KindMail, Title: "filed long ago", Last: "a",
+	return append(items, &record.InboxItem{ID: "mail:aged", Source: "mail", Kind: record.KindMail, Title: "filed long ago", Last: "a",
 		DoneAt: &aged, DoneBy: "user"})
 }
 
 // newestDone is what a list should carry of items: every open one and the newest ledger.ListDone of those done within
 // the window, newest done first and by id (descending) among those of the same moment, as the history pages them.
-func newestDone(items []*InboxItem, now time.Time, all bool) []string {
-	var open, done []*InboxItem
+func newestDone(items []*record.InboxItem, now time.Time, all bool) []string {
+	var open, done []*record.InboxItem
 	for _, it := range items {
 		switch {
 		case !all && it.Connector != nil:
@@ -179,7 +180,7 @@ func TestInboxSinceRemovesWhatFallsPastTheCut(t *testing.T) {
 		t.Fatalf("the whole list holds %d items, want %d", len(held), 2+ledger.ListDone)
 	}
 	justNow := now.Add(time.Second)
-	change(h, "mail:open-1", func(it *InboxItem) { it.DoneAt, it.DoneBy = &justNow, "user" })
+	change(h, "mail:open-1", func(it *record.InboxItem) { it.DoneAt, it.DoneBy = &justNow, "user" })
 	d := getSince(t, h, first.Cursor, false)
 	if !d.Delta {
 		t.Fatal("not a delta")

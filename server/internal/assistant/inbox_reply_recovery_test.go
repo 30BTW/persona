@@ -57,7 +57,7 @@ func (c *recoveryReplier) calls() []connector.InboxReply {
 func (c *recoveryReplier) answer(err error) { c.mu.Lock(); c.err = err; c.mu.Unlock() }
 func (c *recoveryReplier) proceed()         { c.unblock.Do(func() { close(c.release) }) }
 
-func recoverySuggestion(t *testing.T, handed bool, c *recoveryReplier) (*inboxHub, *InboxItem) {
+func recoverySuggestion(t *testing.T, handed bool, c *recoveryReplier) (*inboxHub, *record.InboxItem) {
 	t.Helper()
 	h, _, it := handledHub(t)
 	h.in.mu.Lock()
@@ -75,7 +75,7 @@ func recoverySuggestion(t *testing.T, handed bool, c *recoveryReplier) (*inboxHu
 	return h, it
 }
 
-func recoveryAttempt(t *testing.T, h *inboxHub, it *InboxItem, version int) InboxSuggestionAttempt {
+func recoveryAttempt(t *testing.T, h *inboxHub, it *record.InboxItem, version int) record.InboxSuggestionAttempt {
 	t.Helper()
 	h.Service.inbox.Hold()
 	defer h.Service.inbox.Release()
@@ -196,15 +196,15 @@ func TestInboxUnknownReplyCannotRetryOrRegenerateEditedPayload(t *testing.T) {
 			if code != 502 || out["delivered"] != "unknown" || len(c.calls()) != 1 {
 				t.Fatalf("blind retry: %d %v calls=%+v", code, out, c.calls())
 			}
-			if a := recoveryAttempt(t, h, it, 1); a.Status != suggestionUnknown || a.Retryable || a.ClientID != recoveryFirstID {
+			if a := recoveryAttempt(t, h, it, 1); a.Status != record.SuggestionUnknown || a.Retryable || a.ClientID != recoveryFirstID {
 				t.Fatalf("attempt: %+v", a)
 			}
-			if agent, ok := out["item"].(map[string]any)["agent"].(map[string]any); ok && (agent["draft"] != "" && agent["draft"] != nil || agent["state"] == AgentDrafted) {
+			if agent, ok := out["item"].(map[string]any)["agent"].(map[string]any); ok && (agent["draft"] != "" && agent["draft"] != nil || agent["state"] == record.AgentDrafted) {
 				t.Fatalf("legacy draft can bypass the versioned uncertain guard: %v", agent)
 			}
 			if code, item := inboxCall(t, h.routes(), "GET", "/api/v1/inbox/"+it.ID, ""); code != 200 {
 				t.Fatalf("readback: %d %v", code, item)
-			} else if agent, ok := item["agent"].(map[string]any); ok && (agent["draft"] != "" && agent["draft"] != nil || agent["state"] == AgentDrafted) {
+			} else if agent, ok := item["agent"].(map[string]any); ok && (agent["draft"] != "" && agent["draft"] != nil || agent["state"] == record.AgentDrafted) {
 				t.Fatalf("reload exposes a legacy Send draft: %v", agent)
 			}
 		})
@@ -274,7 +274,7 @@ func TestInboxUnknownProofSurvivesResolvedHistory(t *testing.T) {
 	h.Service.inbox.Hold()
 	proof := record.SuggestionAttempt(it, 1)
 	h.Service.inbox.Release()
-	if proof == nil || proof.Status != suggestionUnknown {
+	if proof == nil || proof.Status != record.SuggestionUnknown {
 		t.Error("resolved history evicted the sole unknown-operation proof")
 	}
 	if _, err := suggestTool(t, h, `{"kind":"reply","text":"Edited reply"}`); err != nil {
@@ -326,7 +326,7 @@ func TestInboxActiveHistoricalBindingSettlesOnlyItsAliases(t *testing.T) {
 				version := it.Suggestion.Version
 				h.Service.inbox.Release()
 				alias := recoveryAttempt(t, h, it, version)
-				if alias.Status != suggestionUnknown || alias.Retryable || alias.Sending() || alias.ClientID != recoveryFirstID || alias.Proposal.Text != "Edited reply" {
+				if alias.Status != record.SuggestionUnknown || alias.Retryable || alias.Sending() || alias.ClientID != recoveryFirstID || alias.Proposal.Text != "Edited reply" {
 					t.Fatalf("invalid projected binding: %+v", alias)
 				}
 				if code, out := suggestionCall(t, h, it.ID, fmt.Sprintf(`{"version":%d,"action":"confirm","client_id":%q}`, version, recoveryFreshID)); code != 502 || out["delivered"] != "unknown" || len(c.calls()) != 1 {
@@ -369,7 +369,7 @@ func TestInboxActiveHistoricalBindingSettlesOnlyItsAliases(t *testing.T) {
 						if current.DoneAt == nil || current.DoneBy != "replied" {
 							t.Fatalf("handed alias did not use the existing replied policy: %+v", current)
 						}
-					} else if current.Now != NowWaiting || current.Follow == nil || current.Handling.State != HandlingWaiting || current.DoneAt != nil {
+					} else if current.Now != NowWaiting || current.Follow == nil || current.Handling.State != record.HandlingWaiting || current.DoneAt != nil {
 						t.Fatalf("processing alias did not wait for the other side: %+v", current)
 					}
 					if code, _ := suggestionCall(t, h, it.ID, fmt.Sprintf(`{"version":%d,"action":"confirm"}`, version)); code != 409 || len(c.calls()) != 1 {
@@ -431,7 +431,7 @@ func TestInboxHistoricalAliasSettlesWhenReservationCannotSend(t *testing.T) {
 			h.Service.inbox.Hold()
 			version := it.Suggestion.Version
 			h.Service.inbox.Release()
-			if a := recoveryAttempt(t, h, it, version); a.Status != suggestionUnknown || a.Retryable || len(c.calls()) != 0 {
+			if a := recoveryAttempt(t, h, it, version); a.Status != record.SuggestionUnknown || a.Retryable || len(c.calls()) != 0 {
 				t.Fatalf("not an uncertain unsent alias: %+v", a)
 			}
 			release()
@@ -556,7 +556,7 @@ func TestInboxReplyCompletionDoesNotMoveReplacementOrFiling(t *testing.T) {
 					h.Service.inbox.Hold()
 					before := it.Listed()
 					beforeSentOf := it.Agent.SentOf
-					before.Chain = append([]InboxChainEntry(nil), before.Chain...)
+					before.Chain = append([]record.InboxChainEntry(nil), before.Chain...)
 					h.Service.inbox.Release()
 					c.proceed()
 					select {
@@ -631,7 +631,7 @@ func TestInboxReplyCoalesceKeepsMailAndConversationFences(t *testing.T) {
 	it.Source = "mail"
 	it.Account = "example"
 	it.Last = "9"
-	it.Mail = &InboxMail{AccountID: "example", Mailbox: "INBOX", UIDs: []uint32{9}, MessageID: "m9"}
+	it.Mail = &record.InboxMail{AccountID: "example", Mailbox: "INBOX", UIDs: []uint32{9}, MessageID: "m9"}
 	h.Service.inbox.Release()
 	if _, err := suggestTool(t, h, `{"kind":"reply","text":"Same words"}`); err != nil {
 		t.Fatal(err)
@@ -701,7 +701,7 @@ func TestInboxReplyOutcomeWriteFailureRetainsReservation(t *testing.T) {
 	a := record.SuggestionAttempt(loaded, 1)
 	public := loaded.Listed()
 	s.inbox.Release()
-	if a == nil || a.ClientID != recoveryFirstID || a.Status != suggestionUnknown || public.SuggestionAttempts[0].Status != suggestionUnknown {
+	if a == nil || a.ClientID != recoveryFirstID || a.Status != record.SuggestionUnknown || public.SuggestionAttempts[0].Status != record.SuggestionUnknown {
 		t.Fatalf("reservation was lost: %+v", a)
 	}
 	if _, err := s.actOnSuggestion(t.Context(), it.ID, suggestionReq{Version: 1, Action: suggestConfirm, ClientID: recoveryFreshID}, true); !replyInDoubt(err) || len(c.calls()) != 1 {
@@ -826,7 +826,7 @@ func TestInboxReplyReservationRejectsReplacedItem(t *testing.T) {
 		h.Service.inbox.Hold()
 		defer h.Service.inbox.Release()
 		raw, _ := json.Marshal(it)
-		var replacement InboxItem
+		var replacement record.InboxItem
 		_ = json.Unmarshal(raw, &replacement)
 		replacement.Suggestion.Version = 2
 		replacement.Suggestion.Text = "Replacement"
@@ -863,7 +863,7 @@ func TestInboxReplySurvivesMetadataRollbackWhileSending(t *testing.T) {
 	h.st.imu.Lock()
 	h.st.down = errors.New("metadata write unavailable")
 	h.st.imu.Unlock()
-	h.Service.saveWrites(t.Context(), []*ledger.Write{w}, "synthetic metadata")
+	h.Service.inbox.SaveWrites(t.Context(), []*ledger.Write{w}, "synthetic metadata")
 	h.Service.inbox.Hold()
 	same := record.SuggestionAttempt(it, 1) == a && a.Sending()
 	h.Service.inbox.Release()
@@ -951,8 +951,8 @@ func TestInboxSendingReplyAttemptReconstruction(t *testing.T) {
 	a := record.SuggestionAttempt(loaded, 1)
 	public := loaded.Listed()
 	s.inbox.Release()
-	if a == nil || a.Status != suggestionUnknown || a.Retryable || a.ClientID != recoveryFirstID || a.Text != "Edited reply" ||
-		a.Proposal == nil || a.Proposal.Text != "Original reply" || public.SuggestionAttempts[0].Status != suggestionUnknown {
+	if a == nil || a.Status != record.SuggestionUnknown || a.Retryable || a.ClientID != recoveryFirstID || a.Text != "Edited reply" ||
+		a.Proposal == nil || a.Proposal.Text != "Original reply" || public.SuggestionAttempts[0].Status != record.SuggestionUnknown {
 		t.Fatalf("reconstructed sending binding: %+v / %+v", a, public.SuggestionAttempts)
 	}
 	if _, err := s.actOnSuggestion(t.Context(), it.ID, suggestionReq{Version: 1, Action: suggestConfirm, ClientID: recoveryFreshID}, true); !replyInDoubt(err) {

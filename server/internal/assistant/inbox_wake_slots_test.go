@@ -9,14 +9,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-func wakeSlotsDeferredNotes(it *InboxItem) []inboxNote {
-	var out []inboxNote
+func wakeSlotsDeferredNotes(it *record.InboxItem) []record.InboxNote {
+	var out []record.InboxNote
 	if it.Agent != nil {
 		for _, n := range it.Agent.Pending {
 			if n.Deferred {
@@ -51,7 +52,7 @@ func TestInboxWakeSlotsDeferredSettledStopSurvivesSweep(t *testing.T) {
 	deferred := wakeSlotsDeferredNotes(it)
 	kinds := chainKinds(it)
 	h.Service.inbox.Release()
-	if state != HandlingAgent || deferredAt == nil || len(deferred) != 1 || deferred[0].Name != prompts.NoteAgentStopped {
+	if state != record.HandlingAgent || deferredAt == nil || len(deferred) != 1 || deferred[0].Name != prompts.NoteAgentStopped {
 		t.Fatalf("the sweep settled or damaged a held stop: handling %q, deferred_at %v, notes %+v", state, deferredAt, deferred)
 	}
 	for _, kind := range kinds {
@@ -83,7 +84,7 @@ func TestInboxWakeSlotsMissingChatRecoveryCarriesDeferredWake(t *testing.T) {
 	const informational = "Synthetic informational reply"
 	h.Service.inbox.Hold()
 	it.Recap = "Synthetic recovery recap"
-	it.Tell(inboxNote{Name: prompts.NoteSent, Text: informational}, false, time.Now())
+	it.Tell(record.InboxNote{Name: prompts.NoteSent, Text: informational}, false, time.Now())
 	h.Service.inbox.Release()
 	h.f.setSessions("server")
 	h.f.mu.Lock()
@@ -95,7 +96,7 @@ func TestInboxWakeSlotsMissingChatRecoveryCarriesDeferredWake(t *testing.T) {
 	h.Service.inbox.Hold()
 	a := it.Agent
 	deferred := wakeSlotsDeferredNotes(it)
-	if a.SessionID != "" || a.State != AgentQueued || !a.Wake || a.DeferredAt == nil || !a.FoundGone("s1") ||
+	if a.SessionID != "" || a.State != record.AgentQueued || !a.Wake || a.DeferredAt == nil || !a.FoundGone("s1") ||
 		len(deferred) != 1 || deferred[0].Name != prompts.NoteAgentStopped {
 		h.Service.inbox.Release()
 		t.Fatalf("gone-chat recovery lost the held wake: agent %+v, deferred notes %+v", a, deferred)
@@ -118,7 +119,7 @@ func TestInboxWakeSlotsMissingChatRecoveryCarriesDeferredWake(t *testing.T) {
 	}
 	h.Service.inbox.Hold()
 	a = it.Agent
-	left := append([]inboxNote(nil), a.Pending...)
+	left := append([]record.InboxNote(nil), a.Pending...)
 	deferredAt := it.Agent.DeferredAt
 	session := a.SessionID
 	h.Service.inbox.Release()
@@ -138,39 +139,39 @@ func TestInboxWakeSlotsMissingChatRecoveryCarriesDeferredWake(t *testing.T) {
 func TestInboxWakeSlotsNonWakingRepliesPreserveDeferredWork(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
-		prepare func(*testing.T, *inboxHub, *InboxItem)
-		act     func(*testing.T, *inboxHub, *InboxItem) (int, map[string]any)
+		prepare func(*testing.T, *inboxHub, *record.InboxItem)
+		act     func(*testing.T, *inboxHub, *record.InboxItem) (int, map[string]any)
 	}{
 		{
 			name: "confirm reply",
-			prepare: func(t *testing.T, h *inboxHub, it *InboxItem) {
+			prepare: func(t *testing.T, h *inboxHub, it *record.InboxItem) {
 				if _, err := suggestTool(t, h, `{"kind":"reply","text":"Synthetic confirmed reply"}`); err != nil {
 					t.Fatal(err)
 				}
 			},
-			act: func(t *testing.T, h *inboxHub, it *InboxItem) (int, map[string]any) {
+			act: func(t *testing.T, h *inboxHub, it *record.InboxItem) (int, map[string]any) {
 				return suggestionCall(t, h, it.ID, `{"version":1,"action":"confirm"}`)
 			},
 		},
 		{
 			name: "confirm Agent",
-			prepare: func(t *testing.T, h *inboxHub, it *InboxItem) {
+			prepare: func(t *testing.T, h *inboxHub, it *record.InboxItem) {
 				if _, err := suggestTool(t, h, `{"kind":"agent","text":"Synthetic confirmed Agent instruction"}`); err != nil {
 					t.Fatal(err)
 				}
 			},
-			act: func(t *testing.T, h *inboxHub, it *InboxItem) (int, map[string]any) {
+			act: func(t *testing.T, h *inboxHub, it *record.InboxItem) (int, map[string]any) {
 				return suggestionCall(t, h, it.ID, `{"version":1,"action":"confirm"}`)
 			},
 		},
 		{
 			name: "direct reply",
-			prepare: func(t *testing.T, h *inboxHub, it *InboxItem) {
+			prepare: func(t *testing.T, h *inboxHub, it *record.InboxItem) {
 				h.Service.inbox.Hold()
-				it.SetHandling(HandlingWaiting, "", time.Now())
+				it.SetHandling(record.HandlingWaiting, "", time.Now())
 				h.Service.inbox.Release()
 			},
-			act: func(t *testing.T, h *inboxHub, it *InboxItem) (int, map[string]any) {
+			act: func(t *testing.T, h *inboxHub, it *record.InboxItem) (int, map[string]any) {
 				return inboxCall(t, h.routes(), "POST", "/api/v1/inbox/"+it.ID+"/reply", `{"text":"Synthetic direct reply"}`)
 			},
 		},
@@ -182,7 +183,7 @@ func TestInboxWakeSlotsNonWakingRepliesPreserveDeferredWork(t *testing.T) {
 			t.Cleanup(h.Service.inbox.handing.Unlock)
 			tc.prepare(t, h, it)
 			wakeSlotsBypassTestFillCapacity(t, h)
-			held := inboxNote{Name: prompts.NoteSelfRead}
+			held := record.InboxNote{Name: prompts.NoteSelfRead}
 			h.Service.inbox.Hold()
 			it.QueueWake(held, false, time.Now())
 			h.Service.inbox.Release()
@@ -197,7 +198,7 @@ func TestInboxWakeSlotsNonWakingRepliesPreserveDeferredWork(t *testing.T) {
 			deferredAt := it.Agent.DeferredAt
 			wake := it.Agent.Wake
 			deferred := wakeSlotsDeferredNotes(it)
-			pending := append([]inboxNote(nil), it.Agent.Pending...)
+			pending := append([]record.InboxNote(nil), it.Agent.Pending...)
 			h.Service.inbox.Release()
 			if deferredAt == nil || wake || len(deferred) != 1 || deferred[0].Name != prompts.NoteSelfRead || len(pending) != 1 {
 				t.Fatalf("the informational action consumed held work: deferred_at %v, wake %v, pending %+v", deferredAt, wake, pending)
@@ -218,10 +219,10 @@ func TestInboxWakeSlotsSourceAdmissionSkipsTerminalDueCheck(t *testing.T) {
 	cfg := InboxAgentConfig{Enabled: true, Concurrency: 1}
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent = cfg })
 	queued := actionItem("wake-slots-round1-terminal-queued", now)
-	queued.Agent = &InboxAgent{State: AgentQueued, Task: "Inspect the synthetic queued matter", Of: queued.Last}
+	queued.Agent = &record.InboxAgent{State: record.AgentQueued, Task: "Inspect the synthetic queued matter", Of: queued.Last}
 	h.Service.inbox.Hold()
 	h.Service.inbox.look().Items()[queued.ID] = queued
-	it.QueueWake(inboxNote{Name: prompts.NoteSelfRead}, false, now)
+	it.QueueWake(record.InboxNote{Name: prompts.NoteSelfRead}, false, now)
 	beforeKinds := append([]string(nil), chainKinds(it)...)
 	h.Service.inbox.Release()
 
@@ -234,7 +235,7 @@ func TestInboxWakeSlotsSourceAdmissionSkipsTerminalDueCheck(t *testing.T) {
 	f := it.Follow
 	kinds := append([]string(nil), chainKinds(it)...)
 	h.Service.inbox.Release()
-	if state != HandlingLooking || !wake || !running || h.f.made != 0 {
+	if state != record.HandlingLooking || !wake || !running || h.f.made != 0 {
 		t.Fatalf("the admitted source wake lost its slot: handling %q, wake %v, running %v, starts %d", state, wake, running, h.f.made)
 	}
 	if f == nil || f.Checks != inboxFollowUpAskChecks || f.CheckAt == nil || f.Due {
@@ -245,13 +246,13 @@ func TestInboxWakeSlotsSourceAdmissionSkipsTerminalDueCheck(t *testing.T) {
 	}
 }
 
-func wakeSlotsOccupyOnlySlot(h *inboxHub, id string) *InboxItem {
+func wakeSlotsOccupyOnlySlot(h *inboxHub, id string) *record.InboxItem {
 	now := time.Now().UTC()
 	busy := actionItem(id, now)
-	busy.Agent = &InboxAgent{State: AgentRunning, MachineID: "server", SessionID: id + "-session", Of: busy.Last}
+	busy.Agent = &record.InboxAgent{State: record.AgentRunning, MachineID: "server", SessionID: id + "-session", Of: busy.Last}
 	h.Service.inbox.Hold()
 	h.Service.inbox.look().Items()[busy.ID] = busy
-	busy.SetHandling(HandlingLooking, "", now)
+	busy.SetHandling(record.HandlingLooking, "", now)
 	h.Service.inbox.Release()
 	return busy
 }
@@ -282,7 +283,7 @@ func TestInboxWakeSlotsInstructAfterDeferredStopDoesNotRestoreAgent(t *testing.T
 		t.Fatal(err)
 	}
 	state, _, back := handlingNow(h, it)
-	if state != HandlingDone || back == HandlingAgent {
+	if state != record.HandlingDone || back == record.HandlingAgent {
 		t.Fatalf("the combined turn restored the stopped Agent: handling %q, back %q; want done", state, back)
 	}
 }
@@ -308,11 +309,11 @@ func TestInboxWakeSlotsStopThenReplyAdmissionRestoresWaiting(t *testing.T) {
 	requireInboxGroupStateChange(t, rest, changed, it)
 
 	h.Service.inbox.Hold()
-	busy.SetHandling(HandlingWaiting, "", time.Now().UTC())
+	busy.SetHandling(record.HandlingWaiting, "", time.Now().UTC())
 	h.Service.inbox.Release()
 	h.Service.checkInboxFollowUps(ctx, InboxAgentConfig{Enabled: true, Concurrency: 1}, time.Now())
 	h.Service.deliverPending(ctx)
-	if state, _, _ := handlingNow(h, it); state != HandlingLooking {
+	if state, _, _ := handlingNow(h, it); state != record.HandlingLooking {
 		t.Fatalf("the held notifications were not admitted after capacity freed: handling %q", state)
 	}
 
@@ -323,13 +324,13 @@ func TestInboxWakeSlotsStopThenReplyAdmissionRestoresWaiting(t *testing.T) {
 	h.f.setSessions("server", proto.Session{SessionID: "session-1", Status: proto.StatusIdle})
 	h.Service.sweepInboxAgents(ctx, InboxAgentConfig{Enabled: true, Concurrency: 1}, time.Now())
 	state, _, back := handlingNow(h, it)
-	if state != HandlingWaiting {
+	if state != record.HandlingWaiting {
 		t.Fatalf("an empty combined stop/reply turn lost its follow: handling %q, back %q; want waiting", state, back)
 	}
 	followCheckNoFailure(t, h, it)
 }
 
-func wakeSlotsLatestAgentLink(t *testing.T, h *inboxHub, it *InboxItem) InboxChainLink {
+func wakeSlotsLatestAgentLink(t *testing.T, h *inboxHub, it *record.InboxItem) record.InboxChainLink {
 	t.Helper()
 	h.Service.inbox.Hold()
 	defer h.Service.inbox.Release()
@@ -366,7 +367,7 @@ func TestInboxWakeSlotsStaleDeferredStopDoesNotWakeConfirmedAgent(t *testing.T) 
 	if linkB.MachineID != "box" || linkB.SessionID == sessA.SessionID {
 		t.Fatalf("Agent B did not become the latest Agent: %+v", linkB)
 	}
-	if state, _, _ := handlingNow(h, it); state != HandlingAgent {
+	if state, _, _ := handlingNow(h, it); state != record.HandlingAgent {
 		t.Fatalf("confirming Agent B did not retain HandlingAgent: %q", state)
 	}
 	if got := wakeSlotsAgentTestDeliveries(h, sessA.LastText); got != 0 {
@@ -384,7 +385,7 @@ func TestInboxWakeSlotsStaleDeferredStopDoesNotWakeConfirmedAgent(t *testing.T) 
 	wakeSlot := it.Agent.WakeSlot
 	running := h.Service.inbox.RunningLocked()
 	h.Service.inbox.Release()
-	if state != HandlingAgent || wake || wakeSlot || running != 0 {
+	if state != record.HandlingAgent || wake || wakeSlot || running != 0 {
 		t.Fatalf("stale Agent A consumed B's handling or a capacity slot: handling %q, wake %v, wake_slot %v, running %d", state, wake, wakeSlot, running)
 	}
 
@@ -400,7 +401,7 @@ func TestInboxWakeSlotsStaleDeferredStopDoesNotWakeConfirmedAgent(t *testing.T) 
 	if _, _, err := h.Service.suggest(ctx, "s1", suggestIn{Recap: "Synthetic recap while Agent B runs", ProcessingTurn: inboxTestProcessingTurn(h, "s1")}); err != nil {
 		t.Fatal(err)
 	}
-	if state, _, _ := handlingNow(h, it); state != HandlingAgent {
+	if state, _, _ := handlingNow(h, it); state != record.HandlingAgent {
 		t.Fatalf("a recap-only outcome falsely completed running Agent B: %q", state)
 	}
 
@@ -409,7 +410,7 @@ func TestInboxWakeSlotsStaleDeferredStopDoesNotWakeConfirmedAgent(t *testing.T) 
 	it.Agent.StartedAt = &started
 	h.Service.inbox.Release()
 	h.Service.sweepInboxAgents(ctx, cfg, time.Now())
-	if state, _, _ := handlingNow(h, it); state != HandlingAgent {
+	if state, _, _ := handlingNow(h, it); state != record.HandlingAgent {
 		t.Fatalf("working Agent B did not retain ordinary sweep supervision: %q", state)
 	}
 
@@ -421,8 +422,8 @@ func TestInboxWakeSlotsStaleDeferredStopDoesNotWakeConfirmedAgent(t *testing.T) 
 	}
 }
 
-func wakeSlotsDeferredStopNotes(it *InboxItem) []inboxNote {
-	var out []inboxNote
+func wakeSlotsDeferredStopNotes(it *record.InboxItem) []record.InboxNote {
+	var out []record.InboxNote
 	if it.Agent != nil {
 		for _, note := range it.Agent.Pending {
 			if note.Deferred && note.Name == prompts.NoteAgentStopped {
@@ -462,7 +463,7 @@ func TestInboxWakeSlotsSameSweepDeferredSettledStopSurvives(t *testing.T) {
 			t.Fatalf("a settled stop discovered by the same sweep timed out: %+v", stored.Chain)
 		}
 	}
-	if stored.Handling.State != HandlingAgent || stored.Agent.DeferredAt == nil {
+	if stored.Handling.State != record.HandlingAgent || stored.Agent.DeferredAt == nil {
 		t.Fatalf("the same sweep did not preserve the deferred stop: handling %+v, agent %+v", stored.Handling, stored.Agent)
 	}
 	if len(stops) != 1 || len(stopNotes) != 1 || len(deferred) != 1 {

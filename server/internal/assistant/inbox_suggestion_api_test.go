@@ -10,6 +10,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -17,7 +18,7 @@ import (
 
 // An instruction at version 0 reopens the handling chat's work when the item has no suggestion, whatever it was doing.
 func TestInboxSuggestionInstructWithoutSuggestion(t *testing.T) {
-	for _, state := range []string{HandlingWaiting, HandlingFailed, HandlingAgent} {
+	for _, state := range []string{record.HandlingWaiting, HandlingFailed, record.HandlingAgent} {
 		t.Run(state, func(t *testing.T) {
 			h, _, it := handledHub(t)
 			h.Service.inbox.Hold()
@@ -30,7 +31,7 @@ func TestInboxSuggestionInstructWithoutSuggestion(t *testing.T) {
 
 			code, out := suggestionCall(t, h, it.ID, `{"version":0,"action":"instruct","text":"Check the current state and try again"}`)
 			handling, _ := out["handling"].(map[string]any)
-			if code != 200 || out["suggestion"] != nil || handling["state"] != HandlingLooking || out["status"] != StatusWorking {
+			if code != 200 || out["suggestion"] != nil || handling["state"] != record.HandlingLooking || out["status"] != StatusWorking {
 				t.Fatalf("instruct from %s: %d %v", state, code, out)
 			}
 			if e := lastChain(h, it); e.Kind != ChainInstructed || e.Detail != "Check the current state and try again" {
@@ -45,7 +46,7 @@ func TestInboxSuggestionInstructWithoutSuggestion(t *testing.T) {
 			})
 			h.Service.inbox.Hold()
 			defer h.Service.inbox.Release()
-			if it.Agent.SessionID != "s1" || it.Handling.State != HandlingLooking || it.Handling.Error != "" || it.Agent.Wake || len(it.Agent.Pending) != 0 {
+			if it.Agent.SessionID != "s1" || it.Handling.State != record.HandlingLooking || it.Handling.Error != "" || it.Agent.Wake || len(it.Agent.Pending) != 0 {
 				t.Fatalf("handling after %s: %+v %+v", state, it.Agent, it.Handling)
 			}
 		})
@@ -56,13 +57,13 @@ func TestInboxSuggestionInstructWithoutSuggestion(t *testing.T) {
 func TestInboxSuggestionInstructWithoutConversation(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
-		clear func(*InboxItem)
+		clear func(*record.InboxItem)
 	}{
-		{"no agent record", func(it *InboxItem) {
+		{"no agent record", func(it *record.InboxItem) {
 			it.Agent, it.Handling = nil, nil
 		}},
-		{"no session", func(it *InboxItem) {
-			it.Agent.State, it.Agent.MachineID, it.Agent.SessionID = AgentSkipped, "", ""
+		{"no session", func(it *record.InboxItem) {
+			it.Agent.State, it.Agent.MachineID, it.Agent.SessionID = record.AgentSkipped, "", ""
 			it.Agent.Pending, it.Agent.Wake, it.Handling = nil, false, nil
 		}},
 	} {
@@ -76,7 +77,7 @@ func TestInboxSuggestionInstructWithoutConversation(t *testing.T) {
 
 				code, out := suggestionCall(t, h, it.ID, `{"version":0,"action":"instruct","text":"Start fresh and check the request"}`)
 				handling, _ := out["handling"].(map[string]any)
-				if code != 200 || out["suggestion"] != nil || handling["state"] != HandlingLooking {
+				if code != 200 || out["suggestion"] != nil || handling["state"] != record.HandlingLooking {
 					t.Fatalf("instruct without a conversation: %d %v", code, out)
 				}
 				synctest.Wait()
@@ -91,8 +92,8 @@ func TestInboxSuggestionInstructWithoutConversation(t *testing.T) {
 				}
 				h.Service.inbox.Hold()
 				defer h.Service.inbox.Release()
-				if it.Agent == nil || it.Agent.SessionID == "" || it.Agent.State != AgentRunning || it.Handling == nil ||
-					it.Handling.State != HandlingLooking || len(it.Agent.Pending) != 0 {
+				if it.Agent == nil || it.Agent.SessionID == "" || it.Agent.State != record.AgentRunning || it.Handling == nil ||
+					it.Handling.State != record.HandlingLooking || len(it.Agent.Pending) != 0 {
 					t.Fatalf("started handling: %+v %+v", it.Agent, it.Handling)
 				}
 				if e := it.Chain[len(it.Chain)-1]; e.Kind != ChainInstructed || e.Detail != "Start fresh and check the request" {
@@ -206,12 +207,12 @@ func TestInboxSuggestionInstructWithoutSuggestionDisabled(t *testing.T) {
 func TestInboxSuggestionInstructWithoutSuggestionWriteFailure(t *testing.T) {
 	h, st := newBulkFailHub(t)
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = false })
-	it := disabledTwinItem(h, "item", HandlingLooking, AgentRunning, "")
+	it := disabledTwinItem(h, "item", record.HandlingLooking, record.AgentRunning, "")
 	before := stateOf(h, it)
 	st.failAll = true
 	words := "Try again"
 	in := suggestionReq{Version: 0, Action: suggestInstruct, Text: &words}
-	if _, err := h.Service.actOnSuggestion(context.Background(), it.ID, in, true); !errors.Is(err, errInboxNotPersisted) {
+	if _, err := h.Service.actOnSuggestion(context.Background(), it.ID, in, true); !errors.Is(err, ledger.ErrNotPersisted) {
 		t.Fatalf("failed release returned %v, want a persistence error", err)
 	}
 	if stateOf(h, it) != before || changedTo(h, it.ID) {

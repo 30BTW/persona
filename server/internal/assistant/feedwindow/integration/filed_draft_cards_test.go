@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
@@ -315,7 +316,7 @@ type draftFixture struct {
 	todoID string
 }
 
-func newDraftFixture(t testing.TB, items ...assistant.InboxItem) *draftFixture {
+func newDraftFixture(t testing.TB, items ...record.InboxItem) *draftFixture {
 	t.Helper()
 	st := newDraftFeedMemStore()
 	hub := &draftFeedHub{}
@@ -457,9 +458,9 @@ func TestFiledInboxBroadcastsMessageCardUpdates(t *testing.T) {
 	now := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 
 	t.Run("mark_done_and_reopen", func(t *testing.T) {
-		f := newDraftFixture(t, assistant.InboxItem{
-			ID: "mail:1", Source: "mail", Kind: assistant.KindMail, Title: "Status check",
-			Tier: assistant.TierAction, Last: "u1", StartedAt: now, UpdatedAt: now,
+		f := newDraftFixture(t, record.InboxItem{
+			ID: "mail:1", Source: "mail", Kind: record.KindMail, Title: "Status check",
+			Tier: record.TierAction, Last: "u1", StartedAt: now, UpdatedAt: now,
 		})
 		f.seedCard(t, "card-1", "mail:1", "Thanks, will follow up today.", now.Add(time.Minute))
 
@@ -494,9 +495,9 @@ func TestFiledInboxBroadcastsMessageCardUpdates(t *testing.T) {
 	})
 
 	t.Run("dismiss_inbox_item", func(t *testing.T) {
-		f := newDraftFixture(t, assistant.InboxItem{
-			ID: "mail:dismiss", Source: "mail", Kind: assistant.KindMail, Title: "FYI update",
-			Tier: assistant.TierAction, Last: "u1", StartedAt: now, UpdatedAt: now,
+		f := newDraftFixture(t, record.InboxItem{
+			ID: "mail:dismiss", Source: "mail", Kind: record.KindMail, Title: "FYI update",
+			Tier: record.TierAction, Last: "u1", StartedAt: now, UpdatedAt: now,
 		})
 		f.seedCard(t, "card-dismiss", "mail:dismiss", "Sounds good.", now.Add(time.Minute))
 
@@ -510,9 +511,9 @@ func TestFiledInboxBroadcastsMessageCardUpdates(t *testing.T) {
 	})
 
 	t.Run("external_reply_collection", func(t *testing.T) {
-		f := newDraftFixture(t, assistant.InboxItem{
+		f := newDraftFixture(t, record.InboxItem{
 			ID: "ext:thread-1", Source: "ext", Kind: assistant.KindDM, Title: "External DM",
-			Tier: assistant.TierAction, Last: "m1", StartedAt: now, UpdatedAt: now,
+			Tier: record.TierAction, Last: "m1", StartedAt: now, UpdatedAt: now,
 			Connector: &assistant.InboxConnector{Thread: "thread-1", CanReply: true},
 		})
 		f.seedCard(t, "card-ext", "ext:thread-1", "On it.", now.Add(time.Minute))
@@ -538,9 +539,9 @@ func TestFiledInboxBroadcastsMessageCardUpdates(t *testing.T) {
 	})
 
 	t.Run("auto_filed_by_mute", func(t *testing.T) {
-		f := newDraftFixture(t, assistant.InboxItem{
+		f := newDraftFixture(t, record.InboxItem{
 			ID: "ext:muted", Source: "ext", Kind: assistant.KindDM, Title: "Automated alert",
-			Sender: "bot@example.com", Tier: assistant.TierAction, Last: "m1", StartedAt: now, UpdatedAt: now,
+			Sender: "bot@example.com", Tier: record.TierAction, Last: "m1", StartedAt: now, UpdatedAt: now,
 			Connector: &assistant.InboxConnector{
 				Thread: "muted-thread",
 				Tags:   []connectorwire.Tag{{Key: connectorwire.TagSender, Value: "bot@example.com", Name: "Bot"}},
@@ -561,9 +562,9 @@ func TestFiledInboxBroadcastsMessageCardUpdates(t *testing.T) {
 	})
 
 	t.Run("failed_save_emits_no_broadcast", func(t *testing.T) {
-		f := newDraftFixture(t, assistant.InboxItem{
-			ID: "mail:fail", Source: "mail", Kind: assistant.KindMail, Title: "Failing save",
-			Tier: assistant.TierAction, Last: "u1", StartedAt: now, UpdatedAt: now,
+		f := newDraftFixture(t, record.InboxItem{
+			ID: "mail:fail", Source: "mail", Kind: record.KindMail, Title: "Failing save",
+			Tier: record.TierAction, Last: "u1", StartedAt: now, UpdatedAt: now,
 		})
 		f.seedCard(t, "card-fail", "mail:fail", "Draft reply.", now.Add(time.Minute))
 		f.store.mu.Lock()
@@ -584,9 +585,9 @@ func TestDraftDismissConflictIncludesProjectedItem(t *testing.T) {
 	now := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 
 	t.Run("filed_item_returns_projected_filed_at", func(t *testing.T) {
-		f := newDraftFixture(t, assistant.InboxItem{
-			ID: "mail:1", Source: "mail", Kind: assistant.KindMail, Title: "Status check",
-			Tier: assistant.TierAction, Last: "u1", StartedAt: now, UpdatedAt: now,
+		f := newDraftFixture(t, record.InboxItem{
+			ID: "mail:1", Source: "mail", Kind: record.KindMail, Title: "Status check",
+			Tier: record.TierAction, Last: "u1", StartedAt: now, UpdatedAt: now,
 		})
 		f.seedCard(t, "card-1", "mail:1", "Will check shortly.", now.Add(time.Minute))
 
@@ -610,9 +611,9 @@ func TestDraftDismissConflictIncludesProjectedItem(t *testing.T) {
 	})
 
 	t.Run("stale_draft_and_wrong_undo_return_projected_item", func(t *testing.T) {
-		f := newDraftFixture(t, assistant.InboxItem{
-			ID: "mail:2", Source: "mail", Kind: assistant.KindMail, Title: "Review",
-			Tier: assistant.TierAction, Last: "u1", StartedAt: now, UpdatedAt: now,
+		f := newDraftFixture(t, record.InboxItem{
+			ID: "mail:2", Source: "mail", Kind: record.KindMail, Title: "Review",
+			Tier: record.TierAction, Last: "u1", StartedAt: now, UpdatedAt: now,
 		})
 		f.seedCard(t, "card-2", "mail:2", "Current draft.", now.Add(time.Minute))
 
@@ -666,13 +667,13 @@ func TestDraftDismissConflictIncludesProjectedItem(t *testing.T) {
 func TestMergedMemberDraftCardConsistency(t *testing.T) {
 	now := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 	f := newDraftFixture(t,
-		assistant.InboxItem{
-			ID: "mail:member", Source: "mail", Kind: assistant.KindMail, Title: "Member thread",
-			Tier: assistant.TierAction, Last: "m1", StartedAt: now, UpdatedAt: now,
+		record.InboxItem{
+			ID: "mail:member", Source: "mail", Kind: record.KindMail, Title: "Member thread",
+			Tier: record.TierAction, Last: "m1", StartedAt: now, UpdatedAt: now,
 		},
-		assistant.InboxItem{
-			ID: "mail:survivor", Source: "mail", Kind: assistant.KindMail, Title: "Survivor thread",
-			Tier: assistant.TierAction, Last: "s1", StartedAt: now, UpdatedAt: now.Add(time.Minute),
+		record.InboxItem{
+			ID: "mail:survivor", Source: "mail", Kind: record.KindMail, Title: "Survivor thread",
+			Tier: record.TierAction, Last: "s1", StartedAt: now, UpdatedAt: now.Add(time.Minute),
 		},
 	)
 	f.seedCard(t, "card-member", "mail:member", "Member draft reply.", now.Add(2*time.Minute))
@@ -764,10 +765,10 @@ func TestMergedMemberDraftCardConsistency(t *testing.T) {
 
 func TestCardReplySendPathUnchanged(t *testing.T) {
 	now := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
-	f := newDraftFixture(t, assistant.InboxItem{
-		ID: "mail:send", Source: "mail", Kind: assistant.KindMail, Title: "Replyable mail",
-		Tier: assistant.TierAction, Last: "u1", StartedAt: now, UpdatedAt: now,
-		Mail: &assistant.InboxMail{AccountID: "acc-1", Mailbox: "INBOX", UIDs: []uint32{42}},
+	f := newDraftFixture(t, record.InboxItem{
+		ID: "mail:send", Source: "mail", Kind: record.KindMail, Title: "Replyable mail",
+		Tier: record.TierAction, Last: "u1", StartedAt: now, UpdatedAt: now,
+		Mail: &record.InboxMail{AccountID: "acc-1", Mailbox: "INBOX", UIDs: []uint32{42}},
 	})
 	f.seedCard(t, "card-send", "mail:send", "Done and pushed.", now.Add(time.Minute))
 
@@ -803,9 +804,9 @@ func TestCardReplySendPathUnchanged(t *testing.T) {
 func TestFiledDraftCardStateMachineRapid(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
 		now := time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC)
-		f := newDraftFixture(t, assistant.InboxItem{
-			ID: "mail:rapid", Source: "mail", Kind: assistant.KindMail, Title: "Rapid item",
-			Tier: assistant.TierAction, Last: "u1", StartedAt: now, UpdatedAt: now,
+		f := newDraftFixture(t, record.InboxItem{
+			ID: "mail:rapid", Source: "mail", Kind: record.KindMail, Title: "Rapid item",
+			Tier: record.TierAction, Last: "u1", StartedAt: now, UpdatedAt: now,
 		})
 		f.seedCard(t, "card-rapid", "mail:rapid", "Draft reply.", now.Add(time.Minute))
 
@@ -902,9 +903,9 @@ func TestFiledDraftCardStateMachineRapid(t *testing.T) {
 func TestConcurrentFilingBroadcastPreservesCommitOrder(t *testing.T) {
 	t.Run("delayed_query_drops_superseded_done", func(t *testing.T) {
 		now := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
-		f := newDraftFixture(t, assistant.InboxItem{
-			ID: "mail:race-1", Source: "mail", Kind: assistant.KindMail, Title: "Concurrent filing",
-			Tier: assistant.TierAction, Last: "u1", StartedAt: now, UpdatedAt: now,
+		f := newDraftFixture(t, record.InboxItem{
+			ID: "mail:race-1", Source: "mail", Kind: record.KindMail, Title: "Concurrent filing",
+			Tier: record.TierAction, Last: "u1", StartedAt: now, UpdatedAt: now,
 		})
 		f.seedCard(t, "card-race-1", "mail:race-1", "Draft reply.", now.Add(time.Minute))
 
@@ -959,9 +960,9 @@ func TestConcurrentFilingBroadcastPreservesCommitOrder(t *testing.T) {
 
 	t.Run("delayed_send_orders_reopen_last", func(t *testing.T) {
 		now := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
-		f := newDraftFixture(t, assistant.InboxItem{
-			ID: "mail:race-2", Source: "mail", Kind: assistant.KindMail, Title: "Concurrent broadcast",
-			Tier: assistant.TierAction, Last: "u1", StartedAt: now, UpdatedAt: now,
+		f := newDraftFixture(t, record.InboxItem{
+			ID: "mail:race-2", Source: "mail", Kind: record.KindMail, Title: "Concurrent broadcast",
+			Tier: record.TierAction, Last: "u1", StartedAt: now, UpdatedAt: now,
 		})
 		f.seedCard(t, "card-race-2", "mail:race-2", "Draft reply.", now.Add(time.Minute))
 
@@ -1032,13 +1033,13 @@ func TestConcurrentFilingBroadcastPreservesCommitOrder(t *testing.T) {
 func TestPartialBatchFailureUsesRestoredSurvivorState(t *testing.T) {
 	now := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 	f := newDraftFixture(t,
-		assistant.InboxItem{
-			ID: "mail:member-pf", Source: "mail", Kind: assistant.KindMail, Title: "Member thread",
-			Tier: assistant.TierAction, Last: "m1", StartedAt: now, UpdatedAt: now,
+		record.InboxItem{
+			ID: "mail:member-pf", Source: "mail", Kind: record.KindMail, Title: "Member thread",
+			Tier: record.TierAction, Last: "m1", StartedAt: now, UpdatedAt: now,
 		},
-		assistant.InboxItem{
-			ID: "mail:survivor-pf", Source: "mail", Kind: assistant.KindMail, Title: "Survivor thread",
-			Tier: assistant.TierAction, Last: "s1", StartedAt: now, UpdatedAt: now.Add(time.Minute),
+		record.InboxItem{
+			ID: "mail:survivor-pf", Source: "mail", Kind: record.KindMail, Title: "Survivor thread",
+			Tier: record.TierAction, Last: "s1", StartedAt: now, UpdatedAt: now.Add(time.Minute),
 		},
 	)
 	f.seedCard(t, "card-member-pf", "mail:member-pf", "Member draft.", now.Add(2*time.Minute))
@@ -1090,15 +1091,15 @@ func TestRestoredFiledSurvivorReopenClearsMergedMemberCard(t *testing.T) {
 	memberAt := oldDone.Add(-time.Hour)
 
 	f := newDraftFixture(t,
-		assistant.InboxItem{
-			ID: "mail:old-survivor", Source: "mail", Kind: assistant.KindMail, Title: "Archived survivor",
-			Tier: assistant.TierAction, Last: "s1", StartedAt: memberAt, UpdatedAt: oldDone,
+		record.InboxItem{
+			ID: "mail:old-survivor", Source: "mail", Kind: record.KindMail, Title: "Archived survivor",
+			Tier: record.TierAction, Last: "s1", StartedAt: memberAt, UpdatedAt: oldDone,
 			DoneAt: &oldDone, DoneBy: "user",
 			MergedFrom: []assistant.InboxMergeRef{{ID: "mail:old-member", Source: "mail", Title: "Merged member"}},
 		},
-		assistant.InboxItem{
-			ID: "mail:old-member", Source: "mail", Kind: assistant.KindMail, Title: "Merged member",
-			Tier: assistant.TierAction, Last: "m1", StartedAt: memberAt, UpdatedAt: memberAt,
+		record.InboxItem{
+			ID: "mail:old-member", Source: "mail", Kind: record.KindMail, Title: "Merged member",
+			Tier: record.TierAction, Last: "m1", StartedAt: memberAt, UpdatedAt: memberAt,
 			MergedInto: "mail:old-survivor",
 		},
 	)

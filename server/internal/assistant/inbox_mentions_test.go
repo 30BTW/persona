@@ -74,16 +74,16 @@ func TestInboxSuggestionConfirmForwardsAndPrunesMentions(t *testing.T) {
 			things: []connector.InboxThing{{
 				Thread: "7001", Kind: KindMention, Label: "群里 @ 了你", Title: "Release checklist sync",
 				Sender: "Alice", Preview: "@you please check", Context: "context", At: time.Now(), Last: "55",
-				ReplyTo: "Everyone in the group can see this", CanReply: true, Tier: TierAction,
+				ReplyTo: "Everyone in the group can see this", CanReply: true, Tier: record.TierAction,
 			}},
 		}
 		h.addConnector(c, true)
 		h.collectInbox(ctx, roundPoll)
 		it := openItem(t, h)
 		h.Service.inbox.Hold()
-		it.Agent = &InboxAgent{State: AgentRunning, MachineID: "server", SessionID: "s1"}
+		it.Agent = &record.InboxAgent{State: record.AgentRunning, MachineID: "server", SessionID: "s1"}
 		h.Service.inbox.NoteHandlingLocked(it, "server", "s1")
-		it.SetHandling(HandlingLooking, "", time.Now())
+		it.SetHandling(record.HandlingLooking, "", time.Now())
 		h.Service.inbox.Release()
 
 		if _, err := suggestTool(t, h, `{"kind":"reply","text":"@Alice done, @Bob @Carol please review","mentions":[{"id":"101","name":"Alice"},{"id":"202","name":"Bob"},{"id":"303","name":"Carol"}]}`); err != nil {
@@ -138,21 +138,21 @@ func TestInboxSuggestionConfirmForwardsAndPrunesMentions(t *testing.T) {
 			t.Fatalf("expected zero forwarded mentions, got %+v", lark.got)
 		}
 		// Explicitly recorded empty mentions (MentionsSet=true, Mentions=nil) must never fall back to proposal.
-		explicitEmpty := &InboxSuggestionAttempt{
+		explicitEmpty := &record.InboxSuggestionAttempt{
 			Version:     1,
 			Text:        "@Alice still in text",
 			Mentions:    nil,
 			MentionsSet: true,
-			Proposal:    &InboxSuggestion{Kind: SuggestReply, Text: "@Alice", Mentions: []InboxMention{{ID: "101", Name: "Alice"}}},
+			Proposal:    &record.InboxSuggestion{Kind: record.SuggestReply, Text: "@Alice", Mentions: []InboxMention{{ID: "101", Name: "Alice"}}},
 		}
 		if got := explicitEmpty.Actual(); got == nil || len(got.Mentions) != 0 {
 			t.Fatalf("actualReply with MentionsSet=true fell back to proposal: %+v", got)
 		}
 		// Legacy attempts without MentionsSet keep fallback behavior.
-		legacy := &InboxSuggestionAttempt{
+		legacy := &record.InboxSuggestionAttempt{
 			Version:  1,
 			Text:     "@Alice legacy",
-			Proposal: &InboxSuggestion{Kind: SuggestReply, Text: "@Alice", Mentions: []InboxMention{{ID: "101", Name: "Alice"}}},
+			Proposal: &record.InboxSuggestion{Kind: record.SuggestReply, Text: "@Alice", Mentions: []InboxMention{{ID: "101", Name: "Alice"}}},
 		}
 		wantLegacy := []InboxMention{{ID: "101", Name: "Alice"}}
 		if got := legacy.Actual(); got == nil || !slices.Equal(got.Mentions, wantLegacy) {

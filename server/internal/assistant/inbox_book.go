@@ -6,16 +6,18 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/assist"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/source"
 	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistant/inboxtranslate"
+	"github.com/nwverse/persona/server/internal/assistant/task/inboxlink"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/triagepace"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/i18n"
 )
 
 // The unified inbox (docs/assistant/inbox.md) is the manager's: Feishu messages, mail and the connectors' threads in one list,
@@ -25,10 +27,7 @@ import (
 // dealt with them, answers the /api/v1/inbox… routes the hub relays, and tells the apps {"type":"inbox"} (through the
 // hub, assistantwire.EventInboxChanged) when the list changes.
 
-const (
-	inboxWindow = 7 * 24 * time.Hour // older unread chats / mail are history, not inbox
-	inboxText   = 600                // characters of one message kept for triage
-)
+const ()
 
 // Item kinds; mail's is package record's.
 const (
@@ -91,59 +90,28 @@ type inboxBook struct {
 	// replies being translated: inboxtranslate() reads it and makes it at its first use (inbox_hub.go).
 	translation atomic.Pointer[inboxtranslate.Component]
 
-	// What the rounds and the hub's settings said of the sources (under srcMu, which is taken after mu when both
-	// are): the plugins' connectors (their new items are triaged before they enter; InboxConfig.Extensions names them
-	// from the start), the built-in ones a round read, how they describe their kinds, every connector's name.
-	srcMu      sync.RWMutex
-	extensions map[string]bool
-	builtin    map[string]bool
-	kinds      map[string]string // "<connector>/<kind>" → words
-	names      map[string]string
-	vias       map[string]inboxVia // a subscription's, by its id (#6222)
+	sources *source.Desk   // takes what the sources hand over into the items
+	sorter  *assist.Sorter // gives the items what the model answers about them
 
 	// admitting is one triage of a round's new plugin items at a time (admitInbox): a round meanwhile does not start
 	// them again.
 	admitting sync.Mutex
-	recon     entityReconCtx       // the running round's, under mu
-	held      map[string]inboxHeld // by source: the new items its last collection held back (inbox_admit.go)
-	// readErrs: the sources the last round could not read, by id, as a short code (assistantwire.ReadFailed…): the
-	// apps say which one is behind (InboxTriage.Sources). mailReadErrs: the same of the mail accounts the last mail
-	// round could not read, by account id, after the transient-failure grace rounds. Memory only.
-	readErrs         map[string]string
-	mailReadErrs     map[string]assistantwire.InboxMailFailed
-	mailReadFailures map[string]int // consecutive failed mail rounds, capped at mailNoticeFailures
-	grouping         inboxGrouping  // the batches being related to events (inbox_group.go)
-	// mailAsked: when the mail of an open mail item off its account's page was last looked up (inbox_mail_off_page.go),
-	// by item id, under mu: the lookups take the longest unasked first. Memory only.
-	mailAsked map[string]time.Time
-	// retriaged: the stale "Needs you" items sorted again this run (retriageStale), tried once each. settling: one
-	// handled-elsewhere pass at a time; settleAsked: when each item was last looked at by one (inbox_settle.go). Memory
-	// only, under mu.
-	retriaged     map[string]bool
-	settling      sync.Mutex
-	settleAsked   map[string]time.Time
-	settleSeen    map[string]string // the newest later position the settle model said "open" to, by item
-	settleNoGroup map[string]bool   // connector ids known to lack group.tool / messages_around support
-	settleGrouped map[string]bool   // connector ids last seen with Group capability enabled
-	settlePass    time.Time         // when the last handled-elsewhere pass started
+	grouping  inboxGrouping // the batches being related to events (inbox_group.go)
+	// settling: one handled-elsewhere pass at a time (inbox_settle.go).
+	settling   sync.Mutex
+	settlePass time.Time // when the last handled-elsewhere pass started, under settling
 	// pace: when the triage model may be asked again (triagepace): cooldowns, the rule-tiered retries, failed asks.
-	pace triagepace.Book
-	// mailBaselines: by mail folder key, the baseline, UIDVALIDITY and generation (inbox_mail.go mailBaseline),
-	// stored (inboxMailBaselinesKey) when dirty. Under mu.
-	mailBaselines      map[string]uint32
-	mailBaselinesDirty bool
-
+	pace     triagepace.Book
 	cfgMu    sync.Mutex
 	cfg      assistantwire.InboxConfig // the hub's (InboxConfigMethod), as last read
 	cfgAt    time.Time
 	cfgEpoch uint64 // Only a settings notification fences an outstanding fresh read.
 
-	taskLinkCache taskapp.InboxTaskLinkCache // parsed item references for task routing, under mu
+	links *inboxlink.Linker
 
 	// Scoped routing receives source arrivals under mu and wakes the outbox worker after persistence.
-	externalCapture bool
-	externalTriage  externalInboxTriager
-	externalWake    chan struct{}
+	externalTriage externalInboxTriager
+	externalWake   chan struct{}
 
 	// Deterministic PR/Issue to-do auto-forwarding state (inbox_forward.go).
 	forwarding         sync.Mutex
@@ -165,14 +133,6 @@ type inboxBook struct {
 	draftAgentStarting inboxcontext.DraftAgentTracker
 }
 
-// inboxVia is what the last round said a subscription reads (the connector's id and the source's name), for the AI
-// twin, and the knowledge-base chat of each of its rows' threads while its knowledge base is on (#6222). Memory only:
-// every round says it again before any item of it is handled.
-type inboxVia struct {
-	connector, source string
-	chats             map[string]string
-}
-
 // assemble gives the book its ledger and its empty records, once: a second module of the same Service keeps them.
 func (b *inboxBook) assemble(host inboxHost) {
 	if b.Book != nil {
@@ -181,11 +141,21 @@ func (b *inboxBook) assemble(host inboxHost) {
 	b.Book = ledger.New(host, host, host, &b.hardBrakes, new(taskapp.MainHandoffTitleState), host, host)
 	b.Book.SetThreadTargets(host)
 	b.externalWake = make(chan struct{}, 1)
-	b.extensions, b.builtin, b.kinds, b.names = map[string]bool{}, map[string]bool{}, map[string]string{}, map[string]string{}
-	b.vias = map[string]inboxVia{}
-	b.retriaged, b.settleAsked, b.settleSeen = map[string]bool{}, map[string]time.Time{}, map[string]string{}
-	b.settleNoGroup, b.settleGrouped = map[string]bool{}, map[string]bool{}
+	b.sources = source.NewDesk(b.Book, sourceHost{b})
+	b.links = inboxlink.NewLinker(b.Book)
+	b.sorter = assist.NewSorter(b.Book, b.sources, &b.pace)
 }
+
+// inboxLinks is what the tasks know the Inbox's items by.
+func (s *Service) inboxLinks() *inboxlink.Linker { return s.inbox.links }
+
+// sourceHost is what the sources need of the flows here. The ledger's hold guards what it reads.
+type sourceHost struct{ b *inboxBook }
+
+func (h sourceHost) OwnerActive(chat string, at, now time.Time) {
+	h.b.activeChats.Record(chat, at, now)
+}
+func (sourceHost) Claim(event string) string { return namedClientID(event) }
 
 // forgotten clears what the flows keep of an item the ledger dropped; the ledger holds the items.
 func (b *inboxBook) forgotten(id string) {
@@ -196,65 +166,10 @@ func (b *inboxBook) forgotten(id string) {
 	b.pace.Forget(id)
 }
 
-// fromExtension says whether a connector (an item's source) is a plugin's, as the rounds said: its new items are
-// triaged before they enter (inbox_admit.go).
-func (b *inboxBook) fromExtension(source string) bool {
-	b.srcMu.RLock()
-	defer b.srcMu.RUnlock()
-	return b.extensions[source]
-}
-
-// builtinSource says whether a connector is one of the hub's own, as a round said. A connector's item from a source
-// neither a round nor the settings named (the manager just started) has no fallback tier: never noise by default.
-func (b *inboxBook) builtinSource(source string) bool {
-	b.srcMu.RLock()
-	defer b.srcMu.RUnlock()
-	return b.builtin[source] && !b.extensions[source]
-}
-
-// knowExtensions takes the plugins' connectors the hub's settings name (InboxConfig.Extensions).
-func (b *inboxBook) knowExtensions(ids []string) {
-	b.srcMu.Lock()
-	defer b.srcMu.Unlock()
-	for _, id := range ids {
-		b.extensions[id] = true
-	}
-}
-
-// kindWords is how a plugin's connector describes one of its kinds of things ("" when it does not).
-func (b *inboxBook) kindWords(source, kind string) string {
-	b.srcMu.RLock()
-	defer b.srcMu.RUnlock()
-	return b.kinds[source+"/"+kind]
-}
-
-// byRules is an item's reason when its rules, not the model, filed it.
-func (b *inboxBook) byRules() string { return i18n.T(b.UserLang(), "assistant-inbox.by_rules") }
-
 // sourceName is an inbox source for people: Lark (Feishu), mail, a connector's name as the hub last said it.
-func (b *inboxBook) sourceName(source string) string {
-	b.srcMu.RLock()
-	name := b.names[source]
-	b.srcMu.RUnlock()
-	return inboxcontext.CleanSourceName(b.UserLang(), source, name)
-}
+func (b *inboxBook) sourceName(source string) string { return b.sources.Name(b.UserLang(), source) }
 
 // ---- helpers ----
-
-// Hold new candidates until the route is known. Only plugin items need model
-// admission. An urgent signal must be visible even during a slow route lookup.
-func (b *inboxBook) add(from string, it *InboxItem) {
-	if r := b.Held().Round(); r != nil && !it.Urgent {
-		if r.Scoped() || !b.fromExtension(from) {
-			from = ""
-		}
-		if from != "" || it.CheckingRoute() {
-			r.Stage(it, from)
-			return
-		}
-	}
-	b.Publish(it.ID, it)
-}
 
 // What the Inbox tells a scheduled briefing's preflight (schedule_briefing_preflight.go) and web_publish origin checks,
 // read under the book's own lock so callers outside the Inbox never reach s.inbox directly.
@@ -263,7 +178,7 @@ func (b *inboxBook) add(from string, it *InboxItem) {
 func (s *Service) inboxBookLoaded() bool { return s.inbox.Loaded() }
 
 // followingInboxItems returns deep copies of open inbox matters waiting on follow-up without mutating state.
-func (s *Service) followingInboxItems(ctx context.Context) []InboxItem {
+func (s *Service) followingInboxItems(ctx context.Context) []record.InboxItem {
 	if s.inboxReady(ctx) != nil {
 		return nil
 	}
@@ -287,10 +202,12 @@ func (s *Service) inboxSessionLinked(ctx context.Context, machine, session strin
 func (s *Service) inboxChatTitle(feed string) string { return s.inbox.ChatTitle(feed) }
 
 // inboxOriginAgentCopies are copies of the loaded items bound to Agent sessions, by session.
-func (s *Service) inboxOriginAgentCopies() map[string]*InboxItem { return s.inbox.OriginAgentCopies() }
+func (s *Service) inboxOriginAgentCopies() map[string]*record.InboxItem {
+	return s.inbox.OriginAgentCopies()
+}
 
 // inboxItemCopy is a copy of the item id from memory.
-func (s *Service) inboxItemCopy(id string) (InboxItem, bool) { return s.inbox.ItemCopy(id) }
+func (s *Service) inboxItemCopy(id string) (record.InboxItem, bool) { return s.inbox.ItemCopy(id) }
 
 // inboxItemHandled says whether the item was dealt with, or is gone.
 func (s *Service) inboxItemHandled(id string) bool { return s.inbox.ItemHandled(id) }
@@ -306,7 +223,7 @@ func (s *Service) inboxSessionOwnership(machine, sid, ref string) (hasOpen, open
 }
 
 // addInboxMute mutes what m names and files what it covers.
-func (s *Service) addInboxMute(ctx context.Context, m InboxMute) (InboxMute, int, error) {
+func (s *Service) addInboxMute(ctx context.Context, m ledger.InboxMute) (ledger.InboxMute, int, error) {
 	return s.inbox.AddMute(ctx, m)
 }
 

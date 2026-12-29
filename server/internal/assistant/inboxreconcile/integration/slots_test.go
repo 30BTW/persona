@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
@@ -55,11 +56,11 @@ func TestInboxSlotAdmission(t *testing.T) {
 }
 
 func slotItem(id, sid string, now time.Time) map[string]any {
-	a := map[string]any{"of": "m1", "state": assistant.AgentQueued}
-	it := map[string]any{"source": "example-chat", "kind": assistant.KindDM, "id": id, "tier": assistant.TierAction, "last": "m1", "triaged_at": "m1", "context": "Example", "updated_at": now, "started_at": now, "agent": a}
+	a := map[string]any{"of": "m1", "state": record.AgentQueued}
+	it := map[string]any{"source": "example-chat", "kind": assistant.KindDM, "id": id, "tier": record.TierAction, "last": "m1", "triaged_at": "m1", "context": "Example", "updated_at": now, "started_at": now, "agent": a}
 	if sid != "" {
-		a["machine_id"], a["session_id"], a["state"], a["started_at"], a["processing_turn"] = "server", sid, assistant.AgentRunning, now, "old-turn"
-		it["handling"] = map[string]any{"state": assistant.HandlingLooking, "owner": assistant.HandlingOwner}
+		a["machine_id"], a["session_id"], a["state"], a["started_at"], a["processing_turn"] = "server", sid, record.AgentRunning, now, "old-turn"
+		it["handling"] = map[string]any{"state": record.HandlingLooking, "owner": record.HandlingOwner}
 	}
 	return it
 }
@@ -103,10 +104,10 @@ func TestInboxSlotReload(t *testing.T) {
 			case "legacy":
 				delete(old, "handling")
 			case "wake-slot":
-				old["handling"].(map[string]any)["state"] = assistant.HandlingAgent
+				old["handling"].(map[string]any)["state"] = record.HandlingAgent
 				a["wake_slot"] = true
 			case "queued":
-				a["state"] = assistant.AgentQueued
+				a["state"] = record.AgentQueued
 				a["wake"] = true
 			}
 			seedInboxItemJSON(t, st, old)
@@ -121,9 +122,9 @@ func TestInboxSlotReload(t *testing.T) {
 			next := slotItem("next", "", now)
 			if wake {
 				next = slotItem("next", "work", now)
-				next["handling"].(map[string]any)["state"] = assistant.HandlingWaiting
+				next["handling"].(map[string]any)["state"] = record.HandlingWaiting
 				agent := next["agent"].(map[string]any)
-				agent["state"] = assistant.AgentSkipped
+				agent["state"] = record.AgentSkipped
 				if tc != "deferred" {
 					next["follow"] = map[string]any{"who": "Example", "next": "Check", "check_at": now.Add(-time.Minute)}
 				}
@@ -172,14 +173,14 @@ func TestInboxSlotCommitAndUndo(t *testing.T) {
 			if merge {
 				route, body = "merge", `{"items":[{"id":"old"},{"id":"survivor"}]}`
 				old["merged_from"] = []map[string]any{{"id": "nested"}}
-				old["suggestion"] = map[string]any{"kind": assistant.SuggestReply, "text": "Preserve me", "version": 1}
+				old["suggestion"] = map[string]any{"kind": record.SuggestReply, "text": "Preserve me", "version": 1}
 				old["agent"].(map[string]any)["draft"] = "Preserve me"
 				child := slotItem("nested", "nested-session", now)
 				child["merged_into"] = "old"
 				seedInboxItemJSON(t, base, child)
 				sv := slotItem("survivor", "survivor-session", now)
-				sv["handling"].(map[string]any)["state"] = assistant.HandlingDone
-				sv["agent"].(map[string]any)["state"] = assistant.AgentSkipped
+				sv["handling"].(map[string]any)["state"] = record.HandlingDone
+				sv["agent"].(map[string]any)["state"] = record.AgentSkipped
 				seedInboxItemJSON(t, base, sv)
 			}
 			seedInboxItemJSON(t, base, old)
@@ -197,7 +198,7 @@ func TestInboxSlotCommitAndUndo(t *testing.T) {
 					t.Fatal("failure hidden")
 				}
 				got := readStoredInboxItem(t, base, "old")
-				if got.DoneAt != nil || got.MergedInto != "" || got.Agent.State != assistant.AgentRunning || got.Handling.State != assistant.HandlingLooking {
+				if got.DoneAt != nil || got.MergedInto != "" || got.Agent.State != record.AgentRunning || got.Handling.State != record.HandlingLooking {
 					t.Fatalf("lost live row: %+v", got)
 				}
 				if merge && (len(readStoredInboxItem(t, base, "survivor").MergedFrom) != 0 || readStoredInboxItem(t, base, "nested").MergedInto != "old") {
@@ -211,7 +212,7 @@ func TestInboxSlotCommitAndUndo(t *testing.T) {
 			// No collection, explicit retry or timer should be needed.
 			waitUntil(t, 4*time.Second, "committed slot release", func() bool { return readStoredInboxItem(t, base, "next").Agent.SessionID != "" })
 			got := readStoredInboxItem(t, base, "old")
-			if got.Agent.State == assistant.AgentRunning || got.Agent.StartedAt != nil || got.Handling != nil && got.Handling.State == assistant.HandlingLooking || got.Agent.RetryAfter != nil || got.Agent.Back != "" || got.Agent.WakeSlot {
+			if got.Agent.State == record.AgentRunning || got.Agent.StartedAt != nil || got.Handling != nil && got.Handling.State == record.HandlingLooking || got.Agent.RetryAfter != nil || got.Agent.Back != "" || got.Agent.WakeSlot {
 				t.Fatalf("old turn active: %+v", got.Agent)
 			}
 			if merge {
@@ -223,7 +224,7 @@ func TestInboxSlotCommitAndUndo(t *testing.T) {
 				slotRequest(t, s, "old/done", `{"done":false}`)
 			}
 			got = readStoredInboxItem(t, base, "old")
-			if got.MergedInto != "" || got.DoneAt != nil || got.Agent.ProcessingTurn == "old-turn" || got.Agent.WakeSlot || got.Agent.Wake || got.Agent.State == assistant.AgentQueued {
+			if got.MergedInto != "" || got.DoneAt != nil || got.Agent.ProcessingTurn == "old-turn" || got.Agent.WakeSlot || got.Agent.Wake || got.Agent.State == record.AgentQueued {
 				t.Fatalf("undo restored stale work: %+v", got.Agent)
 			}
 		})
@@ -269,8 +270,8 @@ func TestInboxSlotLateStart(t *testing.T) {
 			seedInboxItemJSON(t, base, slotItem("old", "", now.Add(-time.Second)))
 			if mode == "merge" {
 				sv := slotItem("survivor", "other", now)
-				sv["handling"].(map[string]any)["state"] = assistant.HandlingDone
-				sv["agent"].(map[string]any)["state"] = assistant.AgentSkipped
+				sv["handling"].(map[string]any)["state"] = record.HandlingDone
+				sv["agent"].(map[string]any)["state"] = record.AgentSkipped
 				seedInboxItemJSON(t, base, sv)
 			}
 			h := &lateSlotHub{slotHub(1), make(chan struct{}, 2), make(chan struct{}), nil}
@@ -285,7 +286,7 @@ func TestInboxSlotLateStart(t *testing.T) {
 				if id != "old" {
 					return nil
 				}
-				var row assistant.InboxItem
+				var row record.InboxItem
 				if err := json.Unmarshal(data, &row); err != nil {
 					return err
 				}
@@ -326,11 +327,11 @@ func TestInboxSlotLateStart(t *testing.T) {
 				got := readStoredInboxItem(t, base, "old")
 				if rollback {
 					if timeout {
-						return got.Agent.State == assistant.AgentQueued && got.Agent.RetryAfter != nil
+						return got.Agent.State == record.AgentQueued && got.Agent.RetryAfter != nil
 					}
-					return got.Agent.SessionID != "" && got.Handling != nil && got.Handling.State == assistant.HandlingLooking
+					return got.Agent.SessionID != "" && got.Handling != nil && got.Handling.State == record.HandlingLooking
 				}
-				return (got.DoneAt != nil || got.MergedInto != "") && got.Agent.State == assistant.AgentSkipped && got.Agent.SessionID == "" && got.Agent.RetryAfter == nil && got.Agent.StartedAt == nil
+				return (got.DoneAt != nil || got.MergedInto != "") && got.Agent.State == record.AgentSkipped && got.Agent.SessionID == "" && got.Agent.RetryAfter == nil && got.Agent.StartedAt == nil
 			})
 			if len(h.started) != 0 {
 				t.Fatal("repeated an unknown start")
@@ -351,8 +352,8 @@ func TestInboxSlotLateWakeReceipt(t *testing.T) {
 			seedInboxItemJSON(t, base, old)
 			if mode == "undo" {
 				sv := slotItem("survivor", "other", now)
-				sv["agent"].(map[string]any)["state"] = assistant.AgentSkipped
-				sv["handling"].(map[string]any)["state"] = assistant.HandlingDone
+				sv["agent"].(map[string]any)["state"] = record.AgentSkipped
+				sv["handling"].(map[string]any)["state"] = record.HandlingDone
 				seedInboxItemJSON(t, base, sv)
 			}
 			entered, resume, receipt := make(chan struct{}, 1), make(chan struct{}), make(chan struct{}, 1)
@@ -373,7 +374,7 @@ func TestInboxSlotLateWakeReceipt(t *testing.T) {
 			st.mu.Lock()
 			st.onPut = func(id string, data []byte) error {
 				if id == "old" {
-					var it assistant.InboxItem
+					var it record.InboxItem
 					if err := json.Unmarshal(data, &it); err != nil {
 						return err
 					}

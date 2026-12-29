@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -31,7 +32,7 @@ func TestInboxReplayRetainsEqualTimestampWithoutReplacingUnselectedMove(t *testi
 			h.Service.inbox.Hold()
 			h.Service.inbox.look().Items()[prior.ID] = prior
 			h.Service.inbox.Release()
-			if failed := h.Service.saveInbox(ctx, []*InboxItem{prior}); len(failed) != 0 {
+			if failed := h.Service.inbox.Save(ctx, []*record.InboxItem{prior}); len(failed) != 0 {
 				t.Fatalf("could not save original item: %v", failed)
 			}
 			before, err := json.Marshal(prior)
@@ -69,7 +70,7 @@ func TestInboxReplayRetainsEqualTimestampWithoutReplacingUnselectedMove(t *testi
 					t.Fatal(err)
 				}
 				var receipt struct {
-					Items []InboxItem `json:"items"`
+					Items []record.InboxItem `json:"items"`
 				}
 				if err := json.Unmarshal([]byte(raw), &receipt); err != nil || len(receipt.Items) != 1 || receipt.Items[0].ID != id {
 					t.Fatalf("equal-time recovery missing from retained receipt: %s (%v)", raw, err)
@@ -106,10 +107,10 @@ func TestInboxReplayClosedSelectionNeverHandsOffOrStartsAgent(t *testing.T) {
 			doneAt := time.Now().Add(-time.Hour)
 			h.Service.inbox.Hold()
 			item.UpdatedAt, item.DoneAt, item.DoneBy = at, &doneAt, tc.doneBy
-			item.Suggestion = &InboxSuggestion{}
-			item.Agent = &InboxAgent{State: AgentQueued, Of: "om_previous"}
+			item.Suggestion = &record.InboxSuggestion{}
+			item.Agent = &record.InboxAgent{State: record.AgentQueued, Of: "om_previous"}
 			h.Service.inbox.Release()
-			if failed := h.Service.saveInbox(ctx, []*InboxItem{item}); len(failed) != 0 {
+			if failed := h.Service.inbox.Save(ctx, []*record.InboxItem{item}); len(failed) != 0 {
 				t.Fatalf("could not save closed item: %v", failed)
 			}
 			before, err := json.Marshal(item)
@@ -140,7 +141,7 @@ func TestInboxReplayClosedSelectionNeverHandsOffOrStartsAgent(t *testing.T) {
 			h.st.imu.Lock()
 			stored := append([]byte(nil), h.st.rows[item.ID]...)
 			h.st.imu.Unlock()
-			var retained InboxItem
+			var retained record.InboxItem
 			if err := json.Unmarshal(stored, &retained); err != nil || retained.DoneAt == nil ||
 				!retained.DoneAt.Equal(doneAt) || retained.DoneBy != tc.doneBy || retained.Agent == nil || retained.Agent.Attempts != 0 {
 				t.Fatalf("closed selected activity did not retain its saved completion: %s (%v)", stored, err)
@@ -191,7 +192,7 @@ func TestInboxReplayOpenHandledSelectionCanContinue(t *testing.T) {
 	thing := replayWriteFailureThing("thread:handled-open", "om_handled_open", "group", connector.TierFYI)
 	item := replayWriteFailureSeed(t, h, thing.Thread, thing.Last, thing.Kind, string(thing.Tier))
 	h.Service.inbox.Hold()
-	item.Suggestion = &InboxSuggestion{}
+	item.Suggestion = &record.InboxSuggestion{}
 	h.Service.inbox.Release()
 	h.Service.inbox.handing.Lock()
 	t.Cleanup(func() { h.Service.inbox.handing.Unlock() })
@@ -201,6 +202,6 @@ func TestInboxReplayOpenHandledSelectionCanContinue(t *testing.T) {
 	waitFor(t, "open handled selection reached continuation", func() bool {
 		h.Service.inbox.Hold()
 		defer h.Service.inbox.Release()
-		return item.Agent != nil && item.Agent.State == AgentQueued && item.DoneAt == nil
+		return item.Agent != nil && item.Agent.State == record.AgentQueued && item.DoneAt == nil
 	})
 }

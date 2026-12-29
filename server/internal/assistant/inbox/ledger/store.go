@@ -244,12 +244,14 @@ func (b *Book) SavePrepared(ctx context.Context, changed []*record.InboxItem, pr
 
 // SavePost stores a conversation's own item: only while the conversation is there, and also before the book holds the
 // item. prepare and finish are SavePrepared's.
-func (b *Book) SavePost(ctx context.Context, machine, session string, it *record.InboxItem, prepare func(*record.InboxItem) *record.InboxItem, finish func(map[string]bool)) map[string]bool {
-	return b.write(ctx, []*record.InboxItem{it}, saveOptions{prepare: prepare, finish: finish, from: [2]string{machine, session}, post: true})
+func (b *Book) SavePost(ctx context.Context, machine, session string, it *record.InboxItem, prepare func(*Step, *record.InboxItem) *record.InboxItem, finish func(*Step, map[string]bool)) map[string]bool {
+	step := &Step{b: b}
+	return b.write(ctx, []*record.InboxItem{it}, saveOptions{prepare: func(row *record.InboxItem) *record.InboxItem { return prepare(step, row) },
+		finish: func(failed map[string]bool) { finish(step, failed) }, from: [2]string{machine, session}, post: true})
 }
 
 // saveMerged stores the rows of a merge in one transaction or none; before is what they were. The caller holds the
-// saves (HoldSaves), taken before it changed any of them, and saveMerged lets them go.
+// saves (holdSaves), taken before it changed any of them, and saveMerged lets them go.
 func (b *Book) saveMerged(ctx context.Context, changed []*record.InboxItem, before map[string]record.InboxItem, undo func(map[string]bool)) map[string]bool {
 	return b.write(ctx, changed, saveOptions{finish: undo, merge: before})
 }
@@ -278,11 +280,11 @@ func (b *Book) saveTimed(ctx context.Context, w *Write, what string, receipt *in
 	return b.write(ctx, ItemsOf(ws), saveOptions{finish: b.UndoWrites(ws, what), receipt: receipt, guard: w})
 }
 
-// HoldSaves lets the caller change items and store them (saveMerged) with no other save in between.
-func (b *Book) HoldSaves() { b.saving.Lock() }
+// holdSaves lets the caller change items and store them (saveMerged) with no other save in between.
+func (b *Book) holdSaves() { b.saving.Lock() }
 
-// ReleaseSaves ends HoldSaves for a caller that has nothing to store.
-func (b *Book) ReleaseSaves() { b.saving.Unlock() }
+// releaseSaves ends holdSaves for a caller that has nothing to store.
+func (b *Book) releaseSaves() { b.saving.Unlock() }
 
 // saveOptions is what a save does besides storing the changed items.
 type saveOptions struct {

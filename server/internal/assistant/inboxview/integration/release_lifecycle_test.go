@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 )
 
 func TestReleaseCorrelationLifecycle(t *testing.T) {
@@ -50,7 +50,7 @@ func TestReleaseCorrelationLifecycle(t *testing.T) {
 	if len(sv.MergedFrom) != 1 || sv.Connector.ReleaseEntity == nil {
 		t.Fatal("restart lost merge membership or the entity")
 	}
-	request[assistant.InboxItem](t, restarted, "POST", "/api/v1/inbox/"+survivor+"/done", `{"done":true}`, "", 200)
+	request[record.InboxItem](t, restarted, "POST", "/api/v1/inbox/"+survivor+"/done", `{"done":true}`, "", 200)
 	bot.Last = "after-done"
 	bot.At = now.Add(3 * time.Second)
 	collectRelease(t, restarted, "messenger", bot)
@@ -138,7 +138,7 @@ func TestReleaseMigrationDoesNotReplayAndOldPeerKeepsCompletion(t *testing.T) {
 	if got.Count != count || got.Connector.ReleaseEntity == nil {
 		t.Fatalf("migration replayed a saved event: count %d -> %d", count, got.Count)
 	}
-	request[assistant.InboxItem](t, s, "POST", "/api/v1/inbox/"+old.ID+"/done", `{"done":true}`, "", 200)
+	request[record.InboxItem](t, s, "POST", "/api/v1/inbox/"+old.ID+"/done", `{"done":true}`, "", 200)
 	// Read elsewhere is the connector's own fact, supplied on its newest move.
 	read := original
 	read.Last = "read-elsewhere"

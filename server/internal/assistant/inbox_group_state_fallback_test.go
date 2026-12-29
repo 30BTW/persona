@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/connector"
 )
 
@@ -29,7 +30,7 @@ func TestInboxGroupStateFallbackReopensHandledEvent(t *testing.T) {
 		t.Fatalf("reopened event %+v", item)
 	}
 	kinds := chainKinds(item)
-	if len(kinds) < 2 || kinds[0] != ChainReceived || kinds[1] != ChainReopened {
+	if len(kinds) < 2 || kinds[0] != record.ChainReceived || kinds[1] != ChainReopened {
 		t.Fatalf("chain %v", kinds)
 	}
 	if len(h.Service.inbox.look().Items()) != 2 || h.Service.inbox.look().Items()["lark:F1:1060"] != nil {

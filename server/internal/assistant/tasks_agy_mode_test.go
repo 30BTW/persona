@@ -15,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/agentprompt"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -677,7 +678,7 @@ func TestAgyModeSecurityGuardrails(t *testing.T) {
 
 		// 5. Inbox item agent session (even without origin book entry) and literal "inbox" are blocked.
 		s.inbox.Hold()
-		s.inbox.look().Items()["item-1"] = &InboxItem{ID: "item-1", Agent: &InboxAgent{SessionID: "inbox-agent-sess"}}
+		s.inbox.look().Items()["item-1"] = &record.InboxItem{ID: "item-1", Agent: &record.InboxAgent{SessionID: "inbox-agent-sess"}}
 		s.inbox.Release()
 		putTodo(s, Todo{ID: "todo_inbox_item", Origin: "inbox-agent-sess"})
 		viaItem := agyDefaultsTask()

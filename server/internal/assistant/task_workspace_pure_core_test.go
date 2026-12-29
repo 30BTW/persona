@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	directionowner "github.com/nwverse/persona/server/internal/assistant/conversation/direction"
+	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
@@ -293,7 +294,7 @@ func testPureCoreLarkInbox(t *testing.T) {
 	if found, err := st.TodoOfThread(t.Context(), "feishu", chat, thread); err != nil || found != string(target.ID) {
 		t.Fatalf("Lark topic maps to %q (%v), want %s", found, err, target.ID)
 	}
-	ref := assistantwire.ExternalRef{Provider: "lark", Container: externalNode("chat", chat), Item: externalNode("thread", thread)}
+	ref := assistantwire.ExternalRef{Provider: "lark", Container: inboxview.ExternalNode("chat", chat), Item: inboxview.ExternalNode("thread", thread)}
 	f.bind(t, ref, target, externalRealtime())
 	source := assistantwire.InboxSource{ID: "larkcli", Things: []connector.InboxThing{{
 		Thread: "larkcli:chat:" + chat + ":thread:" + thread, Last: "om_release_update",

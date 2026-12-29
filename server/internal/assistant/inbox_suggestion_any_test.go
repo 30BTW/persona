@@ -31,20 +31,20 @@ func sayAnythingHub(t *testing.T) (*inboxHub, *extensionLark) {
 
 // sayItem is an open Needs you event, id sayAnything:0, with no suggestion and no queued work. state is its handling
 // state ("" for none); withConversation binds s2 as its processing conversation.
-func sayItem(t *testing.T, h *inboxHub, id, state string, withConversation bool) *InboxItem {
+func sayItem(t *testing.T, h *inboxHub, id, state string, withConversation bool) *record.InboxItem {
 	t.Helper()
 	now := time.Now()
-	it := &InboxItem{ID: id, Source: "lark", Kind: KindDM, Account: "feishu", Title: "张三", Sender: "张三",
-		Last: "200", Count: 1, StartedAt: now.Add(-time.Minute), UpdatedAt: now.Add(-time.Minute), Tier: TierAction, TriagedAt: "200",
+	it := &record.InboxItem{ID: id, Source: "lark", Kind: KindDM, Account: "feishu", Title: "张三", Sender: "张三",
+		Last: "200", Count: 1, StartedAt: now.Add(-time.Minute), UpdatedAt: now.Add(-time.Minute), Tier: record.TierAction, TriagedAt: "200",
 		Summary: "张三问报价", Context: "张三：周五前能给报价吗？", Lark: &InboxLark{AccountID: 1, FeedID: "f1", StartPosition: "200"}}
 	h.Service.inbox.Hold()
 	h.Service.inbox.look().Items()[it.ID] = it
-	it.Agent = &InboxAgent{Of: it.Last}
+	it.Agent = &record.InboxAgent{Of: it.Last}
 	if state != "" {
 		it.SetHandling(state, "", now)
 	}
 	if withConversation {
-		it.Agent.State, it.Agent.MachineID, it.Agent.SessionID = AgentRunning, "server", "s2"
+		it.Agent.State, it.Agent.MachineID, it.Agent.SessionID = record.AgentRunning, "server", "s2"
 		it.Handling.MachineID, it.Handling.SessionID = "server", "s2"
 	}
 	h.Service.inbox.Release()
@@ -58,19 +58,19 @@ func sayItem(t *testing.T, h *inboxHub, id, state string, withConversation bool)
 // woken.
 func TestInboxSayAnythingOnWaitingItem(t *testing.T) {
 	h, _ := sayAnythingHub(t)
-	it := sayItem(t, h, "say:waiting", HandlingWaiting, true)
+	it := sayItem(t, h, "say:waiting", record.HandlingWaiting, true)
 	code, out := suggestionCall(t, h, it.ID, `{"version":0,"action":"instruct","text":"先问清楚什么时候要"}`)
 	if code != 200 {
 		t.Fatalf("say something with no suggestion: %d %v", code, out)
 	}
-	if out["suggestion"] != nil || out["status"] != StatusWorking || out["handling"].(map[string]any)["state"] != HandlingLooking {
+	if out["suggestion"] != nil || out["status"] != StatusWorking || out["handling"].(map[string]any)["state"] != record.HandlingLooking {
 		t.Fatalf("listed after saying something: %v", out)
 	}
 	h.Service.inbox.Hold()
 	e := it.Chain[len(it.Chain)-1]
 	state, session, open := it.Handling.State, it.Agent.SessionID, it.Open()
 	h.Service.inbox.Release()
-	if e.Kind != ChainInstructed || e.Detail != "先问清楚什么时候要" || state != HandlingLooking || session != "s2" || !open {
+	if e.Kind != ChainInstructed || e.Detail != "先问清楚什么时候要" || state != record.HandlingLooking || session != "s2" || !open {
 		t.Fatalf("chain %+v, handling %s, conversation %q, open %v", e, state, session, open)
 	}
 	toldConv(t, h, "先问清楚什么时候要")
@@ -78,7 +78,7 @@ func TestInboxSayAnythingOnWaitingItem(t *testing.T) {
 
 // From a failed turn and from a running Agent too: both go back to looking on the same conversation.
 func TestInboxSayAnythingFromFailedAndAgent(t *testing.T) {
-	for _, state := range []string{HandlingFailed, HandlingAgent} {
+	for _, state := range []string{HandlingFailed, record.HandlingAgent} {
 		t.Run(state, func(t *testing.T) {
 			h, _ := sayAnythingHub(t)
 			it := sayItem(t, h, "say:"+state, state, true)
@@ -89,7 +89,7 @@ func TestInboxSayAnythingFromFailedAndAgent(t *testing.T) {
 			h.Service.inbox.Hold()
 			next, last := it.Handling.State, it.Chain[len(it.Chain)-1].Kind
 			h.Service.inbox.Release()
-			if next != HandlingLooking || last != ChainInstructed {
+			if next != record.HandlingLooking || last != ChainInstructed {
 				t.Fatalf("%s: handling %s, chain %v", state, next, last)
 			}
 			toldConv(t, h, "换个问法")
@@ -110,7 +110,7 @@ func TestInboxSayAnythingStartsAConversation(t *testing.T) {
 		t.Fatalf("say something with no conversation: %d %v", code, out)
 	}
 	h.Service.inbox.Hold()
-	queued := it.Agent.State == AgentQueued && it.Agent.SessionID == "" && it.Agent.Wake
+	queued := it.Agent.State == record.AgentQueued && it.Agent.SessionID == "" && it.Agent.Wake
 	pending := len(it.Agent.Pending)
 	h.Service.inbox.Release()
 	if !queued || pending == 0 {
@@ -120,7 +120,7 @@ func TestInboxSayAnythingStartsAConversation(t *testing.T) {
 	h.Service.inbox.Hold()
 	session, state := it.Agent.SessionID, it.Handling.State
 	h.Service.inbox.Release()
-	if session == "" || state != HandlingLooking {
+	if session == "" || state != record.HandlingLooking {
 		t.Fatalf("no conversation was started: %q %s", session, state)
 	}
 	first := h.f.lastSend(t)["text"].(string)
@@ -133,7 +133,7 @@ func TestInboxSayAnythingStartsAConversation(t *testing.T) {
 // and starts nothing.
 func TestInboxSayAnythingRespectsConcurrency(t *testing.T) {
 	h, _ := sayAnythingHub(t)
-	busy := sayItem(t, h, "say:busy", HandlingLooking, true)
+	busy := sayItem(t, h, "say:busy", record.HandlingLooking, true)
 	it := sayItem(t, h, "say:queued", "", false)
 	h.Service.inbox.handing.Lock()
 	defer h.Service.inbox.handing.Unlock()
@@ -145,7 +145,7 @@ func TestInboxSayAnythingRespectsConcurrency(t *testing.T) {
 	h.Service.inbox.Hold()
 	session, state, held := it.Agent.SessionID, it.Agent.State, busy.Agent.SessionID
 	h.Service.inbox.Release()
-	if h.f.startCount() != starts || session != "" || state != AgentQueued || held != "s2" {
+	if h.f.startCount() != starts || session != "" || state != record.AgentQueued || held != "s2" {
 		t.Fatalf("past the limit: %d starts (was %d), session %q, state %s, busy %q", h.f.startCount(), starts, session, state, held)
 	}
 }
@@ -153,7 +153,7 @@ func TestInboxSayAnythingRespectsConcurrency(t *testing.T) {
 // Still stale or done: with no suggestion only version 0 instruct is taken; a done event is closed.
 func TestInboxSayAnythingStaleAndDone(t *testing.T) {
 	h, _ := sayAnythingHub(t)
-	it := sayItem(t, h, "say:stale", HandlingWaiting, true)
+	it := sayItem(t, h, "say:stale", record.HandlingWaiting, true)
 	for _, body := range []string{
 		`{"version":3,"action":"instruct","text":"x"}`,
 		`{"version":0,"action":"confirm"}`,
@@ -164,7 +164,7 @@ func TestInboxSayAnythingStaleAndDone(t *testing.T) {
 		}
 	}
 	h.Service.inbox.Hold()
-	unchanged := it.Handling.State == HandlingWaiting && len(it.Chain) == 0 && !it.Agent.Wake
+	unchanged := it.Handling.State == record.HandlingWaiting && len(it.Chain) == 0 && !it.Agent.Wake
 	h.Service.inbox.Release()
 	if !unchanged {
 		t.Fatalf("a refused request changed the event: %+v %v", it.Handling, chainKinds(it))
@@ -183,7 +183,7 @@ func TestInboxSayAnythingStaleOnAnOldDraft(t *testing.T) {
 	at := time.Now().Add(-time.Hour)
 	it := sayItem(t, h, "say:draft", "", false)
 	h.Service.inbox.Hold()
-	it.Agent.State, it.Agent.Draft, it.Agent.DraftedAt = AgentDrafted, "旧的草稿", &at
+	it.Agent.State, it.Agent.Draft, it.Agent.DraftedAt = record.AgentDrafted, "旧的草稿", &at
 	g := record.CurrentSuggestion(it)
 	h.Service.inbox.Release()
 	if g == nil || g.Version != 1 {
@@ -198,12 +198,12 @@ func TestInboxSayAnythingStaleOnAnOldDraft(t *testing.T) {
 // 403, not a crash.
 func TestInboxSayAnythingWatch(t *testing.T) {
 	h, _ := sayAnythingHub(t)
-	it := sayItem(t, h, "say:watch", HandlingWaiting, true)
+	it := sayItem(t, h, "say:watch", record.HandlingWaiting, true)
 	if code, _ := suggestionCall(t, h, it.ID, `{"version":0,"action":"instruct","text":"先问时间"}`, roleAnswer); code != 403 {
 		t.Fatalf("the watch said something: %d", code)
 	}
 	h.Service.inbox.Hold()
-	still := it.Handling.State == HandlingWaiting && len(it.Chain) == 0
+	still := it.Handling.State == record.HandlingWaiting && len(it.Chain) == 0
 	h.Service.inbox.Release()
 	if !still {
 		t.Fatalf("a refused watch request changed the event: %+v", it.Handling)

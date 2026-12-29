@@ -10,6 +10,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kb"
@@ -53,7 +54,7 @@ func TestSnapshotFollowingDisabledOmitsSectionAndItemTitles(t *testing.T) {
 	h := newInboxHub(t)
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = false })
 	waiting := followingReviewItem("gate-disabled", &InboxFollow{Who: "对方", Next: "再问一次"},
-		&InboxHandling{State: HandlingWaiting}, TierAction)
+		&InboxHandling{State: record.HandlingWaiting}, record.TierAction)
 	h.putItems(waiting)
 
 	text := followingGateSnapshot(t, h)

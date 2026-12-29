@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxread"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
@@ -125,7 +126,7 @@ func (s *Service) inboxScopeOf(ctx context.Context, id modapi.InboxScopeID) (inb
 // inboxScopedResponse is GET /api/v1/inbox?scope's answer: the list's, with the scope it was narrowed to.
 type inboxScopedResponse struct {
 	AsOf          time.Time                         `json:"as_of"`
-	Items         []InboxItem                       `json:"items"`
+	Items         []record.InboxItem                `json:"items"`
 	Scope         inboxScopeAnswer                  `json:"scope"`
 	StoredSources *assistantwire.InboxStoredSources `json:"stored_sources,omitempty"`
 	Triage        InboxTriage                       `json:"triage"`

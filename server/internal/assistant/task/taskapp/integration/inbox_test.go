@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
@@ -105,7 +106,7 @@ func TestInboxTaskRoutes(t *testing.T) {
 	past := now.Add(-72 * time.Hour)
 	pr := w.ExternalRef{Provider: "github", Container: w.ExternalRefNode{Kind: "repository", ID: "example/project"},
 		Item: w.ExternalRefNode{Kind: "pull_request", ID: "12"}}
-	items := []assistant.InboxItem{
+	items := []record.InboxItem{
 		{ID: "review-one", Source: "github", Title: "Check the release", Summary: "A review is ready", UpdatedAt: now, Last: "review:1",
 			ExternalPath: []w.ExternalRef{pr}, Connector: &assistant.InboxConnector{URL: "https://github.com/example/project/pull/12#pullrequestreview-1"}},
 		{ID: "review-two", Source: "github", Title: "Older review", Summary: "Previous discussion", UpdatedAt: past, Last: "review:2",
@@ -153,7 +154,7 @@ func TestInboxTaskRoutes(t *testing.T) {
 		t.Fatalf("local note should have an Inbox reference: %+v", link)
 	}
 	type inboxDetail struct {
-		assistant.InboxItem
+		record.InboxItem
 		w.InboxItemProjection
 	}
 	show := func(id string) inboxDetail {

@@ -13,6 +13,9 @@ import (
 
 const recapMax = 600
 
+// TierRev is the revision of the tier criteria (prompts/inbox/tiers.md): every tiering stamps it on the item.
+const TierRev = 4
+
 // TitleByAssistant is title_by for a title the processing conversation gave.
 const TitleByAssistant = "assistant"
 

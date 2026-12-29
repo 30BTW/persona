@@ -4,6 +4,7 @@ package assistant
 
 import (
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"strings"
 	"testing"
 	"time"
@@ -124,7 +125,7 @@ func TestTaskPlanInboxExplicitSourceRespectsHandoffPolicy(t *testing.T) {
 			t.Run(strings.Join(kinds, "+")+"/"+eligible, func(t *testing.T) {
 				const conversation = "inbox-auto-policy"
 				s, f := newTaskService(t)
-				var excluded []*InboxItem
+				var excluded []*record.InboxItem
 				for _, kind := range kinds {
 					it := taskInboxItem(t, s, "example:"+kind, "box", conversation)
 					s.inbox.Hold()

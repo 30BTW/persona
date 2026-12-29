@@ -36,14 +36,14 @@ func inboxBridge(name string) bool {
 func inboxCore(name string) bool { return strings.HasPrefix(name, "inbox") && !inboxBridge(name) }
 
 // inboxBookBridge are the bridge's files that reach the book, by name: they read items and write task links onto them
-// under the book's lock (the plan's section 3.1). S7 renames them (task_inbox_*, todo_inbox): rename the entry with its
+// (the plan's section 3.1); its links it keeps through Service.inboxLinks (task/inboxlink). S7 renames them
+// (task_inbox_*, todo_inbox): rename the entry with its
 // file and add none. They leave the list when S9 gives the bridge the Links surface. Never add one.
 var inboxBookBridge = []string{
 	"inbox_task_links.go",
 	"inbox_task_recheck.go",
 	"inbox_todo.go",
 	"supervise_inbox.go",
-	"tasks_inbox.go",
 }
 
 // inboxBookReaders are the other files that reach the book today (the plan's section 1), each with how many places it
@@ -54,10 +54,8 @@ var inboxBookReaders = map[string]struct {
 	sites int
 	seam  string
 }{
-	"context.go":               {3, "followingInboxItems: the Reader's following items"},
-	"origins.go":               {1, "gatherOriginEvidence: the Reader's origin evidence"},
-	"service.go":               {2, "the inbox field, and s.inbox.lang until the #8584 repair PRs land (step S4)"},
-	"tasks_draft_decisions.go": {5, "the Reader's card-send lock and item copy (deferred from step S3)"},
+	"service.go":               {1, "the inbox field, and s.inbox.lang until the #8584 repair PRs land (step S4)"},
+	"tasks_draft_decisions.go": {2, "the Reader's card-send lock and item copy (deferred from step S3)"},
 }
 
 // inboxBookOpenPRs are files open PRs add that reach the book, with their counts, so that those PRs merge without
@@ -67,8 +65,7 @@ var inboxBookOpenPRs = map[string]struct {
 	sites int
 	seam  string
 }{
-	"outbound_messages.go":    {1, "#9782: autoSendSuggestion reads an item under the book's lock; the Reader's item copy"},
-	"tasks_inbox_existing.go": {2, "#9744: the task bridge links an existing task's item, as tasks_inbox.go does"},
+	"outbound_messages.go": {1, "#9782: autoSendSuggestion reads an item under the book's lock; the Reader's item copy"},
 }
 
 const inboxBookHint = "reach the Inbox through a method of the Inbox core (an inbox*.go file) instead: the Reader " +

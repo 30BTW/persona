@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -18,7 +19,7 @@ import (
 
 // newInboxAgentStoppedHub has one open item, its processing conversation s1, and a linked child Agent on box.
 // Handoff passes are held so a test only observes the stop it drives, not an unrelated sweep.
-func newInboxAgentStoppedHub(t *testing.T) (*inboxHub, *InboxItem, proto.Session) {
+func newInboxAgentStoppedHub(t *testing.T) (*inboxHub, *record.InboxItem, proto.Session) {
 	t.Helper()
 	h, _, it := handledHub(t)
 	h.Service.inbox.handing.Lock()
@@ -31,7 +32,7 @@ func newInboxAgentStoppedHub(t *testing.T) (*inboxHub, *InboxItem, proto.Session
 	return h, it, sess
 }
 
-func inboxAgentStoppedCount(it *InboxItem) int {
+func inboxAgentStoppedCount(it *record.InboxItem) int {
 	n := 0
 	for _, e := range it.Chain {
 		if e.Kind == ChainAgentStopped {
@@ -41,7 +42,7 @@ func inboxAgentStoppedCount(it *InboxItem) int {
 	return n
 }
 
-func latestInboxAgentStop(t *testing.T, it *InboxItem) InboxChainEntry {
+func latestInboxAgentStop(t *testing.T, it *record.InboxItem) record.InboxChainEntry {
 	t.Helper()
 	for i := len(it.Chain) - 1; i >= 0; i-- {
 		if it.Chain[i].Kind == ChainAgentStopped {
@@ -49,10 +50,10 @@ func latestInboxAgentStop(t *testing.T, it *InboxItem) InboxChainEntry {
 		}
 	}
 	t.Fatal("no agent_stopped entry")
-	return InboxChainEntry{}
+	return record.InboxChainEntry{}
 }
 
-func inboxAgentStoppedSnapshot(t *testing.T, h *inboxHub, it *InboxItem) InboxItem {
+func inboxAgentStoppedSnapshot(t *testing.T, h *inboxHub, it *record.InboxItem) record.InboxItem {
 	t.Helper()
 	h.Service.inbox.Hold()
 	raw, err := json.Marshal(it)
@@ -60,7 +61,7 @@ func inboxAgentStoppedSnapshot(t *testing.T, h *inboxHub, it *InboxItem) InboxIt
 	if err != nil {
 		t.Fatal(err)
 	}
-	var snapshot InboxItem
+	var snapshot record.InboxItem
 	if err := json.Unmarshal(raw, &snapshot); err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +97,7 @@ func TestInboxAgentStoppedRecordsAndWakesOnce(t *testing.T) {
 		e.Text != "Agent 停了" || e.Detail != sess.LastText || e.TurnAt == nil || !e.TurnAt.Equal(sess.UpdatedAt) {
 		t.Fatalf("stop entry: %+v", e)
 	}
-	if snapshot.Handling.State != HandlingLooking || snapshot.Agent.StartedAt == nil {
+	if snapshot.Handling.State != record.HandlingLooking || snapshot.Agent.StartedAt == nil {
 		t.Fatalf("handling did not return to the conversation: %+v %+v", snapshot.Handling, snapshot.Agent)
 	}
 	for i, entry := range snapshot.Listed().Chain {
@@ -159,7 +160,7 @@ func TestInboxAgentStoppedWaitsForMoreWork(t *testing.T) {
 			if got := inboxAgentStoppedCount(it); got != 0 {
 				t.Fatalf("recorded %d stops while more work was pending", got)
 			}
-			if it.Handling.State != HandlingAgent || len(h.f.sentToAgents()) != 0 {
+			if it.Handling.State != record.HandlingAgent || len(h.f.sentToAgents()) != 0 {
 				t.Fatalf("unexpected wake: %+v, sent %v", it.Handling, h.f.sentToAgents())
 			}
 		})
@@ -191,9 +192,9 @@ func TestInboxAgentStoppedAfterWorkingAgain(t *testing.T) {
 
 func TestInboxAgentStopDedupUsesOnlyNodeTime(t *testing.T) {
 	turn := time.Date(2026, 11, 13, 10, 0, 0, 0, time.UTC)
-	it := &InboxItem{Chain: []InboxChainEntry{
-		{Kind: ChainAgent, At: turn.Add(time.Hour), Link: &InboxChainLink{Type: LinkSession, MachineID: "box", SessionID: "s-sub"}},
-		{Kind: ChainAgentStopped, At: turn.Add(2 * time.Hour), TurnAt: &turn, Link: &InboxChainLink{Type: LinkSession, MachineID: "box", SessionID: "s-sub"}},
+	it := &record.InboxItem{Chain: []record.InboxChainEntry{
+		{Kind: ChainAgent, At: turn.Add(time.Hour), Link: &record.InboxChainLink{Type: LinkSession, MachineID: "box", SessionID: "s-sub"}},
+		{Kind: ChainAgentStopped, At: turn.Add(2 * time.Hour), TurnAt: &turn, Link: &record.InboxChainLink{Type: LinkSession, MachineID: "box", SessionID: "s-sub"}},
 	}}
 	sess := proto.Session{MachineID: "box", SessionID: "s-sub", UpdatedAt: turn}
 	if linked, duplicate := it.AgentStopKnown(sess); !linked || !duplicate {
@@ -232,8 +233,8 @@ func TestInboxAgentStoppedDeduplicatesAfterItemReload(t *testing.T) {
 func TestInboxAgentStoppedIsDeduplicatedPerItem(t *testing.T) {
 	h, first, sess := newInboxAgentStoppedHub(t)
 	second := actionItem("second-item", time.Now())
-	second.Chain = []InboxChainEntry{{Kind: ChainAgent, At: time.Now(),
-		Link: &InboxChainLink{Type: LinkSession, MachineID: "box", SessionID: "s-sub"}}}
+	second.Chain = []record.InboxChainEntry{{Kind: ChainAgent, At: time.Now(),
+		Link: &record.InboxChainLink{Type: LinkSession, MachineID: "box", SessionID: "s-sub"}}}
 	h.Service.inbox.Hold()
 	h.Service.inbox.look().Items()[second.ID] = second
 	h.Service.inbox.Release()
@@ -271,7 +272,7 @@ func TestInboxAgentStoppedWithTwinOffOnlyRecords(t *testing.T) {
 	h, it, _ := newInboxAgentStoppedHub(t)
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = false })
 	h.Service.inboxAgentTurnSettled(context.Background(), "box", "s-sub")
-	if got := inboxAgentStoppedCount(it); got != 1 || it.Handling.State != HandlingAgent || len(h.f.sentToAgents()) != 0 {
+	if got := inboxAgentStoppedCount(it); got != 1 || it.Handling.State != record.HandlingAgent || len(h.f.sentToAgents()) != 0 {
 		t.Fatalf("disabled twin: stops %d, handling %+v, sent %v", got, it.Handling, h.f.sentToAgents())
 	}
 }
@@ -308,7 +309,7 @@ func TestInboxAgentSweepSessionStates(t *testing.T) {
 				if it.Handling.State != HandlingFailed || it.Agent.State != AgentFailed || inboxAgentStoppedCount(it) != 0 {
 					t.Fatalf("missing session did not get the bounded timeout: handling %+v, agent %+v, chain %+v", it.Handling, it.Agent, it.Chain)
 				}
-			} else if it.Handling.State != HandlingAgent || it.Agent.State == AgentFailed || inboxAgentStoppedCount(it) != 0 {
+			} else if it.Handling.State != record.HandlingAgent || it.Agent.State == AgentFailed || inboxAgentStoppedCount(it) != 0 {
 				t.Fatalf("sweep settled a working session: handling %+v, agent %+v, chain %+v", it.Handling, it.Agent, it.Chain)
 			}
 		})
@@ -332,7 +333,7 @@ func TestInboxAgentSweepRepairsAMissedStop(t *testing.T) {
 	it.Agent.StartedAt = &started
 	h.Service.sweepInboxAgents(context.Background(), InboxAgentConfig{Enabled: true}, time.Now())
 	snapshot := inboxAgentStoppedSnapshot(t, h, it)
-	if got := inboxAgentStoppedCount(&snapshot); got != 1 || snapshot.Handling.State != HandlingLooking {
+	if got := inboxAgentStoppedCount(&snapshot); got != 1 || snapshot.Handling.State != record.HandlingLooking {
 		t.Fatalf("sweep did not repair the stop: stops %d, handling %+v", got, snapshot.Handling)
 	}
 	toldConv(t, h, sess.LastText)
@@ -350,19 +351,19 @@ func TestInboxAgentSweepRetriesAnUndoneStop(t *testing.T) {
 		h.Service.setStore(previousStore)
 	})
 	h.Service.sweepInboxAgents(context.Background(), InboxAgentConfig{Enabled: true}, time.Now())
-	if it.Handling.State != HandlingAgent || it.Agent.State == AgentFailed || inboxAgentStoppedCount(it) != 0 || len(h.f.sentToAgents()) != 0 {
+	if it.Handling.State != record.HandlingAgent || it.Agent.State == AgentFailed || inboxAgentStoppedCount(it) != 0 || len(h.f.sentToAgents()) != 0 {
 		t.Fatalf("an undone stop became a timeout: handling %+v, agent %+v, chain %+v", it.Handling, it.Agent, it.Chain)
 	}
 	h.Service.sweepInboxAgents(context.Background(), InboxAgentConfig{Enabled: true}, time.Now())
 	snapshot := inboxAgentStoppedSnapshot(t, h, it)
-	if got := inboxAgentStoppedCount(&snapshot); got != 1 || snapshot.Handling.State != HandlingLooking {
+	if got := inboxAgentStoppedCount(&snapshot); got != 1 || snapshot.Handling.State != record.HandlingLooking {
 		t.Fatalf("the next sweep did not retry the stop: stops %d, handling %+v", got, snapshot.Handling)
 	}
 	toldConv(t, h, sess.LastText)
 }
 
 func TestGoldenInboxAgentStoppedNotes(t *testing.T) {
-	n := inboxNote{Name: prompts.NoteAgentStopped, Machine: "box", Session: "s-sub", Text: "the example is fixed"}
+	n := record.InboxNote{Name: prompts.NoteAgentStopped, Machine: "box", Session: "s-sub", Text: "the example is fixed"}
 	golden(t, "inbox_handling.agent_stopped", renderNote(n, "Example user"))
 	n.Failed, n.Text = true, "API Error: example failed"
 	golden(t, "inbox_handling.agent_stopped_failed", renderNote(n, "Example user"))
@@ -370,26 +371,26 @@ func TestGoldenInboxAgentStoppedNotes(t *testing.T) {
 
 // wakeSlotsAgentTestBusy adds a persisted conversation that already occupies the only looking slot. Its content has
 // already been escalated, so a handoff pass cannot turn it into a second, new-message wake.
-func wakeSlotsAgentTestBusy(t *testing.T, h *inboxHub) *InboxItem {
+func wakeSlotsAgentTestBusy(t *testing.T, h *inboxHub) *record.InboxItem {
 	t.Helper()
 	now := time.Now().UTC()
 	busy := actionItem("wake-slots-busy", now)
-	busy.Agent = &InboxAgent{State: AgentRunning, MachineID: "server", SessionID: "wake-slots-busy-session", Of: busy.Last, StartedAt: &now}
+	busy.Agent = &record.InboxAgent{State: record.AgentRunning, MachineID: "server", SessionID: "wake-slots-busy-session", Of: busy.Last, StartedAt: &now}
 	h.Service.inbox.Hold()
 	h.Service.inbox.look().Items()[busy.ID] = busy
-	busy.SetHandling(HandlingLooking, "", now)
+	busy.SetHandling(record.HandlingLooking, "", now)
 	h.Service.inbox.Release()
-	if failed := h.Service.saveInbox(context.Background(), []*InboxItem{busy}); failed[busy.ID] {
+	if failed := h.Service.inbox.Save(context.Background(), []*record.InboxItem{busy}); failed[busy.ID] {
 		t.Fatal("the busy conversation was not persisted")
 	}
 	return busy
 }
 
-func wakeSlotsAgentTestStoredItem(t *testing.T, h *inboxHub, id string) InboxItem {
+func wakeSlotsAgentTestStoredItem(t *testing.T, h *inboxHub, id string) record.InboxItem {
 	t.Helper()
-	var found *InboxItem
+	var found *record.InboxItem
 	err := h.st.InboxItems(context.Background(), time.Now().Add(-ledger.ForgetAfter), func(raw []byte) error {
-		var it InboxItem
+		var it record.InboxItem
 		if json.Unmarshal(raw, &it) == nil && it.ID == id {
 			copy := it
 			found = &copy
@@ -405,8 +406,8 @@ func wakeSlotsAgentTestStoredItem(t *testing.T, h *inboxHub, id string) InboxIte
 	return *found
 }
 
-func wakeSlotsAgentTestStopEntries(it *InboxItem) []InboxChainEntry {
-	var out []InboxChainEntry
+func wakeSlotsAgentTestStopEntries(it *record.InboxItem) []record.InboxChainEntry {
+	var out []record.InboxChainEntry
 	for _, entry := range it.Chain {
 		if entry.Kind == ChainAgentStopped {
 			out = append(out, entry)
@@ -415,8 +416,8 @@ func wakeSlotsAgentTestStopEntries(it *InboxItem) []InboxChainEntry {
 	return out
 }
 
-func wakeSlotsAgentTestStopNotes(it *InboxItem) []inboxNote {
-	var out []inboxNote
+func wakeSlotsAgentTestStopNotes(it *record.InboxItem) []record.InboxNote {
+	var out []record.InboxNote
 	if it.Agent == nil {
 		return nil
 	}
@@ -440,7 +441,7 @@ func wakeSlotsAgentTestDeliveries(h *inboxHub, detail string) int {
 
 // wakeSlotsAgentTestAssertDeferred checks the durable record, not merely the in-memory callback result. At full
 // capacity the stop and its complete notification wait for another pass; the item must not join the looking count yet.
-func wakeSlotsAgentTestAssertDeferred(t *testing.T, h *inboxHub, it *InboxItem, sess proto.Session) {
+func wakeSlotsAgentTestAssertDeferred(t *testing.T, h *inboxHub, it *record.InboxItem, sess proto.Session) {
 	t.Helper()
 	if got := wakeSlotsAgentTestDeliveries(h, sess.LastText); got != 0 {
 		t.Fatalf("Agent-stop wake was delivered %d times at full capacity", got)
@@ -462,29 +463,29 @@ func wakeSlotsAgentTestAssertDeferred(t *testing.T, h *inboxHub, it *InboxItem, 
 	if note.Text != sess.LastText || note.Machine != sess.MachineID || note.Session != sess.SessionID {
 		t.Fatalf("persisted Agent-stop notification lost its content: %+v", note)
 	}
-	if stored.Handling == nil || stored.Handling.State == HandlingLooking {
+	if stored.Handling == nil || stored.Handling.State == record.HandlingLooking {
 		t.Fatalf("deferred Agent-stop wake joined the looking conversations at full capacity: %+v", stored.Handling)
 	}
 }
 
-func wakeSlotsAgentTestRelease(t *testing.T, h *inboxHub, busy *InboxItem) {
+func wakeSlotsAgentTestRelease(t *testing.T, h *inboxHub, busy *record.InboxItem) {
 	t.Helper()
 	h.Service.inbox.Hold()
-	busy.SetHandling(HandlingWaiting, "", time.Now().UTC())
+	busy.SetHandling(record.HandlingWaiting, "", time.Now().UTC())
 	h.Service.inbox.Release()
-	if failed := h.Service.saveInbox(context.Background(), []*InboxItem{busy}); failed[busy.ID] {
+	if failed := h.Service.inbox.Save(context.Background(), []*record.InboxItem{busy}); failed[busy.ID] {
 		t.Fatal("the released conversation was not persisted")
 	}
 }
 
-func wakeSlotsAgentTestAssertAdmitted(t *testing.T, h *inboxHub, it *InboxItem, sess proto.Session) {
+func wakeSlotsAgentTestAssertAdmitted(t *testing.T, h *inboxHub, it *record.InboxItem, sess proto.Session) {
 	t.Helper()
 	toldConv(t, h, sess.LastText)
 	if got := wakeSlotsAgentTestDeliveries(h, sess.LastText); got != 1 {
 		t.Fatalf("deferred Agent-stop notification was delivered %d times after admission, want once", got)
 	}
 	stored := wakeSlotsAgentTestStoredItem(t, h, it.ID)
-	if stored.Handling == nil || stored.Handling.State != HandlingLooking {
+	if stored.Handling == nil || stored.Handling.State != record.HandlingLooking {
 		t.Fatalf("admitted Agent-stop wake did not return the item to looking: %+v", stored.Handling)
 	}
 	if got := len(wakeSlotsAgentTestStopEntries(&stored)); got != 1 {
@@ -551,7 +552,7 @@ func TestWakeSlotsAgentTestAgentStopDeferredSurvivesRestart(t *testing.T) {
 	if reloadedItem == nil || reloadedBusy == nil {
 		t.Fatalf("restart lost the deferred item or the busy conversation: item %p, busy %p", reloadedItem, reloadedBusy)
 	}
-	if reloadedBusy.Handling == nil || reloadedBusy.Handling.State != HandlingLooking {
+	if reloadedBusy.Handling == nil || reloadedBusy.Handling.State != record.HandlingLooking {
 		t.Fatalf("restart lost the busy conversation's looking state: %+v", reloadedBusy.Handling)
 	}
 	wakeSlotsAgentTestAssertDeferred(t, restarted, reloadedItem, sess)

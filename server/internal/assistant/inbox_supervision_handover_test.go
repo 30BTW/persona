@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -42,7 +43,7 @@ func TestInboxConfirmedAgentIsSupervisedByMainAndKeepsRecap(t *testing.T) {
 		t.Fatalf("confirmed Inbox Agent ownership = origin %q, supervision %+v; want supervisor conv1", todo.Origin, todo.Supervision)
 	}
 	h.Service.inbox.Hold()
-	if it.Handling == nil || it.Handling.State != HandlingAgent {
+	if it.Handling == nil || it.Handling.State != record.HandlingAgent {
 		h.Service.inbox.Release()
 		t.Fatalf("confirmed Agent handling = %+v, want HandlingAgent", it.Handling)
 	}
@@ -61,7 +62,7 @@ func TestInboxConfirmedAgentIsSupervisedByMainAndKeepsRecap(t *testing.T) {
 		t.Fatalf("Agent stop did not ask the Inbox conversation for a recap:\n%s", told)
 	}
 	snapshot := inboxAgentStoppedSnapshot(t, h, it)
-	if snapshot.Handling == nil || snapshot.Handling.State != HandlingLooking || inboxAgentStoppedCount(&snapshot) != 1 {
+	if snapshot.Handling == nil || snapshot.Handling.State != record.HandlingLooking || inboxAgentStoppedCount(&snapshot) != 1 {
 		t.Fatalf("Agent stop bookkeeping = handling %+v, stops %d; want HandlingLooking and one stop",
 			snapshot.Handling, inboxAgentStoppedCount(&snapshot))
 	}

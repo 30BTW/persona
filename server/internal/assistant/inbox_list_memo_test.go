@@ -14,32 +14,34 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/source"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 )
 
 // memoItems are items of every shape the list writes, with the characters encoding/json escapes or replaces.
-func memoItems(now time.Time) []*InboxItem {
+func memoItems(now time.Time) []*record.InboxItem {
 	done, old := now.Add(-time.Hour), now.Add(-ledger.KeepDone-time.Hour)
 	drafted := now.Add(-2 * time.Minute)
-	return []*InboxItem{
+	return []*record.InboxItem{
 		{ID: "lark-1", Source: "lark", Kind: KindDM, Title: "<b>Tom</b> & Jerry", Preview: "line\u2028next\u2029end", Last: "m1",
 			Lark: &InboxLark{FeedID: "oc_1", AccountID: 2, OLAccount: 2, IsGroup: true, SenderID: "ou_1"}, Sender: "Tom",
-			Agent:   &InboxAgent{State: AgentDrafted, Draft: "ok <sure>", DraftedAt: &drafted, Pending: []inboxNote{{Name: "x"}}, Wake: true},
+			Agent:   &record.InboxAgent{State: record.AgentDrafted, Draft: "ok <sure>", DraftedAt: &drafted, Pending: []record.InboxNote{{Name: "x"}}, Wake: true},
 			Context: "not listed", Rules: "not listed", Meta: json.RawMessage(`{"a":1}`)},
-		{ID: "mail-1", Source: "mail", Kind: KindMail, Title: "Invoice \xff bad", Summary: "a\x00b", Last: "uid9",
-			Mail:         &InboxMail{AccountID: "acc", UIDs: []uint32{7, 9}, From: MailAddress{Name: "Ann", Email: "Ann@Example.com"}},
+		{ID: "mail-1", Source: "mail", Kind: record.KindMail, Title: "Invoice \xff bad", Summary: "a\x00b", Last: "uid9",
+			Mail:         &record.InboxMail{AccountID: "acc", UIDs: []uint32{7, 9}, From: MailAddress{Name: "Ann", Email: "Ann@Example.com"}},
 			Translations: map[string]*InboxTranslation{"en": {Subject: "S", Preview: "P", Text: "body", Of: "uid9"}, "ja": {Subject: "old", Of: "uid1"}}},
-		{ID: "gh-1", Source: "github", Kind: "pr", Title: "Fix", Last: "n1", Tier: TierFYI,
+		{ID: "gh-1", Source: "github", Kind: "pr", Title: "Fix", Last: "n1", Tier: record.TierFYI,
 			Connector: &InboxConnector{Thread: "t", Tags: []connector.Tag{{Key: connector.TagRepo, Value: "r", Name: "repo"}}},
-			Chain:     []InboxChainEntry{{Kind: ChainConcluded, Text: "done"}}, Handoffs: []InboxHandoff{{SessionID: "s", Op: "op"}}},
-		{ID: "done-1", Source: "mail", Kind: KindMail, Title: "filed", Last: "u1", DoneAt: &done, DoneBy: "user"},
-		{ID: "gone-1", Source: "mail", Kind: KindMail, Title: "filed long ago", Last: "u2", DoneAt: &old, DoneBy: "user"},
+			Chain:     []record.InboxChainEntry{{Kind: record.ChainConcluded, Text: "done"}}, Handoffs: []InboxHandoff{{SessionID: "s", Op: "op"}}},
+		{ID: "done-1", Source: "mail", Kind: record.KindMail, Title: "filed", Last: "u1", DoneAt: &done, DoneBy: "user"},
+		{ID: "gone-1", Source: "mail", Kind: record.KindMail, Title: "filed long ago", Last: "u2", DoneAt: &old, DoneBy: "user"},
 	}
 }
 
 // memoInbox is an inbox holding items, each a minute older than the one before.
-func memoInbox(t *testing.T, items []*InboxItem) *inboxHub {
+func memoInbox(t *testing.T, items []*record.InboxItem) *inboxHub {
 	t.Helper()
 	h := newInboxHub(t)
 	if err := h.Service.inboxReady(context.Background()); err != nil {
@@ -85,7 +87,7 @@ func getInbox(t *testing.T, h *inboxHub, query string) (got, want []byte) {
 func TestInboxListBytesAreWriteJSON(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
-		items []*InboxItem
+		items []*record.InboxItem
 		query string
 		n     int
 	}{
@@ -117,7 +119,7 @@ func TestInboxListEncodesOnlyChangedItems(t *testing.T) {
 	encoded := func() int {
 		b.Hold()
 		defer b.Release()
-		return b.Held().Memo().TakeEncoded()
+		return b.look().Memo().TakeEncoded()
 	}
 	get := func(want int) []byte {
 		t.Helper()
@@ -135,7 +137,7 @@ func TestInboxListEncodesOnlyChangedItems(t *testing.T) {
 	it := b.look().Items()["lark-1"]
 	it.Summary = "changed"
 	b.Release()
-	h.Service.saveInbox(context.Background(), []*InboxItem{it})
+	h.Service.inbox.Save(context.Background(), []*record.InboxItem{it})
 	if body := get(1); !bytes.Contains(body, []byte(`"summary":"changed"`)) {
 		t.Fatalf("the saved change is not listed: %s", body)
 	}
@@ -150,7 +152,7 @@ func TestInboxListEncodesOnlyChangedItems(t *testing.T) {
 	}
 
 	b.Hold()
-	b.look().Items()["gh-1"] = &InboxItem{ID: "gh-1", Source: "github", Kind: "pr", Title: "Replaced", Last: "n2", UpdatedAt: time.Now(),
+	b.look().Items()["gh-1"] = &record.InboxItem{ID: "gh-1", Source: "github", Kind: "pr", Title: "Replaced", Last: "n2", UpdatedAt: time.Now(),
 		Connector: &InboxConnector{Thread: "t"}}
 	b.Drop("mail-1")
 	b.Release()
@@ -166,8 +168,8 @@ func TestInboxListEncodesOnlyChangedItems(t *testing.T) {
 // event a group append moved (saved after the batch's other appends), an Agent a handed-off conversation started
 // (saved after the start returns), an event's conversation being started (saved after the node answers).
 func TestInboxChangesAreListedBeforeTheirSave(t *testing.T) {
-	chained := func(kind, session string) func(InboxItem) bool {
-		return func(x InboxItem) bool {
+	chained := func(kind, session string) func(record.InboxItem) bool {
+		return func(x record.InboxItem) bool {
 			for _, e := range x.Chain {
 				if e.Kind == kind && (session == "" || e.Link != nil && e.Link.SessionID == session) {
 					return true
@@ -179,10 +181,10 @@ func TestInboxChangesAreListedBeforeTheirSave(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		// change lists the item once its bytes are kept, changes it, and gives the listing to check.
-		change func(t *testing.T, h *inboxHub, c *replyRacingConnector, it *InboxItem, listed func() InboxItem) InboxItem
-		want   func(InboxItem) bool
+		change func(t *testing.T, h *inboxHub, c *replyRacingConnector, it *record.InboxItem, listed func() record.InboxItem) record.InboxItem
+		want   func(record.InboxItem) bool
 	}{
-		{"reply kept open", func(t *testing.T, h *inboxHub, c *replyRacingConnector, it *InboxItem, listed func() InboxItem) InboxItem {
+		{"reply kept open", func(t *testing.T, h *inboxHub, c *replyRacingConnector, it *record.InboxItem, listed func() record.InboxItem) record.InboxItem {
 			c.during = func() { // a move comes in while the reply is out; the round saves it and the app lists it
 				c.things = []connector.InboxThing{thing("b", time.Now())}
 				h.collectInbox(context.Background(), roundPoll)
@@ -194,29 +196,29 @@ func TestInboxChangesAreListedBeforeTheirSave(t *testing.T) {
 			}
 			return listed()
 		}, chained(ChainSent, "")},
-		{"event moved by a group append", func(t *testing.T, h *inboxHub, c *replyRacingConnector, it *InboxItem, listed func() InboxItem) InboxItem {
+		{"event moved by a group append", func(t *testing.T, h *inboxHub, c *replyRacingConnector, it *record.InboxItem, listed func() record.InboxItem) record.InboxItem {
 			listed()
 			moved := thing("b", time.Now())
 			moved.ID, moved.Preview = it.ID, "Moved"
-			h.Service.putEvent(assistantwire.InboxSource{ID: it.Source, Name: "Example"}, moved.Thread, plannedEvent{messages: []string{"b"}}, moved, false)
+			putEvent(h.Service, assistantwire.InboxSource{ID: it.Source, Name: "Example"}, moved.Thread, source.Plan("", "b"), moved, false)
 			return listed()
-		}, func(x InboxItem) bool { return x.Preview == "Moved" }},
-		{"Agent a handed-off conversation started", func(t *testing.T, h *inboxHub, c *replyRacingConnector, it *InboxItem, listed func() InboxItem) InboxItem {
+		}, func(x record.InboxItem) bool { return x.Preview == "Moved" }},
+		{"Agent a handed-off conversation started", func(t *testing.T, h *inboxHub, c *replyRacingConnector, it *record.InboxItem, listed func() record.InboxItem) record.InboxItem {
 			listed()
 			h.Service.handoffAgentStarted(&handoffStart{item: it.ID}, "m1", "sess-handed", "look into it")
 			return listed()
 		}, chained(ChainAgent, "sess-handed")},
-		{"event's conversation being started", func(t *testing.T, h *inboxHub, c *replyRacingConnector, it *InboxItem, listed func() InboxItem) InboxItem {
+		{"event's conversation being started", func(t *testing.T, h *inboxHub, c *replyRacingConnector, it *record.InboxItem, listed func() record.InboxItem) record.InboxItem {
 			// Like a handling pass, own starts while observing them; collection can now queue a pass with the twin off.
 			h.Service.inbox.handing.Lock()
 			defer h.Service.inbox.handing.Unlock()
 			h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = true })
 			h.Service.inbox.Hold()
-			it.Agent = &InboxAgent{State: AgentQueued, Task: "look"}
+			it.Agent = &record.InboxAgent{State: record.AgentQueued, Task: "look"}
 			h.Service.inbox.Release()
-			h.Service.saveInbox(context.Background(), []*InboxItem{it})
+			h.Service.inbox.Save(context.Background(), []*record.InboxItem{it})
 			listed()
-			var during InboxItem
+			var during record.InboxItem
 			hook := func(*fakeHub, map[string]any) {
 				if during.ID == "" {
 					during = listed()
@@ -230,7 +232,7 @@ func TestInboxChangesAreListedBeforeTheirSave(t *testing.T) {
 			h.f.onStart, h.f.onAssistantSend = nil, nil
 			h.f.mu.Unlock()
 			return during
-		}, func(x InboxItem) bool { return x.Agent != nil && x.Agent.State == AgentRunning }},
+		}, func(x record.InboxItem) bool { return x.Agent != nil && x.Agent.State == record.AgentRunning }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newInboxHub(t)
@@ -238,15 +240,15 @@ func TestInboxChangesAreListedBeforeTheirSave(t *testing.T) {
 			h.addConnector(c, false)
 			h.collectInbox(context.Background(), roundPoll)
 			it := openItem(t, h)
-			listed := func() InboxItem { // the item as GET /api/v1/inbox?sources=all writes it
-				raws, _, _ := h.Service.inboxListRaw(true)
+			listed := func() record.InboxItem { // the item as GET /api/v1/inbox?sources=all writes it
+				raws, _, _, _ := h.Service.inbox.ListBytes(inboxListing(true), false, nil)
 				for _, raw := range raws {
-					var x InboxItem
+					var x record.InboxItem
 					if json.Unmarshal(raw, &x) == nil && x.ID == it.ID {
 						return x
 					}
 				}
-				return InboxItem{}
+				return record.InboxItem{}
 			}
 			if got := tc.change(t, h, c, it, listed); !tc.want(got) {
 				t.Fatalf("listed from the bytes before the change: %+v", got)
@@ -259,9 +261,9 @@ func TestInboxChangesAreListedBeforeTheirSave(t *testing.T) {
 // depends on it (#4739). The map they come from has no order of its own.
 func TestInboxListOrderIsStable(t *testing.T) {
 	now := time.Now()
-	var items []*InboxItem
+	var items []*record.InboxItem
 	for i := range 40 {
-		items = append(items, &InboxItem{ID: fmt.Sprintf("mail-%02d", (i*17)%40), Source: "mail", Kind: KindMail, Title: "t", Last: "u"})
+		items = append(items, &record.InboxItem{ID: fmt.Sprintf("mail-%02d", (i*17)%40), Source: "mail", Kind: record.KindMail, Title: "t", Last: "u"})
 	}
 	h := memoInbox(t, items)
 	h.Service.inbox.Hold()

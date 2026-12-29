@@ -80,17 +80,17 @@ type guardFixture struct {
 }
 
 // newGuardFixture seeds one open item whose twin drafted reply suggestion version 1, then lets edit change the row.
-func newGuardFixture(t *testing.T, cfg w.InboxConfig, edit func(*assistant.InboxItem)) *guardFixture {
+func newGuardFixture(t *testing.T, cfg w.InboxConfig, edit func(*record.InboxItem)) *guardFixture {
 	t.Helper()
 	now := time.Now().UTC().Truncate(time.Second)
-	it := &assistant.InboxItem{
+	it := &record.InboxItem{
 		ID: guardItem, Source: "example", Kind: assistant.KindDM, Account: "example", Title: "Example thread",
-		Sender: "Alex Example", Context: "Alex Example: synthetic question", Last: "m1", Tier: assistant.TierAction,
+		Sender: "Alex Example", Context: "Alex Example: synthetic question", Last: "m1", Tier: record.TierAction,
 		StartedAt: now, UpdatedAt: now,
 		Connector: &assistant.InboxConnector{Thread: guardThread, CanReply: true},
 	}
 	it.SuggestSeq = 1
-	it.Suggestion = &assistant.InboxSuggestion{Version: 1, Kind: assistant.SuggestReply, Text: guardText, At: now,
+	it.Suggestion = &record.InboxSuggestion{Version: 1, Kind: record.SuggestReply, Text: guardText, At: now,
 		SourceOf: record.SuggestionReplyTarget(it)}
 	if edit != nil {
 		edit(it)
@@ -125,7 +125,7 @@ func (f *guardFixture) row() []byte {
 // fields at any time.
 func (f *guardFixture) sendState() []byte {
 	f.t.Helper()
-	var it assistant.InboxItem
+	var it record.InboxItem
 	if err := json.Unmarshal(f.row(), &it); err != nil {
 		f.t.Fatal(err)
 	}
@@ -168,7 +168,7 @@ func (f *guardFixture) collectNewMessage() {
 	}); err != nil {
 		f.t.Fatal(err)
 	}
-	var it assistant.InboxItem
+	var it record.InboxItem
 	if err := json.Unmarshal(f.row(), &it); err != nil || it.Last != "m2" {
 		f.t.Fatalf("collection did not move the item: last=%q err=%v", it.Last, err)
 	}
@@ -197,11 +197,11 @@ func TestReplyGuardRefusesReplacedSuggestion(t *testing.T) {
 }
 
 func TestReplyGuardRefusesNonReplySuggestion(t *testing.T) {
-	for name, edit := range map[string]func(*assistant.InboxItem){
-		"conclusion": func(it *assistant.InboxItem) { it.Suggestion.Kind = assistant.SuggestConclusion },
-		"handback":   func(it *assistant.InboxItem) { it.Suggestion.Handback = true },
-		"pending":    func(it *assistant.InboxItem) { it.Suggestion.ReplyPublicationPending = true },
-		"none":       func(it *assistant.InboxItem) { it.Suggestion = nil },
+	for name, edit := range map[string]func(*record.InboxItem){
+		"conclusion": func(it *record.InboxItem) { it.Suggestion.Kind = assistant.SuggestConclusion },
+		"handback":   func(it *record.InboxItem) { it.Suggestion.Handback = true },
+		"pending":    func(it *record.InboxItem) { it.Suggestion.ReplyPublicationPending = true },
+		"none":       func(it *record.InboxItem) { it.Suggestion = nil },
 	} {
 		t.Run(name, func(t *testing.T) {
 			newGuardFixture(t, w.InboxConfig{}, edit).refused(guardBody("1"), guardOwner, "suggestion_stale")
@@ -233,7 +233,7 @@ func TestReplyGuardRefusesMovedTarget(t *testing.T) {
 	t.Run("new message", func(t *testing.T) {
 		f := newGuardFixture(t, w.InboxConfig{}, nil)
 		f.collectNewMessage()
-		var it assistant.InboxItem
+		var it record.InboxItem
 		if err := json.Unmarshal(f.row(), &it); err != nil {
 			t.Fatal(err)
 		}
@@ -245,12 +245,12 @@ func TestReplyGuardRefusesMovedTarget(t *testing.T) {
 		f.refusedKeeping(f.sendState, guardBody("1"), guardOwner, code)
 	})
 	t.Run("suggestion written for an older message", func(t *testing.T) {
-		f := newGuardFixture(t, w.InboxConfig{}, func(it *assistant.InboxItem) { it.Last = "m2" })
+		f := newGuardFixture(t, w.InboxConfig{}, func(it *record.InboxItem) { it.Last = "m2" })
 		f.refused(guardBody("1"), guardOwner, "reply_target_changed")
 		f.refused(guardBody("1"), guardExtension, "reply_target_changed")
 	})
 	t.Run("suggestion without a target", func(t *testing.T) {
-		f := newGuardFixture(t, w.InboxConfig{}, func(it *assistant.InboxItem) { it.Suggestion.SourceOf = "" })
+		f := newGuardFixture(t, w.InboxConfig{}, func(it *record.InboxItem) { it.Suggestion.SourceOf = "" })
 		f.refused(guardBody("1"), guardOwner, "reply_target_changed")
 	})
 }
@@ -353,10 +353,10 @@ func TestReplyGuardChecksAgainUnderTheSendLock(t *testing.T) {
 }
 
 func TestReplyGuardRetryOfADeliveredReply(t *testing.T) {
-	for name, edit := range map[string]func(*assistant.InboxItem){
+	for name, edit := range map[string]func(*record.InboxItem){
 		"filed": nil,
-		"waiting": func(it *assistant.InboxItem) {
-			it.Agent = &assistant.InboxAgent{State: assistant.AgentSkipped, MachineID: "m", SessionID: "s"}
+		"waiting": func(it *record.InboxItem) {
+			it.Agent = &record.InboxAgent{State: record.AgentSkipped, MachineID: "m", SessionID: "s"}
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -414,9 +414,9 @@ func TestReplyGuardOnAPolicyScopedDraft(t *testing.T) {
 	}
 	cfg := w.InboxConfig{ReplyPolicy: &w.InboxReplyPolicyConfig{Enabled: true, Revision: "v1",
 		Sources: []string{"example"}, UnknownMode: "owner_only", Routes: routes}}
-	drafted := func(version int) func(*assistant.InboxItem) {
-		return func(it *assistant.InboxItem) {
-			it.Agent = &assistant.InboxAgent{State: assistant.AgentDrafted, Draft: guardText, MachineID: "m", SessionID: "s"}
+	drafted := func(version int) func(*record.InboxItem) {
+		return func(it *record.InboxItem) {
+			it.Agent = &record.InboxAgent{State: record.AgentDrafted, Draft: guardText, MachineID: "m", SessionID: "s"}
 			it.ReplyCategory, it.ReplyMode, it.ReplyPolicyRev = "ordinary_coordination", "owner_draft", "v1"
 			it.ReplyClassifiedOf = record.ReplyPolicyContentVersion(it)
 			g := it.Suggestion
@@ -435,7 +435,7 @@ func TestReplyGuardOnAPolicyScopedDraft(t *testing.T) {
 				t.Fatalf("attempt %d = %d %v sent=%d", i, code, out, f.hub.sent())
 			}
 		}
-		var it assistant.InboxItem
+		var it record.InboxItem
 		if err := json.Unmarshal(f.row(), &it); err != nil || len(it.SuggestionAttempts) != 1 {
 			t.Fatalf("not confirmed through the suggestion path: attempts=%d err=%v", len(it.SuggestionAttempts), err)
 		}
@@ -446,7 +446,7 @@ func TestReplyGuardOnAPolicyScopedDraft(t *testing.T) {
 func TestReplyWithoutTheGuardIsUnchanged(t *testing.T) {
 	for _, version := range []string{"", "0", "null"} {
 		t.Run("version="+version, func(t *testing.T) {
-			f := newGuardFixture(t, w.InboxConfig{}, func(it *assistant.InboxItem) { it.Last = "m2" })
+			f := newGuardFixture(t, w.InboxConfig{}, func(it *record.InboxItem) { it.Last = "m2" })
 			if code, out := f.post("/suggestion", `{"version":1,"action":"reject"}`, guardOwner); code != http.StatusOK {
 				t.Fatalf("reject = %d %v", code, out)
 			}

@@ -16,6 +16,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/aiwire"
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/modapi"
@@ -78,7 +79,7 @@ func TestLegacyReplyPolicyEscalationFilterHoldsInboxLock(t *testing.T) {
 			"last":       "100",
 			"triaged_at": "100",
 			"triaged_by": "model",
-			"tier":       assistant.TierAction,
+			"tier":       record.TierAction,
 			"summary":    "Needs update",
 			"context":    fmt.Sprintf("Peer %d: initial message", i),
 			"started_at": now.Add(-time.Minute),
@@ -88,14 +89,14 @@ func TestLegacyReplyPolicyEscalationFilterHoldsInboxLock(t *testing.T) {
 				"can_reply": true,
 			},
 			"handling": map[string]any{
-				"owner":      assistant.HandlingAgent,
-				"state":      assistant.HandlingLooking,
+				"owner":      record.HandlingAgent,
+				"state":      record.HandlingLooking,
 				"machine_id": "server",
 				"session_id": sid,
 				"since":      now.Add(-time.Minute),
 			},
 			"agent": map[string]any{
-				"state":      assistant.AgentRunning,
+				"state":      record.AgentRunning,
 				"machine_id": "server",
 				"session_id": sid,
 				"of":         "100",

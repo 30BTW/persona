@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/source"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/kb"
@@ -31,7 +32,7 @@ func inboxTestNotificationText(prompt string) string {
 	return text
 }
 
-func lastChain(h *inboxHub, it *InboxItem) InboxChainEntry {
+func lastChain(h *inboxHub, it *record.InboxItem) record.InboxChainEntry {
 	h.Service.inbox.Hold()
 	defer h.Service.inbox.Release()
 	return it.Chain[len(it.Chain)-1]
@@ -42,7 +43,7 @@ func TestInboxSuggestionRejectsSupersededProcessingTurn(t *testing.T) {
 	deliver := func() string {
 		t.Helper()
 		h.Service.inbox.Hold()
-		it.Tell(inboxNote{Name: prompts.NoteNewMessages, Text: "A new message"}, true, time.Now())
+		it.Tell(record.InboxNote{Name: prompts.NoteNewMessages, Text: "A new message"}, true, time.Now())
 		h.Service.inbox.Release()
 		h.Service.deliverNotes(t.Context(), it)
 		h.Service.inbox.Hold()
@@ -108,8 +109,8 @@ func TestInboxSuggestionConfirmReply(t *testing.T) {
 	h.Service.inbox.Hold()
 	l := it.Listed()
 	h.Service.inbox.Release()
-	if l.Suggestion == nil || l.Suggestion.Version != 1 || l.Suggestion.Kind != SuggestReply || l.Status != StatusAction ||
-		l.Handling.State != HandlingDone || l.Recap != "张三要报价，等你定" || l.Agent.State != AgentDrafted || l.Agent.Draft != "可以，周四给你" ||
+	if l.Suggestion == nil || l.Suggestion.Version != 1 || l.Suggestion.Kind != record.SuggestReply || l.Status != StatusAction ||
+		l.Handling.State != record.HandlingDone || l.Recap != "张三要报价，等你定" || l.Agent.State != record.AgentDrafted || l.Agent.Draft != "可以，周四给你" ||
 		l.Agent.Note != "上次报价 10 月" {
 		t.Fatalf("listed: %+v / %+v / %+v", l.Suggestion, l.Handling, l.Agent)
 	}
@@ -124,7 +125,7 @@ func TestInboxSuggestionConfirmReply(t *testing.T) {
 		t.Fatal("a stale suggestion went out")
 	}
 	code, out = suggestionCall(t, h, it.ID, `{"version":2,"action":"confirm","text":"可以，周五上午给你"}`)
-	if code != 200 || out["status"] != StatusWorking || out["handling"].(map[string]any)["state"] != HandlingWaiting || out["done_at"] != nil ||
+	if code != 200 || out["status"] != StatusWorking || out["handling"].(map[string]any)["state"] != record.HandlingWaiting || out["done_at"] != nil ||
 		out["suggestion"] != nil {
 		t.Fatalf("confirm: %d %v", code, out)
 	}
@@ -153,7 +154,7 @@ func TestInboxSuggestionConfirmReply(t *testing.T) {
 	h.Service.inbox.Hold()
 	open, state := it.Open(), it.Handling.State
 	h.Service.inbox.Release()
-	if !open || state != HandlingWaiting {
+	if !open || state != record.HandlingWaiting {
 		t.Fatalf("Persona's own reply filed it: open %v, %s", open, state)
 	}
 
@@ -166,7 +167,7 @@ func TestInboxSuggestionConfirmReply(t *testing.T) {
 	h.Service.handInbox(context.Background())
 	all := toldConv(t, h, "好的，等你")
 	h.Service.inbox.Hold()
-	if it.Handling.State != HandlingLooking || it.Agent.SessionID != "s1" || it.Chain[len(it.Chain)-1].Kind != ChainReceived {
+	if it.Handling.State != record.HandlingLooking || it.Agent.SessionID != "s1" || it.Chain[len(it.Chain)-1].Kind != record.ChainReceived {
 		t.Fatalf("after the other side's answer: %+v %v", it.Handling, chainKinds(it))
 	}
 	h.Service.inbox.Release()
@@ -183,7 +184,7 @@ func TestInboxSuggestionConfirmReply(t *testing.T) {
 	toldConv(t, h, "自己回复了")
 	h.Service.inbox.Hold()
 	defer h.Service.inbox.Release()
-	if it.Open() || it.DoneBy != "replied" || it.Chain[len(it.Chain)-1].Kind != ChainSelfReplied {
+	if it.Open() || it.DoneBy != "replied" || it.Chain[len(it.Chain)-1].Kind != record.ChainSelfReplied {
 		t.Fatalf("self reply: %v %q %v", it.Open(), it.DoneBy, chainKinds(it))
 	}
 }
@@ -195,7 +196,7 @@ func TestInboxSuggestionRejectInstruct(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, out := suggestionCall(t, h, it.ID, `{"version":1,"action":"reject"}`)
-	if code != 200 || out["suggestion"] != nil || out["handling"].(map[string]any)["state"] != HandlingLooking || out["status"] != StatusWorking {
+	if code != 200 || out["suggestion"] != nil || out["handling"].(map[string]any)["state"] != record.HandlingLooking || out["status"] != StatusWorking {
 		t.Fatalf("reject: %d %v", code, out)
 	}
 	if e := lastChain(h, it); e.Kind != ChainRejected {
@@ -221,7 +222,7 @@ func TestInboxSuggestionRejectInstruct(t *testing.T) {
 	toldConv(t, h, "别这么回，先问时间")
 	h.Service.inbox.Hold()
 	defer h.Service.inbox.Release()
-	if it.Agent.State != AgentRunning || it.Agent.Wake { // delivered: a turn is on
+	if it.Agent.State != record.AgentRunning || it.Agent.Wake { // delivered: a turn is on
 		t.Fatalf("agent: %+v", it.Agent)
 	}
 }
@@ -246,7 +247,7 @@ func TestInboxSuggestionSendFails(t *testing.T) {
 		it.Chain[len(it.Chain)-1].Kind != ChainFailed || it.Handling.Error != "发送没有成功" {
 		t.Fatalf("after the failure: %+v %+v %v", it.Suggestion, it.Handling, chainKinds(it))
 	}
-	if a := record.SuggestionAttempt(it, 1); a == nil || a.Status != suggestionUnknown || a.Retryable {
+	if a := record.SuggestionAttempt(it, 1); a == nil || a.Status != record.SuggestionUnknown || a.Retryable {
 		t.Fatalf("unclassified failure was treated as safely retryable: %+v", a)
 	}
 }
@@ -372,14 +373,14 @@ func TestInboxMailSuggestionTargetReadRace(t *testing.T) {
 	h.in.mail = mail
 	h.Service.inbox.Hold()
 	it.Source, it.Account, it.Lark, it.Last = "mail", "a1", nil, "89"
-	it.Mail = &InboxMail{AccountID: "a1", Mailbox: "INBOX", UIDs: []uint32{88, 89}, Thread: mailThread("合同续签")}
+	it.Mail = &record.InboxMail{AccountID: "a1", Mailbox: "INBOX", UIDs: []uint32{88, 89}, Thread: source.MailThread("合同续签")}
 	h.Service.inbox.Release()
 	if _, err := suggestTool(t, h, `{"kind":"reply","text":"可以续签"}`); err != nil {
 		t.Fatal(err)
 	}
 
 	now := time.Now()
-	h.Service.inbox.applyMail(assistantwire.InboxMailAccount{ID: "a1", Email: "me@example.com"}, []assistantwire.InboxMailSummary{
+	h.Service.inbox.sources.Mail(assistantwire.InboxMailAccount{ID: "a1", Email: "me@example.com"}, []assistantwire.InboxMailSummary{
 		{UID: 88, Subject: "合同续签", Date: now.Add(-2 * time.Hour).Format(time.RFC3339)},
 		{UID: 89, Subject: "合同续签", Seen: true, Date: now.Add(-time.Hour).Format(time.RFC3339)},
 	}, now)
@@ -409,8 +410,8 @@ func TestInboxMailPreUpgradeSuggestionTarget(t *testing.T) {
 			h.in.mail = mail
 			h.Service.inbox.Hold()
 			it.Source, it.Account, it.Lark, it.Last = "mail", "a1", nil, "89"
-			it.Mail = &InboxMail{AccountID: "a1", Mailbox: "INBOX", UIDs: []uint32{88, 89}, Thread: mailThread("合同续签")}
-			g := &InboxSuggestion{Version: 1, Kind: SuggestReply, Text: "可以续签", At: time.Now()} // no MailTarget: stored before the upgrade
+			it.Mail = &record.InboxMail{AccountID: "a1", Mailbox: "INBOX", UIDs: []uint32{88, 89}, Thread: source.MailThread("合同续签")}
+			g := &record.InboxSuggestion{Version: 1, Kind: record.SuggestReply, Text: "可以续签", At: time.Now()} // no MailTarget: stored before the upgrade
 			if handed {
 				g.Conversation = &SessionRef{MachineID: "server", SessionID: "handoff"}
 			}
@@ -418,7 +419,7 @@ func TestInboxMailPreUpgradeSuggestionTarget(t *testing.T) {
 			h.Service.inbox.Release()
 
 			now := time.Now()
-			h.Service.inbox.applyMail(assistantwire.InboxMailAccount{ID: "a1", Email: "me@example.com"}, []assistantwire.InboxMailSummary{
+			h.Service.inbox.sources.Mail(assistantwire.InboxMailAccount{ID: "a1", Email: "me@example.com"}, []assistantwire.InboxMailSummary{
 				{UID: 88, Subject: "合同续签", Date: now.Add(-2 * time.Hour).Format(time.RFC3339)},
 				{UID: 89, Subject: "合同续签", Seen: true, Date: now.Add(-time.Hour).Format(time.RFC3339)},
 			}, now)
@@ -439,11 +440,11 @@ func TestInboxSuggestionConclusion(t *testing.T) {
 	h.Service.inbox.Hold()
 	st, tier, last := it.Section(), it.Tier, it.Chain[len(it.Chain)-1]
 	// One stored with a link before is listed without it: a conclusion expands inline.
-	it.Chain = append(it.Chain, InboxChainEntry{Kind: ChainConcluded, Link: &InboxChainLink{Type: LinkSession, SessionID: "s1"}})
+	it.Chain = append(it.Chain, record.InboxChainEntry{Kind: record.ChainConcluded, Link: &record.InboxChainLink{Type: LinkSession, SessionID: "s1"}})
 	listed := it.Listed().Chain
 	it.Chain = it.Chain[:len(it.Chain)-1]
 	h.Service.inbox.Release()
-	if st != StatusFYI || tier != TierFYI || last.Kind != ChainConcluded || last.Link != nil || last.Detail != "周报里你的两项都按计划" ||
+	if st != StatusFYI || tier != record.TierFYI || last.Kind != record.ChainConcluded || last.Link != nil || last.Detail != "周报里你的两项都按计划" ||
 		listed[len(listed)-1].Link != nil {
 		t.Fatalf("fyi: %s %s %+v / %+v", st, tier, last, listed[len(listed)-1])
 	}
@@ -457,7 +458,7 @@ func TestInboxSuggestionConclusion(t *testing.T) {
 	}
 	h2.Service.inbox.Hold()
 	defer h2.Service.inbox.Release()
-	if it2.Open() || it2.DoneBy != doneByManager || it2.Chain[len(it2.Chain)-1].Kind != ChainDone {
+	if it2.Open() || it2.DoneBy != doneByManager || it2.Chain[len(it2.Chain)-1].Kind != record.ChainDone {
 		t.Fatalf("done: %v %q %v", it2.Open(), it2.DoneBy, chainKinds(it2))
 	}
 }
@@ -516,7 +517,7 @@ func TestInboxSuggestionOnFiledItem(t *testing.T) {
 			t.Fatalf("the filed item changed:\nbefore: %s\nafter:  %s", before, after)
 		}
 	}
-	for _, kind := range []string{SuggestReply, SuggestAgent, SuggestConclusion} {
+	for _, kind := range []string{record.SuggestReply, SuggestAgent, SuggestConclusion} {
 		t.Run(kind, func(t *testing.T) {
 			args := fmt.Sprintf(`{"kind":%q,"text":"A late suggestion","recap":"Must not replace the recap"}`, kind)
 			if _, err := suggestTool(t, h, args); !errors.Is(err, errSuggestFiled) {
@@ -546,18 +547,18 @@ func TestInboxLegacyDraftIsASuggestion(t *testing.T) {
 	lark := &extensionLark{}
 	h.addConnector(lark, true)
 	at := time.Now().Add(-time.Hour)
-	it := &InboxItem{ID: "lark:f9:1", Source: "lark", Kind: KindDM, Last: "1", Tier: TierAction, UpdatedAt: at, Lark: &InboxLark{FeedID: "f9"},
-		Agent: &InboxAgent{State: AgentDrafted, Draft: "旧草稿", Note: "依据", SessionID: "old", MachineID: "server", DraftedAt: &at}}
+	it := &record.InboxItem{ID: "lark:f9:1", Source: "lark", Kind: KindDM, Last: "1", Tier: record.TierAction, UpdatedAt: at, Lark: &InboxLark{FeedID: "f9"},
+		Agent: &record.InboxAgent{State: record.AgentDrafted, Draft: "旧草稿", Note: "依据", SessionID: "old", MachineID: "server", DraftedAt: &at}}
 	h.Service.inbox.Hold()
 	h.Service.inbox.look().Items()[it.ID] = it
 	l := it.Listed()
 	h.Service.inbox.Release()
-	if l.Suggestion == nil || l.Suggestion.Version != 1 || l.Suggestion.Text != "旧草稿" || l.Handling == nil || l.Handling.State != HandlingDone ||
+	if l.Suggestion == nil || l.Suggestion.Version != 1 || l.Suggestion.Text != "旧草稿" || l.Handling == nil || l.Handling.State != record.HandlingDone ||
 		l.Agent.Draft != "旧草稿" {
 		t.Fatalf("listed: %+v %+v", l.Suggestion, l.Handling)
 	}
 	if code, out := suggestionCall(t, h, it.ID, `{"version":1,"action":"confirm"}`); code != 200 || len(lark.got) != 1 || lark.got[0].Text != "旧草稿" ||
-		out["handling"].(map[string]any)["state"] != HandlingWaiting {
+		out["handling"].(map[string]any)["state"] != record.HandlingWaiting {
 		t.Fatalf("confirm: %d %v", code, out)
 	}
 }
@@ -573,12 +574,12 @@ func TestInboxConversationResumes(t *testing.T) {
 	cfg := InboxAgentConfig{Enabled: true}
 	old := time.Now().Add(-10 * time.Minute)
 	it := actionItem("lark:f1:11", time.Now())
-	it.Agent = &InboxAgent{State: AgentRunning, StartedAt: &old, Task: "看看"}
+	it.Agent = &record.InboxAgent{State: record.AgentRunning, StartedAt: &old, Task: "看看"}
 	h.Service.inbox.look().Items()[it.ID] = it
 	h.Service.originSet(context.Background(), "server", "s-found", OriginInbox, it.ID, "")
 	h.f.setSessions("server", proto.Session{SessionID: "s-found", Status: proto.StatusIdle})
 	h.Service.sweepInboxAgents(context.Background(), cfg, time.Now())
-	if it.Agent.State != AgentQueued {
+	if it.Agent.State != record.AgentQueued {
 		t.Fatalf("an orphaned start: %+v", it.Agent)
 	}
 	starts := h.f.startCount()
@@ -590,14 +591,14 @@ func TestInboxConversationResumes(t *testing.T) {
 	// Its conversation is gone (the machine answers without it): a waking note starts a new one, with where it got to.
 	it.Recap = "已经查到合入了"
 	h.Service.inbox.Hold()
-	it.Tell(inboxNote{Name: prompts.NoteInstructed, Text: "再看看分支"}, true, time.Now())
+	it.Tell(record.InboxNote{Name: prompts.NoteInstructed, Text: "再看看分支"}, true, time.Now())
 	h.Service.inbox.Release()
 	h.f.setSessions("server")
 	h.f.mu.Lock()
 	h.f.failSend = fmt.Errorf("no such session")
 	h.f.mu.Unlock()
 	h.Service.deliverNotes(context.Background(), it)
-	if it.Agent.SessionID != "" || !it.Agent.FoundGone("s-found") || it.Agent.State != AgentQueued {
+	if it.Agent.SessionID != "" || !it.Agent.FoundGone("s-found") || it.Agent.State != record.AgentQueued {
 		t.Fatalf("gone: %+v", it.Agent)
 	}
 	h.f.mu.Lock()
@@ -632,7 +633,7 @@ func TestInboxConversationStartsAnAgent(t *testing.T) {
 	defer h.Service.inbox.Release()
 	e := it.Chain[len(it.Chain)-1]
 	if e.Kind != ChainAgent || e.Link == nil || e.Link.SessionID != "s-sub" || e.Link.MachineID != "box" || e.Text != "开了子会话：查构建失败的原因" ||
-		it.Handling.State != HandlingAgent || it.Section() != StatusWorking {
+		it.Handling.State != record.HandlingAgent || it.Section() != StatusWorking {
 		t.Fatalf("%+v %+v", e, it.Handling)
 	}
 }
@@ -646,7 +647,7 @@ func TestInboxFilingStopsTheConversation(t *testing.T) {
 	toldConv(t, h, "标了已处理")
 	h.Service.inbox.Hold()
 	defer h.Service.inbox.Release()
-	if it.Handling.State != HandlingDone || it.Suggestion != nil {
+	if it.Handling.State != record.HandlingDone || it.Suggestion != nil {
 		t.Fatalf("%+v", it.Handling)
 	}
 }
@@ -677,7 +678,7 @@ func TestInboxRecapOnlyTurnGoesBack(t *testing.T) {
 	h, _, it := handledHub(t)
 	now := time.Now()
 	h.Service.inbox.Hold()
-	it.SetHandling(HandlingWaiting, "", now)
+	it.SetHandling(record.HandlingWaiting, "", now)
 	it.Last, it.TriagedAt = "101", "101"
 	h.Service.inbox.Release()
 	h.Service.inbox.escalate(now.Add(-time.Hour), now)
@@ -687,7 +688,7 @@ func TestInboxRecapOnlyTurnGoesBack(t *testing.T) {
 	h.Service.inbox.Hold()
 	state, recap := it.Handling.State, it.Recap
 	h.Service.inbox.Release()
-	if state != HandlingWaiting || recap != "对方只说了谢谢" {
+	if state != record.HandlingWaiting || recap != "对方只说了谢谢" {
 		t.Fatalf("after a recap-only turn: %s %q", state, recap)
 	}
 
@@ -706,7 +707,7 @@ func TestInboxRecapOnlyTurnGoesBack(t *testing.T) {
 	h.Service.sweepInboxAgents(context.Background(), InboxAgentConfig{}, time.Now())
 	h.Service.inbox.Hold()
 	defer h.Service.inbox.Release()
-	if it.Suggestion == nil || it.Handling.State != HandlingDone || it.Section() != StatusAction {
+	if it.Suggestion == nil || it.Handling.State != record.HandlingDone || it.Section() != StatusAction {
 		t.Fatalf("the standing suggestion was dropped: %+v %+v", it.Suggestion, it.Handling)
 	}
 }
@@ -725,14 +726,14 @@ func TestInboxForgottenItemsDropTheirDeliveryLocks(t *testing.T) {
 	ctx := context.Background()
 	const n = 6
 	old := time.Now().Add(-ledger.ForgetAfter - time.Hour)
-	var items []*InboxItem
+	var items []*record.InboxItem
 	for i := range n {
 		it := actionItem(fmt.Sprintf("x%d", i), time.Now())
 		it.Source = "gone"
-		it.Agent = &InboxAgent{State: AgentRunning, MachineID: "server", SessionID: fmt.Sprintf("s%d", i), Task: "查 1013 是否合入"}
+		it.Agent = &record.InboxAgent{State: record.AgentRunning, MachineID: "server", SessionID: fmt.Sprintf("s%d", i), Task: "查 1013 是否合入"}
 		h.Service.inbox.Hold()
 		h.Service.inbox.look().Items()[it.ID] = it
-		it.Tell(inboxNote{Name: prompts.NoteInstructed, Text: "再看看分支"}, false, time.Now())
+		it.Tell(record.InboxNote{Name: prompts.NoteInstructed, Text: "再看看分支"}, false, time.Now())
 		h.Service.inbox.Release()
 		h.Service.deliverNotes(ctx, it)
 		items = append(items, it)
@@ -746,7 +747,7 @@ func TestInboxForgottenItemsDropTheirDeliveryLocks(t *testing.T) {
 		it.Source, it.DoneAt = "kept", &old
 	}
 	h.Service.inbox.Release()
-	h.Service.saveInbox(ctx, items[:n/2])
+	h.Service.inbox.Save(ctx, items[:n/2])
 	h.collectInbox(ctx, roundPoll)
 	h.Service.inbox.Hold()
 	for _, it := range items[:n/2] {
@@ -770,7 +771,7 @@ func TestInboxForgottenItemsDropTheirDeliveryLocks(t *testing.T) {
 	sentCount := func() int { h.f.mu.Lock(); defer h.f.mu.Unlock(); return len(h.f.agentSent) }
 	sent := sentCount()
 	h.Service.inbox.Hold()
-	items[0].Tell(inboxNote{Name: prompts.NoteInstructed, Text: "迟到的一条"}, false, time.Now())
+	items[0].Tell(record.InboxNote{Name: prompts.NoteInstructed, Text: "迟到的一条"}, false, time.Now())
 	h.Service.inbox.Release()
 	h.Service.deliverNotes(ctx, items[0])
 	if got, now := tellingLocks(h), sentCount(); got != 0 || now != sent {
@@ -803,7 +804,7 @@ func TestInboxSpawnedTodoAutoSettlesOnReplyArchiveAndGuards(t *testing.T) {
 	h.Service.todos.todos[prep.ID].Supervision, h.Service.todos.todos[prTask.ID].PRStatus = &Supervision{State: reviewUserCheck}, &TodoPRStatus{URL: "https://github.com/org/repo/pull/7", State: "open"}
 	h.Service.todos.mu.Unlock()
 	other := actionItem("other-open", time.Now())
-	other.Agent = &InboxAgent{State: AgentRunning, TodoID: shared.ID}
+	other.Agent = &record.InboxAgent{State: record.AgentRunning, TodoID: shared.ID}
 	h.Service.inbox.Hold()
 	h.Service.inbox.look().Items()[other.ID] = other
 	h.Service.inbox.Release()
@@ -867,7 +868,7 @@ func TestInboxSuggestLinksAndAutoAgentRichContext(t *testing.T) {
 		t.Fatalf("createTaskTodo: %v", err)
 	}
 	item := *goldenItems(t)["mention"]
-	item.Lark.SenderID, item.Agent = "u_sam", &InboxAgent{State: AgentQueued}
+	item.Lark.SenderID, item.Agent = "u_sam", &record.InboxAgent{State: record.AgentQueued}
 	kh.Service.inbox.Hold()
 	kh.Service.inbox.look().Items()[item.ID] = &item
 	kh.Service.inbox.Release()
@@ -876,7 +877,7 @@ func TestInboxSuggestLinksAndAutoAgentRichContext(t *testing.T) {
 		t.Fatalf("unexpected first-turn rich context:\n%s", first)
 	}
 	item2 := *goldenItems(t)["mention"]
-	item2.ID, item2.Lark.SenderID, item2.Agent = "lark:f1:2", "u_sam", &InboxAgent{State: AgentQueued}
+	item2.ID, item2.Lark.SenderID, item2.Agent = "lark:f1:2", "u_sam", &record.InboxAgent{State: record.AgentQueued}
 	kh.Service.inbox.Hold()
 	kh.Service.inbox.look().Items()[item2.ID] = &item2
 	kh.Service.inbox.Release()

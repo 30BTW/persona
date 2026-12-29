@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/db"
@@ -22,12 +23,12 @@ import (
 
 func TestExtractInboxGitHubURLsFromMailAndThread(t *testing.T) {
 	// Mail Message-ID extraction.
-	mailItem := &InboxItem{
+	mailItem := &record.InboxItem{
 		ID:     "mail:gh1",
 		Source: "mail",
-		Kind:   KindMail,
+		Kind:   record.KindMail,
 		Title:  "Re: [example/repo] Fix bug (#99)",
-		Mail:   &InboxMail{MessageID: strings.Join([]string{"<example/repo/pull/99/c12345", "github.com>"}, "@")},
+		Mail:   &record.InboxMail{MessageID: strings.Join([]string{"<example/repo/pull/99/c12345", "github.com>"}, "@")},
 	}
 	prs, issues, _ := extractInboxGitHubURLs(mailItem)
 	if len(prs) != 1 || prs[0] != "https://github.com/example/repo/pull/99" || len(issues) != 0 {
@@ -36,7 +37,7 @@ func TestExtractInboxGitHubURLsFromMailAndThread(t *testing.T) {
 
 	// Fallback thread extraction must reject #0 (and #00) and normalize positive numbers.
 	for _, invalidThread := range []string{"example/repo#0", "example/repo#00", "example/repo#999999999999999999999999"} {
-		it := &InboxItem{
+		it := &record.InboxItem{
 			ID:        "github:zero",
 			Source:    "github",
 			Connector: &InboxConnector{Thread: invalidThread},
@@ -46,7 +47,7 @@ func TestExtractInboxGitHubURLsFromMailAndThread(t *testing.T) {
 			t.Fatalf("extractInboxGitHubURLs(thread=%q) = (%v, %v, %v), want all empty", invalidThread, gotPRs, gotIssues, gotFallback)
 		}
 	}
-	validThreadItem := &InboxItem{
+	validThreadItem := &record.InboxItem{
 		ID:        "github:thread42",
 		Source:    "github",
 		Connector: &InboxConnector{Thread: " Example/Repo#042 "},
@@ -77,7 +78,7 @@ func TestInboxTodoForwardSharedNumberPreservesEventKindAndRejectsZeroThread(t *t
 	}}
 
 	// 1. Issue URL event matching a PR-bound to-do via shared number must preserve Issue kind and URL.
-	issueEvent := &InboxItem{
+	issueEvent := &record.InboxItem{
 		ID:        "github:issue-comment-on-pr-321",
 		Source:    "github",
 		Kind:      KindMention,
@@ -89,7 +90,7 @@ func TestInboxTodoForwardSharedNumberPreservesEventKindAndRejectsZeroThread(t *t
 		Connector: &InboxConnector{Thread: "example/repo#321", URL: "https://github.com/Example/Repo/issues/321#issuecomment-12"},
 	}
 	// 2. Symmetric case: PR URL event matching an Issue-bound to-do via shared number must preserve PR kind and URL.
-	prEvent := &InboxItem{
+	prEvent := &record.InboxItem{
 		ID:        "github:pr-on-issue-322",
 		Source:    "github",
 		Kind:      KindMention,
@@ -101,7 +102,7 @@ func TestInboxTodoForwardSharedNumberPreservesEventKindAndRejectsZeroThread(t *t
 		Connector: &InboxConnector{Thread: "example/repo#322", URL: "https://github.com/example/repo/pull/322#discussion_r5"},
 	}
 	// 3. Thread-only fallback without an exact URL synthesizes from the matched binding table.
-	threadOnlyEvent := &InboxItem{
+	threadOnlyEvent := &record.InboxItem{
 		ID:        "github:thread-only-321",
 		Source:    "github",
 		Kind:      KindMention,
@@ -113,7 +114,7 @@ func TestInboxTodoForwardSharedNumberPreservesEventKindAndRejectsZeroThread(t *t
 		Connector: &InboxConnector{Thread: "example/repo#321"},
 	}
 	// 4. Invalid #0 thread must never synthesize a match or audit metadata.
-	zeroEvent := &InboxItem{
+	zeroEvent := &record.InboxItem{
 		ID:        "github:zero-thread",
 		Source:    "github",
 		Kind:      KindMention,
@@ -126,7 +127,7 @@ func TestInboxTodoForwardSharedNumberPreservesEventKindAndRejectsZeroThread(t *t
 	}
 
 	s.inbox.Hold()
-	for _, it := range []*InboxItem{issueEvent, prEvent, threadOnlyEvent, zeroEvent} {
+	for _, it := range []*record.InboxItem{issueEvent, prEvent, threadOnlyEvent, zeroEvent} {
 		s.inbox.look().Items()[it.ID] = it
 	}
 	s.inbox.Release()
@@ -233,7 +234,7 @@ func TestInboxTodoForwardOffDoesZeroForwards(t *testing.T) {
 	todo := agentTask(t, s, f)
 	setTodoPRURL(s, "https://github.com/example/repo/pull/55", todo)
 
-	it := &InboxItem{
+	it := &record.InboxItem{
 		ID:        "github:pr55",
 		Source:    "github",
 		Kind:      KindMention,
@@ -288,7 +289,7 @@ func TestInboxTodoForwardPROverIssuePrecedenceAndTodoRepositories(t *testing.T) 
 	}}
 
 	// Incoming item references BOTH PR #100 (link) and Issue #200 (body "Fixes ..."): PR must win.
-	it := &InboxItem{
+	it := &record.InboxItem{
 		ID:        "github:pr100",
 		Source:    "github",
 		Kind:      KindMention,
@@ -352,7 +353,7 @@ func TestInboxTodoForwardPROverIssuePrecedenceAndTodoRepositories(t *testing.T) 
 	}
 
 	// Now test Issue-only item matches todoIssue via todo_repositories.
-	it2 := &InboxItem{
+	it2 := &record.InboxItem{
 		ID:        "github:issue200",
 		Source:    "github",
 		Kind:      KindMention,
@@ -392,33 +393,33 @@ func TestInboxTodoForwardSkipsClosedTodosAndSelfAuthor(t *testing.T) {
 	s.todos.mu.Unlock()
 
 	// 1. Closed to-do must be skipped.
-	closedItem := &InboxItem{
+	closedItem := &record.InboxItem{
 		ID: "github:pr88", Source: "github", Kind: KindMention, Title: "PR #88 comment", Sender: "bob",
 		Preview: "Comment on closed todo", Last: "c1", UpdatedAt: now,
 		Connector: &InboxConnector{URL: "https://github.com/example/repo/pull/88"},
 	}
 	// 2. Self-authored by owner name ("@alice").
-	selfNameItem := &InboxItem{
+	selfNameItem := &record.InboxItem{
 		ID: "github:pr77-self", Source: "github", Kind: KindMention, Title: "PR #77 comment", Sender: "@alice",
 		Preview: "My own comment", Last: "c2", UpdatedAt: now,
 		Connector: &InboxConnector{URL: "https://github.com/example/repo/pull/77"},
 	}
 	// 3. Self-authored mail from own account email.
-	selfMailItem := &InboxItem{
-		ID: "mail:pr77-self", Source: "mail", Kind: KindMail, AccountName: "alice@example.com",
+	selfMailItem := &record.InboxItem{
+		ID: "mail:pr77-self", Source: "mail", Kind: record.KindMail, AccountName: "alice@example.com",
 		Title: "Re: PR #77", Sender: "Alice <alice@example.com>",
 		Preview: "https://github.com/example/repo/pull/77", Last: "101", UpdatedAt: now,
-		Mail: &InboxMail{AccountID: "m1", From: MailAddress{Name: "Alice", Email: "alice@example.com"}},
+		Mail: &record.InboxMail{AccountID: "m1", From: MailAddress{Name: "Alice", Email: "alice@example.com"}},
 	}
 	// 4. Self-tagged connector item.
-	selfTagItem := &InboxItem{
+	selfTagItem := &record.InboxItem{
 		ID: "github:pr77-tag", Source: "github", Kind: KindMention, Title: "PR #77", Sender: "bot-alias",
 		Preview: "Self event", Last: "c3", UpdatedAt: now,
 		Connector: &InboxConnector{URL: "https://github.com/example/repo/pull/77", Tags: []connector.Tag{{Key: "self", Value: "true"}}},
 	}
 
 	s.inbox.Hold()
-	for _, it := range []*InboxItem{closedItem, selfNameItem, selfMailItem, selfTagItem} {
+	for _, it := range []*record.InboxItem{closedItem, selfNameItem, selfMailItem, selfTagItem} {
 		s.inbox.look().Items()[it.ID] = it
 	}
 	s.inbox.Release()
@@ -442,7 +443,7 @@ func TestInboxTodoForwardIdempotencyPersistedAcrossReload(t *testing.T) {
 	todo := agentTask(t, s, f)
 	setTodoPRURL(s, "https://github.com/example/repo/pull/303", todo)
 
-	it := &InboxItem{
+	it := &record.InboxItem{
 		ID: "github:pr303", Source: "github", Kind: KindMention, Title: "PR #303", Sender: "reviewer",
 		Preview: "Looks good, minor nit", Last: "c1", UpdatedAt: time.Now(),
 		Connector: &InboxConnector{URL: "https://github.com/example/repo/pull/303#discussion_r1"},
@@ -500,7 +501,7 @@ func TestInboxTodoForwardDeliveryStatesAndFallbacks(t *testing.T) {
 			SessionID: "sec00001", MachineID: "box", Cwd: "/code/desk", Agent: "claude", Title: "Working",
 			Status: proto.StatusWorking, State: proto.StateWorking, UpdatedAt: time.Now(),
 		})
-		it := &InboxItem{
+		it := &record.InboxItem{
 			ID: "github:pr401", Source: "github", Kind: KindMention, Title: "PR #401", Sender: "reviewer",
 			Preview: "Please rebase", Last: "c1", UpdatedAt: time.Now(),
 			Connector: &InboxConnector{URL: "https://github.com/example/repo/pull/401"},
@@ -529,7 +530,7 @@ func TestInboxTodoForwardDeliveryStatesAndFallbacks(t *testing.T) {
 			Capabilities: &proto.SessionCapabilities{Read: true, Terminal: true, StopCause: proto.StopIdle},
 		})
 		resumingNode(f)
-		it := &InboxItem{
+		it := &record.InboxItem{
 			ID: "github:pr402", Source: "github", Kind: KindMention, Title: "PR #402", Sender: "reviewer",
 			Preview: "One more nit", Last: "c1", UpdatedAt: time.Now(),
 			Connector: &InboxConnector{URL: "https://github.com/example/repo/pull/402"},
@@ -564,7 +565,7 @@ func TestInboxTodoForwardDeliveryStatesAndFallbacks(t *testing.T) {
 			Status: proto.StatusOffline, State: proto.StateOffline, ReadOnlyReason: "stopped", UpdatedAt: time.Now(),
 			Capabilities: &proto.SessionCapabilities{Read: true, Terminal: true, StopCause: proto.StopUser},
 		})
-		it := &InboxItem{
+		it := &record.InboxItem{
 			ID: "github:pr403", Source: "github", Kind: KindMention, Title: "PR #403", Sender: "reviewer",
 			Preview: "Please update docs", Last: "c1", UpdatedAt: time.Now(),
 			Connector: &InboxConnector{URL: "https://github.com/example/repo/pull/403"},
@@ -601,7 +602,7 @@ func TestInboxTodoForwardDeliveryStatesAndFallbacks(t *testing.T) {
 		}
 		f.down["box"] = true
 		f.mu.Unlock()
-		it := &InboxItem{
+		it := &record.InboxItem{
 			ID: "github:pr404", Source: "github", Kind: KindMention, Title: "PR #404", Sender: "reviewer",
 			Preview: "CI failing", Last: "c1", UpdatedAt: time.Now(),
 			Connector: &InboxConnector{URL: "https://github.com/example/repo/pull/404"},
@@ -728,7 +729,7 @@ func TestInboxTodoForwardLedgerWriteFailureRetries(t *testing.T) {
 	todo := agentTask(t, s, f)
 	setTodoPRURL(s, "https://github.com/example/repo/pull/501", todo)
 
-	it := &InboxItem{
+	it := &record.InboxItem{
 		ID: "github:pr501", Source: "github", Kind: KindMention, Title: "PR #501", Sender: "reviewer",
 		Preview: "Please fix", Last: "c1", UpdatedAt: time.Now(),
 		Connector: &InboxConnector{URL: "https://github.com/example/repo/pull/501"},
@@ -798,7 +799,7 @@ func TestInboxTodoForwardSendUnknownRetriesSameClientIDWithoutFallback(t *testin
 	todo := agentTask(t, s, f)
 	setTodoPRURL(s, "https://github.com/example/repo/pull/502", todo)
 
-	it := &InboxItem{
+	it := &record.InboxItem{
 		ID: "github:pr502", Source: "github", Kind: KindMention, Title: "PR #502", Sender: "reviewer",
 		Preview: "Please check timeout", Last: "c1", UpdatedAt: time.Now(),
 		Connector: &InboxConnector{URL: "https://github.com/example/repo/pull/502"},
@@ -884,7 +885,7 @@ func TestInboxTodoForwardMandatoryFallbackWorksWithoutInboxSignalsAndHandlesUnac
 		s.todos.todos[todo.ID].Supervision.State = reviewNeedsUser
 		s.todos.mu.Unlock()
 
-		it := &InboxItem{
+		it := &record.InboxItem{
 			ID: "github:pr503", Source: "github", Kind: KindMention, Title: "PR #503 review", Sender: "reviewer",
 			Preview: "Please update spec", Last: "c1", UpdatedAt: time.Now(),
 			Connector: &InboxConnector{URL: "https://github.com/example/repo/pull/503"},
@@ -927,7 +928,7 @@ func TestInboxTodoForwardMandatoryFallbackWorksWithoutInboxSignalsAndHandlesUnac
 		s.todos.todos[workerTodo.ID].Supervision.Supervisor = leaderRef("box", "lead0001")
 		s.todos.mu.Unlock()
 
-		it := &InboxItem{
+		it := &record.InboxItem{
 			ID: "github:pr504", Source: "github", Kind: KindMention, Title: "PR #504", Sender: "reviewer",
 			Preview: "Needs fix", Last: "c1", UpdatedAt: time.Now(),
 			Connector: &InboxConnector{URL: "https://github.com/example/repo/pull/504"},
@@ -958,7 +959,7 @@ func TestInboxTodoForwardMandatoryFallbackWorksWithoutInboxSignalsAndHandlesUnac
 		todo := supervisedTodo(t, s, "Queue-failing fallback task")
 		setTodoPRURL(s, "https://github.com/example/repo/pull/505", todo)
 
-		it := &InboxItem{
+		it := &record.InboxItem{
 			ID: "github:pr505", Source: "github", Kind: KindMention, Title: "PR #505", Sender: "reviewer",
 			Preview: "Please review", Last: "c1", UpdatedAt: time.Now(),
 			Connector: &InboxConnector{URL: "https://github.com/example/repo/pull/505"},
@@ -1116,7 +1117,7 @@ func TestInboxTodoForwardMultiHostMRAndSelfAuthorSemantics(t *testing.T) {
 
 	now := time.Now().UTC()
 	// 1. Generic host MR event with query/fragment and CI sender while tag author is owner ("alice").
-	ciItem := &InboxItem{
+	ciItem := &record.InboxItem{
 		ID: "ext:mr881-ci", Source: "forge", Kind: "mr_ci", Title: "[team/app !881] CI failed", Sender: "Forge CI",
 		Preview: "Pipeline failed on revision 2", Last: "ci:881:2", UpdatedAt: now,
 		Connector: &InboxConnector{
@@ -1129,7 +1130,7 @@ func TestInboxTodoForwardMultiHostMRAndSelfAuthorSemantics(t *testing.T) {
 		},
 	}
 	// 2. Self-authored event on the same MR (owner is explicit sender) must be skipped.
-	selfItem := &InboxItem{
+	selfItem := &record.InboxItem{
 		ID: "ext:mr881-self", Source: "forge", Kind: "mr_comment", Title: "[team/app !881] My reply", Sender: "alice",
 		Preview: "Addressed comments", Last: "comment:881:self", UpdatedAt: now,
 		Connector: &InboxConnector{
@@ -1141,14 +1142,14 @@ func TestInboxTodoForwardMultiHostMRAndSelfAuthorSemantics(t *testing.T) {
 		},
 	}
 	// 3. Self-hosted GitLab MR review event with subpath (/diffs) in body only.
-	glItem := &InboxItem{
-		ID: "mail:gl42", Source: "mail", Kind: KindMail, Title: "MR !42 review", Sender: "bob@example.com",
+	glItem := &record.InboxItem{
+		ID: "mail:gl42", Source: "mail", Kind: record.KindMail, Title: "MR !42 review", Sender: "bob@example.com",
 		Body: "Please check " + glURL + "/diffs#note_77", Last: "m42", UpdatedAt: now,
-		Mail: &InboxMail{AccountID: "m1", From: MailAddress{Name: "Bob", Email: "bob@example.com"}},
+		Mail: &record.InboxMail{AccountID: "m1", From: MailAddress{Name: "Bob", Email: "bob@example.com"}},
 	}
 
 	s.inbox.Hold()
-	for _, it := range []*InboxItem{ciItem, selfItem, glItem} {
+	for _, it := range []*record.InboxItem{ciItem, selfItem, glItem} {
 		s.inbox.look().Items()[it.ID] = it
 	}
 	s.inbox.Release()
@@ -1194,7 +1195,7 @@ func TestInboxTodoForwardMultiHostMRAndSelfAuthorSemantics(t *testing.T) {
 	}
 	repoStore.repos[todo.ID] = append(repoStore.repos[todo.ID], sharedRows...)
 	repoStore.repos[todo2.ID] = sharedRows
-	ambigItem := &InboxItem{
+	ambigItem := &record.InboxItem{
 		ID: "ext:mr878-ambig", Source: "forge", Kind: "mr_comment", Title: "[team/app !878]", Sender: "bob",
 		Preview: "Comment", Last: "c878", UpdatedAt: now,
 		Connector: &InboxConnector{URL: sharedMR},
@@ -1215,7 +1216,7 @@ func TestInboxTodoForwardMultiHostMRAndSelfAuthorSemantics(t *testing.T) {
 		t.Fatal(err)
 	}
 	repoStore.repos[fallbackTodo.ID] = fbRows
-	fbItem := &InboxItem{
+	fbItem := &record.InboxItem{
 		ID: "ext:pr99-fb", Source: "forge", Kind: "mr_review", Title: "PR #99 review", Sender: "carol",
 		Preview: "Changes requested", Last: "r99", UpdatedAt: now,
 		Connector: &InboxConnector{URL: fallbackMR + "/files"},

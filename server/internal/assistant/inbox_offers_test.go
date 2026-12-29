@@ -21,19 +21,19 @@ import (
 // stay right (inboxMemoVerify checks them in every list of this package's tests).
 func TestListedItemsSayWhatTheyOffer(t *testing.T) {
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	lark := func() *InboxItem {
-		return &InboxItem{ID: "lark:f1:1", Source: "lark", Kind: KindDM, Last: "1", Context: "Alice: hi", UpdatedAt: at,
+	lark := func() *record.InboxItem {
+		return &record.InboxItem{ID: "lark:f1:1", Source: "lark", Kind: KindDM, Last: "1", Context: "Alice: hi", UpdatedAt: at,
 			Lark: &InboxLark{FeedID: "f1"}}
 	}
-	classified := func(mode string) *InboxItem {
+	classified := func(mode string) *record.InboxItem {
 		it := lark()
 		it.ReplyMode, it.ReplyCategory, it.ReplyPolicyRev = mode, "ordinary_coordination", "r1"
 		it.ReplyClassifiedOf = record.ReplyPolicyContentVersion(it)
 		return it
 	}
-	compiled := func(route string, fresh bool) *InboxItem {
+	compiled := func(route string, fresh bool) *record.InboxItem {
 		it := lark()
-		it.ReplyPolicy = &InboxReplyPolicySnapshot{Category: "ordinary_coordination", Route: route, PolicyRevision: "r1"}
+		it.ReplyPolicy = &record.InboxReplyPolicySnapshot{Category: "ordinary_coordination", Route: route, PolicyRevision: "r1"}
 		if fresh {
 			it.ReplyPolicy.ContentVersion = record.ReplyPolicyContentVersion(it)
 		} else {
@@ -43,50 +43,50 @@ func TestListedItemsSayWhatTheyOffer(t *testing.T) {
 	}
 	for _, c := range []struct {
 		name            string
-		it              func() *InboxItem
+		it              func() *record.InboxItem
 		reply, draft    bool
 		wantSuggestions []assistantwire.InboxSuggestionAction
 	}{
 		{name: "Lark chat", it: lark, reply: true, draft: true},
-		{name: "mail", it: func() *InboxItem {
-			return &InboxItem{ID: "mail:a:t:1", Source: "mail", Kind: KindMail, Mail: &InboxMail{AccountID: "a", UIDs: []uint32{1}}}
+		{name: "mail", it: func() *record.InboxItem {
+			return &record.InboxItem{ID: "mail:a:t:1", Source: "mail", Kind: record.KindMail, Mail: &record.InboxMail{AccountID: "a", UIDs: []uint32{1}}}
 		}, reply: true, draft: true},
-		{name: "connector thread that takes replies", it: func() *InboxItem {
-			return &InboxItem{ID: "github:t1", Source: "github", Connector: &InboxConnector{Thread: "t1", CanReply: true}}
+		{name: "connector thread that takes replies", it: func() *record.InboxItem {
+			return &record.InboxItem{ID: "github:t1", Source: "github", Connector: &InboxConnector{Thread: "t1", CanReply: true}}
 		}, reply: true, draft: true},
-		{name: "CI run", it: func() *InboxItem {
-			return &InboxItem{ID: "github:t2", Source: "github", Connector: &InboxConnector{Thread: "t2"}}
+		{name: "CI run", it: func() *record.InboxItem {
+			return &record.InboxItem{ID: "github:t2", Source: "github", Connector: &InboxConnector{Thread: "t2"}}
 		}},
-		{name: "the assistant's own row", it: func() *InboxItem { return &InboxItem{ID: "assistant:1", Source: "assistant"} }},
-		{name: "done", it: func() *InboxItem {
+		{name: "the assistant's own row", it: func() *record.InboxItem { return &record.InboxItem{ID: "assistant:1", Source: "assistant"} }},
+		{name: "done", it: func() *record.InboxItem {
 			it := lark()
 			it.Done(at, "user")
 			return it
 		}, reply: true},
-		{name: "a suggested reply waits", it: func() *InboxItem {
+		{name: "a suggested reply waits", it: func() *record.InboxItem {
 			it := lark()
-			it.Suggestion = &InboxSuggestion{Version: 1, Kind: SuggestReply, Text: "On it"}
+			it.Suggestion = &record.InboxSuggestion{Version: 1, Kind: record.SuggestReply, Text: "On it"}
 			return it
 		}, reply: true, wantSuggestions: []assistantwire.InboxSuggestionAction{"confirm", "edit", "reject", "instruct", "later"}},
-		{name: "a conclusion waits", it: func() *InboxItem {
+		{name: "a conclusion waits", it: func() *record.InboxItem {
 			it := lark()
-			it.Suggestion = &InboxSuggestion{Version: 1, Kind: SuggestConclusion, Text: "Nothing to do"}
+			it.Suggestion = &record.InboxSuggestion{Version: 1, Kind: SuggestConclusion, Text: "Nothing to do"}
 			return it
 		}, reply: true, draft: true, wantSuggestions: []assistantwire.InboxSuggestionAction{"confirm", "reject", "instruct", "later"}},
-		{name: "quarantined", it: func() *InboxItem {
+		{name: "quarantined", it: func() *record.InboxItem {
 			it := lark()
 			it.VisibilityExcluded = true
 			return it
 		}, reply: true},
-		{name: "classified owner only", it: func() *InboxItem { return classified(record.ReplyRouteOwnerOnly) }, reply: true},
-		{name: "classified owner draft", it: func() *InboxItem { return classified(record.ReplyRouteOwnerDraft) }, reply: true, draft: true},
-		{name: "classified before new messages", it: func() *InboxItem {
+		{name: "classified owner only", it: func() *record.InboxItem { return classified(record.ReplyRouteOwnerOnly) }, reply: true},
+		{name: "classified owner draft", it: func() *record.InboxItem { return classified(record.ReplyRouteOwnerDraft) }, reply: true, draft: true},
+		{name: "classified before new messages", it: func() *record.InboxItem {
 			it := classified(record.ReplyRouteBot)
 			it.Context += "\nAlice: and another thing"
 			return it
 		}, reply: true, draft: true},
-		{name: "compiled snapshot routes to a bot", it: func() *InboxItem { return compiled(record.ReplyRouteBot, true) }, reply: true},
-		{name: "compiled snapshot of an earlier content", it: func() *InboxItem { return compiled(record.ReplyRouteNoReply, false) }, reply: true, draft: true},
+		{name: "compiled snapshot routes to a bot", it: func() *record.InboxItem { return compiled(record.ReplyRouteBot, true) }, reply: true},
+		{name: "compiled snapshot of an earlier content", it: func() *record.InboxItem { return compiled(record.ReplyRouteNoReply, false) }, reply: true, draft: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			it := c.it()
@@ -153,7 +153,7 @@ func TestInboxItemPageCarriesHandoffOffers(t *testing.T) {
 	d.add("laptop", "Laptop").away = true
 	d.setSessions("laptop", []proto.Session{{SessionID: "away", Title: "Away", Cwd: "/work/app", Status: proto.StatusWorking, UpdatedAt: now}})
 	h.Service.devs = d
-	it := &InboxItem{ID: "lark:f1:1", Source: "lark", Kind: KindDM, Last: "1", Title: "Alice", UpdatedAt: now,
+	it := &record.InboxItem{ID: "lark:f1:1", Source: "lark", Kind: KindDM, Last: "1", Title: "Alice", UpdatedAt: now,
 		Lark: &InboxLark{FeedID: "f1"}}
 	h.Service.inbox.Hold()
 	h.Service.inbox.look().Items()[it.ID] = it
@@ -168,7 +168,7 @@ func TestInboxConversationOffersBelongToTheItemsManager(t *testing.T) {
 	owner.Service.id, other.Service.id = "manager-one", "manager-two"
 	const itemID = "github:shared-item"
 	for _, h := range []*inboxHub{owner, other} {
-		h.Service.inbox.look().Items()[itemID] = &InboxItem{ID: itemID, Source: "github", Agent: &InboxAgent{MachineID: "server", SessionID: "processing"}}
+		h.Service.inbox.look().Items()[itemID] = &record.InboxItem{ID: itemID, Source: "github", Agent: &record.InboxAgent{MachineID: "server", SessionID: "processing"}}
 		d := newFleetDevs()
 		d.add("server", "Studio")
 		d.add("laptop", "Laptop").away = true

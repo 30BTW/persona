@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/askround"
 	"github.com/nwverse/persona/server/internal/assistant/briefingadapt"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/routinecheck"
@@ -266,7 +267,7 @@ func (h scheduleHost) FallbackLaunchers(ctx context.Context, tier, machine strin
 }
 
 func (h scheduleHost) EscalateScheduleFailure(ctx context.Context, machine, session, title, text string) {
-	a := inboxPostArgs{Title: title, Summary: text, Tier: TierAction, Reason: title}
+	a := inboxPostArgs{Title: title, Summary: text, Tier: record.TierAction, Reason: title}
 	if _, err := h.s.postToInbox(ctx, machine, session, a, time.Now()); err != nil {
 		h.s.logf("schedule escalation: Inbox row: %v", err)
 	}

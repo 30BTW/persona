@@ -17,6 +17,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/briefingadapt"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/ownconfig"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
@@ -233,8 +234,8 @@ func briefFollowingTestTitles(rows []prompts.BriefFollow) []string {
 }
 
 // briefFollowingTestCopy copies every field these tests can ask the pure function to read, including pointed-to state.
-func briefFollowingTestCopy(items []InboxItem) []InboxItem {
-	out := append([]InboxItem(nil), items...)
+func briefFollowingTestCopy(items []record.InboxItem) []record.InboxItem {
+	out := append([]record.InboxItem(nil), items...)
 	for i := range out {
 		if items[i].DoneAt != nil {
 			at := *items[i].DoneAt
@@ -358,7 +359,7 @@ func briefRunnerForTest(t *testing.T) *briefingadapt.Runner {
 	return newTestService(t, newFakeHub().withMachine()).backgroundComponents.briefing
 }
 
-func briefFollowing(t *testing.T, items []InboxItem, now time.Time, loc *time.Location) (waiting, due []prompts.BriefFollow) {
+func briefFollowing(t *testing.T, items []record.InboxItem, now time.Time, loc *time.Location) (waiting, due []prompts.BriefFollow) {
 	t.Helper()
 	return briefRunnerForTest(t).Following(toBriefInboxSignals(items), now, loc)
 }

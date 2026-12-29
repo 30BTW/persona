@@ -6,11 +6,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
 // wakeSlotsBypassTestFillCapacity occupies the only programmatic wake slot with another conversation.
-func wakeSlotsBypassTestFillCapacity(t *testing.T, h *inboxHub) *InboxItem {
+func wakeSlotsBypassTestFillCapacity(t *testing.T, h *inboxHub) *record.InboxItem {
 	t.Helper()
 	h.setConfig(func(c *assistantwire.InboxConfig) {
 		c.Agent.Enabled = true
@@ -18,10 +19,10 @@ func wakeSlotsBypassTestFillCapacity(t *testing.T, h *inboxHub) *InboxItem {
 	})
 	now := time.Now().UTC()
 	busy := actionItem("wake-slots-bypass-busy", now)
-	busy.Agent = &InboxAgent{State: AgentRunning, MachineID: "server", SessionID: "busy-session", Of: busy.Last}
+	busy.Agent = &record.InboxAgent{State: record.AgentRunning, MachineID: "server", SessionID: "busy-session", Of: busy.Last}
 	h.Service.inbox.Hold()
 	h.Service.inbox.look().Items()[busy.ID] = busy
-	busy.SetHandling(HandlingLooking, "", now)
+	busy.SetHandling(record.HandlingLooking, "", now)
 	h.Service.inbox.Release()
 	return busy
 }
@@ -32,9 +33,9 @@ func wakeSlotsBypassTestHandlingState(out map[string]any) string {
 	return state
 }
 
-func wakeSlotsBypassTestRequireBusy(t *testing.T, h *inboxHub, busy *InboxItem) {
+func wakeSlotsBypassTestRequireBusy(t *testing.T, h *inboxHub, busy *record.InboxItem) {
 	t.Helper()
-	if state, _, _ := handlingNow(h, busy); state != HandlingLooking {
+	if state, _, _ := handlingNow(h, busy); state != record.HandlingLooking {
 		t.Fatalf("the conversation occupying the slot is %q, want looking", state)
 	}
 }
@@ -47,12 +48,12 @@ func TestInboxWakeSlotsBypassUserActionsAtCapacity(t *testing.T) {
 		h.Service.inbox.Hold()
 		it.Agent.Pending = nil
 		it.Agent.Wake = false
-		it.SetHandling(HandlingWaiting, "", time.Now())
+		it.SetHandling(record.HandlingWaiting, "", time.Now())
 		h.Service.inbox.Release()
 		busy := wakeSlotsBypassTestFillCapacity(t, h)
 
 		code, out := suggestionCall(t, h, it.ID, `{"version":0,"action":"instruct","text":"先问时间"}`)
-		if code != 200 || wakeSlotsBypassTestHandlingState(out) != HandlingLooking {
+		if code != 200 || wakeSlotsBypassTestHandlingState(out) != record.HandlingLooking {
 			t.Fatalf("instruct at full capacity: %d %v", code, out)
 		}
 		toldConv(t, h, "先问时间")
@@ -67,7 +68,7 @@ func TestInboxWakeSlotsBypassUserActionsAtCapacity(t *testing.T) {
 		busy := wakeSlotsBypassTestFillCapacity(t, h)
 
 		code, out := suggestionCall(t, h, it.ID, `{"version":1,"action":"reject"}`)
-		if code != 200 || wakeSlotsBypassTestHandlingState(out) != HandlingLooking {
+		if code != 200 || wakeSlotsBypassTestHandlingState(out) != record.HandlingLooking {
 			t.Fatalf("reject at full capacity: %d %v", code, out)
 		}
 		toldConv(t, h, "驳回了你的建议")
@@ -82,14 +83,14 @@ func TestInboxWakeSlotsBypassUserActionsAtCapacity(t *testing.T) {
 		busy := wakeSlotsBypassTestFillCapacity(t, h)
 
 		code, out := suggestionCall(t, h, it.ID, `{"version":1,"action":"confirm"}`)
-		if code != 200 || wakeSlotsBypassTestHandlingState(out) != HandlingWaiting || out["done_at"] != nil {
+		if code != 200 || wakeSlotsBypassTestHandlingState(out) != record.HandlingWaiting || out["done_at"] != nil {
 			t.Fatalf("confirm at full capacity: %d %v", code, out)
 		}
 		if len(lark.got) != 1 || lark.got[0].Text != "可以，周四给你" {
 			t.Fatalf("confirmed reply sends = %+v", lark.got)
 		}
 		toldConv(t, h, "可以，周四给你")
-		if state, wake, _ := handlingNow(h, it); state != HandlingWaiting || wake {
+		if state, wake, _ := handlingNow(h, it); state != record.HandlingWaiting || wake {
 			t.Fatalf("confirmed reply changed its non-waking behavior: handling %q, wake %v", state, wake)
 		}
 		wakeSlotsBypassTestRequireBusy(t, h, busy)
@@ -103,7 +104,7 @@ func TestInboxWakeSlotsBypassUserActionsAtCapacity(t *testing.T) {
 		busy := wakeSlotsBypassTestFillCapacity(t, h)
 
 		code, out := suggestionCall(t, h, it.ID, `{"version":1,"action":"confirm"}`)
-		if code != 200 || wakeSlotsBypassTestHandlingState(out) != HandlingLooking {
+		if code != 200 || wakeSlotsBypassTestHandlingState(out) != record.HandlingLooking {
 			t.Fatalf("handback confirmation at full capacity: %d %v", code, out)
 		}
 		toldConv(t, h, "交回给你去做")
@@ -134,19 +135,19 @@ func TestInboxWakeSlotsBypassUserActionsAtCapacity(t *testing.T) {
 		h.Service.inbox.Hold()
 		it.Agent.Pending = nil
 		it.Agent.Wake = false
-		it.SetHandling(HandlingWaiting, "", time.Now())
+		it.SetHandling(record.HandlingWaiting, "", time.Now())
 		h.Service.inbox.Release()
 		busy := wakeSlotsBypassTestFillCapacity(t, h)
 
 		code, out := inboxCall(t, h.routes(), "POST", "/api/v1/inbox/"+it.ID+"/reply", `{"text":"我自己回了"}`)
-		if code != 200 || wakeSlotsBypassTestHandlingState(out) != HandlingWaiting || out["done_at"] != nil {
+		if code != 200 || wakeSlotsBypassTestHandlingState(out) != record.HandlingWaiting || out["done_at"] != nil {
 			t.Fatalf("direct reply at full capacity: %d %v", code, out)
 		}
 		if len(lark.got) != 1 || lark.got[0].Text != "我自己回了" {
 			t.Fatalf("direct reply sends = %+v", lark.got)
 		}
 		toldConv(t, h, "我自己回了")
-		if state, wake, _ := handlingNow(h, it); state != HandlingWaiting || wake {
+		if state, wake, _ := handlingNow(h, it); state != record.HandlingWaiting || wake {
 			t.Fatalf("direct reply changed its non-waking behavior: handling %q, wake %v", state, wake)
 		}
 		wakeSlotsBypassTestRequireBusy(t, h, busy)

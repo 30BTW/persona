@@ -1,16 +1,9 @@
 package assistant
 
 import (
-	"slices"
-	"strings"
-	"time"
-
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
-	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
-	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
-	"github.com/nwverse/persona/server/internal/i18n"
 )
 
 // Inbox events, phase 1 (docs/assistant/inbox.md "Events and handling chain"): an item is an event. Besides what it always had it
@@ -75,95 +68,8 @@ const (
 // InboxChainMessage is one message of a received batch.
 type InboxChainMessage = assistantwire.InboxChainMessage
 
-// inboxSeen is what an item held before a collection moved it: received entries say what came in since.
-type inboxSeen struct {
-	last  string
-	count int
-	uids  []uint32
-}
-
-func seenOf(it *InboxItem) inboxSeen {
-	s := inboxSeen{last: it.Last, count: it.Count}
-	if it.Mail != nil {
-		s.uids = slices.Clone(it.Mail.UIDs)
-	}
-	return s
-}
-
-// noteReceived records the batch that just came into the item (its Last moved from prev's). A batch immediately after
-// another received batch merges into that entry: its count and messages join the earlier ones, its time becomes the
-// entry's, and the entry keeps the first batch's id and link. messages, when the caller has them (mail), are the
-// batch's; else they are read from the item. Under b.mu.
-func (b *inboxBook) noteReceived(it *InboxItem, prev inboxSeen, messages []InboxChainMessage, sourceEvent ...string) {
-	// Only this message's event (captureExternalInbox, below) carries the full text; later ones match on the preview.
-	defer it.DropNewestText()
-	if it.Last == prev.last && prev.last != "" {
-		return
-	}
-	// followMerged consumes this per-round fact before the next collection. Unlike a timestamp comparison with the
-	// survivor, it proves that this member itself advanced even when its source event is older than the survivor's.
-	it.InvalidateExternalReview()
-	it.MarkReceived()
-	b.captureExternalInbox(it, sourceEvent)
-	fresh := prev.last == "" && len(it.Chain) == 0
-	n := max(it.Count-prev.count, 1)
-	if fresh {
-		n = max(it.Count, 1)
-	}
-	var lastAt time.Time
-	if len(it.Chain) > 0 {
-		lastAt = it.Chain[len(it.Chain)-1].At
-	}
-	e := InboxChainEntry{Kind: ChainReceived, Count: n, Sender: it.Sender, At: inboxcontext.ClampReceivedAt(it.UpdatedAt, time.Now(), lastAt), Via: it.Source}
-	e.Text = record.ReceivedText(b.UserLang(), it, n, e.Sender)
-	switch {
-	case it.Lark != nil:
-		e.Link = &InboxChainLink{Type: LinkSource, Position: batchStart(it, prev, n, fresh)}
-	case it.Mail != nil:
-		e.Link = &InboxChainLink{Type: LinkSource, UID: inboxcontext.FirstNewMailUID(it.Mail.UIDs, prev.uids)}
-	default:
-		e.Link = record.SourceLink(it)
-	}
-	if messages == nil {
-		messages = contextMessages(it.Context, n)
-	}
-	if len(messages) == 0 && strings.TrimSpace(it.Preview) != "" && n == 1 {
-		messages = []InboxChainMessage{{Sender: it.Sender, Text: clip(oneLine(it.Preview), chainMessageText)}}
-	}
-	e.Messages = inboxcontext.TailSlice(messages, chainMessagesMax)
-	if len(it.Chain) > 0 && it.Chain[len(it.Chain)-1].Kind == ChainReceived {
-		last := &it.Chain[len(it.Chain)-1]
-		b.Relist(it.ID)
-		last.Count += e.Count
-		last.At, last.Via = e.At, e.Via
-		if last.Sender != e.Sender {
-			last.Sender = ""
-		}
-		last.Text = record.ReceivedText(b.UserLang(), it, last.Count, last.Sender)
-		last.Messages = inboxcontext.TailSlice(append(slices.Clone(last.Messages), e.Messages...), chainMessagesMax)
-		return
-	}
-	b.ChainAdd(it, e)
-}
-
-func batchStart(it *InboxItem, prev inboxSeen, n int, fresh bool) string {
-	return inboxview.LarkBatchStart(it.Lark.StartPosition, it.Last, prev.last, n, fresh)
-}
-
-func contextMessages(context string, n int) []InboxChainMessage {
-	return inboxcontext.MapSlice(inboxview.ParseContextMessages(context, n, chainMessageText), func(p [2]string) InboxChainMessage {
-		return InboxChainMessage{Sender: p[0], Text: p[1]}
-	})
-}
-
 // doneByManager is done_by for an item the manager concluded needs nothing.
 const doneByManager = record.DoneByManager
-
-// noteSelfReplied records that the user answered in the source itself, not through Persona. Under b.mu.
-func (b *inboxBook) noteSelfReplied(it *InboxItem, at time.Time) {
-	b.ChainAdd(it, InboxChainEntry{Kind: ChainSelfReplied, At: at.UTC(),
-		Text: i18n.T(b.UserLang(), "assistant-inbox_chain.self_replied", i18n.Args{"source": b.sourceName(it.Source)}), Link: &InboxChainLink{Type: LinkSource}})
-}
 
 // InboxMention binds an exact @name in a reply suggestion or reply attempt to a verified external user ID.
 type InboxMention = connector.InboxMention

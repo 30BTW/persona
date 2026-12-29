@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -461,7 +462,7 @@ func TestReadonlyClosedAutonomousCaller(t *testing.T) {
 			t.Fatal(err)
 		}
 		event := assistantwire.ExternalInboxEvent{Key: "example-event", EventID: "example-event", InboxID: "example-item", Ref: ref, Path: []assistantwire.ExternalRef{ref}, Summary: "Parser alert", WatchOnly: true}
-		item, err := json.Marshal(assistant.InboxItem{ID: string(event.InboxID), Source: string(ref.Provider), ExternalPath: event.Path})
+		item, err := json.Marshal(record.InboxItem{ID: string(event.InboxID), Source: string(ref.Provider), ExternalPath: event.Path})
 		if err != nil {
 			t.Fatal(err)
 		}

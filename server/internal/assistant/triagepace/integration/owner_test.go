@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/connector"
 )
 
@@ -15,8 +16,8 @@ import (
 // its own and outside a group inside the cooldown, and the policy makes it "Needs you"; a message from a sender a
 // policy would grade otherwise is not kept by rule either, but waits the cooldown and is then sorted.
 func TestAPolicyOfTheOwnersOutranksTheRules(t *testing.T) {
-	sender := func(source, value, tier string) assistant.InboxPolicy {
-		return assistant.InboxPolicy{ID: source + "-" + value, Source: source, Tag: connector.TagSender, Value: value, Name: value,
+	sender := func(source, value, tier string) ledger.InboxPolicy {
+		return ledger.InboxPolicy{ID: source + "-" + value, Source: source, Tag: connector.TagSender, Value: value, Name: value,
 			Tier: tier}
 	}
 	e := newEnv(t, nil, sender("lark", "ou_ceo", "action"), sender("lark", "ou_bot", "noise"),
@@ -80,8 +81,8 @@ func TestAPolicyOfTheOwnersOutranksTheRules(t *testing.T) {
 // has made the item "Needs you", the sender's next message inside the cooldown is asked about in the round it comes,
 // in a Lark group and in a connector's group with a rule tier of its own, not after the cooldown.
 func TestAPolicysNeedsYouItemIsSortedAtOnce(t *testing.T) {
-	sender := func(source, value string) assistant.InboxPolicy {
-		return assistant.InboxPolicy{ID: source + "-" + value, Source: source, Tag: connector.TagSender, Value: value, Name: value,
+	sender := func(source, value string) ledger.InboxPolicy {
+		return ledger.InboxPolicy{ID: source + "-" + value, Source: source, Tag: connector.TagSender, Value: value, Name: value,
 			Tier: "action"}
 	}
 	e := newEnv(t, nil, sender("lark", "ou_ceo"), sender("chatops", "u_ceo"))
@@ -120,7 +121,7 @@ func TestAPolicysNeedsYouItemIsSortedAtOnce(t *testing.T) {
 // policy that puts the rest of the chat there: once the model has put it in "Needs you", its next message inside the
 // cooldown waits it out as any other item's does, and is sorted after it.
 func TestAHandoffIsNotHeldInNeedsYouByAChatPolicy(t *testing.T) {
-	e := newEnv(t, nil, assistant.InboxPolicy{ID: "larkcli-oc_exec", Source: "larkcli", Tag: connector.TagChat, Value: "oc_exec",
+	e := newEnv(t, nil, ledger.InboxPolicy{ID: "larkcli-oc_exec", Source: "larkcli", Tag: connector.TagChat, Value: "oc_exec",
 		Name: "exec", Tier: "action"})
 	e.model.set(func(m *model) { m.tier = func(string) string { return "action" } })
 	h := e.thread("larkcli", "oc_exec:handoff:1", "bot_handoff", "fyi")

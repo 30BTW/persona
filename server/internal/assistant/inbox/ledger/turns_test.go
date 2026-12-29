@@ -133,15 +133,15 @@ func TestTimedOutTurnStillFailedGuards(t *testing.T) {
 
 	// Another open item owning the same session must veto cleanup.
 	other := timedOutLookingItem("b", "m1", "twin-1", "turn-other", now)
-	b.Hold()
+	b.mu.Lock()
 	b.Publish("b", other)
-	b.Release()
+	b.mu.Unlock()
 	if b.TimedOutTurnStillFailed("a", "turn-1", "m1", "twin-1") {
 		t.Fatal("shared session owned by another open item must veto cleanup")
 	}
-	b.Hold()
+	b.mu.Lock()
 	b.Drop("b")
-	b.Release()
+	b.mu.Unlock()
 	if !b.TimedOutTurnStillFailed("a", "turn-1", "m1", "twin-1") {
 		t.Fatal("expected guard to recover once unrelated item dropped")
 	}

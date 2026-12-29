@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -26,7 +27,7 @@ func folderHub(t *testing.T, n int) *inboxHub {
 	at := time.Date(2026, 11, 9, 9, 0, 0, 0, time.UTC)
 	for i := 1; i <= n; i++ {
 		id := fmt.Sprintf("f%d", i)
-		h.Service.inbox.look().Items()[id] = &InboxItem{ID: id, Kind: KindMail, Title: "Build failed #" + id, Sender: "ci@example.com",
+		h.Service.inbox.look().Items()[id] = &record.InboxItem{ID: id, Kind: record.KindMail, Title: "Build failed #" + id, Sender: "ci@example.com",
 			Preview: "The build failed", Last: "1", Context: "x", UpdatedAt: at.Add(-time.Duration(i) * time.Minute)}
 	}
 	return h
@@ -46,7 +47,7 @@ func TestFileFoldersInBatches(t *testing.T) {
 	model, calls := captureModel(t, string(raw))
 	h.in.model = model
 	// one item the user filed by hand: never asked about, shown as an example
-	h.Service.inbox.look().Items()["mine"] = &InboxItem{ID: "mine", Kind: KindDM, Title: "Release plan", Sender: "Example Person", Last: "1",
+	h.Service.inbox.look().Items()["mine"] = &record.InboxItem{ID: "mine", Kind: KindDM, Title: "Release plan", Sender: "Example Person", Last: "1",
 		Folder: "projects/example/releases", FolderBy: FolderByUser, UpdatedAt: time.Now()}
 
 	h.Service.fileFolders(ctx)
@@ -74,7 +75,7 @@ func TestFileFoldersInBatches(t *testing.T) {
 				t.Errorf("%s: %q by %q of %q, want unfiled and asked", id, it.Folder, it.FolderBy, it.FolderOf)
 			}
 		default:
-			if it.Folder != "work/alerts/ci" || it.FolderBy != FolderByModel {
+			if it.Folder != "work/alerts/ci" || it.FolderBy != record.FolderByModel {
 				t.Errorf("%s: %q by %q", id, it.Folder, it.FolderBy)
 			}
 			if !h.st.saved(id) {
@@ -258,7 +259,7 @@ func TestInboxFolderRoutes(t *testing.T) {
 	if c := onlyCall(t, calls()); !strings.Contains(c.System, "alerts go to work/alerts/<service>") {
 		t.Errorf("the folder rules are not in the prompt:\n%s", c.System)
 	}
-	if it := h.Service.inbox.look().Items()["f1"]; it.Folder != "work/builds" || it.FolderBy != FolderByModel {
+	if it := h.Service.inbox.look().Items()["f1"]; it.Folder != "work/builds" || it.FolderBy != record.FolderByModel {
 		t.Errorf("after the pass: %q by %q", it.Folder, it.FolderBy)
 	}
 	h.Service.inbox.SetPathCfg(ledger.PathConfig{})

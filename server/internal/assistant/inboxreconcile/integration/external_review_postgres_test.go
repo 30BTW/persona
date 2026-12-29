@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistant/inboxrun"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
@@ -51,7 +52,7 @@ func (h *countingReviewHub) AppCall(ctx context.Context, call assistant.AppCall)
 	return h.reopenGroupTestHub.AppCall(ctx, call)
 }
 
-func saveReviewItem(t *testing.T, st *repositorystore.Store, it assistant.InboxItem) {
+func saveReviewItem(t *testing.T, st *repositorystore.Store, it record.InboxItem) {
 	t.Helper()
 	raw, err := json.Marshal(it)
 	if err != nil {
@@ -62,9 +63,9 @@ func saveReviewItem(t *testing.T, st *repositorystore.Store, it assistant.InboxI
 	}
 }
 
-func storedReview(t *testing.T, st *repositorystore.Store, id string) assistant.InboxItem {
+func storedReview(t *testing.T, st *repositorystore.Store, id string) record.InboxItem {
 	t.Helper()
-	var it assistant.InboxItem
+	var it record.InboxItem
 	raw, err := st.LoadExternalInboxItem(t.Context(), w.ExternalInboxItemID(id))
 	if err != nil || json.Unmarshal(raw, &it) != nil || it.ID != id {
 		t.Fatalf("missing stored item %q: %v", id, err)
@@ -85,7 +86,7 @@ func TestExternalReviewConfirmTodoNeverSendsReply(t *testing.T) {
 				it := externalReviewItem()
 				it.Source = source
 				if source == "mail" {
-					it.Mail = &assistant.InboxMail{AccountID: "account", Mailbox: "INBOX", UIDs: []uint32{1}}
+					it.Mail = &record.InboxMail{AccountID: "account", Mailbox: "INBOX", UIDs: []uint32{1}}
 				} else {
 					it.Lark = &assistant.InboxLark{FeedID: "chat", ReplyTo: "chat"}
 				}
@@ -169,11 +170,11 @@ func TestExternalReviewFirstPublication(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	var signal assistant.InboxItem
-	if leaked || !visible || json.Unmarshal(raw, &signal) != nil || !signal.Urgent || signal.Tier != assistant.TierAction || signal.Reason == "" {
+	var signal record.InboxItem
+	if leaked || !visible || json.Unmarshal(raw, &signal) != nil || !signal.Urgent || signal.Tier != record.TierAction || signal.Reason == "" {
 		t.Fatalf("ordinary visible=%t urgent visible=%t signal=%+v", leaked, visible, signal)
 	}
-	if got := storedReview(t, st.Store, id); got.ExternalReview == nil || got.Handling == nil || got.Handling.State != assistant.HandlingLooking {
+	if got := storedReview(t, st.Store, id); got.ExternalReview == nil || got.Handling == nil || got.Handling.State != record.HandlingLooking {
 		t.Fatalf("first committed row bypassed screening: %+v", got)
 	}
 }
@@ -192,7 +193,7 @@ func TestExternalReviewReadThenNewCursor(t *testing.T) {
 		}
 		bindReview(t, st, ref)
 		s := slotService(t, slotHub(1), st)
-		collect := func() assistant.InboxItem {
+		collect := func() record.InboxItem {
 			source.Things = []connectorwire.InboxThing{move}
 			if err := s.InboxCollected(t.Context(), w.InboxRound{Sources: []w.InboxSource{source}}); err != nil {
 				t.Fatal(err)

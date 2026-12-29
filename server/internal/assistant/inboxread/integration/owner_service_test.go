@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -133,7 +134,7 @@ func newReadService(t *testing.T) (*assistant.Service, *readHub, *inboxMemStore)
 	return s, hub, st
 }
 
-func seedItem(t *testing.T, st *inboxMemStore, it *assistant.InboxItem) {
+func seedItem(t *testing.T, st *inboxMemStore, it *record.InboxItem) {
 	t.Helper()
 	raw, err := json.Marshal(it)
 	if err != nil {
@@ -163,12 +164,12 @@ func getItem(t *testing.T, s *assistant.Service, id string) (int, map[string]any
 func TestHTTPItemReadIsIndependentAndSideEffectFree(t *testing.T) {
 	s, hub, st := newReadService(t)
 	at := time.Now().UTC()
-	seedItem(t, st, &assistant.InboxItem{
+	seedItem(t, st, &record.InboxItem{
 		ID: "r1", Source: "lark", Kind: assistant.KindDM, Title: "Title",
-		Tier: assistant.TierAction, UpdatedAt: at, Last: "m1",
-		Handling: &assistant.InboxHandling{State: assistant.HandlingWaiting},
+		Tier: record.TierAction, UpdatedAt: at, Last: "m1",
+		Handling: &assistant.InboxHandling{State: record.HandlingWaiting},
 		Follow:   &assistant.InboxFollow{Who: "w", CheckAt: &at},
-		Agent:    &assistant.InboxAgent{SessionID: "sess-1", MachineID: "mac"},
+		Agent:    &record.InboxAgent{SessionID: "sess-1", MachineID: "mac"},
 	})
 
 	code, body := getItem(t, s, "r1")
@@ -211,7 +212,7 @@ func TestHTTPItemReadIsIndependentAndSideEffectFree(t *testing.T) {
 	if !ok {
 		t.Fatal("item not stored")
 	}
-	var persisted assistant.InboxItem
+	var persisted record.InboxItem
 	if err := json.Unmarshal(raw, &persisted); err != nil {
 		t.Fatal(err)
 	}
@@ -225,9 +226,9 @@ func TestHTTPItemReadIsIndependentAndSideEffectFree(t *testing.T) {
 func TestWorkbenchReadSnapshotIndependent(t *testing.T) {
 	s, _, st := newReadService(t)
 	at := time.Now().UTC()
-	seedItem(t, st, &assistant.InboxItem{
+	seedItem(t, st, &record.InboxItem{
 		ID: "wb1", Source: "lark", Kind: assistant.KindGroup, Title: "Group",
-		UpdatedAt: at, Last: "m1", Tier: assistant.TierAction,
+		UpdatedAt: at, Last: "m1", Tier: record.TierAction,
 		Follow: &assistant.InboxFollow{Who: "owner", CheckAt: &at},
 	})
 	// The workbench item is reached through the lark host; exercise the same owner via
@@ -247,12 +248,12 @@ func TestWorkbenchReadSnapshotIndependent(t *testing.T) {
 func TestConcurrentReadsAndMutationRace(t *testing.T) {
 	s, _, st := newReadService(t)
 	at := time.Now().UTC()
-	seedItem(t, st, &assistant.InboxItem{
+	seedItem(t, st, &record.InboxItem{
 		ID: "race1", Source: "lark", Kind: assistant.KindDM, Title: "Race",
-		Tier: assistant.TierAction, UpdatedAt: at, Last: "m1",
+		Tier: record.TierAction, UpdatedAt: at, Last: "m1",
 		Follow: &assistant.InboxFollow{Who: "w", CheckAt: &at},
-		Agent:  &assistant.InboxAgent{SessionID: "s1", MachineID: "mac"},
-		Chain:  []assistant.InboxChainEntry{{Kind: "received"}},
+		Agent:  &record.InboxAgent{SessionID: "s1", MachineID: "mac"},
+		Chain:  []record.InboxChainEntry{{Kind: "received"}},
 	})
 	const readers = 8
 	const rounds = 100
@@ -330,9 +331,9 @@ func TestInboxWriteBoundaryRollbackAndVersionConflict(t *testing.T) {
 	s, _, st := newReadService(t)
 	at := time.Now().UTC()
 	for i, id := range []string{"a", "b", "c"} {
-		seedItem(t, st, &assistant.InboxItem{
+		seedItem(t, st, &record.InboxItem{
 			ID: id, Source: "github", Kind: "pr", Title: "Item " + id,
-			Tier: assistant.TierAction, UpdatedAt: at.Add(time.Duration(i) * time.Second), Last: "m-" + id,
+			Tier: record.TierAction, UpdatedAt: at.Add(time.Duration(i) * time.Second), Last: "m-" + id,
 			Connector: &assistant.InboxConnector{
 				Thread: "thread-" + id,
 				Tags:   []connector.Tag{{Key: connector.TagRepo, Name: "repo", Value: "org/repo"}},
@@ -461,15 +462,15 @@ func TestConcurrentListTreeAndBoundaryWritesRace(t *testing.T) {
 	s, _, st := newReadService(t)
 	at := time.Now().UTC()
 	for i, id := range []string{"p1", "c1"} {
-		seedItem(t, st, &assistant.InboxItem{
+		seedItem(t, st, &record.InboxItem{
 			ID: id, Source: "github", Kind: "pr", Title: "Race " + id,
-			Tier: assistant.TierAction, UpdatedAt: at.Add(time.Duration(i) * time.Second), Last: "m1",
+			Tier: record.TierAction, UpdatedAt: at.Add(time.Duration(i) * time.Second), Last: "m1",
 			Connector: &assistant.InboxConnector{
 				Thread: "t-" + id,
 				Tags:   []connector.Tag{{Key: connector.TagRepo, Name: "repo", Value: "nwverse/persona"}},
 			},
 			Follow: &assistant.InboxFollow{Who: "owner", CheckAt: &at},
-			Chain:  []assistant.InboxChainEntry{{ID: "c1", Kind: assistant.ChainReceived, Link: &assistant.InboxChainLink{Type: assistant.LinkSource, URL: "https://example.com"}}},
+			Chain:  []record.InboxChainEntry{{ID: "c1", Kind: record.ChainReceived, Link: &record.InboxChainLink{Type: record.LinkSource, URL: "https://example.com"}}},
 		})
 	}
 	const rounds = 50

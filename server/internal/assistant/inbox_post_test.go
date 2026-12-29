@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -25,7 +26,7 @@ func postHub(t *testing.T) *inboxHub {
 	return h
 }
 
-func postItems(h *inboxHub) (out []*InboxItem) {
+func postItems(h *inboxHub) (out []*record.InboxItem) {
 	h.Service.inbox.Hold()
 	defer h.Service.inbox.Release()
 	for _, it := range h.Service.inbox.look().Items() {
@@ -48,7 +49,7 @@ func TestInboxPostMakesAGenericRow(t *testing.T) {
 		t.Fatalf("%d rows", len(items))
 	}
 	it := items[0]
-	if it.Connector == nil || it.Connector.Thread != "m1/s1" || it.Account != inboxPostSource || it.Tier != TierAction || it.Title != "Price drop" ||
+	if it.Connector == nil || it.Connector.Thread != "m1/s1" || it.Account != inboxPostSource || it.Tier != record.TierAction || it.Title != "Price drop" ||
 		it.Reason != "you asked to hear about drops" || !it.Open() || it.Count != 1 || it.Summary == "" {
 		t.Fatalf("row %+v connector %+v", it, it.Connector)
 	}
@@ -86,7 +87,7 @@ func TestInboxPostKeepsMarkdownInBody(t *testing.T) {
 	}
 	var said []string
 	for _, e := range it.Chain {
-		if e.Kind == ChainReceived {
+		if e.Kind == record.ChainReceived {
 			for _, m := range e.Messages {
 				said = append(said, m.Text)
 			}
@@ -183,10 +184,10 @@ func TestInboxPostEveryAfterARun(t *testing.T) {
 		schedule.Task{ID: "task_plain", Title: "别的", Prompt: "p", Repeat: schedule.RepeatDaily, Time: "09:00", Enabled: true, RunMachineID: "server", RunSessionID: "run-2"})
 	sc.Mu.Unlock()
 	h.f.known["run-1"], h.f.known["run-2"] = true, true
-	rows := func() []*InboxItem {
+	rows := func() []*record.InboxItem {
 		h.s.inbox.Hold()
 		defer h.s.inbox.Release()
-		var out []*InboxItem
+		var out []*record.InboxItem
 		for _, it := range h.s.inbox.look().Items() {
 			if it.Source == inboxPostSource {
 				out = append(out, it)
@@ -206,7 +207,7 @@ func TestInboxPostEveryAfterARun(t *testing.T) {
 	}
 	run("run-1", "今天三个会，设计评审改到 15:00", "")
 	got := rows()
-	if len(got) != 1 || got[0].Title != "早报" || got[0].Tier != TierFYI || !strings.Contains(got[0].Context, "15:00") ||
+	if len(got) != 1 || got[0].Title != "早报" || got[0].Tier != record.TierFYI || !strings.Contains(got[0].Context, "15:00") ||
 		got[0].Connector.Thread != "server/run-1" || got[0].SourceLabel != "定时任务" {
 		t.Fatalf("rows: %+v", got)
 	}
@@ -236,7 +237,7 @@ func TestInboxPostEveryKeepsTheWholeReply(t *testing.T) {
 		LastText: clip(oneLine(reply), 200)})
 	h.s.assistantTurnSettled(ctx, "server", "run-1")
 	h.s.inbox.Hold()
-	var got []InboxItem
+	var got []record.InboxItem
 	for _, it := range h.s.inbox.look().Items() {
 		if it.Source == inboxPostSource {
 			got = append(got, *it)
@@ -258,7 +259,7 @@ func TestScheduleLauncherFallbackHost(t *testing.T) {
 		t.Fatal("Full autonomy should turn the fallback on")
 	}
 	host.EscalateScheduleFailure(ctx, "m1", "s1", "CI needs a look", "It failed twice in a row.")
-	if items := postItems(h); len(items) != 1 || items[0].Tier != TierAction || !strings.HasPrefix(items[0].Context, "CI needs a look") {
+	if items := postItems(h); len(items) != 1 || items[0].Tier != record.TierAction || !strings.HasPrefix(items[0].Context, "CI needs a look") {
 		t.Fatalf("rows %+v", items)
 	}
 }

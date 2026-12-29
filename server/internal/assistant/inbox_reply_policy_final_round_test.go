@@ -26,7 +26,7 @@ func TestInboxReplyPolicyCheckedMirrorHonorsExpectedMailTargetLegacySchema(t *te
 			h.in.mail = mail
 			h.Service.inbox.Hold()
 			it.Source, it.Account, it.Lark = "mail", "synthetic-account", nil
-			it.Mail = &InboxMail{AccountID: "synthetic-account", Mailbox: "INBOX", UIDs: []uint32{1}, Thread: "synthetic-thread"}
+			it.Mail = &record.InboxMail{AccountID: "synthetic-account", Mailbox: "INBOX", UIDs: []uint32{1}, Thread: "synthetic-thread"}
 			it.Agent.ToneCard.ID, it.Agent.ToneCard.Version = "tc_00000000000000f6", 2 // the card the twin's first message carried
 			h.Service.inbox.Release()
 			h.setConfig(func(c *assistantwire.InboxConfig) {
@@ -109,7 +109,7 @@ func TestInboxReplyPolicyLegacyDirectCannotRepeatUncertainAttemptLegacySchema(t 
 			case "mirror removed":
 				h.Service.inbox.Hold()
 				it.Suggestion = nil
-				it.Agent.State, it.Agent.Draft, it.Agent.Note = AgentSkipped, "", ""
+				it.Agent.State, it.Agent.Draft, it.Agent.Note = record.AgentSkipped, "", ""
 				h.Service.inbox.Release()
 			}
 			_, secondErr := h.Service.replyInboxChecked(t.Context(), it.ID, text, recoveryFreshID, false, nil, nil)
@@ -231,12 +231,12 @@ func TestInboxReplyPolicyFollowMergedTruncationInvalidatesDraftLegacySchema(t *t
 	if _, err := suggestTool(t, h, `{"kind":"reply","text":"Draft before a truncated merged-member update"}`); err != nil {
 		t.Fatal(err)
 	}
-	member := &InboxItem{ID: "lark:synthetic-truncated-member", Source: "lark", MergedInto: it.ID,
-		UpdatedAt: it.UpdatedAt.Add(time.Second), Context: strings.Repeat("R", mergeCtxMax)}
+	member := &record.InboxItem{ID: "lark:synthetic-truncated-member", Source: "lark", MergedInto: it.ID,
+		UpdatedAt: it.UpdatedAt.Add(time.Second), Context: strings.Repeat("R", record.MergeCtxMax)}
 	h.Service.inbox.Hold()
 	it.MergedFrom = append(it.MergedFrom, InboxMergeRef{ID: member.ID, Source: member.Source})
 	h.Service.inbox.look().Items()[member.ID] = member
-	h.Service.inbox.FollowMerged([]*InboxItem{member}, time.Now())
+	h.Service.inbox.FollowMerged([]*record.InboxItem{member}, time.Now())
 	h.Service.inbox.Release()
 	if !it.ReplyContextTruncated {
 		t.Fatal("followMerged discarded the member update's truncation boundary")
@@ -279,7 +279,7 @@ func TestInboxReplyPolicyCheckedMirrorHonorsExpectedMailTarget(t *testing.T) {
 			h.in.mail = mail
 			h.Service.inbox.Hold()
 			it.Source, it.Account, it.Lark = "mail", "synthetic-account", nil
-			it.Mail = &InboxMail{AccountID: "synthetic-account", Mailbox: "INBOX", UIDs: []uint32{1}, Thread: "synthetic-thread"}
+			it.Mail = &record.InboxMail{AccountID: "synthetic-account", Mailbox: "INBOX", UIDs: []uint32{1}, Thread: "synthetic-thread"}
 			it.BodyOf = it.Last
 			h.Service.inbox.Release()
 			h.setConfig(func(c *assistantwire.InboxConfig) {
@@ -361,7 +361,7 @@ func TestInboxReplyPolicyLegacyDirectCannotRepeatUncertainAttempt(t *testing.T) 
 			case "mirror removed":
 				h.Service.inbox.Hold()
 				it.Suggestion = nil
-				it.Agent.State, it.Agent.Draft, it.Agent.Note = AgentSkipped, "", ""
+				it.Agent.State, it.Agent.Draft, it.Agent.Note = record.AgentSkipped, "", ""
 				h.Service.inbox.Release()
 			}
 			_, secondErr := h.Service.replyInboxChecked(t.Context(), it.ID, text, recoveryFreshID, false, nil, nil)
@@ -455,12 +455,12 @@ func TestInboxReplyPolicyFollowMergedTruncationInvalidatesDraft(t *testing.T) {
 	if _, err := suggestOrdinaryReplyForFixture(t, h, `{"kind":"reply","text":"Draft before a truncated merged-member update"}`); err != nil {
 		t.Fatal(err)
 	}
-	member := &InboxItem{ID: "lark:synthetic-truncated-member", Source: "lark", MergedInto: it.ID,
-		UpdatedAt: it.UpdatedAt.Add(time.Second), Context: strings.Repeat("R", mergeCtxMax)}
+	member := &record.InboxItem{ID: "lark:synthetic-truncated-member", Source: "lark", MergedInto: it.ID,
+		UpdatedAt: it.UpdatedAt.Add(time.Second), Context: strings.Repeat("R", record.MergeCtxMax)}
 	h.Service.inbox.Hold()
 	it.MergedFrom = append(it.MergedFrom, InboxMergeRef{ID: member.ID, Source: member.Source})
 	h.Service.inbox.look().Items()[member.ID] = member
-	h.Service.inbox.FollowMerged([]*InboxItem{member}, time.Now())
+	h.Service.inbox.FollowMerged([]*record.InboxItem{member}, time.Now())
 	h.Service.inbox.Release()
 	if !it.ReplyContextTruncated {
 		t.Fatal("followMerged discarded the member update's truncation boundary")

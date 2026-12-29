@@ -10,12 +10,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
-func followingReviewItem(id string, follow *InboxFollow, handling *InboxHandling, tier string) *InboxItem {
-	return &InboxItem{ID: id, Source: "lark", Kind: KindDM, Title: "标题 " + id, Where: "地点 " + id, Tier: tier,
+func followingReviewItem(id string, follow *InboxFollow, handling *InboxHandling, tier string) *record.InboxItem {
+	return &record.InboxItem{ID: id, Source: "lark", Kind: KindDM, Title: "标题 " + id, Where: "地点 " + id, Tier: tier,
 		Last: "1", UpdatedAt: time.Date(2026, 11, 13, 9, 0, 0, 0, time.UTC), Handling: handling, Follow: follow}
 }
 
@@ -27,8 +28,8 @@ func TestSnapshotFollowingThroughTheSnapshot(t *testing.T) {
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = true })
 	checkAt := time.Date(2026, 11, 14, 3, 30, 0, 0, time.UTC) // 11:30 in Shanghai
 	waiting := followingReviewItem("lark:f1:1", &InboxFollow{Who: "张工", Next: "再问一次进度", CheckAt: &checkAt},
-		&InboxHandling{State: HandlingWaiting}, TierAction)
-	needs := followingReviewItem("lark:f1:2", nil, &InboxHandling{State: HandlingDone}, TierAction)
+		&InboxHandling{State: record.HandlingWaiting}, record.TierAction)
+	needs := followingReviewItem("lark:f1:2", nil, &InboxHandling{State: record.HandlingDone}, record.TierAction)
 	h.Service.inbox.Hold()
 	h.Service.inbox.look().Items()[waiting.ID], h.Service.inbox.look().Items()[needs.ID] = waiting, needs
 	h.Service.inbox.Release()
@@ -64,7 +65,7 @@ func TestSnapshotFollowingLoadsColdInboxAndWritesNothing(t *testing.T) {
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = true })
 	checkAt := time.Date(2026, 11, 14, 3, 30, 0, 0, time.UTC)
 	it := followingReviewItem("lark:f1:1", &InboxFollow{Who: "张工", Next: "再问一次", CheckAt: &checkAt},
-		&InboxHandling{State: HandlingWaiting}, TierAction)
+		&InboxHandling{State: record.HandlingWaiting}, record.TierAction)
 	raw := rawJSON(it)
 	h.Service.inbox.Hold()
 	delete(h.Service.inbox.look().Items(), it.ID)
@@ -79,7 +80,7 @@ func TestSnapshotFollowingLoadsColdInboxAndWritesNothing(t *testing.T) {
 		t.Fatal("the snapshot's read did not load the stored item: a cold start reads as an empty inbox")
 	}
 	h.Service.inbox.Hold()
-	before := briefFollowingTestCopy([]InboxItem{*h.Service.inbox.look().Items()[it.ID]})[0]
+	before := briefFollowingTestCopy([]record.InboxItem{*h.Service.inbox.look().Items()[it.ID]})[0]
 	h.Service.inbox.Release()
 
 	followingGateSnapshot(t, h)
@@ -145,14 +146,14 @@ func TestSnapshotFollowingSectionShape(t *testing.T) {
 func TestBriefFollowingReturnedMattersIgnoreTheCheckTime(t *testing.T) {
 	now := time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC)
 	tomorrow := now.Add(36 * time.Hour)
-	ask := InboxItem{ID: "ask", Title: "ask", Now: NowFollowUpAsk,
+	ask := record.InboxItem{ID: "ask", Title: "ask", Now: NowFollowUpAsk,
 		Follow: &InboxFollow{CheckAt: &tomorrow, Checks: inboxFollowUpAskChecks}}
-	dueNow := InboxItem{ID: "due", Title: "due", Now: NowCheckDue, Follow: &InboxFollow{CheckAt: &tomorrow}}
-	waitingToday := InboxItem{ID: "today", Title: "today", Now: NowWaiting, Follow: &InboxFollow{CheckAt: briefFollowingTestTime(now.Add(time.Hour))}}
-	waitingTomorrow := InboxItem{ID: "tomorrow", Title: "tomorrow", Now: NowWaiting, Follow: &InboxFollow{CheckAt: &tomorrow}}
-	waitingNoCheck := InboxItem{ID: "no-check", Title: "no-check", Now: NowWaiting, Follow: &InboxFollow{CheckAt: &tomorrow}}
+	dueNow := record.InboxItem{ID: "due", Title: "due", Now: NowCheckDue, Follow: &InboxFollow{CheckAt: &tomorrow}}
+	waitingToday := record.InboxItem{ID: "today", Title: "today", Now: NowWaiting, Follow: &InboxFollow{CheckAt: briefFollowingTestTime(now.Add(time.Hour))}}
+	waitingTomorrow := record.InboxItem{ID: "tomorrow", Title: "tomorrow", Now: NowWaiting, Follow: &InboxFollow{CheckAt: &tomorrow}}
+	waitingNoCheck := record.InboxItem{ID: "no-check", Title: "no-check", Now: NowWaiting, Follow: &InboxFollow{CheckAt: &tomorrow}}
 
-	_, due := briefFollowing(t, []InboxItem{ask, dueNow, waitingToday, waitingTomorrow, waitingNoCheck}, now, time.UTC)
+	_, due := briefFollowing(t, []record.InboxItem{ask, dueNow, waitingToday, waitingTomorrow, waitingNoCheck}, now, time.UTC)
 	want := []string{"today", "ask", "due"}
 	if got := briefFollowingTestTitles(due); !reflect.DeepEqual(got, want) {
 		t.Fatalf("due titles = %v, want %v (the returned ones are due past today)", got, want)
@@ -166,25 +167,25 @@ func TestFollowingSelectionIsByStateKey(t *testing.T) {
 	checkAt := now.Add(time.Hour)
 	since := now.Add(-48 * time.Hour)
 	folded := followingReviewItem("lark:f1:folded", &InboxFollow{CheckAt: &checkAt},
-		&InboxHandling{State: HandlingWaiting, Since: &since}, TierNoise)
+		&InboxHandling{State: record.HandlingWaiting, Since: &since}, TierNoise)
 	confirm := followingReviewItem("lark:f1:confirm", &InboxFollow{CheckAt: &checkAt},
-		&InboxHandling{State: HandlingWaiting, Since: &since}, TierAction)
-	confirm.Suggestion = &InboxSuggestion{Version: 1, Kind: SuggestReply, Text: "草稿"}
+		&InboxHandling{State: record.HandlingWaiting, Since: &since}, record.TierAction)
+	confirm.Suggestion = &record.InboxSuggestion{Version: 1, Kind: record.SuggestReply, Text: "草稿"}
 	waiting := followingReviewItem("lark:f1:waiting", &InboxFollow{CheckAt: &checkAt},
-		&InboxHandling{State: HandlingWaiting, Since: &since}, TierAction)
+		&InboxHandling{State: record.HandlingWaiting, Since: &since}, record.TierAction)
 
 	s := snapshotFollowingTestService(folded, confirm, waiting)
 	rows, total := s.snapshotFollowing(context.Background(), now.Location())
 	if total != 1 || len(rows) != 1 || rows[0].Title != "标题 lark:f1:waiting" {
 		t.Fatalf("snapshot rows = %+v, total %d; want the waiting matter alone", rows, total)
 	}
-	items := []InboxItem{}
-	for _, it := range []*InboxItem{folded, confirm, waiting} {
+	items := []record.InboxItem{}
+	for _, it := range []*record.InboxItem{folded, confirm, waiting} {
 		items = append(items, it.Listed())
 	}
 	wantIDs, dueIDs := []string{}, []string{}
 	for _, it := range items {
-		waitingRows, dueRows := briefFollowing(t, []InboxItem{it}, now, time.UTC)
+		waitingRows, dueRows := briefFollowing(t, []record.InboxItem{it}, now, time.UTC)
 		if len(waitingRows) > 0 {
 			wantIDs = append(wantIDs, it.ID)
 		}
@@ -198,8 +199,8 @@ func TestFollowingSelectionIsByStateKey(t *testing.T) {
 }
 
 func TestSnapshotFollowingRowWithoutFollow(t *testing.T) {
-	s := snapshotFollowingTestService(&InboxItem{ID: "bare", Title: "没有 follow 的事件", Tier: TierAction,
-		Handling: &InboxHandling{State: HandlingWaiting}})
+	s := snapshotFollowingTestService(&record.InboxItem{ID: "bare", Title: "没有 follow 的事件", Tier: record.TierAction,
+		Handling: &InboxHandling{State: record.HandlingWaiting}})
 	rows, total := s.snapshotFollowing(context.Background(), time.UTC)
 	if total != 1 || len(rows) != 1 {
 		t.Fatalf("rows = %+v, total %d", rows, total)
@@ -218,7 +219,7 @@ func TestSnapshotFollowingSaysNoneWhenTheLastMatterEnds(t *testing.T) {
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = true })
 	at := time.Date(2026, 11, 14, 3, 30, 0, 0, time.UTC)
 	it := followingReviewItem("lark:f1:1", &InboxFollow{Who: "张工", Next: "再问一次", CheckAt: &at},
-		&InboxHandling{State: HandlingWaiting}, TierAction)
+		&InboxHandling{State: record.HandlingWaiting}, record.TierAction)
 	h.putItems(it)
 
 	if text := followingGateSnapshot(t, h); !strings.Contains(text, "- 在跟的事（1 件）：") {

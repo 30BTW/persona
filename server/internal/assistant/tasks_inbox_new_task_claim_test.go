@@ -9,13 +9,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
-func saveCompetingInboxClaim(t *testing.T, s *Service, st *db.DB, it *InboxItem, todoID string) {
+func saveCompetingInboxClaim(t *testing.T, s *Service, st *db.DB, it *record.InboxItem, todoID string) {
 	t.Helper()
 	s.inbox.Hold()
-	it.Agent = &InboxAgent{State: AgentSkipped, TodoID: todoID}
+	it.Agent = &record.InboxAgent{State: record.AgentSkipped, TodoID: todoID}
 	data, err := json.Marshal(it)
 	updatedAt, doneAt := it.UpdatedAt, it.DoneAt
 	s.inbox.Release()
@@ -82,7 +83,7 @@ func TestAgentSendNewTaskInboxLateClaimRollsBackOnlyNewTask(t *testing.T) {
 				t.Fatal(err)
 			}
 			raw, ok := next.InboxItemJSON(t.Context(), it.ID)
-			var saved InboxItem
+			var saved record.InboxItem
 			if !ok || json.Unmarshal(raw, &saved) != nil || saved.Agent == nil || saved.Agent.TodoID != other.ID {
 				t.Fatal("rollback lost the other task's persisted Inbox claim", string(raw))
 			}
@@ -182,7 +183,7 @@ func TestAgentSendNewTaskInboxRejectsExistingClaimBeforeDelivery(t *testing.T) {
 	}
 	it := taskInboxItem(t, s, "example:existing-new-task-claim", "server", "conv1")
 	s.inbox.Hold()
-	it.Agent = &InboxAgent{State: AgentSkipped, TodoID: other.ID}
+	it.Agent = &record.InboxAgent{State: record.AgentSkipped, TodoID: other.ID}
 	s.inbox.Release()
 	text, err := existingInboxCall(t, s, "agent_send", map[string]any{
 		"machine": "box", "session_id": "sec00001", "text": "Investigate the additional report", "inbox_item": it.ID,

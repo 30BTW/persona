@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -17,9 +18,6 @@ import (
 // the open items it covers as done and the ones that come in later as soon as they do. What an item can be muted by (its `mutes`) is a
 // connector's tags (InboxThing.Tags) or, for Feishu and mail, read off the item.
 
-//go:fix inline
-type InboxMute = ledger.InboxMute
-
 // ---- a source's muted repositories ----
 //
 // GitHub's settings page (and older apps) keep muted repositories in its options ("muted_repos"). They are the
@@ -27,8 +25,8 @@ type InboxMute = ledger.InboxMute
 // the ones kept in its options before over once (InboxRepoMutes).
 
 // repoMute is the mute of a source's repository.
-func repoMute(source, repo string) InboxMute {
-	return InboxMute{Source: source, Tag: connector.TagRepo, Value: strings.ToLower(repo), Name: repo}
+func repoMute(source, repo string) ledger.InboxMute {
+	return ledger.InboxMute{Source: source, Tag: connector.TagRepo, Value: strings.ToLower(repo), Name: repo}
 }
 
 // InboxRepoMutes is inbox.repo_mutes: the source's muted repositories, after making p.Repos its repository mutes (the
@@ -43,7 +41,9 @@ func (s *Service) InboxRepoMutes(ctx context.Context, p assistantwire.InboxRepoM
 			return nil, err
 		}
 		if !p.Add {
-			if err := s.inbox.RemoveMutes(ctx, func(m InboxMute) bool { return m.Source == p.Source && m.Tag == connector.TagRepo && !keep[m.Value] }); err != nil {
+			if err := s.inbox.RemoveMutes(ctx, func(m ledger.InboxMute) bool {
+				return m.Source == p.Source && m.Tag == connector.TagRepo && !keep[m.Value]
+			}); err != nil {
 				return nil, err
 			}
 		}
@@ -63,7 +63,7 @@ func (s *Service) InboxRepoMutes(ctx context.Context, p assistantwire.InboxRepoM
 }
 
 // listedMutes are the mutes with their source's name.
-func (s *Service) listedMutes() []InboxMute {
+func (s *Service) listedMutes() []ledger.InboxMute {
 	mutes := s.inbox.ListedMutes()
 	for i := range mutes {
 		mutes[i].SourceName = s.inbox.sourceName(mutes[i].Source)
@@ -91,7 +91,7 @@ func (s *Service) InboxUnmute(ctx context.Context, id string) error {
 	if err := s.inboxReady(ctx); err != nil {
 		return err
 	}
-	return s.inbox.RemoveMutes(ctx, func(m InboxMute) bool { return m.ID == id })
+	return s.inbox.RemoveMutes(ctx, func(m ledger.InboxMute) bool { return m.ID == id })
 }
 
 var errNoMuteOption = i18n.ErrEnglish("inbox-errors.cannot_mute")
@@ -99,8 +99,8 @@ var errNoMuteOption = i18n.ErrEnglish("inbox-errors.cannot_mute")
 func (s *Service) inboxMuteRoutes() {
 	s.handle("GET /api/v1/inbox/mutes", func(w http.ResponseWriter, r *http.Request) {
 		inboxcontext.ServeInboxRuleList(inboxVisGate(s), w, r, "mutes", s.listedMutes, s.inbox.VisibleGroupChats,
-			func(m *InboxMute) (string, string, string) { return m.Source, m.Tag, m.Value },
-			func(m *InboxMute) *string { return &m.CreatedByExtension })
+			func(m *ledger.InboxMute) (string, string, string) { return m.Source, m.Tag, m.Value },
+			func(m *ledger.InboxMute) *string { return &m.CreatedByExtension })
 	})
 	// Mute what an item has under a tag ({"item_id", "tag"}): the value is read off the item.
 	s.handle("POST /api/v1/inbox/mutes", func(w http.ResponseWriter, r *http.Request) {
@@ -110,10 +110,12 @@ func (s *Service) inboxMuteRoutes() {
 		}
 		inboxcontext.ServeInboxItemRule(inboxVisGate(s), w, r,
 			func(in muteIn) string { return in.ItemID }, nil,
-			func(in muteIn) (string, MuteOption, bool, bool) { return s.inbox.MuteOptionFor(in.ItemID, in.Tag) },
-			func(opt MuteOption) string { return opt.Tag }, errNoMuteOption,
-			func(ctx context.Context, _ muteIn, src string, opt MuteOption) (any, error) {
-				m, settled, err := s.inbox.AddMute(ctx, InboxMute{Source: src, Tag: opt.Tag, Value: opt.Value, Name: opt.Name, CreatedByExtension: inboxcontext.RuleCreator(ctx)})
+			func(in muteIn) (string, record.MuteOption, bool, bool) {
+				return s.inbox.MuteOptionFor(in.ItemID, in.Tag)
+			},
+			func(opt record.MuteOption) string { return opt.Tag }, errNoMuteOption,
+			func(ctx context.Context, _ muteIn, src string, opt record.MuteOption) (any, error) {
+				m, settled, err := s.inbox.AddMute(ctx, ledger.InboxMute{Source: src, Tag: opt.Tag, Value: opt.Value, Name: opt.Name, CreatedByExtension: inboxcontext.RuleCreator(ctx)})
 				if err != nil {
 					return nil, err
 				}
@@ -124,7 +126,7 @@ func (s *Service) inboxMuteRoutes() {
 	s.handle("DELETE /api/v1/inbox/mutes/{id}", func(w http.ResponseWriter, r *http.Request) {
 		inboxcontext.ServeInboxRuleDelete(inboxVisGate(s), w, r,
 			func(ctx context.Context, id string, visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool, ext bool) error {
-				return s.inbox.RemoveMutes(ctx, func(m InboxMute) bool {
+				return s.inbox.RemoveMutes(ctx, func(m ledger.InboxMute) bool {
 					return m.ID == id && (!ext || s.inbox.RuleVisibleLocked(m.Source, m.Tag, m.Value, visCfg, allowed))
 				})
 			})

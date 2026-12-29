@@ -53,10 +53,10 @@ func recordedHandoffTarget(t *testing.T, out map[string]any) SessionRef {
 	return SessionRef{MachineID: machine, SessionID: sid}
 }
 
-func recordedChainForSession(h *inboxHub, it *InboxItem, kind, sid string) []InboxChainEntry {
+func recordedChainForSession(h *inboxHub, it *record.InboxItem, kind, sid string) []record.InboxChainEntry {
 	h.Service.inbox.Hold()
 	defer h.Service.inbox.Release()
-	var out []InboxChainEntry
+	var out []record.InboxChainEntry
 	for _, e := range it.Chain {
 		if e.Kind == kind && e.Link != nil && e.Link.SessionID == sid {
 			out = append(out, e)
@@ -67,7 +67,7 @@ func recordedChainForSession(h *inboxHub, it *InboxItem, kind, sid string) []Inb
 
 // recordedProcessingSnapshot includes the state that recording a hand-off must leave alone. JSON gives the pointer
 // fields a deep, deterministic snapshot rather than one that would change with the item.
-func recordedProcessingSnapshot(h *inboxHub, it *InboxItem) string {
+func recordedProcessingSnapshot(h *inboxHub, it *record.InboxItem) string {
 	h.Service.inbox.Hold()
 	defer h.Service.inbox.Release()
 	return string(rawJSON(map[string]any{
@@ -456,7 +456,7 @@ func TestInboxRecordHandoffConversationCanSuggest(t *testing.T) {
 	agent, handling := it.Agent, it.Handling
 	entry := it.Chain[len(it.Chain)-1]
 	h.Service.inbox.Release()
-	if g == nil || g.Version != 1 || g.Kind != SuggestReply || g.Text != "可以，周五上午给你" ||
+	if g == nil || g.Version != 1 || g.Kind != record.SuggestReply || g.Text != "可以，周五上午给你" ||
 		g.Conversation == nil || g.Conversation.MachineID != "server" || g.Conversation.SessionID != session {
 		t.Fatalf("suggestion does not name the recorded conversation: %+v", g)
 	}

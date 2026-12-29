@@ -6,6 +6,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
+	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -151,4 +152,45 @@ func (b *Book) GateItemVisible(ctx context.Context, id string, cfg *assistantwir
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.visibilityAllowedLocked(&c, cfg, providerAllowed), nil
+}
+
+// AnyRelated looks at the item id and those pick accepts (nil: none), and at every item merged with one of them or
+// showing its content, whichever way they point, so that no hidden member or survivor masks another. It says whether cfg
+// leaves one of them out, or stops accepts one. Both only read.
+func (b *Book) AnyRelated(id string, pick func(*record.InboxItem) bool, cfg *assistantwire.InboxVisibilityConfig, stops func(*record.InboxItem) bool) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	visited := map[string]bool{}
+	walk := func(seed *record.InboxItem) bool {
+		return inboxreconcile.WalkInboxMergeComponent(seed, nil, visited,
+			func(it *record.InboxItem) string { return it.ID },
+			func(it *record.InboxItem) (bool, []string) {
+				if b.VisibilityWithMembersExcludedLocked(it, cfg) || stops(it) {
+					return true, nil
+				}
+				near := make([]string, 0, 1+len(it.MergedFrom)+len(it.VisibilityContentRefs))
+				if it.MergedInto != "" {
+					near = append(near, it.MergedInto)
+				}
+				for _, ref := range it.MergedFrom {
+					near = append(near, ref.ID)
+				}
+				for _, ref := range it.VisibilityContentRefs {
+					near = append(near, ref.ID)
+				}
+				return false, near
+			},
+			func(id string) *record.InboxItem { return b.items[id] })
+	}
+	if walk(b.items[id]) {
+		return true
+	}
+	if pick != nil {
+		for _, it := range b.items {
+			if pick(it) && walk(it) {
+				return true
+			}
+		}
+	}
+	return false
 }

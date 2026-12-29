@@ -76,7 +76,7 @@ func (r MergeResult) UndoID() string { return r.undoID }
 // distinction). The save lock is taken before any member changes and released by the save.
 func (b *Book) MergeBatch(ctx context.Context, targets []MergeTarget, visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool, extVis bool, now time.Time) (MergeResult, error) {
 	out := MergeResult{members: []string{}, skipped: []MergeSkip{}}
-	b.HoldSaves()
+	b.holdSaves()
 	b.mu.Lock()
 	var items []*record.InboxItem
 	seen := map[string]bool{}
@@ -104,7 +104,7 @@ func (b *Book) MergeBatch(ctx context.Context, targets []MergeTarget, visCfg *as
 	}
 	if len(items) < 2 {
 		b.mu.Unlock()
-		b.ReleaseSaves()
+		b.releaseSaves()
 		return out, ErrMergeNone
 	}
 	sv, took, changed, before, applied, gens := b.stageMergeLocked(items, now)

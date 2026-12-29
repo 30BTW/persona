@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 )
@@ -28,7 +29,7 @@ func TestInboxReplayRetainsEachSelectedMoveForReadOnlyReceipt(t *testing.T) {
 			}
 			check := func() map[string]string {
 				t.Helper()
-				read := func(ids ...string) []InboxItem {
+				read := func(ids ...string) []record.InboxItem {
 					t.Helper()
 					args, err := json.Marshal(inboxReplayToolArgs{ChatID: "oc_example_chat",
 						Start: at.Add(-time.Minute).Format(time.RFC3339), End: at.Add(time.Minute).Format(time.RFC3339),
@@ -41,7 +42,7 @@ func TestInboxReplayRetainsEachSelectedMoveForReadOnlyReceipt(t *testing.T) {
 						t.Fatal(err)
 					}
 					var result struct {
-						Items []InboxItem `json:"items"`
+						Items []record.InboxItem `json:"items"`
 					}
 					if err := json.Unmarshal([]byte(raw), &result); err != nil {
 						t.Fatal(err)
@@ -59,9 +60,9 @@ func TestInboxReplayRetainsEachSelectedMoveForReadOnlyReceipt(t *testing.T) {
 					}
 					it := got[0]
 					ids[last] = it.ID
-					wantTier := TierFYI
+					wantTier := record.TierFYI
 					if last == "om_second" {
-						wantTier = TierAction
+						wantTier = record.TierAction
 					}
 					if it.Connector.Thread != thread || it.Tier != wantTier || it.Count != 1 {
 						t.Fatalf("selected move inherited another activity: %+v", it)
@@ -96,7 +97,7 @@ func TestInboxReplayRetainsEachSelectedMoveForReadOnlyReceipt(t *testing.T) {
 			doneAt := time.Now()
 			handled.Done(doneAt, "user")
 			h.Service.inbox.Release()
-			if failed := h.Service.saveInbox(ctx, []*InboxItem{handled}); len(failed) != 0 {
+			if failed := h.Service.inbox.Save(ctx, []*record.InboxItem{handled}); len(failed) != 0 {
 				t.Fatalf("could not save synthetic handled item: %v", failed)
 			}
 			if err := h.Service.InboxCollected(ctx, assistantwire.InboxRound{Replay: true,

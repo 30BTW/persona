@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -65,14 +66,14 @@ func (s *actionStore) PutSetting(ctx context.Context, key string, v any) error {
 }
 
 // newActions is actionService with only its routes.
-func newActions(t *testing.T, items ...assistant.InboxItem) (*actionStore, func(method, path, body string) (int, map[string]any)) {
+func newActions(t *testing.T, items ...record.InboxItem) (*actionStore, func(method, path, body string) (int, map[string]any)) {
 	t.Helper()
 	_, st, call := actionService(t, items...)
 	return st, call
 }
 
 // actionService is a Service whose store holds the items, and a call of one of its routes.
-func actionService(t *testing.T, items ...assistant.InboxItem) (*assistant.Service, *actionStore, func(method, path, body string) (int, map[string]any)) {
+func actionService(t *testing.T, items ...record.InboxItem) (*assistant.Service, *actionStore, func(method, path, body string) (int, map[string]any)) {
 	t.Helper()
 	st := &actionStore{failingReconcileStore: &failingReconcileStore{items: map[string][]byte{}}}
 	for _, it := range items {
@@ -94,9 +95,9 @@ func actionService(t *testing.T, items ...assistant.InboxItem) (*assistant.Servi
 	}
 }
 
-func actionRow(id, sender string, ago time.Duration) assistant.InboxItem {
+func actionRow(id, sender string, ago time.Duration) record.InboxItem {
 	at := time.Now().UTC().Add(-ago)
-	return assistant.InboxItem{ID: id, Source: "acme", Kind: assistant.KindBot, Title: "Row " + id, Tier: assistant.TierAction,
+	return record.InboxItem{ID: id, Source: "acme", Kind: assistant.KindBot, Title: "Row " + id, Tier: record.TierAction,
 		TriagedAt: "1", Last: "1", StartedAt: at, UpdatedAt: at, Count: 1,
 		Connector: &w.InboxConnector{Thread: id, Tags: []connector.Tag{{Key: connector.TagSender, Value: sender, Name: sender}}}}
 }
@@ -223,7 +224,7 @@ func TestRulesAreStoredBeforeTheyCount(t *testing.T) {
 				if rules, _ := listed(); len(rules) != 0 {
 					t.Errorf("%s: %v", when, rules)
 				}
-				if _, a := call(http.MethodGet, "/a", ""); a["done_at"] != nil || a["tier"] != assistant.TierAction {
+				if _, a := call(http.MethodGet, "/a", ""); a["done_at"] != nil || a["tier"] != record.TierAction {
 					t.Errorf("%s: done %v, tier %v", when, a["done_at"], a["tier"])
 				}
 			}
@@ -251,7 +252,7 @@ func TestRulesAreStoredBeforeTheyCount(t *testing.T) {
 			if code, _ := call(http.MethodPost, "/"+tc.list, tc.body); code != http.StatusOK {
 				t.Fatalf("the retry answered %d", code)
 			}
-			if _, a := call(http.MethodGet, "/a", ""); a["done_by"] != "user" || a["tier"] != assistant.TierAction {
+			if _, a := call(http.MethodGet, "/a", ""); a["done_by"] != "user" || a["tier"] != record.TierAction {
 				t.Fatalf("the rule changed an item filed meanwhile: done by %v, tier %v", a["done_by"], a["tier"])
 			}
 			if rules, ok := listed(); !ok || len(rules) != 1 {
@@ -266,7 +267,7 @@ func TestRulesAreStoredBeforeTheyCount(t *testing.T) {
 func TestPolicyKeptWithAFailedRowStillReachesAutoStarts(t *testing.T) {
 	waiting := actionRow("s", "y", time.Hour)
 	at := time.Now().UTC().Add(time.Hour)
-	waiting.Suggestion = &assistant.InboxSuggestion{Version: 1, Kind: "agent", Text: "Look into it", AutoStartAt: &at}
+	waiting.Suggestion = &record.InboxSuggestion{Version: 1, Kind: "agent", Text: "Look into it", AutoStartAt: &at}
 	st, call := newActions(t, actionRow("a", "x", time.Minute), waiting)
 	deadline := func() any {
 		_, it := call(http.MethodGet, "/s", "")

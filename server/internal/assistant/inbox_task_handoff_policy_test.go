@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
@@ -23,7 +24,7 @@ func TestInboxTaskOwnerBotHandoffPolicy(t *testing.T) {
 		{"another connector's kind", "example", "bot_handoff", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			it := &InboxItem{Source: tc.source, Kind: tc.kind, Connector: taskNotification("ou_example")}
+			it := &record.InboxItem{Source: tc.source, Kind: tc.kind, Connector: taskNotification("ou_example")}
 			if got := it.TaskLinkEligible(); got != tc.want {
 				t.Fatalf("eligibility = %v, want %v", got, tc.want)
 			}
@@ -74,7 +75,7 @@ func TestInboxTaskOwnerBotHandoffClearsStoredLinkOnly(t *testing.T) {
 		string(rawJSON(before)) != string(rawJSON(it.Agent)) {
 		t.Fatalf("correction: %d %+v; agent %+v", code, out, it.Agent)
 	}
-	if !it.Open() || it.Handling.State != HandlingDone || it.Suggestion.Version != 3 ||
+	if !it.Open() || it.Handling.State != record.HandlingDone || it.Suggestion.Version != 3 ||
 		string(rawJSON(it.Handoffs)) != handoffs || string(rawJSON(it.Chain)) != chain ||
 		len(calls()) != 0 || len(h.f.notices()) != 0 {
 		t.Fatal("link correction changed handling or the handoff, called the model, or sent a message")
@@ -96,7 +97,7 @@ func TestInboxTaskOwnerBotHandoffStaleLinkDoesNotSignal(t *testing.T) {
 	it := linkedItem(s, "larkcli:owner-request", todo.ID, "message", "Check account limits", 1)
 	it.Source, it.Kind, it.Connector = "larkcli", "bot_handoff", taskNotification("ou_example")
 
-	s.superviseInbox(context.Background(), []*InboxItem{it}, map[*InboxItem]bool{it: true})
+	s.superviseInbox(context.Background(), []*record.InboxItem{it}, map[*record.InboxItem]bool{it: true})
 	if signal, ok := pendingInbox(s, todo.ID); ok {
 		t.Fatalf("the owner's request raised a third-party task signal: %+v", signal)
 	}
@@ -116,7 +117,7 @@ func TestInboxTaskOwnerBotHandoffDoesNotFollowContinuation(t *testing.T) {
 	it.Source, it.Kind, it.Connector = "larkcli", "bot_handoff", taskNotification("ou_example")
 	s.inbox.Release()
 
-	s.superviseInbox(context.Background(), []*InboxItem{it}, nil)
+	s.superviseInbox(context.Background(), []*record.InboxItem{it}, nil)
 	if got := linkOf(s, it); got != previous.ID {
 		t.Fatalf("an excluded owner request followed the task to %q", got)
 	}

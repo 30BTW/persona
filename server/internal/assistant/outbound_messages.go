@@ -142,7 +142,7 @@ func (s *Service) recordNodeDocWrite(ctx context.Context, machine string, params
 	}
 }
 
-func (s *Service) snapshotInboxShadow(it *InboxItem, owner string, from *SessionRef, version int, draft, ask string) outboundcomposeadapt.InboxShadowSnapshot {
+func (s *Service) snapshotInboxShadow(it *record.InboxItem, owner string, from *SessionRef, version int, draft, ask string) outboundcomposeadapt.InboxShadowSnapshot {
 	if it == nil || strings.TrimSpace(draft) == "" || it.Kind == KindBot || it.Source == inboxPostSource || it.VisibilityExcluded || isSelfAuthoredInboxItem(it, owner, nil) {
 		return outboundcomposeadapt.InboxShadowSnapshot{}
 	}
@@ -302,7 +302,7 @@ type sentDraftKey struct{} // the model's draft a reply with the default sender 
 // row (#28305): a confirmed suggestion, else the card's or handed draft the request named (sentDraft); nil for any
 // other reply and for an automatic send, audited before it goes out.
 func inboxDraftSent(ctx context.Context) *assistantwire.InboxDraftSent {
-	a, _ := ctx.Value(suggestionReplyOnly{}).(*InboxSuggestionAttempt)
+	a, _ := ctx.Value(suggestionReplyOnly{}).(*record.InboxSuggestionAttempt)
 	if _, automatic := ctx.Value(outboundApprovalKey{}).(outboundApproval); automatic || a == nil || a.Proposal == nil {
 		d, _ := ctx.Value(sentDraftKey{}).(*outboundvoice.SentDraft) // an automatic send never comes with one
 		return d.Sent()
@@ -414,7 +414,7 @@ func (s *Service) autoSendSuggestion(ctx context.Context, id string, version int
 	var hasHardBlocks bool
 	if ok && it.Open() && it.Connector != nil && it.Connector.CanReply {
 		g := record.CurrentSuggestion(&it)
-		if g != nil && g.Version == version && g.Kind == SuggestReply && g.Conversation == nil && !g.Handback && len(g.Changes) == 0 {
+		if g != nil && g.Version == version && g.Kind == record.SuggestReply && g.Conversation == nil && !g.Handback && len(g.Changes) == 0 {
 			target = messageTarget(it.Connector.Thread)
 			text = g.Text
 			hasHardBlocks = g.LintReport != nil && len(g.LintReport.HardBlocks) > 0

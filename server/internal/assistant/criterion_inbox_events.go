@@ -5,13 +5,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
 // observeCriterionInboxEvents reuses PR details that an Inbox collection already fetched. It never calls a model,
 // sends to an Agent, enters delivery/park processing or starts a provider request. A connector without head details
 // leaves the evidence unknown rather than guessing from prose; old event replays cannot expire newer proof.
-func (s *Service) observeCriterionInboxEvents(ctx context.Context, items []*InboxItem) {
+func (s *Service) observeCriterionInboxEvents(ctx context.Context, items []*record.InboxItem) {
 	if len(items) == 0 {
 		return
 	}
@@ -59,7 +60,7 @@ func (s *Service) observeCriterionInboxEvents(ctx context.Context, items []*Inbo
 	}
 }
 
-func firstPRURL(it *InboxItem) string {
+func firstPRURL(it *record.InboxItem) string {
 	prs, _, _ := extractInboxTaskURLs(it)
 	if len(prs) > 0 {
 		return prs[0]

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -56,7 +57,7 @@ func TestInboxReplayToolReadOnlyFiltersExactRetainedItems(t *testing.T) {
 	}
 	base := "larkcli:chat:oc_example_chat"
 	add := func(id, source, thread, last, body string) {
-		h.Service.inbox.look().Items()[id] = &InboxItem{ID: id, Source: source, Last: last, Context: body,
+		h.Service.inbox.look().Items()[id] = &record.InboxItem{ID: id, Source: source, Last: last, Context: body,
 			UpdatedAt: time.Now(), Connector: &InboxConnector{Thread: thread}}
 	}
 	h.Service.inbox.Hold()
@@ -78,7 +79,7 @@ func TestInboxReplayToolReadOnlyFiltersExactRetainedItems(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got struct {
-		Items []InboxItem `json:"items"`
+		Items []record.InboxItem `json:"items"`
 	}
 	if err := json.Unmarshal([]byte(raw), &got); err != nil {
 		t.Fatal(err)

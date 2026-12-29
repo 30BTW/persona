@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -21,10 +22,10 @@ func TestInboxReplyApprovalOverdueNeedsYou(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	it := &InboxItem{ID: "approval-example", Source: "example", Account: "owner", Last: "message-1",
-		Title: "Example question", Sender: "Example sender", Tier: TierAction, StartedAt: now.Add(-20 * time.Hour),
-		UpdatedAt: now.Add(-20 * time.Hour), Suggestion: &InboxSuggestion{
-			Version: 1, Kind: SuggestReply, Text: "Here is the prepared answer.", At: now.Add(-4 * time.Hour)},
+	it := &record.InboxItem{ID: "approval-example", Source: "example", Account: "owner", Last: "message-1",
+		Title: "Example question", Sender: "Example sender", Tier: record.TierAction, StartedAt: now.Add(-20 * time.Hour),
+		UpdatedAt: now.Add(-20 * time.Hour), Suggestion: &record.InboxSuggestion{
+			Version: 1, Kind: record.SuggestReply, Text: "Here is the prepared answer.", At: now.Add(-4 * time.Hour)},
 		Connector: &InboxConnector{Thread: "thread-1", URL: "https://example.com/messages/1", CanReply: true}}
 	h.Service.inbox.Hold()
 	h.Service.inbox.look().Items()[it.ID] = it
@@ -71,9 +72,9 @@ func TestInboxReplyApprovalRetriesNotificationWithoutDuplicatingRequest(t *testi
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	it := &InboxItem{ID: "approval-retry", Source: "example", Tier: TierAction, Last: "a",
-		UpdatedAt: now.Add(-20 * time.Hour), Suggestion: &InboxSuggestion{
-			Version: 1, Kind: SuggestReply, Text: "Draft", At: now.Add(-5 * time.Hour)}}
+	it := &record.InboxItem{ID: "approval-retry", Source: "example", Tier: record.TierAction, Last: "a",
+		UpdatedAt: now.Add(-20 * time.Hour), Suggestion: &record.InboxSuggestion{
+			Version: 1, Kind: record.SuggestReply, Text: "Draft", At: now.Add(-5 * time.Hour)}}
 	h.Service.inbox.Hold()
 	h.Service.inbox.look().Items()[it.ID] = it
 	h.Service.inbox.Release()
@@ -91,7 +92,7 @@ func TestInboxReplyApprovalRetriesNotificationWithoutDuplicatingRequest(t *testi
 	}
 	// Replacement gets its own four-hour window; the old receipt cannot silence it.
 	h.Service.inbox.Hold()
-	it.Suggestion = &InboxSuggestion{Version: 2, Kind: SuggestReply, Text: "Revised draft", At: now}
+	it.Suggestion = &record.InboxSuggestion{Version: 2, Kind: record.SuggestReply, Text: "Revised draft", At: now}
 	h.Service.inbox.Release()
 	h.Service.superviseWatch(ctx, now.Add(4*time.Hour-time.Nanosecond))
 	if len(it.Chain) != chain-1 || it.Urgent {
@@ -112,14 +113,14 @@ func TestInboxReplyApprovalReceiptSurvivesManagerReconstruction(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	it := &InboxItem{ID: "approval-persisted", Source: "example", Tier: TierAction, Last: "a",
-		UpdatedAt: now.Add(-20 * time.Hour), Suggestion: &InboxSuggestion{
-			Version: 1, Kind: SuggestReply, Text: "Saved draft", At: now.Add(-5 * time.Hour)},
+	it := &record.InboxItem{ID: "approval-persisted", Source: "example", Tier: record.TierAction, Last: "a",
+		UpdatedAt: now.Add(-20 * time.Hour), Suggestion: &record.InboxSuggestion{
+			Version: 1, Kind: record.SuggestReply, Text: "Saved draft", At: now.Add(-5 * time.Hour)},
 		Connector: &InboxConnector{Thread: "original", URL: "https://example.com/messages/1"}}
 	s.inbox.Hold()
 	s.inbox.look().Items()[it.ID] = it
 	s.inbox.Release()
-	if failed := s.saveInbox(ctx, []*InboxItem{it}); failed[it.ID] {
+	if failed := s.inbox.Save(ctx, []*record.InboxItem{it}); failed[it.ID] {
 		t.Fatal("could not prepare the stored Inbox item")
 	}
 	s.superviseWatch(ctx, now)
@@ -158,8 +159,8 @@ func TestInboxReplyApprovalSkipsResolvedAndUnrelatedDrafts(t *testing.T) {
 				t.Fatal(err)
 			}
 			now := time.Now().UTC()
-			it := &InboxItem{ID: "approval-example", Source: "example", Tier: TierAction,
-				Suggestion: &InboxSuggestion{Version: 1, Kind: SuggestReply, Text: "Draft", At: now.Add(-5 * time.Hour)}}
+			it := &record.InboxItem{ID: "approval-example", Source: "example", Tier: record.TierAction,
+				Suggestion: &record.InboxSuggestion{Version: 1, Kind: record.SuggestReply, Text: "Draft", At: now.Add(-5 * time.Hour)}}
 			switch name {
 			case "sent":
 				it.DoneAt = &now
@@ -196,7 +197,7 @@ type approvalBlockedWrite struct {
 	entered, release chan struct{}
 }
 
-func approvalBlockedFixture(t *testing.T, blockAt int32) (*Service, *fakeHub, *InboxItem, *approvalBlockedWrite, time.Time) {
+func approvalBlockedFixture(t *testing.T, blockAt int32) (*Service, *fakeHub, *record.InboxItem, *approvalBlockedWrite, time.Time) {
 	t.Helper()
 	st := &approvalBlockedWrite{mem: newInboxMemStore(), entered: make(chan struct{}), release: make(chan struct{})}
 	var calls atomic.Int32
@@ -214,9 +215,9 @@ func approvalBlockedFixture(t *testing.T, blockAt int32) (*Service, *fakeHub, *I
 	}
 	waitNeedsYouIdle(t, s)
 	now := time.Now().UTC()
-	it := &InboxItem{ID: "approval-concurrent", Source: "example", Tier: TierAction, Last: "a",
+	it := &record.InboxItem{ID: "approval-concurrent", Source: "example", Tier: record.TierAction, Last: "a",
 		Reason: "Original reason", UpdatedAt: now.Add(-20 * time.Hour),
-		Suggestion: &InboxSuggestion{Version: 1, Kind: SuggestReply, Text: "Original draft",
+		Suggestion: &record.InboxSuggestion{Version: 1, Kind: record.SuggestReply, Text: "Original draft",
 			Note: "Original note", At: now.Add(-5 * time.Hour)}}
 	s.inbox.Hold()
 	s.inbox.look().Items()[it.ID] = it
@@ -259,7 +260,7 @@ func TestInboxReplyApprovalFailedSavePreservesReplacement(t *testing.T) {
 			case "chain entry":
 				it.Chain[len(it.Chain)-1].Text = "A newer check"
 			case "new version":
-				it.Suggestion = &InboxSuggestion{Version: 2, Kind: SuggestReply, Text: "New draft", Note: "New note", At: now}
+				it.Suggestion = &record.InboxSuggestion{Version: 2, Kind: record.SuggestReply, Text: "New draft", Note: "New note", At: now}
 			}
 			want, _ := json.Marshal(it)
 			g, receipt := it.Suggestion, it.ReplyApproval
@@ -281,7 +282,7 @@ func TestInboxReplyApprovalFailedSavePreservesReplacement(t *testing.T) {
 				t.Error("an unpersisted or replaced reminder notified the owner")
 			}
 			f.mu.Unlock()
-			if failed := s.saveInbox(context.Background(), []*InboxItem{it}); failed[it.ID] {
+			if failed := s.inbox.Save(context.Background(), []*record.InboxItem{it}); failed[it.ID] {
 				t.Fatal("the replacement could not be saved after the failed write")
 			}
 		})
@@ -321,7 +322,7 @@ func TestInboxReplyApprovalStaleUndoPreservesReplacement(t *testing.T) {
 	for _, change := range []string{"replacement", "unchanged"} {
 		t.Run(change, func(t *testing.T) {
 			s, _, it, st, _ := approvalBlockedFixture(t, 1)
-			it.ReplyApproval = &inboxReplyApproval{Version: 0, PreviousReason: it.Reason, Explanation: "Old reminder"}
+			it.ReplyApproval = &record.InboxReplyApproval{Version: 0, PreviousReason: it.Reason, Explanation: "Old reminder"}
 			it.Urgent, it.Reason = true, "Old reminder"
 			original := it.ReplyApproval
 			done := make(chan struct{})

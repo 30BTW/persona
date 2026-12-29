@@ -11,6 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -390,7 +391,7 @@ func TestInboxDeliverNotesReattestsSessionSendOrigin(t *testing.T) {
 	h.Service.originSet(t.Context(), "server", "s1", OriginInbox, it.ID, "")
 	setModel(t, h.Service, models.PurposeAgent, ModelBinding{Provider: "launcher.claude", PermissionMode: proto.ModeBypass})
 	h.Service.inbox.Hold()
-	it.Tell(inboxNote{Name: prompts.NoteNewMessages, Text: "A new message"}, true, time.Now())
+	it.Tell(record.InboxNote{Name: prompts.NoteNewMessages, Text: "A new message"}, true, time.Now())
 	h.Service.inbox.Release()
 	h.Service.deliverNotes(t.Context(), it)
 	h.f.mu.Lock()
@@ -508,9 +509,9 @@ func TestInboxOwnerConfirmedAgentRuns(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := agentHub(t)
 		h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = true })
-		it := disabledTwinItem(h, "item", HandlingDone, AgentSkipped, "parent-session")
+		it := disabledTwinItem(h, "item", record.HandlingDone, record.AgentSkipped, "parent-session")
 		h.Service.originSet(t.Context(), "server", "parent-session", OriginInbox, it.ID, "")
-		it.Suggestion = &InboxSuggestion{Version: 1, Kind: SuggestAgent, Text: "Inspect the request", At: time.Now(), MachineID: "server", Cwd: "/work"}
+		it.Suggestion = &record.InboxSuggestion{Version: 1, Kind: SuggestAgent, Text: "Inspect the request", At: time.Now(), MachineID: "server", Cwd: "/work"}
 		if _, err := h.Service.actOnSuggestion(t.Context(), it.ID, suggestionReq{Version: 1, Action: suggestConfirm}, true); err != nil {
 			t.Fatal(err)
 		}
@@ -529,9 +530,9 @@ func TestInboxOwnerConfirmedTodoRuns(t *testing.T) {
 	h := muteHub(t)
 	mergeItems(h)
 	it := h.Service.inbox.look().Items()["b"]
-	it.Agent = &InboxAgent{State: AgentDrafted, MachineID: "server", SessionID: "s1"}
+	it.Agent = &record.InboxAgent{State: record.AgentDrafted, MachineID: "server", SessionID: "s1"}
 	h.Service.originSet(t.Context(), "server", "s1", OriginInbox, it.ID, "")
-	it.Suggestion = &InboxSuggestion{Version: 1, Kind: SuggestTodo, Text: "Send Ana the numbers", At: time.Now()}
+	it.Suggestion = &record.InboxSuggestion{Version: 1, Kind: SuggestTodo, Text: "Send Ana the numbers", At: time.Now()}
 	out, err := h.Service.actOnSuggestion(t.Context(), it.ID, suggestionReq{Version: 1, Action: suggestConfirm}, true)
 	if err != nil || out.DoneBy != doneByTodo {
 		t.Fatalf("confirmTodo: %v %+v", err, out)

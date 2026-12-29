@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/overviewdigest"
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
@@ -309,16 +310,16 @@ func (h larkHost) WorkbenchItem(id string) (assistantwire.WorkbenchItem, bool) {
 func (s *Service) workbenchInboxAction(ctx context.Context, a *botcard.CardAction) *botcard.CardResponse {
 	return s.larkModule().WorkbenchInboxAction(ctx, a)
 }
-func (s *Service) draftCard(ctx context.Context, it InboxItem, text string, err error, list string) *botcard.Card {
+func (s *Service) draftCard(ctx context.Context, it record.InboxItem, text string, err error, list string) *botcard.Card {
 	return s.larkModule().WorkbenchDraftCard(ctx, workbenchItemOf(it), text, err, list)
 }
 
 // workbenchItemOf is an Inbox item as the workbench's cards show it.
-func workbenchItemOf(it InboxItem) assistantwire.WorkbenchItem {
+func workbenchItemOf(it record.InboxItem) assistantwire.WorkbenchItem {
 	w := assistantwire.WorkbenchItem{ID: it.ID, Source: it.Source, AccountName: it.AccountName, Title: it.Title,
 		Sender: it.Sender, Preview: it.Preview, Summary: it.Summary, Recap: it.Recap, Tier: it.Tier, Urgent: it.Urgent,
 		UpdatedAt: it.UpdatedAt, Done: it.DoneAt != nil, Mail: it.Mail != nil, Lark: it.Lark != nil, Connector: it.Connector != nil}
-	if g := record.CurrentSuggestion(&it); g != nil && g.Kind == SuggestReply {
+	if g := record.CurrentSuggestion(&it); g != nil && g.Kind == record.SuggestReply {
 		w.ReplyVersion = g.Version
 	}
 	if c := it.Connector; c != nil {
@@ -380,7 +381,7 @@ func (h larkHost) InboxDone(ctx context.Context, id string, dismissed bool) erro
 }
 
 func (h larkHost) InboxMute(ctx context.Context, source, tag, value, name string) error {
-	_, _, err := h.s.addInboxMute(ctx, InboxMute{Source: source, Tag: tag, Value: value, Name: name})
+	_, _, err := h.s.addInboxMute(ctx, ledger.InboxMute{Source: source, Tag: tag, Value: value, Name: name})
 	return err
 }
 

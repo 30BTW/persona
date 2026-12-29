@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -261,7 +262,7 @@ func TestSystemEventDeliveryBudgets(t *testing.T) {
 		}
 	}
 
-	inbox := &InboxItem{ID: "inbox-1", Title: "Pull request", Source: "github", Context: long}
+	inbox := &record.InboxItem{ID: "inbox-1", Title: "Pull request", Source: "github", Context: long}
 	const link = "https://example.com/pull/42"
 	envelope := formatInboxTodoForwardEnvelope(inbox, Todo{ID: "todo_example"}, link, todoForwardMatchLink)
 	forward, err := s.budgetInboxForward(ctx, machine, session, "forward", inbox, link, envelope)

@@ -28,6 +28,13 @@ func (b *Book) ItemCopy(id string) (record.InboxItem, bool) {
 	return inboxread.Clone(*it), true
 }
 
+// CopyOf is a copy of it as it is now, also of one that is not let in yet.
+func (b *Book) CopyOf(it *record.InboxItem) record.InboxItem {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return inboxread.Clone(*it)
+}
+
 // ReadItem projects one item for the read tools. The caller holds mu.
 func (b *Book) readItemLocked(it *record.InboxItem) inboxreconcile.ReadItem {
 	body := it.Body
@@ -204,15 +211,17 @@ func (b *Book) VisibleCopy(it *record.InboxItem, cfg *assistantwire.InboxVisibil
 	return b.visibilityAllowedLocked(it, cfg, allowed)
 }
 
-// SavedItems returns the items that are still the live book rows and were not failed, excluding items still held for
-// model admission (they are not in the book yet). The input pointers are the flow's candidates.
+// SavedItems copies what was just saved for those who look at it after the lock is gone: the user may file the same item
+// at that moment. It leaves out what failed, what is still held for model admission (not in the book yet) and what has no
+// connector details to look at. The input pointers are the flow's candidates.
 func (b *Book) SavedItems(items []*record.InboxItem, failed map[string]bool) []*record.InboxItem {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	out := make([]*record.InboxItem, 0, len(items))
 	for _, it := range items {
-		if !failed[it.ID] && b.items[it.ID] == it {
-			out = append(out, it)
+		if !failed[it.ID] && b.items[it.ID] == it && it.Connector != nil {
+			c := inboxread.Clone(*it)
+			out = append(out, &c)
 		}
 	}
 	return out

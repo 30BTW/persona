@@ -21,18 +21,18 @@ import (
 )
 
 // finalReviewInstallMirror gives an item the same durable AI mirror that suggestion publication creates.
-func finalReviewInstallMirror(h *inboxHub, it *InboxItem, text string) *InboxSuggestion {
+func finalReviewInstallMirror(h *inboxHub, it *record.InboxItem, text string) *record.InboxSuggestion {
 	h.Service.inbox.Hold()
 	defer h.Service.inbox.Release()
 	if it.Agent == nil {
-		it.Agent = &InboxAgent{}
+		it.Agent = &record.InboxAgent{}
 	}
 	it.SuggestSeq++
-	g := &InboxSuggestion{Version: it.SuggestSeq, Kind: SuggestReply, Text: text, At: time.Now().UTC(),
+	g := &record.InboxSuggestion{Version: it.SuggestSeq, Kind: record.SuggestReply, Text: text, At: time.Now().UTC(),
 		SourceOf: record.SuggestionReplyTarget(it), MailTarget: mailTarget(*it)}
 	record.SnapshotReplyPolicy(g, it, h.in.cfg.ReplyPolicy)
 	it.Suggestion = g
-	it.Agent.State, it.Agent.Draft = AgentDrafted, text
+	it.Agent.State, it.Agent.Draft = record.AgentDrafted, text
 	return g
 }
 
@@ -43,9 +43,9 @@ func TestInboxReplyPolicyCheckedMailMirrorDoesNotDeadlockLegacySchema(t *testing
 	cfg.Sources = []string{"mail"}
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = cfg })
 	now := time.Now()
-	it := &InboxItem{ID: "mail:synthetic:1", Source: "mail", Kind: KindMail, Last: "1", Context: "Synthetic coordination request",
-		StartedAt: now.Add(-time.Minute), UpdatedAt: now.Add(-time.Minute), Tier: TierAction, TriagedAt: "1",
-		Mail:          &InboxMail{AccountID: "synthetic-account", Mailbox: "INBOX", UIDs: []uint32{9}, Thread: "Synthetic thread"},
+	it := &record.InboxItem{ID: "mail:synthetic:1", Source: "mail", Kind: record.KindMail, Last: "1", Context: "Synthetic coordination request",
+		StartedAt: now.Add(-time.Minute), UpdatedAt: now.Add(-time.Minute), Tier: record.TierAction, TriagedAt: "1",
+		Mail:          &record.InboxMail{AccountID: "synthetic-account", Mailbox: "INBOX", UIDs: []uint32{9}, Thread: "Synthetic thread"},
 		ReplyCategory: "ordinary_coordination", ReplyMode: "owner_draft", ReplyPolicyRev: "test-v1"}
 	it.ReplyClassifiedOf = record.ReplyPolicyContentVersion(it)
 	h.Service.inbox.look().Items()[it.ID] = it
@@ -227,9 +227,9 @@ func TestInboxReplyPolicyQueueRechecksLaterJobAuthorizationLegacySchema(t *testi
 	now := time.Now()
 	first := actionItem("lark:queue:first", now)
 	second := actionItem("lark:queue:second", now.Add(-time.Second))
-	for _, it := range []*InboxItem{first, second} {
+	for _, it := range []*record.InboxItem{first, second} {
 		it.Source = "lark"
-		it.Agent = &InboxAgent{State: AgentQueued}
+		it.Agent = &record.InboxAgent{State: record.AgentQueued}
 		it.ReplyCategory, it.ReplyMode = "ordinary_coordination", "owner_draft"
 		it.ReplyClassifiedOf, it.ReplyPolicyRev = record.ReplyPolicyContentVersion(it), "test-v1"
 		h.Service.inbox.look().Items()[it.ID] = it
@@ -266,9 +266,9 @@ func TestInboxReplyPolicyCheckedMailMirrorDoesNotDeadlock(t *testing.T) {
 	cfg.Sources = []string{"mail"}
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = cfg })
 	now := time.Now()
-	it := &InboxItem{ID: "mail:synthetic:1", Source: "mail", Kind: KindMail, Last: "1", BodyOf: "1", Context: "Synthetic coordination request",
-		StartedAt: now.Add(-time.Minute), UpdatedAt: now.Add(-time.Minute), Tier: TierAction, TriagedAt: "1",
-		Mail: &InboxMail{AccountID: "synthetic-account", Mailbox: "INBOX", UIDs: []uint32{9}, Thread: "Synthetic thread"}, ReplyPolicy: &InboxReplyPolicySnapshot{Category: "ordinary_coordination", Route: "owner_draft", PolicyRevision: record.CompileReplyPolicy(cfg).Revision()}}
+	it := &record.InboxItem{ID: "mail:synthetic:1", Source: "mail", Kind: record.KindMail, Last: "1", BodyOf: "1", Context: "Synthetic coordination request",
+		StartedAt: now.Add(-time.Minute), UpdatedAt: now.Add(-time.Minute), Tier: record.TierAction, TriagedAt: "1",
+		Mail: &record.InboxMail{AccountID: "synthetic-account", Mailbox: "INBOX", UIDs: []uint32{9}, Thread: "Synthetic thread"}, ReplyPolicy: &record.InboxReplyPolicySnapshot{Category: "ordinary_coordination", Route: "owner_draft", PolicyRevision: record.CompileReplyPolicy(cfg).Revision()}}
 	{
 		replyPolicyTestSetContentVersion(it, record.ReplyPolicyContentVersion(it))
 	}
@@ -419,9 +419,9 @@ func TestInboxReplyPolicyQueueRechecksLaterJobAuthorization(t *testing.T) {
 	now := time.Now()
 	first := actionItem("lark:queue:first", now)
 	second := actionItem("lark:queue:second", now.Add(-time.Second))
-	for _, it := range []*InboxItem{first, second} {
+	for _, it := range []*record.InboxItem{first, second} {
 		it.Source = "lark"
-		it.Agent = &InboxAgent{State: AgentQueued}
+		it.Agent = &record.InboxAgent{State: record.AgentQueued}
 		replyPolicyTestClassify(it, "ordinary_coordination", "owner_draft", "test-v1")
 		h.Service.inbox.look().Items()[it.ID] = it
 	}

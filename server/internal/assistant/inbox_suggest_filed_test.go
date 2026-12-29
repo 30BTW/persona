@@ -128,20 +128,22 @@ func TestInboxSuggestKindOnAnOpenItemStillKept(t *testing.T) {
 	}
 	h.Service.inbox.Hold()
 	defer h.Service.inbox.Release()
-	if it.Suggestion == nil || it.Suggestion.Kind != SuggestConclusion || it.Tier != TierFYI {
+	if it.Suggestion == nil || it.Suggestion.Kind != SuggestConclusion || it.Tier != record.TierFYI {
 		t.Fatalf("open item: %+v", it.Suggestion)
 	}
 }
 
 // When several reasons refuse a hand-in at once, the conversation hears the same one as ever.
 func TestInboxSuggestionRefusalOrder(t *testing.T) {
-	turn := func(it *InboxItem) { it.Agent.ProcessingTurn = "newer" }
-	hidden := func(it *InboxItem) { it.VisibilityExcluded = true }
-	filed := func(it *InboxItem) { it.Done(time.Now(), "user") }
-	waiting := func(it *InboxItem) { it.Agent.Pending = []inboxNote{{Name: prompts.NoteNewMessages, Text: "More"}} }
+	turn := func(it *record.InboxItem) { it.Agent.ProcessingTurn = "newer" }
+	hidden := func(it *record.InboxItem) { it.VisibilityExcluded = true }
+	filed := func(it *record.InboxItem) { it.Done(time.Now(), "user") }
+	waiting := func(it *record.InboxItem) {
+		it.Agent.Pending = []record.InboxNote{{Name: prompts.NoteNewMessages, Text: "More"}}
+	}
 	first := func(x *suggesting) error { return cmp.Or(x.same(t.Context()), x.check()) }
 	again := func(x *suggesting) error { return x.again(t.Context()) }
-	hears := func(name, session string, ask func(*suggesting) error, want error, changes ...func(*InboxItem)) {
+	hears := func(name, session string, ask func(*suggesting) error, want error, changes ...func(*record.InboxItem)) {
 		t.Run(name, func(t *testing.T) {
 			h, _, it := handledHub(t)
 			h.Service.inbox.Hold()
@@ -164,7 +166,7 @@ func TestInboxSuggestionRefusalOrder(t *testing.T) {
 	hears("first look: turn before hidden", "s1", first, errStaleInboxTurn, turn, hidden, filed)
 	hears("first look: hidden before new messages", "s1", first, record.ErrCannotReply, hidden, waiting, filed)
 	hears("first look: new messages before filed", "s1", first, errStaleInboxTurn, waiting, filed)
-	hears("again: another conversation before filed", "s1", again, errNotProcessing, func(it *InboxItem) { it.Agent.SessionID = "s9" }, turn, filed)
+	hears("again: another conversation before filed", "s1", again, errNotProcessing, func(it *record.InboxItem) { it.Agent.SessionID = "s9" }, turn, filed)
 	hears("again: turn before filed", "s1", again, errStaleInboxTurn, turn, filed, hidden)
 	hears("again: filed before new messages", "s1", again, errSuggestFiled, filed, waiting, hidden)
 	hears("again: new messages wait for the last look", "s1", again, nil, waiting)

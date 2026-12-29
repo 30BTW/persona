@@ -122,10 +122,10 @@ func replyPolicyDraftAfterWrite(st *inboxMemStore, after func()) *inboxOver {
 func TestInboxReplyPolicyDraftRejectsStateChangeAfterPersistenceLegacySchema(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
-		mutate func(*InboxItem)
+		mutate func(*record.InboxItem)
 	}{
-		{name: "content", mutate: func(it *InboxItem) { it.Context += "\nSynthetic content arrived after publication" }},
-		{name: "reply target", mutate: func(it *InboxItem) { it.Lark.ReplyTo = "synthetic-recipient-after-publication" }},
+		{name: "content", mutate: func(it *record.InboxItem) { it.Context += "\nSynthetic content arrived after publication" }},
+		{name: "reply target", mutate: func(it *record.InboxItem) { it.Lark.ReplyTo = "synthetic-recipient-after-publication" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, _, it := handledHub(t)
@@ -165,7 +165,7 @@ func TestInboxReplyPolicyOnDemandDraftClassifiesReplyableFYILegacySchema(t *test
 	cfg := legacyReplyPolicyTestConfig()
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = cfg })
 	h.Service.inbox.Hold()
-	it.Tier = TierFYI
+	it.Tier = record.TierFYI
 	it.Agent = nil
 	it.Handling = nil
 	it.Context = "Synthetic replyable FYI request: arrange the Thursday project sync"
@@ -246,10 +246,10 @@ func TestInboxReplyPolicyDraftPolicyExitAfterDeviceChangeIsStale(t *testing.T) {
 func TestInboxReplyPolicyDraftRejectsStateChangeAfterPersistence(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
-		mutate func(*InboxItem)
+		mutate func(*record.InboxItem)
 	}{
-		{name: "content", mutate: func(it *InboxItem) { it.Context += "\nSynthetic content arrived after publication" }},
-		{name: "reply target", mutate: func(it *InboxItem) { it.Lark.ReplyTo = "synthetic-recipient-after-publication" }},
+		{name: "content", mutate: func(it *record.InboxItem) { it.Context += "\nSynthetic content arrived after publication" }},
+		{name: "reply target", mutate: func(it *record.InboxItem) { it.Lark.ReplyTo = "synthetic-recipient-after-publication" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, _, it := handledHub(t)
@@ -288,7 +288,7 @@ func TestInboxReplyPolicyOnDemandDraftClassifiesReplyableFYI(t *testing.T) {
 	cfg := replyPolicyTestConfig()
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = cfg })
 	h.Service.inbox.Hold()
-	it.Tier = TierFYI
+	it.Tier = record.TierFYI
 	it.Agent = nil
 	it.Handling = nil
 	it.Context = "Synthetic replyable FYI request: arrange the Thursday project sync"

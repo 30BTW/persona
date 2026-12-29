@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/connector"
 )
 
@@ -34,7 +35,7 @@ func TestInboxGroupTiersEachEventByItsOwnActivity(t *testing.T) {
 			h, st := groupHub(t, g, client)
 			h.f.hello.Locale = locale
 			request, resolved := h.Service.inbox.look().Items()["lark:F1:1051"], h.Service.inbox.look().Items()["lark:F1:900"]
-			request.Title, request.Summary, request.Tier = "Earlier filter report", "The earlier report was acknowledged", TierFYI
+			request.Title, request.Summary, request.Tier = "Earlier filter report", "The earlier report was acknowledged", record.TierFYI
 			resolved.Title, resolved.Summary = "Deployment issue", "Deployment was fixed"
 			h.collectInbox(context.Background(), roundPoll)
 			h.waitGrouping()
@@ -58,10 +59,10 @@ func TestInboxGroupTiersEachEventByItsOwnActivity(t *testing.T) {
 					t.Errorf("the mixed-event input lost %q", want)
 				}
 			}
-			if request.Tier != TierAction || request.DoneAt != nil || request.TriagedBy != "model" || request.Last != "1061" {
+			if request.Tier != record.TierAction || request.DoneAt != nil || request.TriagedBy != "model" || request.Last != "1061" {
 				t.Errorf("the new request did not keep its own verdict: %+v", request)
 			}
-			if resolved.Tier != TierFYI || resolved.DoneAt == nil || resolved.Last != "1062" {
+			if resolved.Tier != record.TierFYI || resolved.DoneAt == nil || resolved.Last != "1062" {
 				t.Errorf("the other event did not stay resolved: %+v", resolved)
 			}
 			if len(g.appends) != 2 || !slices.Equal(g.appends[0].Messages, []string{"m1060", "m1061"}) ||

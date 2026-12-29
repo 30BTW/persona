@@ -351,10 +351,3 @@ func restoreMergeTitle(sv *record.InboxItem) {
 	}
 	sv.PreMergeTitle, sv.PreMergeTitleBy, sv.MergeTitle = "", "", ""
 }
-
-// NoteMergeTitle remembers the title a survivor had before the first merge that retitled it.
-func NoteMergeTitle(sv *record.InboxItem) {
-	if sv.MergeTitle == "" {
-		sv.PreMergeTitle, sv.PreMergeTitleBy = sv.Title, sv.TitleBy
-	}
-}

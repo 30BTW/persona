@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
@@ -38,9 +39,9 @@ func foldedTestItem(title string, tier connectorwire.Tier, at time.Time) connect
 	return connectorwire.InboxThing{Thread: title, Title: title, Kind: "message", Last: "message-1", Tier: tier, At: at}
 }
 
-func readFoldedRow(t *testing.T, raw json.RawMessage) assistant.InboxItem {
+func readFoldedRow(t *testing.T, raw json.RawMessage) record.InboxItem {
 	t.Helper()
-	var item assistant.InboxItem
+	var item record.InboxItem
 	if err := json.Unmarshal(raw, &item); err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +61,7 @@ func TestInboxFoldedOmitList(t *testing.T) {
 		t.Fatalf("initial list: %s", first.Items)
 	}
 	filed := readFoldedRow(t, first.Items[0])
-	request[assistant.InboxItem](t, s, "POST", "/api/v1/inbox/"+filed.ID+"/done", `{"done":true}`, "", 200)
+	request[record.InboxItem](t, s, "POST", "/api/v1/inbox/"+filed.ID+"/done", `{"done":true}`, "", 200)
 	collectFoldedTestItems(t, s,
 		foldedTestItem("noise", connectorwire.TierNoise, now),
 		foldedTestItem("action", connectorwire.TierAction, now),
@@ -70,7 +71,7 @@ func TestInboxFoldedOmitList(t *testing.T) {
 
 	full := get("")
 	wantStatus := map[string]string{
-		"noise": assistant.StatusNoise, "action": assistant.StatusAction, "fyi": assistant.StatusFYI,
+		"noise": record.StatusNoise, "action": assistant.StatusAction, "fyi": assistant.StatusFYI,
 		"untriaged": assistant.StatusAction, "to file": "",
 	}
 	var kept []json.RawMessage
@@ -81,7 +82,7 @@ func TestInboxFoldedOmitList(t *testing.T) {
 		}
 		delete(wantStatus, item.Title)
 		if item.Title == "noise" {
-			if item.DoneAt != nil || item.Now != assistant.NowFolded {
+			if item.DoneAt != nil || item.Now != record.NowFolded {
 				t.Fatalf("noise must be open and folded: %s", raw)
 			}
 			continue
@@ -115,7 +116,7 @@ func TestInboxFoldedOmitKeepsHandoff(t *testing.T) {
 	var id string
 	for _, raw := range full.Items {
 		item := readFoldedRow(t, raw)
-		if item.DoneAt != nil || item.Status != assistant.StatusNoise || item.Now != assistant.NowFolded || len(item.Handoffs) != 0 {
+		if item.DoneAt != nil || item.Status != record.StatusNoise || item.Now != record.NowFolded || len(item.Handoffs) != 0 {
 			t.Fatalf("expected open folded noise without a handoff: %s", raw)
 		}
 		if item.Title == handed.Title {
@@ -138,7 +139,7 @@ func TestInboxFoldedOmitKeepsHandoff(t *testing.T) {
 		t.Fatalf("expected one item after handoff: %s", after.Items)
 	}
 	item := readFoldedRow(t, after.Items[0])
-	if item.ID != id || item.DoneAt != nil || item.Status != assistant.StatusNoise || item.Now != assistant.NowFolded ||
+	if item.ID != id || item.DoneAt != nil || item.Status != record.StatusNoise || item.Now != record.NowFolded ||
 		len(item.Handoffs) != 1 || item.Handoffs[0].SessionID != "main" {
 		t.Fatalf("expected the handed-off item to remain open folded noise: %s", after.Items[0])
 	}

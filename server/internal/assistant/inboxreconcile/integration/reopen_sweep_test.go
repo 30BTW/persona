@@ -17,6 +17,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/aiwire"
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -380,7 +381,7 @@ func seedClosedGroupedItemWith(t *testing.T, st *failingReconcileStore, id, tier
 	meta, _ := json.Marshal(map[string]any{"messages": []string{"m900"}})
 	isGroup := kind == assistant.KindGroup
 	agent := map[string]any{
-		"state":      assistant.AgentSkipped,
+		"state":      record.AgentSkipped,
 		"machine_id": "server",
 		"session_id": sessionID,
 		"of":         "900",
@@ -421,8 +422,8 @@ func seedClosedGroupedItemWith(t *testing.T, st *failingReconcileStore, id, tier
 			"start_position": "900",
 		},
 		"handling": map[string]any{
-			"owner":      assistant.HandlingOwner,
-			"state":      assistant.HandlingDone,
+			"owner":      record.HandlingOwner,
+			"state":      record.HandlingDone,
 			"machine_id": "server",
 			"session_id": sessionID,
 			"since":      doneAt.UTC(),
@@ -504,8 +505,8 @@ func newMockReplyPolicyModel(t *testing.T, category, reason string, classifyCall
 	}
 }
 
-func hasFailedChain(it assistant.InboxItem) bool {
-	return slices.ContainsFunc(it.Chain, func(e assistant.InboxChainEntry) bool {
+func hasFailedChain(it record.InboxItem) bool {
+	return slices.ContainsFunc(it.Chain, func(e record.InboxChainEntry) bool {
 		return e.Kind == assistant.ChainFailed
 	})
 }
@@ -530,28 +531,28 @@ func TestServiceReopenWithStaleStartedAtWakesExistingSessionWithoutFalseSweep(t 
 		{
 			name:      "stale_8m_in_no_draft_window_tier_fyi",
 			staleAge:  8 * time.Minute,
-			tier:      assistant.TierFYI,
+			tier:      record.TierFYI,
 			ruleTier:  connector.TierFYI,
 			expectMsg: "Alice: could you double-check the rollout?",
 		},
 		{
 			name:      "stale_8m_in_no_draft_window_tier_action",
 			staleAge:  8 * time.Minute,
-			tier:      assistant.TierAction,
+			tier:      record.TierAction,
 			ruleTier:  connector.TierAction,
 			expectMsg: "Alice: could you double-check the rollout?",
 		},
 		{
 			name:      "stale_25m_past_timeout_tier_fyi",
 			staleAge:  25 * time.Minute,
-			tier:      assistant.TierFYI,
+			tier:      record.TierFYI,
 			ruleTier:  connector.TierFYI,
 			expectMsg: "Alice: could you double-check the rollout?",
 		},
 		{
 			name:      "stale_25m_past_timeout_tier_action",
 			staleAge:  25 * time.Minute,
-			tier:      assistant.TierAction,
+			tier:      record.TierAction,
 			ruleTier:  connector.TierAction,
 			expectMsg: "Alice: could you double-check the rollout?",
 		},
@@ -567,7 +568,7 @@ func TestServiceReopenWithStaleStartedAtWakesExistingSessionWithoutFalseSweep(t 
 			seedClosedGroupedItem(t, st, itemID, tc.tier, assistant.KindDM,
 				now.Add(-tc.staleAge), now.Add(-tc.staleAge+30*time.Second),
 				[]map[string]any{{"name": prompts.NoteClosed, "text": "user"}},
-				assistant.HandlingWaiting,
+				record.HandlingWaiting,
 			)
 
 			hub := newReopenGroupTestHub(
@@ -609,7 +610,7 @@ func TestServiceReopenWithStaleStartedAtWakesExistingSessionWithoutFalseSweep(t 
 			if it.DoneAt != nil {
 				t.Fatalf("item remained done after reopen: %+v", it)
 			}
-			if it.Handling == nil || it.Handling.State != assistant.HandlingLooking {
+			if it.Handling == nil || it.Handling.State != record.HandlingLooking {
 				t.Fatalf("handling = %+v, want HandlingLooking (not HandlingFailed)", it.Handling)
 			}
 			if hasFailedChain(it) {
@@ -670,7 +671,7 @@ func TestServiceReopenGenuineNoDraftAndTimeoutStillDetectedAfterNewRoundStarts(t
 			now := time.Now().UTC()
 			st := &failingReconcileStore{}
 			const itemID = "lark:F1:900"
-			seedClosedGroupedItem(t, st, itemID, assistant.TierFYI, assistant.KindDM,
+			seedClosedGroupedItem(t, st, itemID, record.TierFYI, assistant.KindDM,
 				now.Add(-25*time.Minute), now.Add(-24*time.Minute), nil, "")
 
 			hub := newReopenGroupTestHub(
@@ -697,7 +698,7 @@ func TestServiceReopenGenuineNoDraftAndTimeoutStillDetectedAfterNewRoundStarts(t
 			sendReopenBatch(t, ctx, svc, 1, assistant.KindDM)
 			waitUntil(t, 5*time.Second, "reopened round started and delivered", func() bool {
 				it := readStoredInboxItem(t, st, itemID)
-				return it.Handling != nil && it.Handling.State == assistant.HandlingLooking &&
+				return it.Handling != nil && it.Handling.State == record.HandlingLooking &&
 					it.Agent != nil && it.Agent.Of == "1060" && !it.Agent.Wake && it.Agent.StartedAt != nil
 			})
 
@@ -747,7 +748,7 @@ func TestServiceReopenWithGroupDebounceDeliversAfterWindowWithFreshClock(t *test
 	now := time.Now().UTC()
 	st := &failingReconcileStore{}
 	const itemID = "lark:F1:900"
-	seedClosedGroupedItem(t, st, itemID, assistant.TierFYI, assistant.KindGroup,
+	seedClosedGroupedItem(t, st, itemID, record.TierFYI, assistant.KindGroup,
 		now.Add(-25*time.Minute), now.Add(-24*time.Minute), nil, "")
 
 	hub := newReopenGroupTestHub(
@@ -794,7 +795,7 @@ func TestServiceReopenWithGroupDebounceDeliversAfterWindowWithFreshClock(t *test
 	})
 
 	it := readStoredInboxItem(t, st, itemID)
-	if it.Handling == nil || it.Handling.State != assistant.HandlingLooking || hasFailedChain(it) {
+	if it.Handling == nil || it.Handling.State != record.HandlingLooking || hasFailedChain(it) {
 		t.Fatalf("debounced reopen falsely failed: handling=%+v chain=%+v", it.Handling, it.Chain)
 	}
 	if it.Agent.StartedAt == nil || it.Agent.StartedAt.Before(reopenStart) {
@@ -809,7 +810,7 @@ func TestServiceCompiledReplyPolicyRaceAndBlockOnReopen(t *testing.T) {
 		st := &failingReconcileStore{}
 		const itemID = "lark:F1:900"
 		// Seed a closed TierFYI item carrying a stale ReplyPolicy snapshot from the prior closed round.
-		seedClosedGroupedItemWith(t, st, itemID, assistant.TierFYI, assistant.KindDM, "s-existing",
+		seedClosedGroupedItemWith(t, st, itemID, record.TierFYI, assistant.KindDM, "s-existing",
 			now.Add(-25*time.Minute), now.Add(-24*time.Minute), nil, "",
 			map[string]any{
 				"reply_policy": map[string]any{
@@ -827,24 +828,24 @@ func TestServiceCompiledReplyPolicyRaceAndBlockOnReopen(t *testing.T) {
 		seedInboxItemJSON(t, st, map[string]any{
 			"id":         "mail:trigger-hook",
 			"source":     "mail",
-			"kind":       assistant.KindMail,
+			"kind":       record.KindMail,
 			"title":      "Trigger pass hook",
 			"last":       "1",
 			"triaged_at": "1",
-			"tier":       assistant.TierAction,
+			"tier":       record.TierAction,
 			"summary":    "Active mail item",
 			"context":    "Alice: ping",
 			"started_at": now.Add(-time.Minute),
 			"updated_at": now,
 			"handling": map[string]any{
-				"owner":      assistant.HandlingOwner,
-				"state":      assistant.HandlingLooking,
+				"owner":      record.HandlingOwner,
+				"state":      record.HandlingLooking,
 				"machine_id": "server",
 				"session_id": "s-trigger",
 				"since":      now,
 			},
 			"agent": map[string]any{
-				"state":      assistant.AgentRunning,
+				"state":      record.AgentRunning,
 				"machine_id": "server",
 				"session_id": "s-trigger",
 				"of":         "1",
@@ -943,7 +944,7 @@ func TestServiceCompiledReplyPolicyRaceAndBlockOnReopen(t *testing.T) {
 			defer timer.Stop()
 			for {
 				it := readStoredInboxItem(t, st, itemID)
-				if it.DoneAt == nil && it.Last == "1060" && it.Handling != nil && it.Handling.State == assistant.HandlingLooking {
+				if it.DoneAt == nil && it.Last == "1060" && it.Handling != nil && it.Handling.State == record.HandlingLooking {
 					classifyBeforeStart.Store(classifyCalls.Load())
 					hookDone <- nil
 					return
@@ -979,7 +980,7 @@ func TestServiceCompiledReplyPolicyRaceAndBlockOnReopen(t *testing.T) {
 		})
 
 		it := readStoredInboxItem(t, st, itemID)
-		if it.Handling == nil || it.Handling.State != assistant.HandlingLooking || hasFailedChain(it) {
+		if it.Handling == nil || it.Handling.State != record.HandlingLooking || hasFailedChain(it) {
 			t.Fatalf("concurrent reply_policy reopen prematurely released or failed: handling=%+v chain=%+v", it.Handling, it.Chain)
 		}
 		if it.Agent.StartedAt == nil || it.Agent.StartedAt.Before(passStart) {
@@ -989,7 +990,7 @@ func TestServiceCompiledReplyPolicyRaceAndBlockOnReopen(t *testing.T) {
 			t.Fatalf("expected classified owner_draft snapshot, got %+v", it.ReplyPolicy)
 		}
 		for _, e := range it.Chain {
-			if e.Kind == assistant.ChainConcluded {
+			if e.Kind == record.ChainConcluded {
 				t.Fatalf("spurious ChainConcluded recorded during concurrent reply_policy reopen: %+v", it.Chain)
 			}
 		}
@@ -1000,7 +1001,7 @@ func TestServiceCompiledReplyPolicyRaceAndBlockOnReopen(t *testing.T) {
 		now := time.Now().UTC()
 		st := &failingReconcileStore{}
 		const itemID = "lark:F1:900"
-		seedClosedGroupedItem(t, st, itemID, assistant.TierAction, assistant.KindDM,
+		seedClosedGroupedItem(t, st, itemID, record.TierAction, assistant.KindDM,
 			now.Add(-25*time.Minute), now.Add(-24*time.Minute), nil, "")
 
 		hub := newReopenGroupTestHub(
@@ -1040,7 +1041,7 @@ func TestServiceCompiledReplyPolicyRaceAndBlockOnReopen(t *testing.T) {
 
 		waitUntil(t, 5*time.Second, "policy-blocked reopened item released to HandlingDone", func() bool {
 			it := readStoredInboxItem(t, st, itemID)
-			return it.DoneAt == nil && it.Last == "1060" && it.Handling != nil && it.Handling.State == assistant.HandlingDone
+			return it.DoneAt == nil && it.Last == "1060" && it.Handling != nil && it.Handling.State == record.HandlingDone
 		})
 
 		it := readStoredInboxItem(t, st, itemID)
@@ -1065,7 +1066,7 @@ func TestServiceReopenDeadSessionDetachesAndStartsReplacement(t *testing.T) {
 	now := time.Now().UTC()
 	st := &failingReconcileStore{}
 	const itemID = "lark:F1:900"
-	seedClosedGroupedItemWith(t, st, itemID, assistant.TierFYI, assistant.KindDM, "s-dead",
+	seedClosedGroupedItemWith(t, st, itemID, record.TierFYI, assistant.KindDM, "s-dead",
 		now.Add(-25*time.Minute), now.Add(-24*time.Minute), nil, "", nil)
 
 	hub := newReopenGroupTestHub(
@@ -1104,7 +1105,7 @@ func TestServiceReopenDeadSessionDetachesAndStartsReplacement(t *testing.T) {
 	})
 
 	it := readStoredInboxItem(t, st, itemID)
-	if it.Handling == nil || it.Handling.State != assistant.HandlingLooking || hasFailedChain(it) {
+	if it.Handling == nil || it.Handling.State != record.HandlingLooking || hasFailedChain(it) {
 		t.Fatalf("dead-session reopen falsely failed: handling=%+v chain=%+v", it.Handling, it.Chain)
 	}
 	if !slices.Contains(it.Agent.Lost, "s-dead") {
@@ -1128,21 +1129,21 @@ func TestServiceUnstartedLookingDriftAndPolicyFlipReleaseCleanly(t *testing.T) {
 			"title":      "TwinNever Flip",
 			"last":       "1060",
 			"triaged_at": "1060",
-			"tier":       assistant.TierFYI,
+			"tier":       record.TierFYI,
 			"summary":    "Reopened follow-up",
 			"context":    "Alice: follow-up",
 			"started_at": now.Add(-time.Hour),
 			"updated_at": now.Add(-time.Minute),
 			"lark":       map[string]any{"account_id": 1, "feed_id": "F1", "is_group": true},
 			"handling": map[string]any{
-				"owner":      assistant.HandlingOwner,
-				"state":      assistant.HandlingLooking,
+				"owner":      record.HandlingOwner,
+				"state":      record.HandlingLooking,
 				"machine_id": "server",
 				"session_id": "s-existing",
 				"since":      now.Add(-time.Minute),
 			},
 			"agent": map[string]any{
-				"state":      assistant.AgentRunning,
+				"state":      record.AgentRunning,
 				"machine_id": "server",
 				"session_id": "s-existing",
 				"of":         "900",
@@ -1175,7 +1176,7 @@ func TestServiceUnstartedLookingDriftAndPolicyFlipReleaseCleanly(t *testing.T) {
 
 		waitUntil(t, 5*time.Second, "TwinNever unstartedLooking released to HandlingDone", func() bool {
 			it := readStoredInboxItem(t, st, itemID)
-			return it.Handling != nil && it.Handling.State == assistant.HandlingDone
+			return it.Handling != nil && it.Handling.State == record.HandlingDone
 		})
 		it := readStoredInboxItem(t, st, itemID)
 		hub.mu.Lock()
@@ -1198,21 +1199,21 @@ func TestServiceUnstartedLookingDriftAndPolicyFlipReleaseCleanly(t *testing.T) {
 			"title":             "External Route Drift",
 			"last":              "1060",
 			"triaged_at":        "1060",
-			"tier":              assistant.TierFYI,
+			"tier":              record.TierFYI,
 			"summary":           "Reopened follow-up",
 			"context":           "Alice: follow-up",
 			"external_route_of": "1060",
 			"started_at":        now.Add(-time.Hour),
 			"updated_at":        now.Add(-time.Minute),
 			"handling": map[string]any{
-				"owner":      assistant.HandlingOwner,
-				"state":      assistant.HandlingLooking,
+				"owner":      record.HandlingOwner,
+				"state":      record.HandlingLooking,
 				"machine_id": "server",
 				"session_id": "s-existing",
 				"since":      now.Add(-time.Minute),
 			},
 			"agent": map[string]any{
-				"state":      assistant.AgentRunning,
+				"state":      record.AgentRunning,
 				"machine_id": "server",
 				"session_id": "s-existing",
 				"of":         "900",
@@ -1237,7 +1238,7 @@ func TestServiceUnstartedLookingDriftAndPolicyFlipReleaseCleanly(t *testing.T) {
 
 		waitUntil(t, 5*time.Second, "externally-routed drift released to HandlingDone", func() bool {
 			it := readStoredInboxItem(t, st, itemID)
-			return it.Handling != nil && it.Handling.State == assistant.HandlingDone
+			return it.Handling != nil && it.Handling.State == record.HandlingDone
 		})
 		it := readStoredInboxItem(t, st, itemID)
 		hub.mu.Lock()
@@ -1262,7 +1263,7 @@ func TestServiceUnstartedLookingDriftAndPolicyFlipReleaseCleanly(t *testing.T) {
 			"title":               "Legacy Policy Block",
 			"last":                "1060",
 			"triaged_at":          "1060",
-			"tier":                assistant.TierAction,
+			"tier":                record.TierAction,
 			"summary":             "Approval request",
 			"context":             itemCtx,
 			"reply_category":      "approval_permission",
@@ -1272,14 +1273,14 @@ func TestServiceUnstartedLookingDriftAndPolicyFlipReleaseCleanly(t *testing.T) {
 			"started_at":          now.Add(-time.Hour),
 			"updated_at":          now.Add(-time.Minute),
 			"handling": map[string]any{
-				"owner":      assistant.HandlingOwner,
-				"state":      assistant.HandlingLooking,
+				"owner":      record.HandlingOwner,
+				"state":      record.HandlingLooking,
 				"machine_id": "server",
 				"session_id": "s-existing",
 				"since":      now.Add(-time.Minute),
 			},
 			"agent": map[string]any{
-				"state":      assistant.AgentRunning,
+				"state":      record.AgentRunning,
 				"machine_id": "server",
 				"session_id": "s-existing",
 				"of":         "900",
@@ -1315,7 +1316,7 @@ func TestServiceUnstartedLookingDriftAndPolicyFlipReleaseCleanly(t *testing.T) {
 
 		waitUntil(t, 5*time.Second, "legacy-blocked unstartedLooking released to HandlingDone", func() bool {
 			it := readStoredInboxItem(t, st, itemID)
-			return it.Handling != nil && it.Handling.State == assistant.HandlingDone
+			return it.Handling != nil && it.Handling.State == record.HandlingDone
 		})
 		it := readStoredInboxItem(t, st, itemID)
 		hub.mu.Lock()
@@ -1338,25 +1339,25 @@ func TestServiceCloseHandlingClearsStaleStartedAtAndBack(t *testing.T) {
 		"title":      "Close test",
 		"last":       "500",
 		"triaged_at": "500",
-		"tier":       assistant.TierAction,
+		"tier":       record.TierAction,
 		"summary":    "Summary",
 		"context":    "Alice: hello",
 		"started_at": now.Add(-10 * time.Minute),
 		"updated_at": now.Add(-10 * time.Minute),
 		"handling": map[string]any{
-			"owner":      assistant.HandlingOwner,
-			"state":      assistant.HandlingLooking,
+			"owner":      record.HandlingOwner,
+			"state":      record.HandlingLooking,
 			"machine_id": "server",
 			"session_id": "s-existing",
 			"since":      now.Add(-10 * time.Minute),
 		},
 		"agent": map[string]any{
-			"state":      assistant.AgentRunning,
+			"state":      record.AgentRunning,
 			"machine_id": "server",
 			"session_id": "s-existing",
 			"of":         "500",
 			"started_at": now.Add(-10 * time.Minute),
-			"back":       assistant.HandlingWaiting,
+			"back":       record.HandlingWaiting,
 			"wake":       false,
 		},
 	})
@@ -1385,7 +1386,7 @@ func TestServiceCloseHandlingClearsStaleStartedAtAndBack(t *testing.T) {
 	}
 
 	it := readStoredInboxItem(t, st, itemID)
-	if it.DoneAt == nil || it.Handling == nil || it.Handling.State != assistant.HandlingDone {
+	if it.DoneAt == nil || it.Handling == nil || it.Handling.State != record.HandlingDone {
 		t.Fatalf("item not closed cleanly: done=%v handling=%+v", it.DoneAt, it.Handling)
 	}
 	if it.Agent == nil || it.Agent.StartedAt != nil || it.Agent.Back != "" {
@@ -1405,18 +1406,18 @@ func TestServiceAdoptionRefreshesStaleStartedAtBeforeSweep(t *testing.T) {
 		"title":      "Queued Adopt",
 		"last":       "600",
 		"triaged_at": "600",
-		"tier":       assistant.TierAction,
+		"tier":       record.TierAction,
 		"summary":    "Summary",
 		"context":    "Alice: ping",
 		"started_at": now.Add(-25 * time.Minute),
 		"updated_at": now.Add(-25 * time.Minute),
 		"handling": map[string]any{
-			"owner": assistant.HandlingOwner,
-			"state": assistant.HandlingLooking,
+			"owner": record.HandlingOwner,
+			"state": record.HandlingLooking,
 			"since": now.Add(-25 * time.Minute),
 		},
 		"agent": map[string]any{
-			"state":      assistant.AgentQueued,
+			"state":      record.AgentQueued,
 			"of":         "600",
 			"started_at": now.Add(-25 * time.Minute),
 			"wake":       true,
@@ -1471,7 +1472,7 @@ func TestServiceAdoptionRefreshesStaleStartedAtBeforeSweep(t *testing.T) {
 	})
 
 	it := readStoredInboxItem(t, st, itemID)
-	if it.Handling == nil || it.Handling.State != assistant.HandlingLooking || hasFailedChain(it) {
+	if it.Handling == nil || it.Handling.State != record.HandlingLooking || hasFailedChain(it) {
 		t.Fatalf("adopted item falsely timed out from stale StartedAt: handling=%+v chain=%+v", it.Handling, it.Chain)
 	}
 	if it.Agent == nil || it.Agent.StartedAt == nil || it.Agent.StartedAt.Before(passStart) {
@@ -1494,20 +1495,20 @@ func TestServiceReopenSurvivesDelayedHandPassAndEmptyContextDoesNotWedge(t *test
 			"title":      "Restart Reopen",
 			"last":       "1061",
 			"triaged_at": "1061",
-			"tier":       assistant.TierFYI,
+			"tier":       record.TierFYI,
 			"summary":    "Follow-up after restart",
 			"context":    "Alice: checking in after restart",
 			"started_at": now.Add(-time.Hour),
 			"updated_at": now.Add(-25 * time.Minute),
 			"handling": map[string]any{
-				"owner":      assistant.HandlingOwner,
-				"state":      assistant.HandlingLooking,
+				"owner":      record.HandlingOwner,
+				"state":      record.HandlingLooking,
 				"machine_id": "server",
 				"session_id": "s-existing",
 				"since":      now.Add(-25 * time.Minute),
 			},
 			"agent": map[string]any{
-				"state":      assistant.AgentRunning,
+				"state":      record.AgentRunning,
 				"machine_id": "server",
 				"session_id": "s-existing",
 				"of":         "900",
@@ -1543,7 +1544,7 @@ func TestServiceReopenSurvivesDelayedHandPassAndEmptyContextDoesNotWedge(t *test
 		})
 
 		it := readStoredInboxItem(t, st, itemID)
-		if it.Handling == nil || it.Handling.State != assistant.HandlingLooking || hasFailedChain(it) {
+		if it.Handling == nil || it.Handling.State != record.HandlingLooking || hasFailedChain(it) {
 			t.Fatalf("delayed handPass falsely swept reopened item: handling=%+v chain=%+v", it.Handling, it.Chain)
 		}
 		if it.Agent.StartedAt == nil || it.Agent.StartedAt.Before(passStart) {
@@ -1556,7 +1557,7 @@ func TestServiceReopenSurvivesDelayedHandPassAndEmptyContextDoesNotWedge(t *test
 		now := time.Now().UTC()
 		st := &failingReconcileStore{}
 		const itemID = "lark:F1:900"
-		seedClosedGroupedItem(t, st, itemID, assistant.TierFYI, assistant.KindDM,
+		seedClosedGroupedItem(t, st, itemID, record.TierFYI, assistant.KindDM,
 			now.Add(-25*time.Minute), now.Add(-24*time.Minute), nil, "")
 
 		hub := newReopenGroupTestHub(
@@ -1597,7 +1598,7 @@ func TestServiceReopenSurvivesDelayedHandPassAndEmptyContextDoesNotWedge(t *test
 		})
 
 		it := readStoredInboxItem(t, st, itemID)
-		if it.Handling == nil || it.Handling.State != assistant.HandlingDone || hasFailedChain(it) {
+		if it.Handling == nil || it.Handling.State != record.HandlingDone || hasFailedChain(it) {
 			t.Fatalf("empty-context reopen wedged or failed: handling=%+v chain=%+v", it.Handling, it.Chain)
 		}
 	})

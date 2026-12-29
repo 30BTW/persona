@@ -188,7 +188,7 @@ func TestOutboundInboxAutomaticSendAndRevocation(t *testing.T) {
 		t.Fatalf("revoke: %d %s", w.Code, w.Body)
 	}
 	h.Service.inbox.Hold()
-	it.Agent.State = AgentRunning
+	it.Agent.State = record.AgentRunning
 	h.Service.inbox.Release()
 	if _, err := suggestTool(t, h, `{"kind":"reply","text":"A later update must wait."}`); err != nil {
 		t.Fatal(err)
@@ -400,7 +400,7 @@ func TestOutboundInboxDuplicateSettlesSentAndFollowUp(t *testing.T) {
 		t.Fatalf("duplicate lost its audit outcome: %+v", st.audit)
 	}
 	h.Service.inbox.Hold()
-	if it.Handling.State != HandlingWaiting || it.Agent.SentOf != it.Last || it.Follow == nil ||
+	if it.Handling.State != record.HandlingWaiting || it.Agent.SentOf != it.Last || it.Follow == nil ||
 		it.Follow.CheckAt.IsZero() || record.CurrentSuggestion(it) != nil {
 		t.Errorf("delivered duplicate lost sent/waiting state: handling=%+v agent=%+v follow=%+v", it.Handling, it.Agent, it.Follow)
 	}
@@ -412,9 +412,9 @@ func TestOutboundInboxDuplicateSettlesSentAndFollowUp(t *testing.T) {
 	st.imu.Lock()
 	raw := append([]byte(nil), st.rows[it.ID]...)
 	st.imu.Unlock()
-	var saved InboxItem
+	var saved record.InboxItem
 	if err := json.Unmarshal(raw, &saved); err != nil || saved.Handling == nil ||
-		saved.Handling.State != HandlingWaiting || saved.Agent == nil || saved.Agent.SentOf != it.Last || saved.Follow == nil {
+		saved.Handling.State != record.HandlingWaiting || saved.Agent == nil || saved.Agent.SentOf != it.Last || saved.Follow == nil {
 		t.Errorf("delivered duplicate did not persist sent/waiting state: %s / %v", raw, err)
 	}
 	toldConv(t, h, text)
@@ -445,7 +445,7 @@ func TestOutboundInboxRewordingCannotRetryAnUncertainSend(t *testing.T) {
 	c.fail = errors.New("delivery outcome unknown")
 	for _, text := range []string{"First wording.", "A reworded retry."} {
 		h.Service.inbox.Hold()
-		it.Agent.State = AgentRunning
+		it.Agent.State = record.AgentRunning
 		h.Service.inbox.Release()
 		body, _ := json.Marshal(map[string]string{"kind": "reply", "text": text})
 		if _, err := suggestTool(t, h, string(body)); err == nil {

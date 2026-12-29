@@ -122,33 +122,33 @@ func TestInboxSuggestRecapAloneWritesTitle(t *testing.T) {
 func TestInboxSuggestKeepsSourceTitles(t *testing.T) {
 	for name, tc := range map[string]struct {
 		kind string
-		set  func(*InboxItem)
+		set  func(*record.InboxItem)
 	}{
-		"mail": {KindMail, func(it *InboxItem) { it.Mail = &InboxMail{AccountID: "acc1", Mailbox: "INBOX"} }},
+		"mail": {record.KindMail, func(it *record.InboxItem) { it.Mail = &record.InboxMail{AccountID: "acc1", Mailbox: "INBOX"} }},
 		// A document and a company-feed row of a chat carry its chat block too: the block is not what decides.
-		"doc": {KindDoc, func(it *InboxItem) {
+		"doc": {KindDoc, func(it *record.InboxItem) {
 			it.Doc, it.Lark = &InboxDoc{URL: "https://example.feishu.cn/docx/AbC"}, &InboxLark{FeedID: "f9"}
 		}},
-		"moment": {KindMoment, func(it *InboxItem) {
+		"moment": {KindMoment, func(it *record.InboxItem) {
 			it.Moment, it.Lark = &InboxMoment{PostID: "p1", Notice: "comment"}, &InboxLark{FeedID: "f9"}
 		}},
-		"github":  {"review_requested", func(it *InboxItem) { it.Connector = &InboxConnector{Thread: "example-org/example-repo#12"} }},
-		"release": {"release", func(it *InboxItem) { it.Connector = &InboxConnector{Thread: "example-org/example-repo@v1"} }},
+		"github":  {"review_requested", func(it *record.InboxItem) { it.Connector = &InboxConnector{Thread: "example-org/example-repo#12"} }},
+		"release": {"release", func(it *record.InboxItem) { it.Connector = &InboxConnector{Thread: "example-org/example-repo@v1"} }},
 		// GitHub's @me rows carry the chat kinds too, but their title is the pull request's or issue's.
-		"github mention": {KindMention, func(it *InboxItem) {
+		"github mention": {KindMention, func(it *record.InboxItem) {
 			it.Connector = &InboxConnector{Thread: "example-org/example-repo#12"}
 			it.Source = "github"
 		}},
-		"github dm": {KindDM, func(it *InboxItem) {
+		"github dm": {KindDM, func(it *record.InboxItem) {
 			it.Connector = &InboxConnector{Thread: "example-org/example-repo#12"}
 			it.Source = "github"
 		}},
 		// A chat kind on a connector's thread the hub did not group into an event: not a chat event, its title stays.
-		"imessage dm": {KindDM, func(it *InboxItem) {
+		"imessage dm": {KindDM, func(it *record.InboxItem) {
 			it.Connector = &InboxConnector{Thread: "imessage-0123456789ab"}
 			it.Source = "imessage"
 		}},
-		"subscription": {"sub_notice", func(it *InboxItem) {
+		"subscription": {"sub_notice", func(it *record.InboxItem) {
 			it.Connector = &InboxConnector{Thread: "sub:sub_x:t1"}
 			it.Source = "sub_x"
 		}},

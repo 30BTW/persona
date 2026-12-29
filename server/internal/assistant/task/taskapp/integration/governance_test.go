@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/task/links"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
@@ -51,7 +52,7 @@ func TestTaskLinkLifecycleGovernanceRoutes(t *testing.T) {
 	if err := database.DeleteTodo(ctx, "task_deleted"); err != nil {
 		t.Fatal(err)
 	}
-	seedItem := func(it assistant.InboxItem) {
+	seedItem := func(it record.InboxItem) {
 		t.Helper()
 		raw, err := json.Marshal(it)
 		if err != nil {
@@ -61,41 +62,41 @@ func TestTaskLinkLifecycleGovernanceRoutes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	seedItem(assistant.InboxItem{
+	seedItem(record.InboxItem{
 		ID: "item_judge", Source: "lark", Title: "Judge candidate", UpdatedAt: now, Last: "j:1",
-		Agent: &assistant.InboxAgent{State: assistant.AgentSkipped, TaskMatchOf: "j:1", TaskMatchHigh: true},
+		Agent: &record.InboxAgent{State: record.AgentSkipped, TaskMatchOf: "j:1", TaskMatchHigh: true},
 	})
-	seedItem(assistant.InboxItem{
+	seedItem(record.InboxItem{
 		ID: "item_backlink", Source: "lark", Title: "Legacy backlink item", UpdatedAt: now, Last: "b:1",
-		Agent:       &assistant.InboxAgent{State: assistant.AgentSkipped, TodoID: "task_alpha"},
-		TodoForward: &assistant.InboxTodoForward{TodoID: "task_alpha", ForwardedAt: now},
+		Agent:       &record.InboxAgent{State: record.AgentSkipped, TodoID: "task_alpha"},
+		TodoForward: &record.InboxTodoForward{TodoID: "task_alpha", ForwardedAt: now},
 	})
-	seedItem(assistant.InboxItem{
+	seedItem(record.InboxItem{
 		ID: "item_rebind", Source: "github", Title: "Rebind candidate", UpdatedAt: now, Last: "r:1",
-		Agent: &assistant.InboxAgent{State: assistant.AgentSkipped, TodoID: "task_alpha"},
+		Agent: &record.InboxAgent{State: record.AgentSkipped, TodoID: "task_alpha"},
 		Connector: &assistant.InboxConnector{
 			URL: "https://github.com/example/project/pull/99",
 		},
 	})
-	seedItem(assistant.InboxItem{
+	seedItem(record.InboxItem{
 		ID: "item_orphan_rebind", Source: "lark", Title: "Deleted source task rebind", UpdatedAt: now, Last: "o:1",
-		Agent:       &assistant.InboxAgent{State: assistant.AgentSkipped, TodoID: "task_deleted", TaskMatchOf: "o:1", TaskMatchHigh: true},
-		TodoForward: &assistant.InboxTodoForward{TodoID: "task_deleted", ForwardedAt: now},
+		Agent:       &record.InboxAgent{State: record.AgentSkipped, TodoID: "task_deleted", TaskMatchOf: "o:1", TaskMatchHigh: true},
+		TodoForward: &record.InboxTodoForward{TodoID: "task_deleted", ForwardedAt: now},
 	})
-	seedItem(assistant.InboxItem{
+	seedItem(record.InboxItem{
 		ID: "item_null_type_rebind", Source: "lark", Title: "Legacy NULL item_type source task rebind", UpdatedAt: now, Last: "n:1",
-		Agent: &assistant.InboxAgent{State: assistant.AgentSkipped, TodoID: "task_legacy_null"},
+		Agent: &record.InboxAgent{State: record.AgentSkipped, TodoID: "task_legacy_null"},
 	})
 	specialIDs := []string{"lark:70001:msg_1", "github:org/repo#1"}
 	for _, sid := range specialIDs {
-		seedItem(assistant.InboxItem{
+		seedItem(record.InboxItem{
 			ID: sid, Source: "lark", Title: "Special ID " + sid, UpdatedAt: now, Last: "s:1",
-			Agent: &assistant.InboxAgent{State: assistant.AgentSkipped},
+			Agent: &record.InboxAgent{State: record.AgentSkipped},
 		})
 	}
 	svc := newService(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
 	type inboxDetail struct {
-		assistant.InboxItem
+		record.InboxItem
 		w.InboxItemProjection
 	}
 	type inboxPage struct {
@@ -149,7 +150,7 @@ func TestTaskLinkLifecycleGovernanceRoutes(t *testing.T) {
 	if err := database.QueryRow(ctx, `SELECT data FROM inbox_items WHERE id = $1`, "item_judge").Scan(&rawJudge); err != nil {
 		t.Fatal(err)
 	}
-	var storedJudge assistant.InboxItem
+	var storedJudge record.InboxItem
 	if err := json.Unmarshal(rawJudge, &storedJudge); err != nil {
 		t.Fatal(err)
 	}

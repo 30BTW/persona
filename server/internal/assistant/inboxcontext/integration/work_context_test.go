@@ -16,6 +16,8 @@ import (
 
 	"github.com/nwverse/persona/server/internal/aiwire"
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
@@ -144,7 +146,7 @@ func TestAIVisibleInboxListMatchesModelGate(t *testing.T) {
 		},
 	})
 
-	hidden := &assistant.InboxItem{
+	hidden := &record.InboxItem{
 		ID:        "acme:unsupported",
 		Source:    "acme",
 		Kind:      assistant.KindGroup,
@@ -152,7 +154,7 @@ func TestAIVisibleInboxListMatchesModelGate(t *testing.T) {
 		Title:     "SECRET-UNSUPPORTED-PROVIDER",
 		Preview:   "SECRET-UNSUPPORTED-PROVIDER preview",
 		Context:   "SECRET-UNSUPPORTED-PROVIDER body",
-		Tier:      assistant.TierAction,
+		Tier:      record.TierAction,
 		StartedAt: now,
 		UpdatedAt: now,
 		Connector: &assistant.InboxConnector{
@@ -160,33 +162,33 @@ func TestAIVisibleInboxListMatchesModelGate(t *testing.T) {
 			Tags:   []connector.Tag{{Key: connector.TagChat, Value: "synthetic-allowed"}},
 		},
 	}
-	shown := &assistant.InboxItem{
+	shown := &record.InboxItem{
 		ID:        "lark:f1:visible",
 		Source:    "lark",
 		Kind:      assistant.KindDM,
 		Account:   "feishu",
 		Title:     "Visible DM",
-		Tier:      assistant.TierAction,
+		Tier:      record.TierAction,
 		StartedAt: now,
 		UpdatedAt: now,
 		Lark:      &assistant.InboxLark{FeedID: "f1"},
 	}
 	doneAt := now
-	done := &assistant.InboxItem{
+	done := &record.InboxItem{
 		ID:        "lark:f1:done",
 		Source:    "lark",
 		Kind:      assistant.KindDM,
 		Account:   "feishu",
 		Title:     "Done DM",
-		Tier:      assistant.TierAction,
+		Tier:      record.TierAction,
 		StartedAt: now.Add(-time.Hour),
 		UpdatedAt: now,
 		DoneAt:    &doneAt,
 		DoneBy:    "user",
 		Lark:      &assistant.InboxLark{FeedID: "f1"},
-		Chain: []assistant.InboxChainEntry{
-			{Kind: assistant.ChainConcluded, At: now.Add(-time.Minute), Text: "first"},
-			{Kind: assistant.ChainConcluded, At: now, Text: "last"},
+		Chain: []record.InboxChainEntry{
+			{Kind: record.ChainConcluded, At: now.Add(-time.Minute), Text: "first"},
+			{Kind: record.ChainConcluded, At: now, Text: "last"},
 		},
 	}
 	seedInboxItem(t, st, hidden)
@@ -217,36 +219,36 @@ func TestExtensionInboxAlwaysEnforcesAIVisibleAndFailsClosed(t *testing.T) {
 		},
 	})
 
-	excluded := &assistant.InboxItem{
+	excluded := &record.InboxItem{
 		ID:                 "lark:priv:excluded",
 		Source:             "lark",
 		Kind:               assistant.KindGroup,
 		Account:            "feishu",
 		Title:              "SECRET-PRIVATE-CHAT",
-		Tier:               assistant.TierAction,
+		Tier:               record.TierAction,
 		StartedAt:          now,
 		UpdatedAt:          now,
 		VisibilityExcluded: true,
 		Lark:               &assistant.InboxLark{FeedID: "synthetic-private", IsGroup: true},
 	}
-	unsupported := &assistant.InboxItem{
+	unsupported := &record.InboxItem{
 		ID:        "acme:unsupported",
 		Source:    "acme",
 		Kind:      assistant.KindGroup,
 		Account:   "acme",
 		Title:     "SECRET-ACME",
-		Tier:      assistant.TierAction,
+		Tier:      record.TierAction,
 		StartedAt: now,
 		UpdatedAt: now,
 		Connector: &assistant.InboxConnector{Thread: "t1"},
 	}
-	allowed := &assistant.InboxItem{
+	allowed := &record.InboxItem{
 		ID:        "lark:pub:ok",
 		Source:    "lark",
 		Kind:      assistant.KindGroup,
 		Account:   "feishu",
 		Title:     "Allowed Group",
-		Tier:      assistant.TierAction,
+		Tier:      record.TierAction,
 		StartedAt: now,
 		UpdatedAt: now,
 		Lark:      &assistant.InboxLark{FeedID: "public-room", IsGroup: true},
@@ -310,30 +312,30 @@ func TestInboxMentionedFieldExcludesAtAllOnlyNotices(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	svc, st, _, _ := newWorkContextHarness(t, "Draft text", w.InboxConfig{})
 
-	items := []*assistant.InboxItem{
+	items := []*record.InboxItem{
 		{
 			ID: "lark:at-all-only", Source: "lark", Kind: assistant.KindMention, Account: "feishu",
-			Title: "Holiday notice", Tier: assistant.TierFYI, StartedAt: now, UpdatedAt: now,
+			Title: "Holiday notice", Tier: record.TierFYI, StartedAt: now, UpdatedAt: now,
 			Lark: &assistant.InboxLark{FeedID: "g1", IsGroup: true, AtAll: true, MentionPosition: "12"},
 		},
 		{
 			ID: "lark:at-all-and-me", Source: "lark", Kind: assistant.KindMention, Account: "feishu",
-			Title: "Review please", Tier: assistant.TierAction, StartedAt: now, UpdatedAt: now,
+			Title: "Review please", Tier: record.TierAction, StartedAt: now, UpdatedAt: now,
 			Lark: &assistant.InboxLark{FeedID: "g2", IsGroup: true, AtAll: true, AtMe: true, MentionPosition: "14"},
 		},
 		{
 			ID: "lark:at-me", Source: "lark", Kind: assistant.KindMention, Account: "feishu",
-			Title: "Direct ping", Tier: assistant.TierAction, StartedAt: now, UpdatedAt: now,
+			Title: "Direct ping", Tier: record.TierAction, StartedAt: now, UpdatedAt: now,
 			Lark: &assistant.InboxLark{FeedID: "g3", IsGroup: true, AtMe: true},
 		},
 		{
 			ID: "github:mention", Source: "github", Kind: assistant.KindMention, Account: "gh",
-			Title: "PR review requested", Tier: assistant.TierAction, StartedAt: now, UpdatedAt: now,
+			Title: "PR review requested", Tier: record.TierAction, StartedAt: now, UpdatedAt: now,
 			Connector: &assistant.InboxConnector{Thread: "org/repo#42"},
 		},
 		{
 			ID: "github:group", Source: "github", Kind: assistant.KindGroup, Account: "gh",
-			Title: "Issue activity", Tier: assistant.TierFYI, StartedAt: now, UpdatedAt: now,
+			Title: "Issue activity", Tier: record.TierFYI, StartedAt: now, UpdatedAt: now,
 			Connector: &assistant.InboxConnector{Thread: "org/repo#43"},
 		},
 	}
@@ -380,7 +382,7 @@ func TestDraftPublishSuggestionCreatesConfirmCardWithoutSending(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	svc, st, hub, capLLM := newWorkContextHarness(t, "Thanks, I will review the schema freeze before 3pm.", w.InboxConfig{})
 
-	openItem := &assistant.InboxItem{
+	openItem := &record.InboxItem{
 		ID:        "example:draft-card",
 		Source:    "example",
 		Kind:      assistant.KindDM,
@@ -389,19 +391,19 @@ func TestDraftPublishSuggestionCreatesConfirmCardWithoutSending(t *testing.T) {
 		Sender:    "Alex Example",
 		Preview:   "Can you review before 3pm?",
 		Context:   "Alex Example: Can you review before 3pm?",
-		Tier:      assistant.TierAction,
+		Tier:      record.TierAction,
 		StartedAt: now,
 		UpdatedAt: now,
 		Connector: &assistant.InboxConnector{Thread: "example-org/example-repo#7", CanReply: true},
 	}
-	excludedItem := &assistant.InboxItem{
+	excludedItem := &record.InboxItem{
 		ID:                 "example:draft-excluded",
 		Source:             "example",
 		Kind:               assistant.KindDM,
 		Account:            "example",
 		Title:              "Private thread",
 		Sender:             "Private Sender",
-		Tier:               assistant.TierAction,
+		Tier:               record.TierAction,
 		StartedAt:          now,
 		UpdatedAt:          now,
 		VisibilityExcluded: true,
@@ -410,12 +412,12 @@ func TestDraftPublishSuggestionCreatesConfirmCardWithoutSending(t *testing.T) {
 	seedInboxItem(t, st, openItem)
 	seedInboxItem(t, st, excludedItem)
 
-	storedOf := func(id string) *assistant.InboxItem {
+	storedOf := func(id string) *record.InboxItem {
 		raw, ok, err := st.InboxItem(t.Context(), id)
 		if err != nil || !ok {
 			t.Fatalf("stored %s: ok=%v err=%v", id, ok, err)
 		}
-		var row assistant.InboxItem
+		var row record.InboxItem
 		if err := json.Unmarshal(raw, &row); err != nil {
 			t.Fatal(err)
 		}
@@ -434,7 +436,7 @@ func TestDraftPublishSuggestionCreatesConfirmCardWithoutSending(t *testing.T) {
 	hub.mu.Unlock()
 	stored := storedOf(openItem.ID)
 	if code != http.StatusOK || out["text"] == "" || ver <= 0 || sentCalls != 0 ||
-		stored.Suggestion == nil || stored.Suggestion.Kind != assistant.SuggestReply ||
+		stored.Suggestion == nil || stored.Suggestion.Kind != record.SuggestReply ||
 		stored.Suggestion.Version != int(ver) || stored.Suggestion.ReplyPublicationPending ||
 		stored.Suggestion.PublishedByExtension != "work-context" || stored.Suggestion.OnDemand ||
 		!strings.Contains(stored.Suggestion.Text, "3pm") {
@@ -488,30 +490,30 @@ func TestExtensionSiblingInboxReadAndWriteRoutesEnforceAIVisible(t *testing.T) {
 	}
 	svc, st, hub, _ := newWorkContextHarness(t, "ok", hiddenCfg)
 
-	visibleOpen := &assistant.InboxItem{
+	visibleOpen := &record.InboxItem{
 		ID: "lark:vis-open", Source: "lark", Kind: assistant.KindGroup, Account: "feishu",
-		Title: "Public Thread", Preview: "Public open", Tier: assistant.TierAction,
+		Title: "Public Thread", Preview: "Public open", Tier: record.TierAction,
 		StartedAt: now, UpdatedAt: now, Lark: &assistant.InboxLark{FeedID: "chat-public", IsGroup: true},
 	}
-	hiddenOpen := &assistant.InboxItem{
+	hiddenOpen := &record.InboxItem{
 		ID: "lark:hid-open", Source: "lark", Kind: assistant.KindGroup, Account: "feishu",
-		Title: "SECRETOPEN", Preview: "SECRETOPEN preview", Tier: assistant.TierAction,
+		Title: "SECRETOPEN", Preview: "SECRETOPEN preview", Tier: record.TierAction,
 		StartedAt: now, UpdatedAt: now, Lark: &assistant.InboxLark{FeedID: "chat-hidden", IsGroup: true},
-		Parent: &assistant.InboxParent{Kind: assistant.ParentInbox, ID: "lark:vis-open"},
+		Parent: &record.InboxParent{Kind: ledger.ParentInbox, ID: "lark:vis-open"},
 	}
-	visibleDone := &assistant.InboxItem{
+	visibleDone := &record.InboxItem{
 		ID: "lark:vis-done", Source: "lark", Kind: assistant.KindGroup, Account: "feishu",
-		Title: "Public Done", Preview: "Public done", Tier: assistant.TierAction,
+		Title: "Public Done", Preview: "Public done", Tier: record.TierAction,
 		StartedAt: doneAt, UpdatedAt: doneAt, DoneAt: &doneAt, DoneBy: "user",
 		Lark: &assistant.InboxLark{FeedID: "chat-public", IsGroup: true},
 	}
-	hiddenDone := &assistant.InboxItem{
+	hiddenDone := &record.InboxItem{
 		ID: "lark:hid-done", Source: "lark", Kind: assistant.KindGroup, Account: "feishu",
-		Title: "SECRETDONE", Preview: "SECRETDONE preview", Tier: assistant.TierAction,
+		Title: "SECRETDONE", Preview: "SECRETDONE preview", Tier: record.TierAction,
 		StartedAt: doneAt, UpdatedAt: doneAt, DoneAt: &doneAt, DoneBy: "user",
 		Lark: &assistant.InboxLark{FeedID: "chat-hidden", IsGroup: true},
 	}
-	for _, it := range []*assistant.InboxItem{visibleOpen, hiddenOpen, visibleDone, hiddenDone} {
+	for _, it := range []*record.InboxItem{visibleOpen, hiddenOpen, visibleDone, hiddenDone} {
 		seedInboxItem(t, st, it)
 	}
 
@@ -560,7 +562,7 @@ func TestExtensionSiblingInboxReadAndWriteRoutesEnforceAIVisible(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("load hidden item: ok=%v err=%v", ok, err)
 	}
-	var afterHidden assistant.InboxItem
+	var afterHidden record.InboxItem
 	_ = json.Unmarshal(rawHidden, &afterHidden)
 	if afterHidden.DoneAt != nil || afterHidden.Folder != "" || afterHidden.Parent == nil {
 		t.Fatalf("hidden item was mutated by refused extension write: %+v", afterHidden)
@@ -642,7 +644,7 @@ func TestExtensionAllInboxWriteRoutesEnforceAIVisiblePostgres(t *testing.T) {
 	})
 	stopAssistant(t, svc)
 
-	seedPG := func(it *assistant.InboxItem) {
+	seedPG := func(it *record.InboxItem) {
 		t.Helper()
 		raw, err := json.Marshal(it)
 		if err != nil {
@@ -652,10 +654,10 @@ func TestExtensionAllInboxWriteRoutesEnforceAIVisiblePostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	mkItem := func(id, feed, title string, doneAt *time.Time) *assistant.InboxItem {
-		it := &assistant.InboxItem{
+	mkItem := func(id, feed, title string, doneAt *time.Time) *record.InboxItem {
+		it := &record.InboxItem{
 			ID: id, Source: "lark", Kind: assistant.KindGroup, Account: "feishu",
-			Title: title, Preview: title + " preview", Where: title + "Where", Tier: assistant.TierAction,
+			Title: title, Preview: title + " preview", Where: title + "Where", Tier: record.TierAction,
 			StartedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour),
 			Lark: &assistant.InboxLark{FeedID: feed, IsGroup: true, ReplyTo: "om_1"},
 		}
@@ -665,10 +667,10 @@ func TestExtensionAllInboxWriteRoutesEnforceAIVisiblePostgres(t *testing.T) {
 		}
 		return it
 	}
-	mkConn := func(id, title string) *assistant.InboxItem {
-		return &assistant.InboxItem{
+	mkConn := func(id, title string) *record.InboxItem {
+		return &record.InboxItem{
 			ID: id, Source: "extconn", Kind: assistant.KindGroup, Account: "extconn",
-			Title: title, Preview: title + " preview", Tier: assistant.TierAction,
+			Title: title, Preview: title + " preview", Tier: record.TierAction,
 			StartedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour),
 			Connector: &assistant.InboxConnector{
 				Thread: "extconn:" + id,
@@ -733,7 +735,7 @@ func TestExtensionAllInboxWriteRoutesEnforceAIVisiblePostgres(t *testing.T) {
 	hidOwnerPolReopen := mkItem("lark:pg:hid-owner-pol-reopen", "chat-hidden-opol", "PGSECRET_OWNER_POL_REOPEN", &doneAt)
 	hidOwnerPolReopen.Where = "PGSECRET_OWNER_POL_WHERE"
 	hidFolderItem := mkItem("lark:pg:hid-folder", "chat-hidden", "PGSECRET_FOLDER_ITEM", nil)
-	for _, it := range []*assistant.InboxItem{
+	for _, it := range []*record.InboxItem{
 		vis, visMerge1, visMerge2, visMerge3, visSenderMute, visSenderPol,
 		visChatControl, isoChatControl, svChatControlBase, svChatControlHid,
 		visChatPolCtrl, isoChatPolCtrl, svChatPolCtrlBase, svChatPolCtrlHid, visFolderItem,
@@ -979,13 +981,13 @@ func TestExtensionAllInboxWriteRoutesEnforceAIVisiblePostgres(t *testing.T) {
 			t.Fatalf("hidden item %s mutated: done_at=%v wantDone=%v raw=%s", tc.id, out["done_at"], tc.wantDone, raw)
 		}
 		if (tc.id == hidPolicyLark.ID || tc.id == hidPolicyConn.ID || tc.id == hidCrossPol.ID ||
-			tc.id == isoChatPolCtrl.ID || tc.id == chatPolSurvivor) && out["tier"] != assistant.TierAction {
+			tc.id == isoChatPolCtrl.ID || tc.id == chatPolSurvivor) && out["tier"] != record.TierAction {
 			t.Fatalf("hidden policy target %s tier mutated to %v", tc.id, out["tier"])
 		}
-		if tc.id == hidOwnerPolPeer.ID && out["tier"] != assistant.TierFYI {
+		if tc.id == hidOwnerPolPeer.ID && out["tier"] != record.TierFYI {
 			t.Fatalf("hidden owner-policy peer %s tier mutated to %v, want fyi", tc.id, out["tier"])
 		}
-		if tc.id == hidOwnerPolReopen.ID && out["tier"] != assistant.TierAction {
+		if tc.id == hidOwnerPolReopen.ID && out["tier"] != record.TierAction {
 			t.Fatalf("an extension's request applied the owner's policy to hidden row %s: tier %v, want action", tc.id, out["tier"])
 		}
 		if tc.id == hidMergeConn.ID && out["merged_into"] != nil && out["merged_into"] != "" {
@@ -1116,7 +1118,7 @@ func (f fakeNamedExtTools) ExtensionDisplayName(id string, _ i18n.Lang) string {
 	return f.names[id]
 }
 
-func newPGWorkContextHarness(t *testing.T, cfg w.InboxConfig) (*assistant.Service, *repositorystore.Store, *workContextHub, func(*assistant.InboxItem)) {
+func newPGWorkContextHarness(t *testing.T, cfg w.InboxConfig) (*assistant.Service, *repositorystore.Store, *workContextHub, func(*record.InboxItem)) {
 	t.Helper()
 	base := os.Getenv(dbtest.Env)
 	if base == "" {
@@ -1153,7 +1155,7 @@ func newPGWorkContextHarness(t *testing.T, cfg w.InboxConfig) (*assistant.Servic
 	})
 	stopAssistant(t, svc)
 
-	seedPG := func(it *assistant.InboxItem) {
+	seedPG := func(it *record.InboxItem) {
 		t.Helper()
 		raw, err := json.Marshal(it)
 		if err != nil {
@@ -1174,10 +1176,10 @@ func TestExtensionChatRulesNeverApplyToHiddenRowsPostgres(t *testing.T) {
 	svc, _, hub, seedPG := newPGWorkContextHarness(t, w.InboxConfig{})
 
 	now := time.Now().UTC().Truncate(time.Second)
-	mkLark := func(id, feed, title string) *assistant.InboxItem {
-		return &assistant.InboxItem{
+	mkLark := func(id, feed, title string) *record.InboxItem {
+		return &record.InboxItem{
 			ID: id, Source: "lark", Kind: assistant.KindGroup, Account: "feishu",
-			Title: title, Where: feed, Preview: title + " preview", Tier: assistant.TierAction,
+			Title: title, Where: feed, Preview: title + " preview", Tier: record.TierAction,
 			StartedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour),
 			Lark: &assistant.InboxLark{FeedID: feed, IsGroup: true, SenderID: "ou_sender"},
 		}
@@ -1204,7 +1206,7 @@ func TestExtensionChatRulesNeverApplyToHiddenRowsPostgres(t *testing.T) {
 
 	ownerOther1 := mkLark("lark:n51:owner-other-1", "chat-owner-1", "Owner Other 1")
 	ownerOther2 := mkLark("lark:n51:owner-other-2", "chat-owner-2", "Owner Other 2")
-	for _, it := range []*assistant.InboxItem{
+	for _, it := range []*record.InboxItem{
 		visX, hidXReopen, visY, isoY, svYBase, svYHid, visZ, isoZ, svZBase, svZHid, ownerOther1, ownerOther2,
 	} {
 		seedPG(it)
@@ -1290,7 +1292,7 @@ func TestExtensionChatRulesNeverApplyToHiddenRowsPostgres(t *testing.T) {
 	}
 	for _, id := range []string{isoZ.ID, svZ} {
 		o := loadOwner(id)
-		if o["tier"] != assistant.TierAction {
+		if o["tier"] != record.TierAction {
 			t.Fatalf("extension policy was applied to hidden row %s during owner rule edit: tier=%v", id, o["tier"])
 		}
 	}
@@ -1372,9 +1374,9 @@ func TestExtensionRuleListKeepsUnboundedEmptySourceRulesPostgres(t *testing.T) {
 
 	// Seed only a lark item; github has ZERO items in b.items.
 	now := time.Now().UTC().Truncate(time.Second)
-	seedPG(&assistant.InboxItem{
+	seedPG(&record.InboxItem{
 		ID: "lark:n53:pub", Source: "lark", Kind: assistant.KindGroup, Account: "feishu",
-		Title: "Public Lark", Where: "chat-public", Preview: "hi", Tier: assistant.TierAction,
+		Title: "Public Lark", Where: "chat-public", Preview: "hi", Tier: record.TierAction,
 		StartedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour),
 		Lark: &assistant.InboxLark{FeedID: "chat-public", IsGroup: true, SenderID: "ou_1"},
 	})
@@ -1425,10 +1427,10 @@ func TestOwnerAndExtensionGroupsProviderAllowlistPostgres(t *testing.T) {
 
 	now := time.Now().UTC().Truncate(time.Second)
 	for _, id := range []string{"extconn:nr6:1", "extconn:nr6:2"} {
-		seedPG(&assistant.InboxItem{
+		seedPG(&record.InboxItem{
 			ID: id, Source: "extconn", Kind: assistant.KindGroup, Account: "extconn",
 			Title: "PR #42 discussion " + id, Preview: "Review https://github.com/example/repo/pull/42",
-			Tier: assistant.TierAction, StartedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour),
+			Tier: record.TierAction, StartedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour),
 			Connector: &assistant.InboxConnector{
 				Thread: "extconn:" + id,
 				URL:    "https://github.com/example/repo/pull/42",
@@ -1475,9 +1477,9 @@ func TestExtensionDoneHistorySignalsTruncationPostgres(t *testing.T) {
 	base := time.Now().UTC().Truncate(time.Second).Add(-2 * time.Hour)
 	// Seed 1 visible done item + 205 hidden done items (exceeds both the 50-row /done page floor and 200-row /done/days batch size).
 	visDoneAt := base.Add(time.Minute)
-	visItem := &assistant.InboxItem{
+	visItem := &record.InboxItem{
 		ID: "lark:nr7:vis", Source: "lark", Kind: assistant.KindGroup, Account: "feishu",
-		Title: "Visible Done", Preview: "done", Tier: assistant.TierFYI,
+		Title: "Visible Done", Preview: "done", Tier: record.TierFYI,
 		StartedAt: base, UpdatedAt: visDoneAt, DoneAt: &visDoneAt, DoneBy: "user",
 		Lark: &assistant.InboxLark{FeedID: "chat-public", IsGroup: true},
 	}
@@ -1485,9 +1487,9 @@ func TestExtensionDoneHistorySignalsTruncationPostgres(t *testing.T) {
 	for i := range 205 {
 		at := base.Add(-time.Duration(i+1) * time.Second)
 		id := fmt.Sprintf("lark:nr7:hid-%03d", i)
-		seedPG(&assistant.InboxItem{
+		seedPG(&record.InboxItem{
 			ID: id, Source: "lark", Kind: assistant.KindGroup, Account: "feishu",
-			Title: "NR7SECRET", Preview: "NR7SECRET", Tier: assistant.TierFYI,
+			Title: "NR7SECRET", Preview: "NR7SECRET", Tier: record.TierFYI,
 			StartedAt: at.Add(-time.Minute), UpdatedAt: at, DoneAt: &at, DoneBy: "user",
 			Lark: &assistant.InboxLark{FeedID: "chat-hidden", IsGroup: true},
 		})
@@ -1529,10 +1531,10 @@ func TestExtensionPublishedDraftAttributesExtensionOnOwnerViewPostgres(t *testin
 	svc.SetExtensions(fakeNamedExtTools{names: map[string]string{"work-context": "Work Context Helper"}})
 
 	now := time.Now().UTC().Truncate(time.Second)
-	item := &assistant.InboxItem{
+	item := &record.InboxItem{
 		ID: "lark:nr4:pub", Source: "lark", Kind: assistant.KindGroup, Account: "feishu",
 		Title: "Design Sync", Preview: "Can you review today?", Context: "Alex: Can you review today?",
-		Tier: assistant.TierAction, StartedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Minute),
+		Tier: record.TierAction, StartedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Minute),
 		Lark: &assistant.InboxLark{FeedID: "chat-public", IsGroup: true, SenderID: "ou_alex"},
 	}
 	seedPG(item)

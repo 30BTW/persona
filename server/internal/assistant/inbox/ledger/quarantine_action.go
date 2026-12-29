@@ -40,6 +40,18 @@ func (b *Book) QuarantineVisibility(cfg *assistantwire.InboxVisibilityConfig, no
 	return writes
 }
 
+// StoredVisibilityFacts are the source of the item under id and whether a model may read it. One that left the Inbox may
+// not be: a copy made before does not show that it was quarantined since.
+func (b *Book) StoredVisibilityFacts(id string, cfg *assistantwire.InboxVisibilityConfig) (source string, allowed bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	it := b.items[id]
+	if it == nil {
+		return "", false
+	}
+	return it.Source, b.visibilityAllowedLocked(it, cfg, nil)
+}
+
 // ModelVisibilityFacts authorizes one item before a model prompt is built from its content. A stored row of the same
 // id wins over the transient item the caller built for a dry run; when nothing is stored the passed item is judged
 // as it is. It returns the source the provider check must use and whether the boundary allows the item.

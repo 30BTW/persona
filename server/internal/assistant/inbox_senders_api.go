@@ -203,9 +203,9 @@ func (s *Service) replyInboxSelectedSender(ctx context.Context, r inboxReplyReq,
 	machine, session := was.Conversation()
 	var draft, handed string // draft: the model's text the owner saw, against which the sent text tells an edit; handed: a draft the reply box was handed (#28305)
 	var lintReport *proto.VoiceLintReport
-	var card proto.ToneCardRef                                                 // the tone card the model's text was written with (#28985)
-	confirmed, _ := ctx.Value(suggestionReplyOnly{}).(*InboxSuggestionAttempt) // a confirmation sends its suggestion as its attempt froze it:
-	confirmedOrEmpty := cmp.Or(confirmed, &InboxSuggestionAttempt{})
+	var card proto.ToneCardRef                                                        // the tone card the model's text was written with (#28985)
+	confirmed, _ := ctx.Value(suggestionReplyOnly{}).(*record.InboxSuggestionAttempt) // a confirmation sends its suggestion as its attempt froze it:
+	confirmedOrEmpty := cmp.Or(confirmed, &record.InboxSuggestionAttempt{})
 	frozen := confirmedOrEmpty.Proposal // a later one of the same text may carry another card
 	approvedPayloadHash, approvedTransportHash := confirmedOrEmpty.Approved()
 	draftPayloadHash, unresolvedEntityCount := confirmedOrEmpty.DraftSummary()

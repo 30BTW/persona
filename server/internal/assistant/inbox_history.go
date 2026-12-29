@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -42,7 +43,7 @@ type inboxHistoryCursor struct {
 // inboxHistoryPage is GET /api/v1/inbox/done's answer: next only when the page is full (the one after may still be
 // empty). Truncated is true only when an extension scan hit the page scan cap before exhausting history.
 type inboxHistoryPage struct {
-	Items     []InboxItem         `json:"items"`
+	Items     []record.InboxItem  `json:"items"`
 	Next      *inboxHistoryCursor `json:"next,omitempty"`
 	Truncated bool                `json:"truncated,omitempty"`
 }
@@ -87,7 +88,7 @@ func (s *Service) inboxDoneDays(
 		return inboxcontext.LoadDoneDays(extVis, loc,
 			func() ([]db.InboxDay, error) { return st.DoneInboxDays(ctx, tz, connectors) },
 			doneBatchLoader(s, ctx, st, db.InboxDoneQuery{Connectors: connectors}, true, visCfg, allowed),
-			func(it *InboxItem) *time.Time { return it.DoneAt }, makeInboxDay)
+			func(it *record.InboxItem) *time.Time { return it.DoneAt }, makeInboxDay)
 	}
 	b := &s.inbox
 	return b.DoneDays(loc, connectors, extVis, visCfg, allowed), false, nil
@@ -113,8 +114,8 @@ func inboxHistoryQuery(v url.Values) (db.InboxDoneQuery, error) {
 func doneBatchLoader(
 	s *Service, ctx context.Context, st ledger.Rows, base db.InboxDoneQuery, extVis bool,
 	visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool,
-) func(time.Time, string, int) ([]InboxItem, time.Time, string, int, error) {
-	return func(before time.Time, beforeID string, fetchLimit int) ([]InboxItem, time.Time, string, int, error) {
+) func(time.Time, string, int) ([]record.InboxItem, time.Time, string, int, error) {
+	return func(before time.Time, beforeID string, fetchLimit int) ([]record.InboxItem, time.Time, string, int, error) {
 		q := base
 		q.Before, q.BeforeID, q.Limit = before, beforeID, fetchLimit
 		rows, err := st.DoneInboxItems(ctx, q)
@@ -124,10 +125,10 @@ func doneBatchLoader(
 		b := &s.inbox
 		kept, lastAt, lastID := inboxcontext.DecodeDoneBatch(rows,
 			func(r db.InboxRow) ([]byte, string, *time.Time) { return r.Data, r.ID, r.DoneAt },
-			func(raw []byte) (InboxItem, bool) {
-				var it InboxItem
+			func(raw []byte) (record.InboxItem, bool) {
+				var it record.InboxItem
 				if json.Unmarshal(raw, &it) != nil || it.ID == "" {
-					return InboxItem{}, false
+					return record.InboxItem{}, false
 				}
 				return b.StoredListedIfVisible(&it, extVis, visCfg, allowed)
 			})
@@ -143,11 +144,11 @@ func (s *Service) inboxHistory(
 	st := s.inboxDB()
 	items, next, truncated, err := inboxcontext.BuildDonePage(
 		st != nil, q.Limit, q.Before, q.BeforeID, extVis,
-		func() []InboxItem {
+		func() []record.InboxItem {
 			return s.inbox.DoneItems(q, extVis, visCfg, allowed)
 		},
 		doneBatchLoader(s, ctx, st, q, extVis, visCfg, allowed),
-		func(it *InboxItem) (time.Time, string) {
+		func(it *record.InboxItem) (time.Time, string) {
 			if it.DoneAt == nil {
 				return time.Time{}, it.ID
 			}
@@ -164,18 +165,18 @@ func historyCursor(at time.Time, id string) *inboxHistoryCursor {
 
 // storedInboxItem is a done item memory no longer holds, as GET /api/v1/inbox/{id} answers it (listed, with its
 // context), read from its row; false when there is none (or no database). It is not taken back into memory.
-func (s *Service) storedInboxItem(ctx context.Context, id string) (InboxItem, bool, error) {
+func (s *Service) storedInboxItem(ctx context.Context, id string) (record.InboxItem, bool, error) {
 	st := s.inboxDB()
 	if st == nil {
-		return InboxItem{}, false, nil
+		return record.InboxItem{}, false, nil
 	}
 	rows, err := st.DoneInboxItemsByID(ctx, []string{id})
 	if err != nil || len(rows) == 0 {
-		return InboxItem{}, false, err
+		return record.InboxItem{}, false, err
 	}
-	var it InboxItem
+	var it record.InboxItem
 	if json.Unmarshal(rows[0], &it) != nil || it.ID != id {
-		return InboxItem{}, false, nil
+		return record.InboxItem{}, false, nil
 	}
 	return s.inbox.StoredShown(&it), true, nil
 }

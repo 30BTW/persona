@@ -15,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/aiwire"
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
@@ -193,7 +194,7 @@ func (h *draftAgentTestHub) NotifyRequest(context.Context, assistant.NotifyReque
 	return assistant.NotifyResult{}, nil
 }
 
-func newDraftAgentServiceHarness(t *testing.T, owner, locale string, cfg w.InboxConfig, classifierReply string, items ...*assistant.InboxItem) (*assistant.Service, *kb.Store, *draftServiceMemStore, *draftAgentTestHub) {
+func newDraftAgentServiceHarness(t *testing.T, owner, locale string, cfg w.InboxConfig, classifierReply string, items ...*record.InboxItem) (*assistant.Service, *kb.Store, *draftServiceMemStore, *draftAgentTestHub) {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		rw.Header().Set("Content-Type", "application/json")
@@ -250,8 +251,8 @@ func callDraftAgentHTTP(svc *assistant.Service, role, itemID, body string) *http
 	return rec
 }
 
-func sampleAgentInboxItem(now time.Time) *assistant.InboxItem {
-	return &assistant.InboxItem{
+func sampleAgentInboxItem(now time.Time) *record.InboxItem {
+	return &record.InboxItem{
 		ID:        "chatconn:item_alpha",
 		Source:    "chatconn",
 		Kind:      assistant.KindDM,
@@ -261,7 +262,7 @@ func sampleAgentInboxItem(now time.Time) *assistant.InboxItem {
 		Context:   "Chat: Alice\n[12-12 09:00] Alice: Can we cut the Project Alpha release on Friday?",
 		Last:      "m1",
 		UpdatedAt: now,
-		Tier:      assistant.TierAction,
+		Tier:      record.TierAction,
 		Connector: &assistant.InboxConnector{
 			Thread:   "dm:chat_alpha",
 			ReplyTo:  "Reply to Alice",
@@ -308,7 +309,7 @@ func TestDraftAgentEndToEndSandboxSuggestAndConfirm(t *testing.T) {
 		t.Fatalf("POST draft-agent = %d: %s", rec.Code, rec.Body.String())
 	}
 	var resp struct {
-		Item    assistant.InboxItem `json:"item"`
+		Item    record.InboxItem `json:"item"`
 		Session struct {
 			MachineID string `json:"machine_id"`
 			SessionID string `json:"session_id"`
@@ -638,7 +639,7 @@ func TestDraftAgentConcurrencyRollbackOrphanAndFastSuggest(t *testing.T) {
 		getReq.Header.Set(assistant.RoleHeader, "full")
 		getRec := httptest.NewRecorder()
 		svc.ServeHTTP(getRec, getReq)
-		var detail assistant.InboxItem
+		var detail record.InboxItem
 		_ = json.Unmarshal(getRec.Body.Bytes(), &detail)
 		if len(detail.Handoffs) != 0 {
 			t.Fatalf("closed item must not record orphaned handoff, got %+v", detail.Handoffs)

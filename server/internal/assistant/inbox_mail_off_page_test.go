@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/source"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -17,7 +19,7 @@ import (
 
 // offPageHub is a hub with one account whose INBOX holds an unread "Weekly digest" (UID 1) and two read mails, after
 // a round made the digest's item, triaged under tier.
-func offPageHub(t *testing.T, tier string, sent time.Time) (*inboxHub, *InboxItem) {
+func offPageHub(t *testing.T, tier string, sent time.Time) (*inboxHub, *record.InboxItem) {
 	t.Helper()
 	h := newInboxHub(t)
 	h.in.mail = &fakeMail{accounts: []assistantwire.InboxMailAccount{{ID: "a1", Email: "me@example.com", Messages: []assistantwire.InboxMailSummary{
@@ -29,7 +31,7 @@ func offPageHub(t *testing.T, tier string, sent time.Time) (*inboxHub, *InboxIte
 	waitTriage(h) // the round's triage pass (no model: the fallback tier) runs in the background
 	h.Service.inbox.Hold()
 	defer h.Service.inbox.Release()
-	var it *InboxItem
+	var it *record.InboxItem
 	for _, x := range h.Service.inbox.look().Items() {
 		if x.Mail != nil && slices.Equal(x.Mail.UIDs, []uint32{1}) {
 			it = x
@@ -51,7 +53,7 @@ func (h *inboxHub) leaves(box map[uint32]bool) {
 	h.in.mail.box = box
 }
 
-func (h *inboxHub) itemState(it *InboxItem) (open, read bool, doneBy string) {
+func (h *inboxHub) itemState(it *record.InboxItem) (open, read bool, doneBy string) {
 	waitTriage(h)
 	h.Service.inbox.Hold()
 	defer h.Service.inbox.Release()
@@ -61,7 +63,7 @@ func (h *inboxHub) itemState(it *InboxItem) (open, read bool, doneBy string) {
 // The digest is archived or deleted in the mail client: INBOX keeps the two read mails, far under a page. The next
 // round asks the hub about it and files its FYI item, as one read elsewhere on the page is.
 func TestInboxMailGoneFromTheInboxIsFiled(t *testing.T) {
-	h, it := offPageHub(t, TierFYI, time.Now().Add(-time.Hour))
+	h, it := offPageHub(t, record.TierFYI, time.Now().Add(-time.Hour))
 	h.leaves(map[uint32]bool{2: true, 3: true})
 	h.collectInbox(context.Background(), roundFull)
 	if open, read, by := h.itemState(it); open || !read || by != "read" {
@@ -78,7 +80,7 @@ func TestInboxMailGoneFromTheInboxIsFiled(t *testing.T) {
 
 // Control, unchanged: read in the mail client while still on the page, it is filed with no lookup.
 func TestInboxMailReadElsewhereOnThePageIsFiled(t *testing.T) {
-	h, it := offPageHub(t, TierFYI, time.Now().Add(-time.Hour))
+	h, it := offPageHub(t, record.TierFYI, time.Now().Add(-time.Hour))
 	h.in.mu.Lock()
 	h.in.mail.accounts[0].Messages[2].Seen = true
 	h.in.mail.box = map[uint32]bool{}
@@ -123,10 +125,10 @@ func TestInboxMailOffThePageFollowsTheMailbox(t *testing.T) {
 
 // Past the window off the page, an item is filed as one past the window on the page is, without asking.
 func TestInboxMailOffThePagePastTheWindowIsFiled(t *testing.T) {
-	h, it := offPageHub(t, TierFYI, time.Now().Add(-time.Hour))
+	h, it := offPageHub(t, record.TierFYI, time.Now().Add(-time.Hour))
 	h.leaves(nil) // the hub can't say: the window alone files it
 	h.Service.inbox.Hold()
-	it.UpdatedAt = time.Now().Add(-inboxWindow - time.Hour)
+	it.UpdatedAt = time.Now().Add(-source.Window - time.Hour)
 	h.Service.inbox.Release()
 	h.collectInbox(context.Background(), roundFull)
 	if open, read, by := h.itemState(it); open || !read || by != "read" {
@@ -142,10 +144,10 @@ func TestInboxMailOffThePageNeedsYouStaysOpen(t *testing.T) {
 		age  time.Duration
 	}{
 		{"gone", map[uint32]bool{}, 0},
-		{"past the window", nil, inboxWindow + time.Hour},
+		{"past the window", nil, source.Window + time.Hour},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			h, it := offPageHub(t, TierAction, time.Now().Add(-time.Hour))
+			h, it := offPageHub(t, record.TierAction, time.Now().Add(-time.Hour))
 			h.leaves(c.box)
 			if c.age > 0 {
 				h.Service.inbox.Hold()
@@ -171,7 +173,7 @@ func TestInboxMailOffThePageLookupsAreBounded(t *testing.T) {
 		page = append(page, assistantwire.InboxMailSummary{Mailbox: "INBOX", UID: uid, Subject: fmt.Sprintf("Offer %d", uid),
 			From: MailAddress{Name: "Shop", Email: "shop@example.com"}, Date: now.Add(-time.Hour).Format(time.RFC3339)})
 	}
-	h.Service.inbox.applyMail(a, page, now)
+	h.Service.inbox.sources.Mail(a, page, now)
 	h.in.mail = &fakeMail{box: map[uint32]bool{}} // every one still unread in INBOX
 	for uid := uint32(1); uid <= items; uid++ {
 		h.in.mail.box[uid] = false
@@ -216,7 +218,7 @@ func TestInboxMailOpenItemsDoNotGrowWithTheMailbox(t *testing.T) {
 			h.in.mail.box[m.UID] = m.Seen
 		}
 		h.in.mu.Unlock()
-		h.Service.inbox.applyMail(a, slices.Clone(box[max(len(box)-page, 0):]), now)
+		h.Service.inbox.sources.Mail(a, slices.Clone(box[max(len(box)-page, 0):]), now)
 		h.Service.settleMailOffPage(ctx, a, now)
 		h.Service.inbox.Hold()
 		for _, it := range h.Service.inbox.look().Items() {

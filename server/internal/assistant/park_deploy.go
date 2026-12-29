@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/deployverify"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 )
@@ -33,7 +34,7 @@ func parkedDeployment(p *TaskReview) (parkDeployment, bool) {
 	return d, deployverify.ValidTarget(d)
 }
 
-func (s *Service) forwardDeploymentSkipToWait(ctx context.Context, it *InboxItem, t Todo, url string) (todoForwardDelivery, bool) {
+func (s *Service) forwardDeploymentSkipToWait(ctx context.Context, it *record.InboxItem, t Todo, url string) (todoForwardDelivery, bool) {
 	p := todoParking(t)
 	d, bound := parkedDeployment(p)
 	if !bound || !d.Local() || p.AgentWait == nil || it.Connector == nil ||

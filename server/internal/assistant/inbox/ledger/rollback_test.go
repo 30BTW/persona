@@ -73,16 +73,16 @@ func TestAFailedWriteIsUndoneUnlessTheItemMovedOn(t *testing.T) {
 	for _, moved := range []bool{false, true} {
 		it := &item{ID: "item", Title: "stored", UpdatedAt: time.Now()}
 		b, h, st := loaded(t, it)
-		b.Hold()
+		b.mu.Lock()
 		w := BeginWrite(it)
 		it.Title = "changed"
 		noted := false
 		w.WhenSaved(func() { noted = true })
 		b.Settle(w)
-		b.Release()
+		b.mu.Unlock()
 		st.put = func(context.Context, string, []byte) error {
-			b.Hold()
-			defer b.Release()
+			b.mu.Lock()
+			defer b.mu.Unlock()
 			if moved {
 				b.Touched(it.ID) // the same words set again by someone else
 			}
@@ -117,12 +117,12 @@ func TestAnUndoRunsBeforeTheNextSave(t *testing.T) {
 				t.Errorf("%v: another save could start before the undo", down)
 			}
 			if b.mu.TryLock() {
-				b.Release()
+				b.mu.Unlock()
 				t.Errorf("%v: the undo ran without the items", down)
 			}
 		}
 		b.SaveUndo(t.Context(), []*item{it}, undo)
-		b.HoldSaves()
+		b.holdSaves()
 		b.saveMerged(t.Context(), []*item{it}, map[string]item{"item": *it}, undo)
 		if ran != 2 {
 			t.Errorf("%v: the undo ran %d times, want once a save", down, ran)

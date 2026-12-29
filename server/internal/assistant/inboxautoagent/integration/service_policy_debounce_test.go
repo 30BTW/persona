@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -60,7 +61,7 @@ func seedQueuedItem(t *testing.T, st *autoAgentMemStore, id, kind, feed, context
 		"kind":       kind,
 		"title":      "Chat " + id,
 		"sender":     "Bob",
-		"tier":       assistant.TierAction,
+		"tier":       record.TierAction,
 		"summary":    "Summary " + id,
 		"last":       "m1",
 		"triaged_at": "m1",
@@ -142,7 +143,7 @@ func TestServicePerChatAndPerSenderAutoAgentPolicies(t *testing.T) {
 		st := newAutoAgentMemStore()
 		seedGroupItemForPolicy(t, st, "lark:f1:501", "feed-auto", "sender-normal", nil)
 		seedGroupItemForPolicy(t, st, "lark:f1:502", "feed-auto", "sender-manual", func(row map[string]any) {
-			row["agent"] = map[string]any{"state": assistant.AgentRunning, "machine_id": "server", "session_id": "s2", "of": "msg-100", "processing_turn": "turn-1"}
+			row["agent"] = map[string]any{"state": record.AgentRunning, "machine_id": "server", "session_id": "s2", "of": "msg-100", "processing_turn": "turn-1"}
 		})
 		hub := newAutoAgentHub(assistantwire.InboxConfig{
 			Agent: assistantwire.InboxAgentConfig{
@@ -629,9 +630,9 @@ func TestServiceGroupDebounceAndConcurrency(t *testing.T) {
 		seedHandledItem(t, st, "lark:dm:busy", func(row map[string]any) {
 			row["kind"] = assistant.KindDM
 			row["updated_at"] = now
-			row["handling"] = map[string]any{"owner": "manager", "state": assistant.HandlingLooking, "since": now}
+			row["handling"] = map[string]any{"owner": "manager", "state": record.HandlingLooking, "since": now}
 			row["agent"] = map[string]any{
-				"state":           assistant.AgentRunning,
+				"state":           record.AgentRunning,
 				"of":              "msg-100",
 				"machine_id":      "server",
 				"session_id":      "s1",
@@ -644,9 +645,9 @@ func TestServiceGroupDebounceAndConcurrency(t *testing.T) {
 		raw, _, _ := st.InboxItem(t.Context(), "lark:grp:due-full")
 		var row map[string]any
 		_ = json.Unmarshal(raw, &row)
-		row["handling"] = map[string]any{"owner": "manager", "state": assistant.HandlingLooking, "since": now.Add(-10 * time.Second)}
+		row["handling"] = map[string]any{"owner": "manager", "state": record.HandlingLooking, "since": now.Add(-10 * time.Second)}
 		row["agent"] = map[string]any{
-			"state":          assistant.AgentQueued,
+			"state":          record.AgentQueued,
 			"of":             "m1",
 			"wake":           true,
 			"debounce_until": now.Add(-5 * time.Second),
@@ -719,9 +720,9 @@ func TestServiceGroupDebounceAndConcurrency(t *testing.T) {
 		seedHandledItem(t, st, "lark:grp:due-backoff", func(row map[string]any) {
 			row["kind"] = assistant.KindGroup
 			row["updated_at"] = now.Add(-10 * time.Second)
-			row["handling"] = map[string]any{"owner": "manager", "state": assistant.HandlingLooking, "since": now.Add(-10 * time.Second)}
+			row["handling"] = map[string]any{"owner": "manager", "state": record.HandlingLooking, "since": now.Add(-10 * time.Second)}
 			row["agent"] = map[string]any{
-				"state":           assistant.AgentRunning,
+				"state":           record.AgentRunning,
 				"of":              "msg-100",
 				"machine_id":      "server",
 				"session_id":      "s1",
@@ -780,9 +781,9 @@ func TestServiceGroupDebounceAndConcurrency(t *testing.T) {
 			row["reply_category"] = "approval"
 			row["reply_mode"] = "owner_only"
 			row["reply_classified_of"] = "msg-100"
-			row["handling"] = map[string]any{"owner": "manager", "state": assistant.HandlingLooking, "since": now.Add(-10 * time.Second)}
+			row["handling"] = map[string]any{"owner": "manager", "state": record.HandlingLooking, "since": now.Add(-10 * time.Second)}
 			row["agent"] = map[string]any{
-				"state":           assistant.AgentRunning,
+				"state":           record.AgentRunning,
 				"of":              "msg-100",
 				"machine_id":      "server",
 				"session_id":      "s1",

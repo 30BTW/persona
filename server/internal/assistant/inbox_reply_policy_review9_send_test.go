@@ -74,7 +74,7 @@ func TestInboxReplyPolicyRejectedOnDemandDraftCannotBecomeDirectReply(t *testing
 
 func checkRejectedOnDemandDraftCannotBecomeDirectReply(t *testing.T, v replyPolicySchema) {
 	const generated = "Synthetic on-demand draft rejected on another device"
-	newRejectedDraft := func(t *testing.T) (*inboxHub, *extensionLark, *InboxItem) {
+	newRejectedDraft := func(t *testing.T) (*inboxHub, *extensionLark, *record.InboxItem) {
 		t.Helper()
 		h, lark, it := handledHub(t)
 		v.ordinary(h, it)
@@ -157,7 +157,7 @@ func TestInboxReplyPolicyFailedPublicationUnmarkedRowCannotSendAfterReload(t *te
 
 func checkFailedPublicationUnmarkedRowCannotSendAfterReload(t *testing.T, v replyPolicySchema) {
 	const generated = "Synthetic draft persisted before its failure tombstone"
-	newFailedPublication := func(t *testing.T) (*inboxHub, *recoveryReplier, *InboxItem) {
+	newFailedPublication := func(t *testing.T) (*inboxHub, *recoveryReplier, *record.InboxItem) {
 		t.Helper()
 		c := &recoveryReplier{}
 		h, _, it := handledHub(t)
@@ -390,7 +390,7 @@ func TestInboxReplyPolicyUnversionedWorkbenchCardCannotRetryFailedAttempt(t *tes
 func checkUnversionedWorkbenchCardCannotRetryFailedAttempt(t *testing.T, v replyPolicySchema) {
 	needsLarkLayer(t) // the integrated Workbench renderer and actions are the lark module's
 	const text = "Same text on an old card and its replacement"
-	newAttempt := func(t *testing.T) (*inboxHub, *recoveryReplier, *InboxItem, map[string]any, map[string]any, chan struct{}) {
+	newAttempt := func(t *testing.T) (*inboxHub, *recoveryReplier, *record.InboxItem, map[string]any, map[string]any, chan struct{}) {
 		t.Helper()
 		c := &recoveryReplier{err: &rpc.Error{Code: assistantwire.CodeInboxSendRateLimited, Data: json.RawMessage(`{"retry_after":30}`)}}
 		h, _, it := handledHub(t)
@@ -410,7 +410,7 @@ func checkUnversionedWorkbenchCardCannotRetryFailedAttempt(t *testing.T, v reply
 		}
 		return h, c, it, oldValue, currentValue, updated
 	}
-	failFirstAttempt := func(t *testing.T, h *inboxHub, c *recoveryReplier, it *InboxItem, value map[string]any, updated chan struct{}) InboxSuggestionAttempt {
+	failFirstAttempt := func(t *testing.T, h *inboxHub, c *recoveryReplier, it *record.InboxItem, value map[string]any, updated chan struct{}) record.InboxSuggestionAttempt {
 		t.Helper()
 		replyPolicyReview8WorkbenchAction(h, value, map[string]any{"text": text}, "synthetic-review9-versioned-first-attempt")
 		select {

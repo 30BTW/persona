@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -19,7 +20,7 @@ func storedLink(t *testing.T, st *inboxMemStore, id string) string {
 	st.imu.Lock()
 	raw := st.rows[id]
 	st.imu.Unlock()
-	var it InboxItem
+	var it record.InboxItem
 	if raw == nil || json.Unmarshal(raw, &it) != nil || it.Agent == nil {
 		return ""
 	}
@@ -35,7 +36,7 @@ func TestInboxLinkFollowsContinuation(t *testing.T) {
 	closeTodo(t, s, a.ID)
 	continuesTask(t, s, b.ID, a.ID)
 	it := heldItem(s, a.ID)
-	s.superviseInbox(context.Background(), []*InboxItem{it}, nil)
+	s.superviseInbox(context.Background(), []*record.InboxItem{it}, nil)
 	if got := linkOf(s, it); got != b.ID {
 		t.Fatalf("linked to %q, want the continuing task %q", got, b.ID)
 	}
@@ -62,7 +63,7 @@ func TestInboxLinkFollowsContinuationQuietly(t *testing.T) {
 	s.inbox.Hold()
 	it.Agent.SignalUpTo(it.Count, it.Last) // as loading a stored item leaves it (inboxBook.stored)
 	s.inbox.Release()
-	s.superviseInbox(context.Background(), []*InboxItem{it}, nil)
+	s.superviseInbox(context.Background(), []*record.InboxItem{it}, nil)
 	if got := linkOf(s, it); got != b.ID || storedLink(t, st, it.ID) != b.ID {
 		t.Fatalf("linked to %q (stored %q), want %q", got, storedLink(t, st, it.ID), b.ID)
 	}
@@ -78,7 +79,7 @@ func TestInboxSignalWaitsForAnOpenTask(t *testing.T) {
 	a := supervisedTodo(t, s, "核查会话关联")
 	closeTodo(t, s, a.ID)
 	it := heldItem(s, a.ID)
-	s.superviseInbox(context.Background(), []*InboxItem{it}, nil)
+	s.superviseInbox(context.Background(), []*record.InboxItem{it}, nil)
 	if g, ok := pendingInbox(s, a.ID); ok {
 		t.Fatalf("signal for the closed task: %+v", g)
 	}
@@ -90,7 +91,7 @@ func TestInboxSignalWaitsForAnOpenTask(t *testing.T) {
 	}
 	b := supervisedTodo(t, s, "发版后核对补绑")
 	continuesTask(t, s, b.ID, a.ID)
-	s.superviseInbox(context.Background(), []*InboxItem{it}, nil)
+	s.superviseInbox(context.Background(), []*record.InboxItem{it}, nil)
 	if g, ok := pendingInbox(s, b.ID); !ok || g.Inbox.Item != it.ID {
 		t.Fatalf("the waiting message did not reach the continuing task: %+v %v", g, ok)
 	}
@@ -126,7 +127,7 @@ func TestCurrentTaskOf(t *testing.T) {
 		t.Fatalf("two continuing tasks: %q %v", got, ok)
 	}
 	it := heldItem(s, x)
-	s.superviseInbox(context.Background(), []*InboxItem{it}, nil)
+	s.superviseInbox(context.Background(), []*record.InboxItem{it}, nil)
 	if got := linkOf(s, it); got != x {
 		t.Fatalf("ambiguous continuation moved the link to %q", got)
 	}
@@ -166,7 +167,7 @@ func TestInboxJudgeRelinksAClosedTask(t *testing.T) {
 	model, calls := captureModel(t, `{"task_id":"`+b.ID+`","evidence":"发版后核对补绑"}`)
 	in.setModel(model)
 	it := actionItem("lark:f1:12", time.Now())
-	it.Agent = &InboxAgent{State: AgentDrafted, MachineID: "server", SessionID: "handling-1", Of: "11", TodoID: a.ID}
+	it.Agent = &record.InboxAgent{State: record.AgentDrafted, MachineID: "server", SessionID: "handling-1", Of: "11", TodoID: a.ID}
 	h.Service.inbox.Hold()
 	h.Service.inbox.look().Items()[it.ID] = it
 	h.Service.inbox.Release()

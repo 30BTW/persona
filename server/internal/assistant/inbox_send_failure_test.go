@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -130,7 +131,7 @@ func TestInboxSuggestionSendFailureReasons(t *testing.T) {
 // A send that may have gone out stays in doubt on confirmation, as before: 502 assistant_in_doubt, delivered unknown,
 // never retryable, with our sentence and not the error's words; the event's own conversation path (a hand-off) too.
 func TestInboxSuggestionInDoubtIsNotRetryable(t *testing.T) {
-	check := func(t *testing.T, h *inboxHub, it *InboxItem) {
+	check := func(t *testing.T, h *inboxHub, it *record.InboxItem) {
 		t.Helper()
 		status, raw, _ := sendFailureCall(t, h, "/api/v1/inbox/"+it.ID+"/suggestion", `{"version":1,"action":"confirm"}`)
 		var out map[string]any
@@ -204,7 +205,7 @@ func TestInboxReplySendFailureReasons(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	it := &InboxItem{ID: "lark:example:1", Source: "lark", Kind: "review_requested", Last: "1", StartedAt: now, UpdatedAt: now,
+	it := &record.InboxItem{ID: "lark:example:1", Source: "lark", Kind: "review_requested", Last: "1", StartedAt: now, UpdatedAt: now,
 		Connector: &InboxConnector{Thread: "example-org/example-repo#12", CanReply: false}}
 	h.Service.inbox.Hold()
 	h.Service.inbox.look().Items()[it.ID] = it

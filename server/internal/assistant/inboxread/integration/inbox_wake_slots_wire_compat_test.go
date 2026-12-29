@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 )
 
 // inboxWakeSlotsWireLegacyAgent is the public agent shape an old client decodes.
@@ -83,11 +84,11 @@ func TestInboxWakeSlotsWireCompatibility(t *testing.T) {
 }
 
 // inboxWakeSlotsWirePublicItem returns only fields that were already public before deferred wake slots.
-func inboxWakeSlotsWirePublicItem(now time.Time) *assistant.InboxItem {
+func inboxWakeSlotsWirePublicItem(now time.Time) *record.InboxItem {
 	startedAt := now.Add(-30 * time.Minute)
 	draftedAt := now.Add(-20 * time.Minute)
 	retryAfter := now.Add(5 * time.Minute)
-	return &assistant.InboxItem{
+	return &record.InboxItem{
 		ID:          "wire-compat-item",
 		Source:      "lark",
 		Kind:        assistant.KindDM,
@@ -99,14 +100,14 @@ func inboxWakeSlotsWirePublicItem(now time.Time) *assistant.InboxItem {
 		Count:       3,
 		StartedAt:   now.Add(-time.Hour),
 		UpdatedAt:   now.Add(-time.Minute),
-		Tier:        assistant.TierAction,
+		Tier:        record.TierAction,
 		Summary:     "Review requested",
 		Reason:      "A reply is needed",
 		Last:        "message-7",
 		Context:     "Colleague: please review the plan",
 		Lark:        &assistant.InboxLark{FeedID: "feed-wire", StartPosition: "7"},
-		Agent: &assistant.InboxAgent{
-			State:      assistant.AgentDrafted,
+		Agent: &record.InboxAgent{
+			State:      record.AgentDrafted,
 			Task:       "Draft a reply",
 			Reason:     "The sender asked a question",
 			MachineID:  "server",
@@ -125,7 +126,7 @@ func inboxWakeSlotsWirePublicItem(now time.Time) *assistant.InboxItem {
 	}
 }
 
-func inboxWakeSlotsWireHub(t *testing.T, item *assistant.InboxItem) http.Handler {
+func inboxWakeSlotsWireHub(t *testing.T, item *record.InboxItem) http.Handler {
 	t.Helper()
 	service, _, store := newReadService(t)
 	seedItem(t, store, item)
@@ -207,7 +208,7 @@ func inboxWakeSlotsWireAssertLegacyAgent(t *testing.T, item map[string]any, now 
 	draftedAt := now.Add(-20 * time.Minute)
 	retryAfter := now.Add(5 * time.Minute)
 	want := inboxWakeSlotsWireLegacyAgent{
-		State:      assistant.AgentDrafted,
+		State:      record.AgentDrafted,
 		Task:       "Draft a reply",
 		Reason:     "The sender asked a question",
 		MachineID:  "server",
@@ -232,22 +233,22 @@ func inboxWakeSlotsWireAssertLegacyAgent(t *testing.T, item map[string]any, now 
 // fields whose survival it claims to prove. A same-listed() actual/control
 // comparison cannot catch both sides losing a field that its legacy shape and
 // fixtures omit.
-func inboxWakeSlotsListedCompatFixture(t *testing.T, withDeferredAt, withWakeSlot, withDeferredPending bool) *assistant.InboxItem {
+func inboxWakeSlotsListedCompatFixture(t *testing.T, withDeferredAt, withWakeSlot, withDeferredPending bool) *record.InboxItem {
 	t.Helper()
 	at := time.Date(2026, time.November, 14, 10, 30, 0, 123000000, time.UTC)
 	retryAfter := at.Add(5 * time.Minute)
-	item := &assistant.InboxItem{
+	item := &record.InboxItem{
 		ID:        "listed-compat",
 		Source:    "example",
 		Kind:      assistant.KindDM,
 		Title:     "A public title",
 		Preview:   "A public preview",
 		Count:     3,
-		Tier:      assistant.TierAction,
+		Tier:      record.TierAction,
 		Last:      "position-1",
 		UpdatedAt: at,
-		Agent: &assistant.InboxAgent{
-			State:      assistant.AgentRunning,
+		Agent: &record.InboxAgent{
+			State:      record.AgentRunning,
 			Task:       "Review the update",
 			Reason:     "A reply is needed",
 			MachineID:  "server",
@@ -283,7 +284,7 @@ func TestInboxWakeSlotsLegacyAgentCoverage(t *testing.T) {
 
 	for _, tc := range []struct {
 		name string
-		item *assistant.InboxItem
+		item *record.InboxItem
 	}{
 		{name: "listed fixture", item: inboxWakeSlotsListedCompatFixture(t, true, true, true)},
 		{name: "wire fixture", item: inboxWakeSlotsWirePublicItem(time.Now().UTC())},

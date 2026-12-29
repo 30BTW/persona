@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/dialogwire"
@@ -410,9 +411,9 @@ func TestInboxDraftRules(t *testing.T) {
 	old := inboxDraftWait
 	inboxDraftWait = 50 * time.Millisecond
 	t.Cleanup(func() { inboxDraftWait = old })
-	doc := &InboxItem{ID: "doc:1", Source: "lark", Kind: KindDoc, Last: "1", UpdatedAt: time.Now(),
+	doc := &record.InboxItem{ID: "doc:1", Source: "lark", Kind: KindDoc, Last: "1", UpdatedAt: time.Now(),
 		Doc:   &InboxDoc{NoticeID: "n1", Rows: []DocRow{{Ref: "r1", Status: []DocStatus{{Field: "状态", Options: []DocOption{{Name: "完成"}}}}}}},
-		Agent: &InboxAgent{State: AgentRunning, SessionID: "s1"}}
+		Agent: &record.InboxAgent{State: record.AgentRunning, SessionID: "s1"}}
 	h.Service.inboxReady(context.Background())
 	h.Service.inbox.Hold()
 	h.Service.inbox.look().Items()[doc.ID] = doc
@@ -429,7 +430,7 @@ func TestInboxDraftRules(t *testing.T) {
 			t.Fatalf("%q: %v", text, err)
 		}
 	}
-	if doc.Agent.State != AgentRunning || doc.Agent.Draft != "" {
+	if doc.Agent.State != record.AgentRunning || doc.Agent.Draft != "" {
 		t.Fatalf("a refused draft went to the inbox: %+v", doc.Agent)
 	}
 	if draftPlaceholder("【通知】 不算吗") == "" || draftPlaceholder("周五前给你") != "" {
@@ -442,7 +443,7 @@ func TestInboxDraftRules(t *testing.T) {
 	if err != nil || out != "The draft is in the user's inbox; they will send it. You're done." {
 		t.Fatalf("draft: %q %v", out, err)
 	}
-	if a := doc.Agent; a.State != AgentDrafted || a.Draft != "合了，MR 已经进主干" || a.Note != strings.Repeat("查", 600)+"…" ||
+	if a := doc.Agent; a.State != record.AgentDrafted || a.Draft != "合了，MR 已经进主干" || a.Note != strings.Repeat("查", 600)+"…" ||
 		len(a.Changes) != 1 || a.Changes[0].Ref != "r1" {
 		t.Fatalf("the draft on the item: %+v", a)
 	}

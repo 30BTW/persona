@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -29,10 +29,10 @@ func TestEntityIndexMatchesFullReconciliation(t *testing.T) {
 	legacy := w.ExternalRef{Provider: "larkx", Container: inboxview.ExternalNode("source", "larkx"), Item: inboxview.ExternalNode("item", "oc_chat:root")}
 	lark := w.ExternalRef{Provider: "lark", Container: inboxview.ExternalNode("chat", "oc_chat"), Item: inboxview.ExternalNode("thread", "root")}
 	refs := []w.ExternalRef{gh, private, issue, gl, alias, privateGL, custom, ascii, legacy, lark}
-	rows := make(map[string]*assistant.InboxItem)
+	rows := make(map[string]*record.InboxItem)
 	for i, ref := range refs {
 		id := fmt.Sprintf("row-%d", i)
-		rows[id] = &assistant.InboxItem{ID: id, ExternalPath: []w.ExternalRef{ref}}
+		rows[id] = &record.InboxItem{ID: id, ExternalPath: []w.ExternalRef{ref}}
 	}
 	for i, follow := range []w.InboxFollowExternalRef{
 		"GitHub:PR/ORG/repo#19", "github:org/repo#19", "github:issue/org/repo#19",
@@ -43,11 +43,11 @@ func TestEntityIndexMatchesFullReconciliation(t *testing.T) {
 		"webhook:item/alpha/sigma", "lark:chat/oc_chat/root", "unknown", "https://%",
 	} {
 		id := fmt.Sprintf("wait-%d", i)
-		rows[id] = &assistant.InboxItem{ID: id, Follow: &w.InboxFollow{TargetKind: w.FollowTargetExternalEntity, ExternalRef: follow}}
+		rows[id] = &record.InboxItem{ID: id, Follow: &w.InboxFollow{TargetKind: w.FollowTargetExternalEntity, ExternalRef: follow}}
 	}
-	rows["both"] = &assistant.InboxItem{ID: "both", ExternalPath: []w.ExternalRef{gh}, Follow: rows["wait-0"].Follow}
+	rows["both"] = &record.InboxItem{ID: "both", ExternalPath: []w.ExternalRef{gh}, Follow: rows["wait-0"].Follow}
 	indexed := 0
-	index := inboxview.NewEntityIndex(rows, func(it *assistant.InboxItem) ([]w.ExternalRef, *w.InboxFollow) {
+	index := inboxview.NewEntityIndex(rows, func(it *record.InboxItem) ([]w.ExternalRef, *w.InboxFollow) {
 		indexed++
 		return it.ExternalPath, it.Follow
 	})
@@ -56,7 +56,7 @@ func TestEntityIndexMatchesFullReconciliation(t *testing.T) {
 		t.Fatal("a batch without terminal events should not be indexed")
 	}
 	now := time.Now()
-	plan := func(target w.ExternalRef, items map[string]*assistant.InboxItem) inboxview.EntityReconciliationPlan {
+	plan := func(target w.ExternalRef, items map[string]*record.InboxItem) inboxview.EntityReconciliationPlan {
 		var candidates []inboxview.EntityCandidate
 		for id, item := range items {
 			kind, follow, pending := inboxview.EntityFollowState(item.Follow, now)
@@ -85,7 +85,7 @@ func TestEntityIndexMatchesFullReconciliation(t *testing.T) {
 	rows["both"].ExternalPath = []w.ExternalRef{private}
 	rows["both"].Follow = rows["wait-5"].Follow
 	index.Note("both")
-	rows["new"] = &assistant.InboxItem{ID: "new", ExternalPath: []w.ExternalRef{issue}}
+	rows["new"] = &record.InboxItem{ID: "new", ExternalPath: []w.ExternalRef{issue}}
 	index.Note("new")
 	rows["row-0"].DoneAt = &now
 	delete(rows, "row-2")

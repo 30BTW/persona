@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -186,7 +187,7 @@ func handoffRecoverableNotTaken(err error) bool {
 
 // confirmHandoff delivers a confirmed kind "handoff" suggestion via session.send_once, preserving the card on
 // definite recoverable non-delivery and recording ChainConfirmed + handoff only on success or ambiguous failure.
-func (s *Service) confirmHandoff(ctx context.Context, it *InboxItem, g *InboxSuggestion, text string, edited bool, clientID string) (InboxItem, error) {
+func (s *Service) confirmHandoff(ctx context.Context, it *record.InboxItem, g *record.InboxSuggestion, text string, edited bool, clientID string) (record.InboxItem, error) {
 	b := &s.inbox
 	op := strings.ToLower(strings.TrimSpace(clientID))
 	if !validClientID(op) {
@@ -198,15 +199,15 @@ func (s *Service) confirmHandoff(ctx context.Context, it *InboxItem, g *InboxSug
 	defer mu.Unlock()
 	h, err := b.BeginHandoff(it, op, ledger.HandoffTerms{})
 	if err != nil {
-		return InboxItem{}, err
+		return record.InboxItem{}, err
 	}
 	if _, out, known := h.Known(); known {
 		return out, nil
 	}
 	link := h.Link()
-	fail := func(confirmed bool) InboxItem {
+	fail := func(confirmed bool) record.InboxItem {
 		out := h.Failed(text, edited, confirmed, time.Now())
-		s.saveInbox(ctx, []*InboxItem{it})
+		s.inbox.Save(ctx, []*record.InboxItem{it})
 		return out
 	}
 	target, err := s.validateHandoffTarget(ctx, link.Todo(), link.Session(), g.MachineID, g.SessionID)
@@ -230,7 +231,7 @@ func (s *Service) confirmHandoff(ctx context.Context, it *InboxItem, g *InboxSug
 		}
 	}
 	out := h.Confirmed(to, text, edited, taskapp.HandoffTargetChainText(b.UserLang(), target.Main, target.Title), linked, now)
-	if failed := s.saveInbox(ctx, []*InboxItem{it}); failed[it.ID] {
+	if failed := s.inbox.Save(ctx, []*record.InboxItem{it}); failed[it.ID] {
 		s.logf("inbox: %s was handed to %s but could not be saved; the live state stays until the next save", it.ID, short(to.SessionID))
 	}
 	return out, nil

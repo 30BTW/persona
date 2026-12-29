@@ -162,7 +162,7 @@ func TestMessageCardsFromSourceReplyAreFiled(t *testing.T) {
 	}
 	at := time.Now().Add(time.Second).UTC()
 	h.Service.inbox.Hold()
-	settled := h.Service.inbox.settleThing(it, connector.InboxThing{Done: connector.DoneReplied}, at)
+	settled := h.Service.inbox.bare().SettleThing(it, connector.InboxThing{Done: connector.DoneReplied}, at)
 	h.Service.inbox.Release()
 	if !settled {
 		t.Fatal("source reply did not file the item")
@@ -187,8 +187,8 @@ func TestMessageCardsKeepDoneStateAfterInboxEviction(t *testing.T) {
 	s, _ := newTaskServiceOn(t, database)
 	h := &inboxHub{Service: s}
 	at := time.Now().UTC().Add(-ledger.ForgetAfter - time.Hour)
-	for id, event := range map[string]string{"example:source-reply": ChainSelfReplied, "example:send": ChainSent} {
-		it := InboxItem{ID: id, Source: "example", UpdatedAt: at, Chain: []InboxChainEntry{{Kind: event, At: at}}}
+	for id, event := range map[string]string{"example:source-reply": record.ChainSelfReplied, "example:send": ChainSent} {
+		it := record.InboxItem{ID: id, Source: "example", UpdatedAt: at, Chain: []record.InboxChainEntry{{Kind: event, At: at}}}
 		it.Done(at, "replied")
 		raw, err := json.Marshal(it)
 		if err != nil {
@@ -240,7 +240,7 @@ func TestInboxDraftRefusesPlaceholders(t *testing.T) {
 	if _, err := runTool(h.Service, "s1", "inbox_draft", map[string]any{"text": "修好了，【预计今晚 / 几点前】合进去"}); err == nil || !strings.Contains(err.Error(), "fill in") {
 		t.Fatalf("a draft with a blank: %v", err)
 	}
-	if it.Agent.State != AgentRunning || it.Agent.Draft != "" || len(cards(t, h, time.Time{})) != 0 {
+	if it.Agent.State != record.AgentRunning || it.Agent.Draft != "" || len(cards(t, h, time.Time{})) != 0 {
 		t.Fatalf("a draft with a blank was taken: %+v", it.Agent)
 	}
 	draft(t, h, "修好了，合进去了")
@@ -314,7 +314,7 @@ func TestMessageCardOfAnItemFiledWhileSendingSendsNothing(t *testing.T) {
 		if len(list) != 1 {
 			t.Fatalf("filed by %s: feed = %+v", by, list)
 		}
-		send := func() (InboxItem, error) {
+		send := func() (record.InboxItem, error) {
 			h.Service.inbox.Hold()
 			it.Done(time.Now(), by) // filed after sendFromCard's check, before the reply
 			h.Service.inbox.Release()
@@ -364,7 +364,7 @@ func TestMessageCardOfAnItemFiledWhileAnotherReplyIsOutSendsNothing(t *testing.T
 		other.Lock() // the other reply is out
 		sent := make(chan error, 1)
 		go func() {
-			send := func() (InboxItem, error) {
+			send := func() (record.InboxItem, error) {
 				return h.Service.replyInboxChecked(context.Background(), it.ID, "在修了", "", true, nil, nil)
 			}
 			_, _, err := h.Service.sendFromCard(context.Background(), list[0].ID, it.ID, send)
@@ -470,8 +470,8 @@ func TestCardSendLockReleasedSendsOnce(t *testing.T) {
 	card := cards(t, h, time.Time{})[0]
 	release := make(chan struct{})
 	entered := make(chan struct{}, 3)
-	send := func(wait bool) func() (InboxItem, error) {
-		return func() (InboxItem, error) {
+	send := func(wait bool) func() (record.InboxItem, error) {
+		return func() (record.InboxItem, error) {
 			entered <- struct{}{}
 			if wait {
 				<-release

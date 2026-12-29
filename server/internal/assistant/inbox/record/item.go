@@ -483,3 +483,17 @@ func SuggestionOffers(g *InboxSuggestion) assistantwire.InboxSuggestionOffers {
 	}
 	return inboxofferadapt.Suggestion(g.Kind, g.Handback)
 }
+
+// RuleTierProvisional says that the item's rule tier only stands in for the model's: it is asked again until processing or
+// a follow-up owns that activity.
+func (it *InboxItem) RuleTierProvisional() bool {
+	return it.Open() && it.RuleOf == it.Last && it.TriagedAt != it.Last && it.Context != "" && !it.HandlesNewMessages() &&
+		it.Follow == nil && (it.Agent == nil || it.Agent.SessionID == "" || it.Agent.Of != it.Last)
+}
+
+// KeepsWords protects the user's wording, merged wording and a processing conversation's current summary.
+func (it *InboxItem) KeepsWords() bool {
+	a := it.Agent
+	return it.TitleBy == TitleByUser || it.TitleBy == TitleByMerged || it.TitleBy == TitleByAssistant &&
+		(it.HandlesNewMessages() || a != nil && a.SessionID != "" && a.Of == it.Last)
+}

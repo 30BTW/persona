@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/modapi"
 )
@@ -70,9 +71,9 @@ func TestDecodeBulkTakesThousandsAndBoundsTheBody(t *testing.T) {
 func TestManagerFilesThousandsAndBringsThemBack(t *testing.T) {
 	st := &failingReconcileStore{items: map[string][]byte{}}
 	for i := range 2500 {
-		it := assistant.InboxItem{ID: fmt.Sprintf("mail:acc1:%04d", i), Source: "mail", Kind: "mail", Account: "acc1",
-			Title: "Order", Tier: assistant.TierFYI, Last: "1", UpdatedAt: time.Now().Add(-time.Hour),
-			Mail: &assistant.InboxMail{AccountID: "acc1"}}
+		it := record.InboxItem{ID: fmt.Sprintf("mail:acc1:%04d", i), Source: "mail", Kind: "mail", Account: "acc1",
+			Title: "Order", Tier: record.TierFYI, Last: "1", UpdatedAt: time.Now().Add(-time.Hour),
+			Mail: &record.InboxMail{AccountID: "acc1"}}
 		st.items[it.ID], _ = json.Marshal(it)
 	}
 	svc := assistant.New(assistant.Options{Hub: &testHub{}, Store: func() assistant.Store { return st }, Modules: []modapi.Module{}})

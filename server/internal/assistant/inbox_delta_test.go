@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 )
 
@@ -60,12 +61,12 @@ func byID(t *testing.T, items []json.RawMessage) map[string]string {
 }
 
 // change changes the item as the inbox does: the item, then its kept bytes forgotten.
-func change(h *inboxHub, id string, f func(*InboxItem)) {
+func change(h *inboxHub, id string, f func(*record.InboxItem)) {
 	h.Service.inbox.Hold()
 	defer h.Service.inbox.Release()
 	if it := h.Service.inbox.look().Items()[id]; it != nil {
 		f(it)
-		h.Service.inbox.ForgetListed([]*InboxItem{it})
+		h.Service.inbox.ForgetListed([]*record.InboxItem{it})
 	}
 }
 
@@ -80,11 +81,11 @@ func TestInboxSinceIsTheDifference(t *testing.T) {
 	}
 	held := byID(t, first.Items)
 
-	change(h, "mail-1", func(it *InboxItem) { it.Title = "changed"; it.UpdatedAt = now.Add(time.Second) })
+	change(h, "mail-1", func(it *record.InboxItem) { it.Title = "changed"; it.UpdatedAt = now.Add(time.Second) })
 	aged := now.Add(-ledger.KeepDone - time.Minute)
-	change(h, "done-1", func(it *InboxItem) { it.DoneAt = &aged })
+	change(h, "done-1", func(it *record.InboxItem) { it.DoneAt = &aged })
 	h.Service.inbox.Hold()
-	h.Service.inbox.look().Items()["new-1"] = &InboxItem{ID: "new-1", Source: "mail", Kind: KindMail, Title: "new", Last: "u", UpdatedAt: now}
+	h.Service.inbox.look().Items()["new-1"] = &record.InboxItem{ID: "new-1", Source: "mail", Kind: record.KindMail, Title: "new", Last: "u", UpdatedAt: now}
 	h.Service.inbox.Drop("lark-1")
 	h.Service.inbox.Release()
 
@@ -138,7 +139,7 @@ func TestInboxSinceUnknownCursorGetsTheWholeList(t *testing.T) {
 	}
 	old := all.Cursor
 	for i := range inboxview.SnapshotsMax + 1 { // as many other lists as are kept
-		change(h, "mail-1", func(it *InboxItem) { it.Title = "v" + string(rune('a'+i)) })
+		change(h, "mail-1", func(it *record.InboxItem) { it.Title = "v" + string(rune('a'+i)) })
 		getSince(t, h, "", true)
 	}
 	if a := getSince(t, h, old, true); a.Delta {

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/connector"
 )
 
@@ -23,18 +24,18 @@ func TestLarkCLIFYIItemIsAskedAgainWhenTheOwnerIsMentioned(t *testing.T) {
 	}
 	update := "Example peer（@所有人）: @_all the release went out"
 	h.Service.inbox.Hold()
-	h.Service.inbox.applyConnector("larkcli", "Lark", []connector.InboxThing{larkThing("om_1", update, now.Add(-time.Hour))}, now)
+	h.Service.inbox.bare().ApplyConnector("larkcli", "Lark", []connector.InboxThing{larkThing("om_1", update, now.Add(-time.Hour))}, now)
 	it := openItems(h)[0]
 	h.Service.inbox.Release()
 
 	h.in.model, _ = captureModel(t, `{"tier":"fyi","summary":"The release went out","reason":"An @all update"}`)
-	if !h.Service.triageOne(context.Background(), it) || it.Tier != TierFYI || it.TriagedAt != "om_1" {
+	if !h.Service.triageOne(context.Background(), it) || it.Tier != record.TierFYI || it.TriagedAt != "om_1" {
 		t.Fatalf("setup: tier %q, triaged at %q", it.Tier, it.TriagedAt)
 	}
 
 	request := update + "\nExample peer（@了我）: @Example user can you approve the budget today?"
 	h.Service.inbox.Hold()
-	h.Service.inbox.applyConnector("larkcli", "Lark", []connector.InboxThing{larkThing("om_2", request, now)}, now)
+	h.Service.inbox.bare().ApplyConnector("larkcli", "Lark", []connector.InboxThing{larkThing("om_2", request, now)}, now)
 	open := openItems(h)
 	h.Service.inbox.Release()
 	if len(open) != 1 || open[0] != it || it.Last != "om_2" || it.Context != request {
@@ -59,7 +60,7 @@ func TestLarkCLIFYIItemIsAskedAgainWhenTheOwnerIsMentioned(t *testing.T) {
 	if !strings.Contains(got[0].System, "lark-cli") || !strings.Contains(got[0].System, "「（@了我）」") {
 		t.Fatalf("the criteria do not say lark-cli messages carry the marks:\n%s", got[0].System)
 	}
-	if it.Tier != TierAction || !it.Urgent || it.TriagedAt != "om_2" || it.Summary != "Approve the budget today" {
+	if it.Tier != record.TierAction || !it.Urgent || it.TriagedAt != "om_2" || it.Summary != "Approve the budget today" {
 		t.Fatalf("not lifted to Needs you: tier %q, urgent %v, triaged at %q, summary %q", it.Tier, it.Urgent, it.TriagedAt, it.Summary)
 	}
 }

@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/convpins"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/source"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
@@ -86,8 +88,8 @@ func (s *Service) externalTargetBriefs(ctx context.Context, config w.ExternalRou
 		}
 		key := externalTarget{ID: m.TargetID, Kind: m.TargetKind}
 		if t, ok := s.todoNow(string(m.TargetID)); ok && taskOpen(t) && !isAskTodo(t.ID) {
-			out[key] = externalCandidateBrief{ExternalInboxTarget: key, Title: cleanExternalText(t.Title, 120),
-				Scope: cleanExternalText(t.Notes, 180), Status: w.ExternalCandidateOpen}
+			out[key] = externalCandidateBrief{ExternalInboxTarget: key, Title: source.CleanText(t.Title, 120),
+				Scope: source.CleanText(t.Notes, 180), Status: w.ExternalCandidateOpen}
 		}
 	}
 	if !needDirections {
@@ -107,91 +109,34 @@ func (s *Service) externalTargetBriefs(ctx context.Context, config w.ExternalRou
 			if title == "" && d.Told != nil {
 				title = d.Told.Title
 			}
-			out[key] = externalCandidateBrief{ExternalInboxTarget: key, Title: cleanExternalText(title, 120),
-				Scope: cleanExternalText(d.Notes, 180), Status: w.ExternalCandidateActive}
+			out[key] = externalCandidateBrief{ExternalInboxTarget: key, Title: source.CleanText(title, 120),
+				Scope: source.CleanText(d.Notes, 180), Status: w.ExternalCandidateActive}
 		}
 	}
 	return out, nil
 }
 
 func (h externalDispatch) Gate(ctx context.Context, work w.ExternalInboxWork, cfg *w.InboxVisibilityConfig) (string, error) {
-	s, store := h.Service, h.store
-	b := &s.inbox
-	id := string(work.InboxID)
+	s := h.Service
 	s.inbox.SyncRuleVisibility(inboxcontext.WithBulkVisibility(ctx, cfg, s.inboxVisibilityProviders(cfg))) // cfg is fresh: no second read
-	b.Hold()
-	it := b.Held().Items()[id]
-	if it == nil {
-		b.Release()
-		raw, err := store.LoadExternalInboxItem(ctx, work.InboxID)
-		if err != nil || len(raw) == 0 {
-			return TierNoise, err
-		}
-		var row InboxItem
-		if err := json.Unmarshal(raw, &row); err != nil {
-			return TierNoise, err
-		}
-		b.Hold()
-		it = b.Held().Items()[id]
-		if it == nil {
-			b.Stored(&row)
-			b.Publish(id, &row)
-			it = &row
-		}
+	readable := func(source string) bool { return s.inboxVisibilityProviderAllowed(cfg, source) }
+	tier, there := s.inbox.sources.Gate(work, cfg, readable)
+	if there {
+		return tier, nil
 	}
-	defer b.Release()
-	if it.VisibilityExcluded ||
-		!s.inboxVisibilityProviderAllowed(cfg, it.Source) || b.VisibilityWithMembersExcludedLocked(it, cfg) {
+	raw, err := h.store.LoadExternalInboxItem(ctx, work.InboxID)
+	if err != nil || len(raw) == 0 {
+		return TierNoise, err
+	}
+	var row record.InboxItem
+	if err := json.Unmarshal(raw, &row); err != nil {
+		return TierNoise, err
+	}
+	s.inbox.Restored(&row)
+	if tier, there = s.inbox.sources.Gate(work, cfg, readable); !there {
 		return TierNoise, nil
 	}
-	if work.ManualTask != "" { // The owner explicitly asked to forward the selected snapshot.
-		return TierAction, nil
-	}
-	if !slices.Equal(it.ExternalPath, work.Path) || b.MutedByLocked(it) != nil {
-		return TierNoise, nil
-	}
-	if !it.Open() {
-		if work.EntityState.IsTerminal() {
-			return taskapp.TerminalWatchOnly, nil
-		}
-		return TierNoise, nil
-	}
-	if work.Key != "" && it.ExternalAsked == work.Key && it.ExternalReview == nil && !work.WatchOnly && !taskapp.ResumeExternalPlan(work.Plan) {
-		return TierNoise, nil
-	}
-	if work.WatchOnly { // Standalone watches apply the owner's own filter, with no task follow-up.
-		return "", nil
-	}
-	if it.Last == work.Cursor && it.Urgent {
-		return taskapp.ImmediateAction, nil
-	}
-	if it.Last == work.Cursor && it.OwnerOK() {
-		return TierAction, nil
-	}
-	// A configured noise/FYI policy holds even before the worker's model pass.
-	if p := b.PolicyOfLocked(it); p != nil && (p.Tier == TierNoise || p.Tier == TierFYI) {
-		if p.Tier == TierNoise && work.EntityState.IsTerminal() {
-			return taskapp.TerminalWatchOnly, nil
-		}
-		return p.Tier, nil
-	}
-	if it.Last == work.Cursor && it.TriagedAt == work.Cursor && it.Tier == TierNoise {
-		if work.EntityState.IsTerminal() {
-			return taskapp.TerminalWatchOnly, nil
-		}
-		return TierNoise, nil
-	}
-	// The legacy reservation stamped the cursor with no triage revision. Grouping fallbacks
-	// also stamp it, but their structural tier does not authorize a human update.
-	if it.Last == work.Cursor && it.TriagedAt == work.Cursor && it.TriageRev > 0 && (it.Group == nil || it.TriagedBy == "model") {
-		if it.Tier == TierFYI && it.ExternalReview == nil || it.Tier == TierAction && !taskapp.HumanConversationRef(work.Ref, it.Kind) {
-			return it.Tier, nil
-		}
-	}
-	if work.Signal == w.ExternalInboxSignalAction {
-		return TierAction, nil
-	}
-	return "", nil
+	return tier, nil
 }
 
 func (s *Service) askExternalInboxTriage(ctx context.Context, input externalTriageInput) ([]externalVerdict, error) {

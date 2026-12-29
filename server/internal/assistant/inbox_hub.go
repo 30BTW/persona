@@ -137,36 +137,22 @@ func (s *Service) inboxtranslate() *inboxtranslate.Component {
 		return c
 	}
 	s.inbox.translation.CompareAndSwap(nil, assembly.NewInboxTranslate(s, s, assembly.InboxTranslatePorts{
-		MailBody:  s.inboxMailBody,
-		ModelJSON: s.inboxModelJSON,
-		Models:    s.models,
-		MailGeneration: func(folder string) uint32 {
-			s.inbox.Hold()
-			defer s.inbox.Release()
-			return s.inbox.mailBaselines[folder+"#e"]
-		},
+		MailBody:              s.inboxMailBody,
+		ModelJSON:             s.inboxModelJSON,
+		Models:                s.models,
+		MailGeneration:        s.inbox.sources.MailGeneration,
 		StoredMailTranslation: s.storedMailTranslation,
 	}))
 	return s.inbox.translation.Load()
 }
 
 // storedMailTranslation returns the translation the matching inbox item keeps for this mail UID, made by the model
-// fingerprint names ("": any). It reads the inbox book under its lock.
+// fingerprint names ("": any).
 func (s *Service) storedMailTranslation(ctx context.Context, ref assistantwire.InboxMailRef, target, fingerprint string) (inboxtranslate.MailTranslation, bool) {
 	if s.inboxReady(ctx) != nil {
 		return inboxtranslate.MailTranslation{}, false
 	}
-	b := &s.inbox
-	b.Hold()
-	defer b.Release()
-	for _, it := range b.Held().Items() {
-		m := it.Mail
-		if t := it.Translations[target]; m != nil && m.FolderKey() == assistantwire.MailFolderKey(ref.AccountID, ref.Mailbox) && len(m.UIDs) > 0 &&
-			m.UIDs[len(m.UIDs)-1] == ref.UID && t != nil && t.Of == it.Last && t.Text != "" && (fingerprint == "" || t.ModelFingerprint == fingerprint) {
-			return inboxtranslate.MailTranslation{Subject: t.Subject, Text: t.Text, Clipped: t.Clipped, ModelFingerprint: t.ModelFingerprint}, true
-		}
-	}
-	return inboxtranslate.MailTranslation{}, false
+	return s.inbox.sources.Translation(ref, target, fingerprint)
 }
 
 type inboxExpectedSenderKey struct{}
@@ -275,13 +261,13 @@ func (b *BusHub) InboxChanged(_ context.Context, c assistantwire.InboxChanged) {
 
 // sendFromCard is "Send" on a message card (POST /api/v1/inbox/{id}/reply with card): the reply goes out once per
 // card however many taps, devices or retries ask — a card already sent answers with the item as it is (already).
-func (s *Service) sendFromCard(ctx context.Context, cardID, itemID string, send func() (InboxItem, error)) (it InboxItem, already bool, err error) {
+func (s *Service) sendFromCard(ctx context.Context, cardID, itemID string, send func() (record.InboxItem, error)) (it record.InboxItem, already bool, err error) {
 	b := &s.inbox
 	b.cardSends.acquire(cardID)
 	defer b.cardSends.release(cardID)
 	sent, err := s.cardSent(ctx, cardID, itemID)
 	if err != nil {
-		return InboxItem{}, false, err
+		return record.InboxItem{}, false, err
 	}
 	if sent {
 		it, _ = b.SnapshotItemListed(itemID)
@@ -290,7 +276,7 @@ func (s *Service) sendFromCard(ctx context.Context, cardID, itemID string, send 
 	// A card put in before its item was filed ("Done", "Ignore", read elsewhere, archived) is not a way to reply to it:
 	// the reply would go out unasked and the item's mark would become "Replied". Moved back to the inbox, it sends.
 	if b.Filed(itemID) {
-		return InboxItem{}, false, record.ErrItemDone
+		return record.InboxItem{}, false, record.ErrItemDone
 	}
 	it, err = send()
 	return it, false, err

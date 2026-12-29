@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extmgr"
@@ -183,7 +184,7 @@ func startExtmgrForInboxConfig(t *testing.T, st *larkAgentTestExtStore) json.Raw
 	return raw
 }
 
-func newLarkInboxReplyFixture(t *testing.T, configRaw json.RawMessage) (*inboxHub, *extensionLark, *InboxItem) {
+func newLarkInboxReplyFixture(t *testing.T, configRaw json.RawMessage) (*inboxHub, *extensionLark, *record.InboxItem) {
 	t.Helper()
 	h, lark, it := handledHub(t)
 	h.in.mu.Lock()

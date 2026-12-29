@@ -34,10 +34,11 @@ func (b *Book) BeginRound(scoped bool) *Round {
 // EndRound ends it: what the round did not let in stays the caller's.
 func (b *Book) EndRound() { b.batch = nil }
 
-// HoldRounds keeps a collection from being applied until ReleaseRounds.
-func (b *Book) HoldRounds() { b.running.Lock() }
-
-func (b *Book) ReleaseRounds() { b.running.Unlock() }
+// OneRound keeps any other collection from being applied until done is called.
+func (b *Book) OneRound() (done func()) {
+	b.running.Lock()
+	return b.running.Unlock
+}
 
 // TakeRound says whether round seq of the hub's run epoch is newer than the last one applied, and which that was. A
 // round without a number is always taken. The caller holds the rounds.

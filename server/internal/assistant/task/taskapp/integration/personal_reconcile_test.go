@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxfollow"
 	"github.com/nwverse/persona/server/internal/assistant/inboxfollow/inboxfollowadapt"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
@@ -27,7 +28,7 @@ func TestPersonalTaskTerminalCheckGuards(t *testing.T) {
 		var chk inboxfollowadapt.TaskTerminalCheck
 		chk.Event(inboxfollow.TaskEventKindDone(), w.TaskID("todo_personal_1"), instant.At(doneAt))
 		chk.Item(true, false, false, false, false, false, false)
-		chk.Reply(false, assistant.KindBot, "gitlab", assistant.TierFYI, false, false)
+		chk.Reply(false, assistant.KindBot, "gitlab", record.TierFYI, false, false)
 		chk.PersonalTask(true, instant.At(doneAt.Add(-time.Minute)))
 		return &chk
 	}
@@ -41,7 +42,7 @@ func TestPersonalTaskTerminalCheckGuards(t *testing.T) {
 
 	t.Run("already replied human DM with watermark before completion archives deterministically", func(t *testing.T) {
 		chk := makeCheck()
-		chk.Reply(true, assistant.KindDM, "chat", assistant.TierAction, false, true)
+		chk.Reply(true, assistant.KindDM, "chat", record.TierAction, false, true)
 		if dec := chk.Decide(); !dec.IsArchiveDeterministic() {
 			t.Fatalf("expected deterministic archive for already-replied item")
 		}
@@ -49,7 +50,7 @@ func TestPersonalTaskTerminalCheckGuards(t *testing.T) {
 
 	t.Run("owed human DM reply blocks archiving and never wakes or surfaces due", func(t *testing.T) {
 		chk := makeCheck()
-		chk.Reply(true, assistant.KindDM, "chat", assistant.TierAction, false, false)
+		chk.Reply(true, assistant.KindDM, "chat", record.TierAction, false, false)
 		chk.Twin(true, true, false)
 		if dec := chk.Decide(); !dec.IsNoop() {
 			t.Fatalf("expected Noop when human DM reply is owed")
@@ -58,7 +59,7 @@ func TestPersonalTaskTerminalCheckGuards(t *testing.T) {
 
 	t.Run("group at-me mention with owed reply blocks archiving", func(t *testing.T) {
 		chk := makeCheck()
-		chk.Reply(true, assistant.KindGroup, "chat", assistant.TierAction, true, false)
+		chk.Reply(true, assistant.KindGroup, "chat", record.TierAction, true, false)
 		if dec := chk.Decide(); !dec.IsNoop() {
 			t.Fatalf("expected Noop when group @me reply is owed")
 		}
@@ -213,7 +214,7 @@ type memPersonalInboxStore struct {
 	items map[string][]byte
 }
 
-func newMemPersonalInboxStore(t *testing.T, seed ...assistant.InboxItem) *memPersonalInboxStore {
+func newMemPersonalInboxStore(t *testing.T, seed ...record.InboxItem) *memPersonalInboxStore {
 	t.Helper()
 	st := &memPersonalInboxStore{items: make(map[string][]byte, len(seed))}
 	for _, it := range seed {
@@ -379,32 +380,32 @@ func TestPersonalTaskEndToEndReconcileRace(t *testing.T) {
 	idBoundSentinel := createPersonalTodo("Sentinel personal task")
 
 	// Seed Inbox items explicitly bound to each personal todo.
-	seed := []assistant.InboxItem{
+	seed := []record.InboxItem{
 		{
 			ID: "item:p_eligible", Source: "gitlab", Kind: assistant.KindBot, Title: "MR !42 ready",
-			Tier: assistant.TierFYI, TriagedAt: "1", Last: "1", StartedAt: past, UpdatedAt: past,
-			Agent: &assistant.InboxAgent{State: assistant.AgentSkipped, TodoID: idBoundEligible},
+			Tier: record.TierFYI, TriagedAt: "1", Last: "1", StartedAt: past, UpdatedAt: past,
+			Agent: &record.InboxAgent{State: record.AgentSkipped, TodoID: idBoundEligible},
 		},
 		{
 			ID: "item:p_owed_dm", Source: "chat", Kind: assistant.KindDM, Title: "Please confirm ETA",
-			Tier: assistant.TierAction, TriagedAt: "1", Last: "1", StartedAt: past, UpdatedAt: past,
+			Tier: record.TierAction, TriagedAt: "1", Last: "1", StartedAt: past, UpdatedAt: past,
 			Connector: &assistant.InboxConnector{Thread: "dm-1", CanReply: true},
-			Agent:     &assistant.InboxAgent{State: assistant.AgentSkipped, TodoID: idBoundOwedDM},
+			Agent:     &record.InboxAgent{State: record.AgentSkipped, TodoID: idBoundOwedDM},
 		},
 		{
 			ID: "item:p_newer", Source: "gitlab", Kind: assistant.KindBot, Title: "Follow-up alert",
-			Tier: assistant.TierFYI, TriagedAt: "1", Last: "2", StartedAt: past, UpdatedAt: future,
-			Agent: &assistant.InboxAgent{State: assistant.AgentSkipped, TodoID: idBoundNewerMsg},
+			Tier: record.TierFYI, TriagedAt: "1", Last: "2", StartedAt: past, UpdatedAt: future,
+			Agent: &record.InboxAgent{State: record.AgentSkipped, TodoID: idBoundNewerMsg},
 		},
 		{
 			ID: "item:p_cancel", Source: "gitlab", Kind: assistant.KindBot, Title: "Cancelled task item",
-			Tier: assistant.TierFYI, TriagedAt: "1", Last: "1", StartedAt: past, UpdatedAt: past,
-			Agent: &assistant.InboxAgent{State: assistant.AgentSkipped, TodoID: idBoundCancel},
+			Tier: record.TierFYI, TriagedAt: "1", Last: "1", StartedAt: past, UpdatedAt: past,
+			Agent: &record.InboxAgent{State: record.AgentSkipped, TodoID: idBoundCancel},
 		},
 		{
 			ID: "item:p_sentinel", Source: "gitlab", Kind: assistant.KindBot, Title: "Sentinel item",
-			Tier: assistant.TierFYI, TriagedAt: "1", Last: "1", StartedAt: past, UpdatedAt: past,
-			Agent: &assistant.InboxAgent{State: assistant.AgentSkipped, TodoID: idBoundSentinel},
+			Tier: record.TierFYI, TriagedAt: "1", Last: "1", StartedAt: past, UpdatedAt: past,
+			Agent: &record.InboxAgent{State: record.AgentSkipped, TodoID: idBoundSentinel},
 		},
 	}
 	for _, it := range seed {
@@ -437,13 +438,13 @@ func TestPersonalTaskEndToEndReconcileRace(t *testing.T) {
 
 	// Wait for the eligible item to be auto-reconciled asynchronously.
 	waitUntil(t, "explicitly bound personal task reconciles item:p_eligible", func() bool {
-		got := httpJSON[assistant.InboxItem](t, svc, http.MethodGet, "/api/v1/inbox/item:p_eligible", nil, http.StatusOK)
+		got := httpJSON[record.InboxItem](t, svc, http.MethodGet, "/api/v1/inbox/item:p_eligible", nil, http.StatusOK)
 		return got.DoneAt != nil
 	})
 	st.mu.RLock()
 	rawEligible := st.items["item:p_eligible"]
 	st.mu.RUnlock()
-	var persistedEligible assistant.InboxItem
+	var persistedEligible record.InboxItem
 	if err := json.Unmarshal(rawEligible, &persistedEligible); err != nil {
 		t.Fatal(err)
 	}
@@ -452,7 +453,7 @@ func TestPersonalTaskEndToEndReconcileRace(t *testing.T) {
 	}
 
 	// Verify one-click reopen/undo restores the reconciled item cleanly.
-	undone := httpJSON[assistant.InboxItem](t, svc, http.MethodPost, "/api/v1/inbox/item:p_eligible/done", map[string]any{"done": false}, http.StatusOK)
+	undone := httpJSON[record.InboxItem](t, svc, http.MethodPost, "/api/v1/inbox/item:p_eligible/done", map[string]any{"done": false}, http.StatusOK)
 	if undone.DoneAt != nil {
 		t.Fatalf("item:p_eligible remained closed after undo: DoneAt=%v", undone.DoneAt)
 	}
@@ -461,11 +462,11 @@ func TestPersonalTaskEndToEndReconcileRace(t *testing.T) {
 	// queued terminal events have finished processing before checking the guarded items.
 	_ = httpJSON[map[string]any](t, svc, http.MethodPatch, "/api/v1/todos/"+idBoundSentinel, map[string]any{"done": true}, http.StatusOK)
 	waitUntil(t, "FIFO sentinel personal task settles", func() bool {
-		got := httpJSON[assistant.InboxItem](t, svc, http.MethodGet, "/api/v1/inbox/item:p_sentinel", nil, http.StatusOK)
+		got := httpJSON[record.InboxItem](t, svc, http.MethodGet, "/api/v1/inbox/item:p_sentinel", nil, http.StatusOK)
 		return got.DoneAt != nil
 	})
 	for _, id := range []string{"item:p_owed_dm", "item:p_newer", "item:p_cancel"} {
-		it := httpJSON[assistant.InboxItem](t, svc, http.MethodGet, "/api/v1/inbox/"+id, nil, http.StatusOK)
+		it := httpJSON[record.InboxItem](t, svc, http.MethodGet, "/api/v1/inbox/"+id, nil, http.StatusOK)
 		if it.DoneAt != nil {
 			t.Fatalf("%s was unexpectedly closed (DoneAt=%v, DoneBy=%q)", id, it.DoneAt, it.DoneBy)
 		}

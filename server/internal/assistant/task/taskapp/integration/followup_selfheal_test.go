@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devices"
@@ -32,7 +33,7 @@ type persistedMark struct {
 }
 
 type persistedInboxSnapshot struct {
-	assistant.InboxItem
+	record.InboxItem
 	TaskEventMarks []persistedMark `json:"task_event_marks,omitempty"`
 }
 
@@ -47,7 +48,7 @@ type memFollowUpStore struct {
 	linkStates map[[2]string]string
 }
 
-func newMemFollowUpStore(t *testing.T, seed ...assistant.InboxItem) *memFollowUpStore {
+func newMemFollowUpStore(t *testing.T, seed ...record.InboxItem) *memFollowUpStore {
 	t.Helper()
 	st := &memFollowUpStore{
 		inboxHeld: len(seed) == 0,
@@ -70,7 +71,7 @@ func (s *memFollowUpStore) unlockInbox() {
 	s.mu.Unlock()
 }
 
-func (s *memFollowUpStore) seedItem(t *testing.T, it assistant.InboxItem) {
+func (s *memFollowUpStore) seedItem(t *testing.T, it record.InboxItem) {
 	t.Helper()
 	raw, err := json.Marshal(it)
 	if err != nil {
@@ -108,11 +109,11 @@ func (s *memFollowUpStore) putCount(id string) int {
 	return s.putCounts[id]
 }
 
-func (s *memFollowUpStore) mutateStoredItem(t *testing.T, id string, fn func(*assistant.InboxItem)) {
+func (s *memFollowUpStore) mutateStoredItem(t *testing.T, id string, fn func(*record.InboxItem)) {
 	t.Helper()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var it assistant.InboxItem
+	var it record.InboxItem
 	if err := json.Unmarshal(s.items[id], &it); err != nil {
 		t.Fatal(err)
 	}
@@ -520,16 +521,16 @@ func recapTwinTurn(t *testing.T, svc *assistant.Service, sessionID, wakePayload 
 	}
 }
 
-func newFollowUpAskItem(id, taskID, sessionID string, updatedAt, handlingSince time.Time) assistant.InboxItem {
-	return assistant.InboxItem{
+func newFollowUpAskItem(id, taskID, sessionID string, updatedAt, handlingSince time.Time) record.InboxItem {
+	return record.InboxItem{
 		ID: id, Source: "github", Kind: assistant.KindDM, Title: "Customer thread " + id,
-		Tier: assistant.TierAction, TriagedAt: "1", Last: "1", StartedAt: updatedAt, UpdatedAt: updatedAt,
+		Tier: record.TierAction, TriagedAt: "1", Last: "1", StartedAt: updatedAt, UpdatedAt: updatedAt,
 		Connector: &assistant.InboxConnector{Thread: "org/repo#" + id, CanReply: true},
-		Agent: &assistant.InboxAgent{
-			State: assistant.AgentSkipped, MachineID: testFollowMachine, SessionID: sessionID, Of: "1", TodoID: taskID,
+		Agent: &record.InboxAgent{
+			State: record.AgentSkipped, MachineID: testFollowMachine, SessionID: sessionID, Of: "1", TodoID: taskID,
 		},
 		Handling: &assistant.InboxHandling{
-			Owner: assistant.HandlingOwner, State: assistant.HandlingDone, Since: &handlingSince,
+			Owner: record.HandlingOwner, State: record.HandlingDone, Since: &handlingSince,
 		},
 		Follow: &assistant.InboxFollow{
 			TargetKind: w.FollowTargetTask, TaskID: w.TaskID(taskID), Who: "Linked task", Next: "Reply to reporter", Checks: 3, CheckAt: nil,
@@ -540,7 +541,7 @@ func newFollowUpAskItem(id, taskID, sessionID string, updatedAt, handlingSince t
 func assertSelfHealed(t *testing.T, svc *assistant.Service, st *memFollowUpStore, itemID, taskID string, origUpdatedAt time.Time) {
 	t.Helper()
 	snap := st.loadItem(t, itemID)
-	if snap.Handling == nil || snap.Handling.State != assistant.HandlingWaiting {
+	if snap.Handling == nil || snap.Handling.State != record.HandlingWaiting {
 		t.Fatalf("%s: Handling = %+v, want HandlingWaiting", itemID, snap.Handling)
 	}
 	if snap.Follow == nil || snap.Follow.Checks != 0 || snap.Follow.Due || snap.Follow.CheckAt == nil {
@@ -556,7 +557,7 @@ func assertSelfHealed(t *testing.T, svc *assistant.Service, st *memFollowUpStore
 	}
 	foundResumed := false
 	for _, e := range snap.Chain {
-		if e.Kind == assistant.ChainWaiting && e.Via == assistant.ViaAssistant &&
+		if e.Kind == assistant.ChainWaiting && e.Via == record.ViaAssistant &&
 			e.Link != nil && e.Link.Type == assistant.LinkTodo && e.Link.ID == taskID &&
 			strings.Contains(e.Text, "resumed") {
 			foundResumed = true
@@ -565,7 +566,7 @@ func assertSelfHealed(t *testing.T, svc *assistant.Service, st *memFollowUpStore
 	if !foundResumed {
 		t.Fatalf("%s: missing ChainWaiting task_event_resumed entry for %s: %+v", itemID, taskID, snap.Chain)
 	}
-	got := httpJSON[assistant.InboxItem](t, svc, http.MethodGet, "/api/v1/inbox/"+itemID, nil, http.StatusOK)
+	got := httpJSON[record.InboxItem](t, svc, http.MethodGet, "/api/v1/inbox/"+itemID, nil, http.StatusOK)
 	if got.Now != assistant.NowWaiting {
 		t.Fatalf("%s: projected Now = %q, want %q", itemID, got.Now, assistant.NowWaiting)
 	}
@@ -585,12 +586,12 @@ func TestFixD1BurstyProgressEventsAndScheduledChecks(t *testing.T) {
 	bindTestWorker(t, svc, burstTask, "worker-burst")
 	hub.setHostSessions(proto.Session{SessionID: "worker-burst", Status: proto.StatusWorking, State: proto.StateWorking, UpdatedAt: now})
 
-	st.seedItem(t, assistant.InboxItem{
+	st.seedItem(t, record.InboxItem{
 		ID: "item:burst", Source: "github", Kind: assistant.KindDM, Title: "Checkout latency report",
-		Tier: assistant.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
+		Tier: record.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
 		Connector: &assistant.InboxConnector{Thread: "org/repo#101", CanReply: true},
-		Agent:     &assistant.InboxAgent{State: assistant.AgentSkipped, MachineID: testFollowMachine, SessionID: "sess_burst", Of: "1", TodoID: burstTask},
-		Handling:  &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingWaiting},
+		Agent:     &record.InboxAgent{State: record.AgentSkipped, MachineID: testFollowMachine, SessionID: "sess_burst", Of: "1", TodoID: burstTask},
+		Handling:  &assistant.InboxHandling{Owner: record.HandlingOwner, State: record.HandlingWaiting},
 		Follow:    &assistant.InboxFollow{TargetKind: w.FollowTargetTask, TaskID: w.TaskID(burstTask), Who: "Investigate checkout latency", Next: "Update reporter", CheckAt: &checkAt},
 	})
 	st.unlockInbox()
@@ -606,7 +607,7 @@ func TestFixD1BurstyProgressEventsAndScheduledChecks(t *testing.T) {
 	})
 	recapTwinTurn(t, svc, "sess_burst", hub.sendsFor("sess_burst")[0])
 	after1 := st.loadItem(t, "item:burst")
-	if after1.Handling == nil || after1.Handling.State != assistant.HandlingWaiting ||
+	if after1.Handling == nil || after1.Handling.State != record.HandlingWaiting ||
 		after1.Follow == nil || after1.Follow.Checks != 0 || after1.Follow.CheckAt == nil {
 		t.Fatalf("after burst #1: unexpected state handling=%+v follow=%+v", after1.Handling, after1.Follow)
 	}
@@ -659,30 +660,30 @@ func TestFixD1BurstyProgressEventsAndScheduledChecks(t *testing.T) {
 	if afterBurst.Follow == nil || afterBurst.Follow.Checks != 0 || afterBurst.Follow.CheckAt == nil {
 		t.Fatalf("bursty progress events corrupted Follow: %+v", afterBurst.Follow)
 	}
-	if afterBurst.Handling == nil || afterBurst.Handling.State != assistant.HandlingWaiting {
+	if afterBurst.Handling == nil || afterBurst.Handling.State != record.HandlingWaiting {
 		t.Fatalf("bursty progress events left HandlingWaiting: %+v", afterBurst.Handling)
 	}
 	if afterBurst.TaskEventMarks[0].WakeAt == nil || !afterBurst.TaskEventMarks[0].WakeAt.Equal(firstWakeAt) {
 		t.Fatalf("chainOnly did not preserve WakeAt: got %v want %v", afterBurst.TaskEventMarks[0].WakeAt, firstWakeAt)
 	}
-	if got := httpJSON[assistant.InboxItem](t, svc, http.MethodGet, "/api/v1/inbox/item:burst", nil, http.StatusOK); got.Now != assistant.NowWaiting {
+	if got := httpJSON[record.InboxItem](t, svc, http.MethodGet, "/api/v1/inbox/item:burst", nil, http.StatusOK); got.Now != assistant.NowWaiting {
 		t.Fatalf("burst item projected Now = %q, want %q", got.Now, assistant.NowWaiting)
 	}
 
 	// Verify 3 real scheduled NoteCheck expirations STILL reach follow_up_ask cleanly.
 	past := now.Add(-time.Minute)
-	stSched := newMemFollowUpStore(t, assistant.InboxItem{
+	stSched := newMemFollowUpStore(t, record.InboxItem{
 		ID: "item:sched", Source: "github", Kind: assistant.KindDM, Title: "Scheduled checks thread",
-		Tier: assistant.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
+		Tier: record.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
 		Connector: &assistant.InboxConnector{Thread: "org/repo#102", CanReply: true},
-		Agent:     &assistant.InboxAgent{State: assistant.AgentSkipped, MachineID: testFollowMachine, SessionID: "sess_sched", Of: "1", TodoID: schedTask},
-		Handling:  &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingWaiting},
+		Agent:     &record.InboxAgent{State: record.AgentSkipped, MachineID: testFollowMachine, SessionID: "sess_sched", Of: "1", TodoID: schedTask},
+		Handling:  &assistant.InboxHandling{Owner: record.HandlingOwner, State: record.HandlingWaiting},
 		Follow:    &assistant.InboxFollow{TargetKind: w.FollowTargetTask, TaskID: w.TaskID(schedTask), Who: "Vendor wait", Next: "Reply", CheckAt: &past, Checks: 0},
 	})
 	hubSched := newFollowUpTestHub()
 	for round := 1; round <= 3; round++ {
 		if round > 1 {
-			stSched.mutateStoredItem(t, "item:sched", func(it *assistant.InboxItem) {
+			stSched.mutateStoredItem(t, "item:sched", func(it *record.InboxItem) {
 				p := time.Now().UTC().Add(-time.Minute)
 				it.Follow.CheckAt = &p
 			})
@@ -702,7 +703,7 @@ func TestFixD1BurstyProgressEventsAndScheduledChecks(t *testing.T) {
 		}
 	}
 	// 4th expiry with Checks == 3 hands back to owner as follow_up_ask.
-	stSched.mutateStoredItem(t, "item:sched", func(it *assistant.InboxItem) {
+	stSched.mutateStoredItem(t, "item:sched", func(it *record.InboxItem) {
 		p := time.Now().UTC().Add(-time.Minute)
 		it.Follow.CheckAt = &p
 	})
@@ -713,10 +714,10 @@ func TestFixD1BurstyProgressEventsAndScheduledChecks(t *testing.T) {
 	}
 	waitUntil(t, "4th due check hands back to follow_up_ask", func() bool {
 		r := stSched.loadItem(t, "item:sched")
-		return r.Handling != nil && r.Handling.State == assistant.HandlingDone && r.Follow != nil && r.Follow.CheckAt == nil
+		return r.Handling != nil && r.Handling.State == record.HandlingDone && r.Follow != nil && r.Follow.CheckAt == nil
 	})
-	finalGot := httpJSON[assistant.InboxItem](t, finalSvc, http.MethodGet, "/api/v1/inbox/item:sched", nil, http.StatusOK)
-	if finalGot.Now != assistant.NowFollowUpAsk || finalGot.Handling == nil || finalGot.Handling.State != assistant.HandlingDone ||
+	finalGot := httpJSON[record.InboxItem](t, finalSvc, http.MethodGet, "/api/v1/inbox/item:sched", nil, http.StatusOK)
+	if finalGot.Now != assistant.NowFollowUpAsk || finalGot.Handling == nil || finalGot.Handling.State != record.HandlingDone ||
 		finalGot.Follow == nil || finalGot.Follow.Checks != 3 || finalGot.Follow.CheckAt != nil {
 		t.Fatalf("after 3 real NoteCheck passes: got Now=%q handling=%+v follow=%+v", finalGot.Now, finalGot.Handling, finalGot.Follow)
 	}
@@ -737,18 +738,18 @@ func TestFixD1DeferredCoalescingWithCooldown(t *testing.T) {
 	hub.setHostSessions(proto.Session{SessionID: "worker-defer", Status: proto.StatusWorking, State: proto.StateWorking, UpdatedAt: now})
 
 	// Occupy the single concurrency slot with an active item.
-	st.seedItem(t, assistant.InboxItem{
+	st.seedItem(t, record.InboxItem{
 		ID: "item:busy", Source: "github", Kind: assistant.KindDM, Title: "Busy item",
-		Tier: assistant.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
-		Agent:    &assistant.InboxAgent{State: assistant.AgentRunning, MachineID: testFollowMachine, SessionID: "sess_busy", Of: "1"},
-		Handling: &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingLooking},
+		Tier: record.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
+		Agent:    &record.InboxAgent{State: record.AgentRunning, MachineID: testFollowMachine, SessionID: "sess_busy", Of: "1"},
+		Handling: &assistant.InboxHandling{Owner: record.HandlingOwner, State: record.HandlingLooking},
 	})
-	st.seedItem(t, assistant.InboxItem{
+	st.seedItem(t, record.InboxItem{
 		ID: "item:defer", Source: "github", Kind: assistant.KindDM, Title: "Deferred thread",
-		Tier: assistant.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
+		Tier: record.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
 		Connector: &assistant.InboxConnector{Thread: "org/repo#201", CanReply: true},
-		Agent:     &assistant.InboxAgent{State: assistant.AgentSkipped, MachineID: testFollowMachine, SessionID: "sess_defer", Of: "1", TodoID: taskID},
-		Handling:  &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingWaiting},
+		Agent:     &record.InboxAgent{State: record.AgentSkipped, MachineID: testFollowMachine, SessionID: "sess_defer", Of: "1", TodoID: taskID},
+		Handling:  &assistant.InboxHandling{Owner: record.HandlingOwner, State: record.HandlingWaiting},
 		Follow:    &assistant.InboxFollow{TargetKind: w.FollowTargetTask, TaskID: w.TaskID(taskID), Who: "Coalesced blocker task", Next: "Reply", CheckAt: &checkAt},
 	})
 	st.unlockInbox()
@@ -821,7 +822,7 @@ func TestFixD1DeferredCoalescingWithCooldown(t *testing.T) {
 		t.Fatalf("post-admission block within cooldown woke twin again: sends=%d, want 1", n)
 	}
 	finalSnap := st.loadItem(t, "item:defer")
-	if finalSnap.Follow == nil || finalSnap.Follow.Checks != 0 || finalSnap.Handling == nil || finalSnap.Handling.State != assistant.HandlingWaiting {
+	if finalSnap.Follow == nil || finalSnap.Follow.Checks != 0 || finalSnap.Handling == nil || finalSnap.Handling.State != record.HandlingWaiting {
 		t.Fatalf("post-cooldown state unexpected: handling=%+v follow=%+v", finalSnap.Handling, finalSnap.Follow)
 	}
 }
@@ -895,7 +896,7 @@ func TestFixD2RealtimeSelfHealOnTaskRecovery(t *testing.T) {
 	}, http.StatusOK)
 	waitUntil(t, "item:heal_decide self-healed on decision resolution", func() bool {
 		r := st.loadItem(t, "item:heal_decide")
-		return r.Handling != nil && r.Handling.State == assistant.HandlingWaiting
+		return r.Handling != nil && r.Handling.State == record.HandlingWaiting
 	})
 	assertSelfHealed(t, svc, st, "item:heal_decide", tDecide, origUpdatedAt)
 
@@ -906,7 +907,7 @@ func TestFixD2RealtimeSelfHealOnTaskRecovery(t *testing.T) {
 	}
 	waitUntil(t, "item:heal_work self-healed on working progress", func() bool {
 		r := st.loadItem(t, "item:heal_work")
-		return r.Handling != nil && r.Handling.State == assistant.HandlingWaiting
+		return r.Handling != nil && r.Handling.State == record.HandlingWaiting
 	})
 	assertSelfHealed(t, svc, st, "item:heal_work", tWork, origUpdatedAt)
 
@@ -925,7 +926,7 @@ func TestFixD2RealtimeSelfHealOnTaskRecovery(t *testing.T) {
 	}
 	waitUntil(t, "item:heal_date self-healed on WaitDate", func() bool {
 		r := st.loadItem(t, "item:heal_date")
-		return r.Handling != nil && r.Handling.State == assistant.HandlingWaiting
+		return r.Handling != nil && r.Handling.State == record.HandlingWaiting
 	})
 	assertSelfHealed(t, svc, st, "item:heal_date", tDate, origUpdatedAt)
 
@@ -944,7 +945,7 @@ func TestFixD2RealtimeSelfHealOnTaskRecovery(t *testing.T) {
 	}
 	waitUntil(t, "item:heal_pr self-healed on observed external PR wait", func() bool {
 		r := st.loadItem(t, "item:heal_pr")
-		return r.Handling != nil && r.Handling.State == assistant.HandlingWaiting
+		return r.Handling != nil && r.Handling.State == record.HandlingWaiting
 	})
 	assertSelfHealed(t, svc, st, "item:heal_pr", tObsPR, origUpdatedAt)
 
@@ -979,7 +980,7 @@ func TestFixD2RealtimeSelfHealOnTaskRecovery(t *testing.T) {
 	}, http.StatusOK)
 	waitUntil(t, "item:heal_extrun self-healed via finishExternalRunForReview", func() bool {
 		r := stExt.loadItem(t, "item:heal_extrun")
-		return r.Handling != nil && r.Handling.State == assistant.HandlingWaiting
+		return r.Handling != nil && r.Handling.State == record.HandlingWaiting
 	})
 	assertSelfHealed(t, svcExt, stExt, "item:heal_extrun", tExt, origUpdatedAt)
 
@@ -1033,11 +1034,11 @@ func TestFixD2RealtimeSelfHealOnTaskRecovery(t *testing.T) {
 	}
 	waitUntil(t, "live guard FIFO sentinel recovered", func() bool {
 		r := stLiveGuard.loadItem(t, "item:live_guard_sentinel")
-		return r.Handling != nil && r.Handling.State == assistant.HandlingWaiting
+		return r.Handling != nil && r.Handling.State == record.HandlingWaiting
 	})
 	for _, id := range []string{"item:live_guard_ny", "item:live_guard_pi", "item:live_guard_off"} {
 		snap := stLiveGuard.loadItem(t, id)
-		if snap.Handling == nil || snap.Handling.State != assistant.HandlingDone || snap.Follow == nil || snap.Follow.Checks != 3 || snap.Follow.CheckAt != nil {
+		if snap.Handling == nil || snap.Handling.State != record.HandlingDone || snap.Follow == nil || snap.Follow.Checks != 3 || snap.Follow.CheckAt != nil {
 			t.Fatalf("%s unexpectedly self-healed on live recovery: handling=%+v follow=%+v", id, snap.Handling, snap.Follow)
 		}
 	}
@@ -1084,7 +1085,7 @@ func TestFixD2HandPassCatchUpAndIdempotency(t *testing.T) {
 	}
 	waitUntil(t, "catchup_phase self-healed by handPass", func() bool {
 		p := st.loadItem(t, "item:catchup_phase")
-		return p.Handling != nil && p.Handling.State == assistant.HandlingWaiting
+		return p.Handling != nil && p.Handling.State == record.HandlingWaiting
 	})
 	assertSelfHealed(t, svc, st, "item:catchup_phase", tActivePhase, origUpdatedAt)
 
@@ -1105,7 +1106,7 @@ func TestFixD2HandPassCatchUpAndIdempotency(t *testing.T) {
 	}
 	waitUntil(t, "round 2 barrier self-healed", func() bool {
 		r := st.loadItem(t, "item:catchup_r2")
-		return r.Handling != nil && r.Handling.State == assistant.HandlingWaiting
+		return r.Handling != nil && r.Handling.State == record.HandlingWaiting
 	})
 	if st.putCount("item:catchup_phase") != writesPhase1 {
 		t.Fatalf("second handPass performed extra writes: phase %d->%d", writesPhase1, st.putCount("item:catchup_phase"))
@@ -1142,7 +1143,7 @@ func TestFixD2HandPassCatchUpAndIdempotency(t *testing.T) {
 	}
 	waitUntil(t, "catchup_agent self-healed by handPass via live active agent", func() bool {
 		a := stAgent.loadItem(t, "item:catchup_agent")
-		return a.Handling != nil && a.Handling.State == assistant.HandlingWaiting
+		return a.Handling != nil && a.Handling.State == record.HandlingWaiting
 	})
 	assertSelfHealed(t, svcAgent, stAgent, "item:catchup_agent", tActiveAgent, origUpdatedAt)
 	writesAgent1 := stAgent.putCount("item:catchup_agent")
@@ -1156,7 +1157,7 @@ func TestFixD2HandPassCatchUpAndIdempotency(t *testing.T) {
 	}
 	waitUntil(t, "active agent round 2 barrier healed", func() bool {
 		a := stAgent.loadItem(t, "item:catchup_agent_r2")
-		return a.Handling != nil && a.Handling.State == assistant.HandlingWaiting
+		return a.Handling != nil && a.Handling.State == record.HandlingWaiting
 	})
 	if stAgent.putCount("item:catchup_agent") != writesAgent1 || len(stAgent.loadItem(t, "item:catchup_agent").Chain) != chainAgent1 {
 		t.Fatalf("second handPass on active-agent item was not idempotent: writes %d->%d", writesAgent1, stAgent.putCount("item:catchup_agent"))
@@ -1220,20 +1221,20 @@ func TestFixD2NegativeSafetyMatrixNeverSelfHeals(t *testing.T) {
 	closedItem.DoneBy = "user"
 
 	// 2. Merged item targeting tHealthy (with a real target item so followMerged preserves MergedInto)
-	otherItem := assistant.InboxItem{
+	otherItem := record.InboxItem{
 		ID: "item:other", Source: "github", Kind: assistant.KindDM, Title: "Target thread",
-		Tier: assistant.TierAction, TriagedAt: "1", Last: "1", StartedAt: origUpdatedAt, UpdatedAt: origUpdatedAt,
+		Tier: record.TierAction, TriagedAt: "1", Last: "1", StartedAt: origUpdatedAt, UpdatedAt: origUpdatedAt,
 	}
 	mergedItem := newFollowUpAskItem("item:neg_merged", tHealthy, "sess_neg_merged", origUpdatedAt, handlingSince)
 	mergedItem.MergedInto = "item:other"
 
 	// 3. Item with pending suggestion targeting tHealthy
 	suggItem := newFollowUpAskItem("item:neg_sugg", tHealthy, "sess_neg_sugg", origUpdatedAt, handlingSince)
-	suggItem.Suggestion = &assistant.InboxSuggestion{Kind: assistant.SuggestReply, Text: "Draft reply", At: now, Version: 1}
+	suggItem.Suggestion = &record.InboxSuggestion{Kind: record.SuggestReply, Text: "Draft reply", At: now, Version: 1}
 
 	// 4. Item with legacy AgentDrafted targeting tHealthy
 	draftItem := newFollowUpAskItem("item:neg_draft", tHealthy, "sess_neg_draft", origUpdatedAt, handlingSince)
-	draftItem.Agent.State = assistant.AgentDrafted
+	draftItem.Agent.State = record.AgentDrafted
 	draftItem.Agent.Draft = "Legacy draft reply"
 
 	// 5. Item with unread external message targeting tHealthy (no twin session so handPass will not escalate it either).
@@ -1269,7 +1270,7 @@ func TestFixD2NegativeSafetyMatrixNeverSelfHeals(t *testing.T) {
 	sentinelItem := newFollowUpAskItem("item:pos_sentinel", tSentinel, "sess_pos_sentinel", origUpdatedAt, handlingSince)
 	hpBarrierItem := newFollowUpAskItem("item:pos_handpass_barrier", tHandPassBarrier, "sess_pos_hp_barrier", origUpdatedAt, handlingSince)
 
-	for _, it := range []assistant.InboxItem{
+	for _, it := range []record.InboxItem{
 		otherItem, closedItem, mergedItem, suggItem, draftItem, unreadItem, unreadTwinItem, rejItem, suggLinkItem,
 		blockedTaskItem, needsYouItem, pendingIntItem, stoppedAgentItem, erroredAgentItem, stalledAgentItem,
 		unreachableItem, abandonedItem, staleItem, sentinelItem, hpBarrierItem,
@@ -1324,9 +1325,9 @@ func TestFixD2NegativeSafetyMatrixNeverSelfHeals(t *testing.T) {
 	}
 	waitUntil(t, "FIFO sentinel recovered", func() bool {
 		r := st.loadItem(t, "item:pos_sentinel")
-		return r.Handling != nil && r.Handling.State == assistant.HandlingWaiting
+		return r.Handling != nil && r.Handling.State == record.HandlingWaiting
 	})
-	if snap := st.loadItem(t, "item:neg_unread_twin"); snap.Handling == nil || snap.Handling.State != assistant.HandlingDone || snap.Follow == nil || snap.Follow.Checks != 3 {
+	if snap := st.loadItem(t, "item:neg_unread_twin"); snap.Handling == nil || snap.Handling.State != record.HandlingDone || snap.Follow == nil || snap.Follow.Checks != 3 {
 		t.Fatalf("item:neg_unread_twin was unexpectedly self-healed on real-time recovery: handling=%+v follow=%+v", snap.Handling, snap.Follow)
 	}
 
@@ -1336,7 +1337,7 @@ func TestFixD2NegativeSafetyMatrixNeverSelfHeals(t *testing.T) {
 	}
 	waitUntil(t, "handPass barrier healed proving async handPass completed", func() bool {
 		r := st.loadItem(t, "item:pos_handpass_barrier")
-		return r.Handling != nil && r.Handling.State == assistant.HandlingWaiting
+		return r.Handling != nil && r.Handling.State == record.HandlingWaiting
 	})
 	if snap := st.loadItem(t, "item:neg_unread_twin"); snap.Follow == nil || snap.Follow.Checks != 3 || snap.Follow.CheckAt != nil {
 		t.Fatalf("item:neg_unread_twin Follow mutated during handPass: %+v", snap.Follow)
@@ -1352,7 +1353,7 @@ func TestFixD2NegativeSafetyMatrixNeverSelfHeals(t *testing.T) {
 	}
 	for _, id := range guardedIDs {
 		snap := st.loadItem(t, id)
-		if snap.Handling == nil || snap.Handling.State != assistant.HandlingDone {
+		if snap.Handling == nil || snap.Handling.State != record.HandlingDone {
 			t.Fatalf("%s unexpectedly changed handling state to %+v", id, snap.Handling)
 		}
 		if snap.Follow == nil || snap.Follow.Checks != 3 || snap.Follow.CheckAt != nil {
@@ -1406,10 +1407,10 @@ func TestFixD2NegativeSafetyMatrixNeverSelfHeals(t *testing.T) {
 	}
 	waitUntil(t, "hub-routed handPass barrier healed", func() bool {
 		r := stHub.loadItem(t, "item:pos_hub_barrier")
-		return r.Handling != nil && r.Handling.State == assistant.HandlingWaiting
+		return r.Handling != nil && r.Handling.State == record.HandlingWaiting
 	})
 	for _, id := range []string{"item:neg_hub_ny", "item:neg_hub_err"} {
-		if snap := stHub.loadItem(t, id); snap.Handling == nil || snap.Handling.State != assistant.HandlingDone || snap.Follow == nil || snap.Follow.Checks != 3 {
+		if snap := stHub.loadItem(t, id); snap.Handling == nil || snap.Handling.State != record.HandlingDone || snap.Follow == nil || snap.Follow.Checks != 3 {
 			t.Fatalf("%s unexpectedly self-healed on hub-routed catch-up: handling=%+v follow=%+v", id, snap.Handling, snap.Follow)
 		}
 	}

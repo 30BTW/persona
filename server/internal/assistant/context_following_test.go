@@ -11,19 +11,20 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
-func snapshotFollowingTestItem(id, state string, checkAt *time.Time) *InboxItem {
-	it := &InboxItem{
-		ID: id, Title: "标题 " + id, Where: "地点 " + id, Tier: TierAction,
-		Handling: &InboxHandling{State: HandlingDone},
+func snapshotFollowingTestItem(id, state string, checkAt *time.Time) *record.InboxItem {
+	it := &record.InboxItem{
+		ID: id, Title: "标题 " + id, Where: "地点 " + id, Tier: record.TierAction,
+		Handling: &InboxHandling{State: record.HandlingDone},
 		Follow:   &InboxFollow{Who: "对方 " + id, Next: "继续 " + id, CheckAt: checkAt},
 		Last:     "new-" + id, ArrivedOf: "old-" + id,
 	}
 	switch state {
 	case NowWaiting:
-		it.Handling.State = HandlingWaiting
+		it.Handling.State = record.HandlingWaiting
 	case NowFollowUpAsk:
 		it.Follow.Checks = inboxFollowUpAskChecks
 	case NowCheckDue:
@@ -32,7 +33,7 @@ func snapshotFollowingTestItem(id, state string, checkAt *time.Time) *InboxItem 
 	return it
 }
 
-func snapshotFollowingTestService(items ...*InboxItem) *Service {
+func snapshotFollowingTestService(items ...*record.InboxItem) *Service {
 	s := withKnowledge(&Service{})
 	s.inbox.look().SetLoaded(true)
 	for _, it := range items {
@@ -41,40 +42,40 @@ func snapshotFollowingTestService(items ...*InboxItem) *Service {
 	return s
 }
 
-func snapshotFollowingFilterItems() []*InboxItem {
+func snapshotFollowingFilterItems() []*record.InboxItem {
 	at := time.Date(2026, 11, 13, 1, 0, 0, 0, time.UTC)
 	doneAt := at.Add(-time.Hour)
-	return []*InboxItem{
+	return []*record.InboxItem{
 		snapshotFollowingTestItem("waiting", NowWaiting, &at),
 		snapshotFollowingTestItem("ask", NowFollowUpAsk, nil),
 		snapshotFollowingTestItem("due", NowCheckDue, nil),
 		{
-			ID: "waiting-suggestion", Title: "等待中带着建议", Tier: TierAction,
-			Handling: &InboxHandling{State: HandlingWaiting}, Suggestion: &InboxSuggestion{Kind: SuggestReply},
+			ID: "waiting-suggestion", Title: "等待中带着建议", Tier: record.TierAction,
+			Handling: &InboxHandling{State: record.HandlingWaiting}, Suggestion: &record.InboxSuggestion{Kind: record.SuggestReply},
 			Follow: &InboxFollow{CheckAt: &at},
 		},
 		{
 			ID: "folded-waiting", Title: "已折叠", Tier: TierNoise,
-			Handling: &InboxHandling{State: HandlingWaiting}, Follow: &InboxFollow{CheckAt: &at},
+			Handling: &InboxHandling{State: record.HandlingWaiting}, Follow: &InboxFollow{CheckAt: &at},
 		},
 		{
-			ID: "done", Title: "已经了结", Tier: TierAction, DoneAt: &doneAt, DoneBy: "user",
-			Handling: &InboxHandling{State: HandlingWaiting},
+			ID: "done", Title: "已经了结", Tier: record.TierAction, DoneAt: &doneAt, DoneBy: "user",
+			Handling: &InboxHandling{State: record.HandlingWaiting},
 		},
 		{
-			ID: "looking", Title: "正在处理", Tier: TierAction,
-			Handling: &InboxHandling{State: HandlingLooking},
+			ID: "looking", Title: "正在处理", Tier: record.TierAction,
+			Handling: &InboxHandling{State: record.HandlingLooking},
 		},
 		{
-			ID: "needs", Title: "普通需要你", Tier: TierAction,
-			Handling: &InboxHandling{State: HandlingDone},
+			ID: "needs", Title: "普通需要你", Tier: record.TierAction,
+			Handling: &InboxHandling{State: record.HandlingDone},
 		},
 	}
 }
 
 // Only the three follow-up states enter the snapshot, and reading them never stamps or otherwise changes an item.
 func TestFollowingInboxItemsFiltersAndDoesNotMutate(t *testing.T) {
-	before := map[string]*InboxItem{}
+	before := map[string]*record.InboxItem{}
 	for _, it := range snapshotFollowingFilterItems() {
 		before[it.ID] = it
 	}

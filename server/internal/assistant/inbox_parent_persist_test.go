@@ -4,6 +4,8 @@ package assistant
 
 import (
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"net/http"
 	"testing"
 	"time"
@@ -44,7 +46,7 @@ func TestSetInboxParentWriteFailure(t *testing.T) {
 }
 
 // waitForItem polls until landed holds; landed nil waits for generation 2, which reveals two same-valued writes.
-func waitForItem(t *testing.T, h *inboxHub, id string, landed func(*InboxItem) bool) {
+func waitForItem(t *testing.T, h *inboxHub, id string, landed func(*record.InboxItem) bool) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
@@ -78,10 +80,10 @@ func storedParent(st *inboxMemStore, id string) string {
 func TestInboxRollbackSkipsReplacedItem(t *testing.T) {
 	for _, tc := range []struct {
 		name, id, method, path, body string
-		moved                        func(*InboxItem) bool
+		moved                        func(*record.InboxItem) bool
 	}{
-		{"parent", "b", "PUT", "/api/v1/inbox/b/parent", `{"kind":"inbox","id":"a"}`, func(it *InboxItem) bool { return it.Parent != nil }},
-		{"done", "s", "POST", "/api/v1/inbox/s/done", `{"done":true}`, func(it *InboxItem) bool { return it.DoneAt != nil }},
+		{"parent", "b", "PUT", "/api/v1/inbox/b/parent", `{"kind":"inbox","id":"a"}`, func(it *record.InboxItem) bool { return it.Parent != nil }},
+		{"done", "s", "POST", "/api/v1/inbox/s/done", `{"done":true}`, func(it *record.InboxItem) bool { return it.DoneAt != nil }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, st := newBulkFailHub(t)
@@ -145,18 +147,18 @@ func TestInboxBulkRollbackSkipsMovedItems(t *testing.T) {
 // A failed write must not rewind a newer state another request wrote on the same pointer while that request was
 // queued on b.saving — including two same-valued writes (two unlinks, two reopens), told apart by the generation.
 func TestInboxFailedWriteKeepsConcurrentRequest(t *testing.T) {
-	dismissed := func(it *InboxItem) bool { return it.DoneBy == "dismissed" }
+	dismissed := func(it *record.InboxItem) bool { return it.DoneBy == "dismissed" }
 	for _, tc := range []struct {
 		name, failID, firstMethod, firstPath, firstBody, secondMethod, secondPath, secondBody string
 		ids                                                                                   []string
 		seed                                                                                  func(h *inboxHub)
-		landed                                                                                func(*InboxItem) bool // nil: wait for generation 2 (same value twice)
+		landed                                                                                func(*record.InboxItem) bool // nil: wait for generation 2 (same value twice)
 		bulk                                                                                  bool
 		check                                                                                 func(t *testing.T, h *inboxHub)
 	}{
 		{"parent", "b", "PUT", "/api/v1/inbox/b/parent", `{"kind":"inbox","id":"a"}`,
 			"PUT", "/api/v1/inbox/b/parent", `{"kind":"inbox","id":"c"}`, []string{"a", "b", "c"}, nil,
-			func(it *InboxItem) bool { return it.Parent != nil && it.Parent.ID == "c" }, false,
+			func(it *record.InboxItem) bool { return it.Parent != nil && it.Parent.ID == "c" }, false,
 			func(t *testing.T, h *inboxHub) {
 				if p := h.Service.inbox.look().Items()["b"].Parent; p == nil || p.ID != "c" || storedParent(h.st, "b") != "c" {
 					t.Fatalf("parent c did not survive: memory=%+v row=%q", p, storedParent(h.st, "b"))
@@ -184,7 +186,7 @@ func TestInboxFailedWriteKeepsConcurrentRequest(t *testing.T) {
 		{"unlink", "b", "PUT", "/api/v1/inbox/b/parent", `null`,
 			"PUT", "/api/v1/inbox/b/parent", `null`, []string{"a", "b"},
 			func(h *inboxHub) {
-				h.Service.inbox.look().Items()["b"].Parent = &InboxParent{Kind: ParentInbox, ID: "a", By: ParentByUser}
+				h.Service.inbox.look().Items()["b"].Parent = &record.InboxParent{Kind: ledger.ParentInbox, ID: "a", By: ledger.ParentByUser}
 			},
 			nil, false, func(t *testing.T, h *inboxHub) {
 				if h.Service.inbox.look().Items()["b"].Parent != nil || storedParent(h.st, "b") != "" {

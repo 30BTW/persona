@@ -9,24 +9,25 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
-func inboxWakeSlotsListedCompatFixture(withDeferredAt, withWakeSlot, withDeferredPending bool) *InboxItem {
+func inboxWakeSlotsListedCompatFixture(withDeferredAt, withWakeSlot, withDeferredPending bool) *record.InboxItem {
 	at := time.Date(2026, time.November, 14, 10, 30, 0, 123000000, time.UTC)
 	retryAfter := at.Add(5 * time.Minute)
-	item := &InboxItem{
+	item := &record.InboxItem{
 		ID:        "listed-compat",
 		Source:    "example",
 		Kind:      KindDM,
 		Title:     "A public title",
 		Preview:   "A public preview",
 		Count:     3,
-		Tier:      TierAction,
+		Tier:      record.TierAction,
 		Last:      "position-1",
 		UpdatedAt: at,
-		Agent: &InboxAgent{
-			State:      AgentRunning,
+		Agent: &record.InboxAgent{
+			State:      record.AgentRunning,
 			Task:       "Review the update",
 			Reason:     "A reply is needed",
 			MachineID:  "server",
@@ -45,7 +46,7 @@ func inboxWakeSlotsListedCompatFixture(withDeferredAt, withWakeSlot, withDeferre
 	}
 	item.Agent.WakeSlot = withWakeSlot
 	if withDeferredPending {
-		item.Agent.Pending = []inboxNote{{
+		item.Agent.Pending = []record.InboxNote{{
 			Name:     "agent_stopped",
 			Text:     "The agent result",
 			Machine:  "server",
@@ -86,7 +87,7 @@ func TestInboxWakeSlotsListedCompatibilityPersistence(t *testing.T) {
 	if _, err := json.Marshal(listed); err != nil {
 		t.Fatal(err)
 	}
-	if failed := service.saveInbox(ctx, []*InboxItem{item}); len(failed) != 0 {
+	if failed := service.inbox.Save(ctx, []*record.InboxItem{item}); len(failed) != 0 {
 		t.Fatalf("save after listed sanitization failed: %v", failed)
 	}
 

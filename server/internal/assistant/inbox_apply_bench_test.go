@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/connector"
 )
 
@@ -18,9 +19,9 @@ func benchInbox(n int, now time.Time) *inboxBook {
 	done := now.Add(-time.Hour)
 	for i := range n {
 		at := now.Add(-time.Duration(i) * time.Minute)
-		chat := &InboxItem{ID: fmt.Sprintf("lark:%d", i), Source: "lark", UpdatedAt: at, Last: "m1",
+		chat := &record.InboxItem{ID: fmt.Sprintf("lark:%d", i), Source: "lark", UpdatedAt: at, Last: "m1",
 			Lark: &InboxLark{AccountID: 1 + i%2, FeedID: fmt.Sprintf("feed%d", i%(n/4))}}
-		thing := &InboxItem{ID: fmt.Sprintf("github:%d", i), Source: "github", UpdatedAt: at, Last: "m1",
+		thing := &record.InboxItem{ID: fmt.Sprintf("github:%d", i), Source: "github", UpdatedAt: at, Last: "m1",
 			Connector: &InboxConnector{Thread: fmt.Sprintf("thread%d", i%(n/4))}}
 		if i >= n/4 {
 			chat.DoneAt, thing.DoneAt = &done, &done
@@ -53,12 +54,12 @@ func BenchmarkInboxApply(b *testing.B) {
 	chats, threads := benchCollection(now)
 	b.Run("feishu", func(b *testing.B) {
 		for b.Loop() {
-			ib.applyMigrated("lark", chats, now)
+			ib.bare().ApplyMigrated("lark", chats, now)
 		}
 	})
 	b.Run("connector", func(b *testing.B) {
 		for b.Loop() {
-			ib.applyConnector("github", "GitHub", threads, now)
+			ib.bare().ApplyConnector("github", "GitHub", threads, now)
 		}
 	})
 }

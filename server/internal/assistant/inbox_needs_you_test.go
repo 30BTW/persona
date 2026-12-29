@@ -13,6 +13,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -75,20 +76,27 @@ func TestInboxNeedsYouToldToTheHub(t *testing.T) {
 	}
 
 	done := time.Now()
-	item := func(id string, change func(*InboxItem)) *InboxItem {
+	item := func(id string, change func(*record.InboxItem)) *record.InboxItem {
 		it := mailItem(id, "shop@example.com", "Shop")
 		change(it)
 		return it
 	}
-	items := []*InboxItem{
-		item("untriaged", func(*InboxItem) {}),                                                                         // counts: not triaged yet is "Needs you"
-		item("action", func(it *InboxItem) { it.Tier, it.Read = TierAction, true }),                                    // counts
-		item("connector", func(it *InboxItem) { it.Source, it.Mail, it.Connector = "github", nil, &InboxConnector{} }), // counts
-		item("failed", func(it *InboxItem) { it.Tier, it.Handling = TierFYI, &InboxHandling{State: HandlingFailed} }),  // counts
-		item("fyi", func(it *InboxItem) { it.Tier = TierFYI; it.Handoffs = []InboxHandoff{{SessionID: "test"}} }),
-		item("noise", func(it *InboxItem) { it.Tier = TierNoise }),
-		item("working", func(it *InboxItem) { it.Tier, it.Handling = TierAction, &InboxHandling{State: HandlingWaiting} }),
-		item("done", func(it *InboxItem) { it.Tier, it.DoneAt = TierAction, &done }),
+	items := []*record.InboxItem{
+		item("untriaged", func(*record.InboxItem) {}),                                                                         // counts: not triaged yet is "Needs you"
+		item("action", func(it *record.InboxItem) { it.Tier, it.Read = record.TierAction, true }),                             // counts
+		item("connector", func(it *record.InboxItem) { it.Source, it.Mail, it.Connector = "github", nil, &InboxConnector{} }), // counts
+		item("failed", func(it *record.InboxItem) {
+			it.Tier, it.Handling = record.TierFYI, &InboxHandling{State: HandlingFailed}
+		}), // counts
+		item("fyi", func(it *record.InboxItem) {
+			it.Tier = record.TierFYI
+			it.Handoffs = []InboxHandoff{{SessionID: "test"}}
+		}),
+		item("noise", func(it *record.InboxItem) { it.Tier = TierNoise }),
+		item("working", func(it *record.InboxItem) {
+			it.Tier, it.Handling = record.TierAction, &InboxHandling{State: record.HandlingWaiting}
+		}),
+		item("done", func(it *record.InboxItem) { it.Tier, it.DoneAt = record.TierAction, &done }),
 	}
 	s.inbox.Hold()
 	want := 0
@@ -102,7 +110,7 @@ func TestInboxNeedsYouToldToTheHub(t *testing.T) {
 	if want != 4 {
 		t.Fatalf("the list has %d items under Needs you, want 4", want)
 	}
-	s.saveInbox(context.Background(), items)
+	s.inbox.Save(context.Background(), items)
 	if got := waitNeedsYou(t, f, 2); !slices.Equal(got, []int{0, want}) {
 		t.Fatalf("after a change: told %v, want [0 %d]", got, want)
 	}

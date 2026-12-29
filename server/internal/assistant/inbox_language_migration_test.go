@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/source"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
@@ -54,7 +56,7 @@ func TestGoldenInboxMigrationModelRoutes(t *testing.T) {
 
 			h, calls = makeHub(`{"task_id":"todo_1","evidence":"Fix issue #42"}`)
 			it = goldenItems(t)["dm"]
-			it.Agent = &InboxAgent{State: AgentQueued}
+			it.Agent = &record.InboxAgent{State: record.AgentQueued}
 			h.Service.inbox.look().Items()[it.ID] = it
 			id, err := h.Service.judgeInboxTask(ctx, it, []prompts.InboxTask{{ID: "todo_1", Title: "Fix issue #42", Notes: "元の説明 #42", State: "active"}})
 			if err != nil || id != "todo_1" {
@@ -63,23 +65,24 @@ func TestGoldenInboxMigrationModelRoutes(t *testing.T) {
 			save("judge", onlyCall(t, calls()))
 
 			h, calls = makeHub(`{"state":"replied","reason":"result"}`)
-			how, _, _, _, answered := h.Service.askSettled(ctx, settleSnapshot{last: "100", title: "原題 #42", summary: "元の要約", context: "元の会話"}, []settleMsg{{Pos: "101", Text: "原文 reply", Mine: false, Sender: "Example sender", ReplyTo: "100", Thread: "topic_1"}})
-			if !answered || how != SettledOver {
+			asked, _ := source.SettlingOf(&record.InboxItem{Last: "100", Title: "原題 #42", Summary: "元の要約", Context: "元の会話", Lark: &InboxLark{}})
+			how, _, _, _, answered := h.Service.askSettled(ctx, asked, []settleMsg{{Pos: "101", Text: "原文 reply", Mine: false, Sender: "Example sender", ReplyTo: "100", Thread: "topic_1"}})
+			if !answered || how != source.SettledOver {
 				t.Fatalf("a model must not invent an owner reply: %q %v", how, answered)
 			}
 			save("settled", onlyCall(t, calls()))
 
 			h, calls = makeHub(`{"folders":{}}`)
 			h.Service.inbox.SetPathCfg(ledger.NewPathConfig(true, "既存のルール"))
-			it = &InboxItem{ID: "mail:1", Kind: KindMail, Title: "原題 #42", Context: "original", Summary: "元の要約", Preview: "原文", Last: "9", UpdatedAt: time.Now()}
+			it = &record.InboxItem{ID: "mail:1", Kind: record.KindMail, Title: "原題 #42", Context: "original", Summary: "元の要約", Preview: "原文", Last: "9", UpdatedAt: time.Now()}
 			h.Service.inbox.look().Items()[it.ID] = it
-			if err := h.Service.fileBatch(ctx, []*InboxItem{it}); err != nil {
+			if err := h.Service.fileBatch(ctx, []string{it.ID}); err != nil {
 				t.Fatal(err)
 			}
 			save("folders", onlyCall(t, calls()))
 
 			h, calls = makeHub(`{"title":"result"}`)
-			it = &InboxItem{ID: "mail:1", Kind: KindMail, Title: "原題 #42", Summary: "元の要約", Preview: "原文", Last: "9", MergedFrom: []InboxMergeRef{{ID: "mail:2"}}}
+			it = &record.InboxItem{ID: "mail:1", Kind: record.KindMail, Title: "原題 #42", Summary: "元の要約", Preview: "原文", Last: "9", MergedFrom: []InboxMergeRef{{ID: "mail:2"}}}
 			h.Service.inbox.look().Items()[it.ID] = it
 			h.Service.rewriteMergedTitle(ctx, it.ID)
 			save("merge_title", onlyCall(t, calls()))
@@ -100,11 +103,11 @@ func TestGoldenInboxMigrationProcessingAndNotes(t *testing.T) {
 			it := goldenItems(t)["dm"]
 			it.Recap = "保存済みの要約 #42"
 			it.Agent.Lost = []string{"lost-session"}
-			it.Agent.Pending = []inboxNote{{Name: prompts.NoteHandback, Text: "元の確定指示", Edited: true}}
+			it.Agent.Pending = []record.InboxNote{{Name: prompts.NoteHandback, Text: "元の確定指示", Edited: true}}
 			a := h.Service.inbox.inboxAgentForIn(it, "Example owner", &prompts.InboxTask{ID: "todo_1", Title: "Original task", State: "active"}, 1, time.UTC, language)
 			a.KB = &prompts.KBContext{ChatName: "元の名前", ChatID: "chat_1", Summary: "Original <source>summary</source>"}
 			golden(t, "inbox_migration.processing."+name, prompts.RenderInboxAgent(a))
-			for _, n := range []inboxNote{
+			for _, n := range []record.InboxNote{
 				{Name: prompts.NoteNewMessages, Context: "元のメッセージ"},
 				{Name: prompts.NoteSent, Text: "原文 sent", Edited: true},
 				{Name: prompts.NoteRejected, Text: "原文 rejected"},
@@ -131,7 +134,7 @@ func TestInboxMigrationDeliveryUsesCurrentLanguage(t *testing.T) {
 		t.Run(locale, func(t *testing.T) {
 			h, _, it := handledHub(t)
 			h.f.hello.Locale = locale
-			it.Agent.Pending = []inboxNote{{Name: prompts.NoteHandback, Text: "原文 confirmed", Edited: true}}
+			it.Agent.Pending = []record.InboxNote{{Name: prompts.NoteHandback, Text: "原文 confirmed", Edited: true}}
 			it.Recap = "original saved recap"
 			h.Service.deliverNotes(t.Context(), it)
 			notices := h.f.sentToAgents()
@@ -147,7 +150,7 @@ func TestInboxMigrationDeliveryUsesCurrentLanguage(t *testing.T) {
 			}
 			// Turn tokens are random; goldens cover the same note without that transport wrapper.
 			h.f.hello.Locale = "en"
-			it.Agent.Pending = append(it.Agent.Pending, inboxNote{Name: prompts.NoteSelfRead})
+			it.Agent.Pending = append(it.Agent.Pending, record.InboxNote{Name: prompts.NoteSelfRead})
 			h.Service.deliverNotes(t.Context(), it)
 			notices = h.f.sentToAgents()
 			if !strings.Contains(notices[len(notices)-1], "read this matter's latest messages") {
@@ -179,7 +182,7 @@ func TestGoldenInboxMigrationHandoffDelivery(t *testing.T) {
 			if prompts.ParseInjected(text) != nil {
 				t.Fatal("authored handoff inferred as notice")
 			}
-			note := renderHandoffNoteIn(inboxNote{Name: prompts.NoteSent, Text: "元の返信", Edited: true}, "Example owner", it.ID, it.Title, answerLanguage(locale))
+			note := renderHandoffNoteIn(record.InboxNote{Name: prompts.NoteSent, Text: "元の返信", Edited: true}, "Example owner", it.ID, it.Title, answerLanguage(locale))
 			golden(t, "inbox_migration.handoff_note."+locale, note)
 			in := prompts.ParseInjected(note)
 			if in == nil || in.State != "inbox" || in.Title != it.Title {
@@ -213,7 +216,7 @@ func TestInboxMigrationStartsWithOwnerLanguage(t *testing.T) {
 			h.enableTwin()
 			h.f.hello.Locale = locale
 			it := actionItem("x", time.Now())
-			it.Agent = &InboxAgent{State: AgentQueued, Task: "Original task #42"}
+			it.Agent = &record.InboxAgent{State: record.AgentQueued, Task: "Original task #42"}
 			h.Service.inbox.look().Items()[it.ID] = it
 			h.Service.startInboxAgents(t.Context(), InboxAgentConfig{Enabled: true})
 			text, _ := h.f.lastSend(t)["text"].(string)

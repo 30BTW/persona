@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 )
 
@@ -12,21 +13,21 @@ func TestInboxStatus(t *testing.T) {
 	done := time.Now()
 	cases := []struct {
 		name string
-		it   assistant.InboxItem
+		it   record.InboxItem
 		want string
 	}{
-		{"untriaged", assistant.InboxItem{}, assistant.StatusAction},
-		{"fyi", assistant.InboxItem{Tier: assistant.TierFYI}, assistant.StatusFYI},
-		{"noise", assistant.InboxItem{Tier: assistant.TierNoise, Handling: &assistant.InboxHandling{State: assistant.HandlingLooking}}, assistant.StatusNoise},
-		{"looking", assistant.InboxItem{Tier: assistant.TierAction, Handling: &assistant.InboxHandling{State: assistant.HandlingLooking}}, assistant.StatusWorking},
-		{"urgent looking", assistant.InboxItem{Tier: assistant.TierAction, Urgent: true, Handling: &assistant.InboxHandling{State: assistant.HandlingLooking}}, assistant.StatusAction},
-		{"agent", assistant.InboxItem{Tier: assistant.TierAction, Handling: &assistant.InboxHandling{State: assistant.HandlingAgent}}, assistant.StatusWorking},
-		{"waiting", assistant.InboxItem{Tier: assistant.TierAction, Urgent: true, Handling: &assistant.InboxHandling{State: assistant.HandlingWaiting}}, assistant.StatusWorking},
-		{"urgent supervisor follow", assistant.InboxItem{Tier: assistant.TierAction, Urgent: true, Last: "one", ExternalRouteOf: "one", ExternalAsked: "event", Handling: &assistant.InboxHandling{State: assistant.HandlingWaiting}}, assistant.StatusAction},
-		{"failed", assistant.InboxItem{Tier: assistant.TierAction, Handling: &assistant.InboxHandling{State: assistant.HandlingFailed}}, assistant.StatusAction},
-		{"suggestion", assistant.InboxItem{Tier: assistant.TierAction, Handling: &assistant.InboxHandling{State: assistant.HandlingDone}, Suggestion: &assistant.InboxSuggestion{Kind: assistant.SuggestReply}}, assistant.StatusAction},
-		{"conclusion", assistant.InboxItem{Tier: assistant.TierFYI, Handling: &assistant.InboxHandling{State: assistant.HandlingDone}, Suggestion: &assistant.InboxSuggestion{Kind: assistant.SuggestConclusion}}, assistant.StatusFYI},
-		{"done", assistant.InboxItem{Tier: assistant.TierAction, DoneAt: &done}, ""},
+		{"untriaged", record.InboxItem{}, assistant.StatusAction},
+		{"fyi", record.InboxItem{Tier: record.TierFYI}, assistant.StatusFYI},
+		{"noise", record.InboxItem{Tier: assistant.TierNoise, Handling: &assistant.InboxHandling{State: record.HandlingLooking}}, record.StatusNoise},
+		{"looking", record.InboxItem{Tier: record.TierAction, Handling: &assistant.InboxHandling{State: record.HandlingLooking}}, assistant.StatusWorking},
+		{"urgent looking", record.InboxItem{Tier: record.TierAction, Urgent: true, Handling: &assistant.InboxHandling{State: record.HandlingLooking}}, assistant.StatusAction},
+		{"agent", record.InboxItem{Tier: record.TierAction, Handling: &assistant.InboxHandling{State: record.HandlingAgent}}, assistant.StatusWorking},
+		{"waiting", record.InboxItem{Tier: record.TierAction, Urgent: true, Handling: &assistant.InboxHandling{State: record.HandlingWaiting}}, assistant.StatusWorking},
+		{"urgent supervisor follow", record.InboxItem{Tier: record.TierAction, Urgent: true, Last: "one", ExternalRouteOf: "one", ExternalAsked: "event", Handling: &assistant.InboxHandling{State: record.HandlingWaiting}}, assistant.StatusAction},
+		{"failed", record.InboxItem{Tier: record.TierAction, Handling: &assistant.InboxHandling{State: assistant.HandlingFailed}}, assistant.StatusAction},
+		{"suggestion", record.InboxItem{Tier: record.TierAction, Handling: &assistant.InboxHandling{State: record.HandlingDone}, Suggestion: &record.InboxSuggestion{Kind: record.SuggestReply}}, assistant.StatusAction},
+		{"conclusion", record.InboxItem{Tier: record.TierFYI, Handling: &assistant.InboxHandling{State: record.HandlingDone}, Suggestion: &record.InboxSuggestion{Kind: assistant.SuggestConclusion}}, assistant.StatusFYI},
+		{"done", record.InboxItem{Tier: record.TierAction, DoneAt: &done}, ""},
 	}
 	for _, c := range cases {
 		handlingState := ""
@@ -36,7 +37,7 @@ func TestInboxStatus(t *testing.T) {
 		}
 		open := c.it.DoneAt == nil && c.it.MergedInto == ""
 		externalReview := c.it.Last != "" && c.it.ExternalRouteOf == c.it.Last && c.it.ExternalAsked != ""
-		urgent := c.it.Urgent && (handlingState != assistant.HandlingWaiting || externalReview)
+		urgent := c.it.Urgent && (handlingState != record.HandlingWaiting || externalReview)
 		hasSuggestion := c.it.Suggestion != nil
 		suggestionKind := ""
 		if hasSuggestion {

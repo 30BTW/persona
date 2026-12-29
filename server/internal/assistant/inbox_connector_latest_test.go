@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
@@ -32,7 +33,7 @@ func TestConnectorChatTriageSeparatesLatestFromStaleHistory(t *testing.T) {
 		At:      now, Last: "om_new_25957", CanReply: true,
 	}
 	h.Service.inbox.Hold()
-	h.Service.inbox.applyConnector("larkx", "LarkX", []connector.InboxThing{thing}, now)
+	h.Service.inbox.bare().ApplyConnector("larkx", "LarkX", []connector.InboxThing{thing}, now)
 	it := openItems(h)[0]
 	h.Service.inbox.Release()
 
@@ -62,7 +63,7 @@ func TestConnectorChatTriageSeparatesLatestFromStaleHistory(t *testing.T) {
 	if strings.Contains(user[:contextIdx], "deploy filter from yesterday") {
 		t.Fatalf("stale history leaked into the Latest/type section:\n%s", user[:contextIdx])
 	}
-	if it.Tier != TierAction || it.TriagedAt != "om_new_25957" {
+	if it.Tier != record.TierAction || it.TriagedAt != "om_new_25957" {
 		t.Fatalf("verdict not saved for the newest message: tier=%q rev=%q", it.Tier, it.TriagedAt)
 	}
 }
@@ -88,7 +89,7 @@ func TestConnectorChatLatestEligibility(t *testing.T) {
 		{"gateway dm without connector", "", KindDM, "history", "", "newest", false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			it := &InboxItem{Source: tc.source, Kind: tc.kind, Preview: tc.preview, Context: tc.context, Sender: tc.sender}
+			it := &record.InboxItem{Source: tc.source, Kind: tc.kind, Preview: tc.preview, Context: tc.context, Sender: tc.sender}
 			if tc.source != "" || tc.kind != "" {
 				it.Connector = &InboxConnector{}
 			}

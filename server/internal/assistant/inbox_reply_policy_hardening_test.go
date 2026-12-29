@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -40,12 +41,12 @@ func TestInboxReplyPolicyClassifiesTwinFirstFYIBeforeQueue(t *testing.T) {
 		c.ReplyPolicy = replyPolicyTestConfig()
 	})
 	it := actionItem("lark:queued:twin-first-fyi", time.Now())
-	it.Source, it.Tier, it.TriagedAt = "lark", TierFYI, it.Last
+	it.Source, it.Tier, it.TriagedAt = "lark", record.TierFYI, it.Last
 	it.Lark = &InboxLark{FeedID: "synthetic-fyi-chat", IsGroup: true}
 	h.Service.inbox.look().Items()[it.ID] = it
 	h.Service.inbox.handing.Lock()
 	t.Cleanup(h.Service.inbox.handing.Unlock)
-	setPolicyFor(t, h, InboxPolicy{Source: "lark", Tag: "chat", Value: "synthetic-fyi-chat", Twin: TwinFirst})
+	setPolicyFor(t, h, ledger.InboxPolicy{Source: "lark", Tag: "chat", Value: "synthetic-fyi-chat", Twin: TwinFirst})
 	h.Service.handPass(context.Background())
 	if replyPolicyTestCategory(it) != "no_reply" || replyPolicyTestRoute(it) != "no_reply" || replyPolicyTestContentVersion(it) != record.ReplyPolicyContentVersion(it) {
 		t.Fatalf("TwinFirst FYI remained unclassifiable: %+v", it)
@@ -60,7 +61,7 @@ func TestInboxReplyPolicyClassifiesTwinFirstFYIBeforeQueue(t *testing.T) {
 }
 
 func TestInboxReplySuggestionSendGate(t *testing.T) {
-	newDraft := func(t *testing.T) (*inboxHub, *extensionLark, *InboxItem) {
+	newDraft := func(t *testing.T) (*inboxHub, *extensionLark, *record.InboxItem) {
 		h, lark, it := handledHub(t)
 		h.in.model = fakeModel(t, `{"category":"ordinary_coordination"}`)
 		h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = replyPolicyTestConfig() })
@@ -91,9 +92,9 @@ func TestInboxReplySuggestionSendGate(t *testing.T) {
 	})
 	for _, tc := range []struct {
 		name   string
-		mutate func(*InboxItem)
+		mutate func(*record.InboxItem)
 	}{
-		{"legacy draft has no category", func(it *InboxItem) {
+		{"legacy draft has no category", func(it *record.InboxItem) {
 			{
 				replyPolicyTestSetCategory(it, "")
 				replyPolicyTestSetRoute(it, "")
@@ -107,13 +108,13 @@ func TestInboxReplySuggestionSendGate(t *testing.T) {
 				replyPolicyTestSetPolicyRevision(it.Suggestion, "")
 			}
 		}},
-		{"policy revision changed", func(it *InboxItem) {
+		{"policy revision changed", func(it *record.InboxItem) {
 			{
 				replyPolicyTestSetPolicyRevision(it, "test-v2")
 			}
 		}},
-		{"content changed", func(it *InboxItem) { it.Last = "newer-content" }},
-		{"route is no longer owner draft", func(it *InboxItem) {
+		{"content changed", func(it *record.InboxItem) { it.Last = "newer-content" }},
+		{"route is no longer owner draft", func(it *record.InboxItem) {
 			{
 				replyPolicyTestSetCategory(it, "technical_qa")
 				replyPolicyTestSetRoute(it, "bot")
@@ -290,7 +291,7 @@ func TestInboxReplySuggestionSendGate(t *testing.T) {
 		{
 			replyPolicyTestSetContentVersion(old, "synthetic-previous-content-version")
 		}
-		proof := &InboxSuggestionAttempt{Version: 0, Status: suggestionUnknown, Text: g.Text, ClientID: namedClientID("same synthetic send"),
+		proof := &record.InboxSuggestionAttempt{Version: 0, Status: record.SuggestionUnknown, Text: g.Text, ClientID: namedClientID("same synthetic send"),
 			Proposal: old, Target: record.SuggestionReplyTarget(it)}
 		it.KeepSuggestionAttempt(proof)
 		if _, err := h.Service.actOnSuggestion(context.Background(), it.ID, suggestionReq{Version: 1, Action: suggestConfirm}, true); err == nil {
@@ -300,7 +301,7 @@ func TestInboxReplySuggestionSendGate(t *testing.T) {
 			t.Fatalf("policy snapshot change defeated send-once protection: %+v", lark.got)
 		}
 		a := record.SuggestionAttempt(it, 1)
-		if a == nil || a.ClientID != proof.ClientID || a.Status != suggestionUnknown {
+		if a == nil || a.ClientID != proof.ClientID || a.Status != record.SuggestionUnknown {
 			t.Fatalf("uncertain receipt was not inherited: %+v", a)
 		}
 	})
@@ -402,10 +403,10 @@ func TestInboxReplyPolicyOnDemandDraftGate(t *testing.T) {
 			if changed.CompareAndSwap(false, true) {
 				h.Service.inbox.Hold()
 				now := time.Now().UTC()
-				g := &InboxSuggestion{Version: 1, Kind: SuggestReply, Text: "Newer draft from another device", At: now, SourceOf: record.SuggestionReplyTarget(it)}
+				g := &record.InboxSuggestion{Version: 1, Kind: record.SuggestReply, Text: "Newer draft from another device", At: now, SourceOf: record.SuggestionReplyTarget(it)}
 				record.SnapshotReplyPolicy(g, it, replyPolicyTestConfig())
 				it.SuggestSeq, it.Suggestion = 1, g
-				it.SetHandling(HandlingDone, "", now)
+				it.SetHandling(record.HandlingDone, "", now)
 				h.Service.inbox.Release()
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"content": []any{map[string]any{"type": "text", "text": "Stale on-demand draft"}}})
@@ -640,7 +641,7 @@ func TestInboxReplyPolicyDraftFailedWriteWithoutRollbackDoesNotReturnText(t *tes
 	if err == nil || text != "" {
 		t.Fatalf("unpersisted intact mirror returned a successful draft: text=%q err=%v", text, err)
 	}
-	if !errors.Is(err, errInboxNotPersisted) {
+	if !errors.Is(err, ledger.ErrNotPersisted) {
 		t.Fatalf("unpersisted intact mirror returned the wrong persistence error: %v", err)
 	}
 }
@@ -661,7 +662,7 @@ func TestInboxReplyPolicyDraftDoesNotReturnReplacedText(t *testing.T) {
 	st := replyPolicyDraftReplacement(h.st, func() {
 		h.Service.inbox.Hold()
 		it.Suggestion = nil
-		it.Agent.State, it.Agent.Draft = AgentSkipped, ""
+		it.Agent.State, it.Agent.Draft = record.AgentSkipped, ""
 		h.Service.inbox.Release()
 	})
 	h.Service.setStore(func() Store { return st })
@@ -675,7 +676,7 @@ func TestInboxReplyPolicyMergedContextInvalidatesDraft(t *testing.T) {
 	h, lark, it := handledHub(t)
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = replyPolicyTestConfig() })
 	// A full survivor used to clip the entire appended member away, leaving both the text and its authorization hash unchanged.
-	it.Context = strings.Repeat("s", mergeCtxMax)
+	it.Context = strings.Repeat("s", record.MergeCtxMax)
 	{
 		replyPolicyTestSetCategory(it, "ordinary_coordination")
 		replyPolicyTestSetRoute(it, "owner_draft")
@@ -691,7 +692,7 @@ func TestInboxReplyPolicyMergedContextInvalidatesDraft(t *testing.T) {
 	member.Context = "Synthetic request to approve access and authorize a restricted permission change"
 	h.Service.inbox.Hold()
 	h.Service.inbox.look().Items()[member.ID] = member
-	survivor, _ := h.Service.inbox.Merge([]*InboxItem{it, member}, time.Now())
+	survivor, _ := h.Service.inbox.Merge([]*record.InboxItem{it, member}, time.Now())
 	h.Service.inbox.Release()
 	if survivor != it || it.Last != oldLast {
 		t.Fatalf("test merge unexpectedly changed the survivor or Last: %+v", it)
@@ -730,7 +731,7 @@ func TestInboxReplyPolicyMergePropagatesTruncation(t *testing.T) {
 		member.ReplyContextTruncated = true
 		h.Service.inbox.Hold()
 		h.Service.inbox.look().Items()[member.ID] = member
-		h.Service.inbox.Merge([]*InboxItem{it, member}, time.Now())
+		h.Service.inbox.Merge([]*record.InboxItem{it, member}, time.Now())
 		h.Service.inbox.Release()
 		if !it.ReplyContextTruncated {
 			t.Error("merging an already-truncated member with identical context dropped its truncation boundary")
@@ -745,7 +746,7 @@ func TestInboxReplyPolicyMergePropagatesTruncation(t *testing.T) {
 	t.Run("pre-upgrade clipped merged row", func(t *testing.T) {
 		h, _, it := handledHub(t)
 		h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = replyPolicyTestConfig() })
-		it.Context = strings.Repeat("s", mergeCtxMax)
+		it.Context = strings.Repeat("s", record.MergeCtxMax)
 		it.ReplyContextTruncated = false // a row clipped before this persistent field existed
 		member := actionItem("lark:pre-upgrade-clipped-member", it.UpdatedAt.Add(-time.Second))
 		member.Source = "lark"

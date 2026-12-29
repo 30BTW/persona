@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/task/links"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
@@ -159,7 +160,7 @@ func TestStartedPlanEditBroadcastsOnlyChanges(t *testing.T) {
 	}
 }
 
-func seedInboxRow(t *testing.T, store *repositorystore.Store, it assistant.InboxItem) {
+func seedInboxRow(t *testing.T, store *repositorystore.Store, it record.InboxItem) {
 	t.Helper()
 	raw, err := json.Marshal(it)
 	if err != nil {
@@ -170,12 +171,12 @@ func seedInboxRow(t *testing.T, store *repositorystore.Store, it assistant.Inbox
 	}
 }
 
-func loadPersistedInboxRow(t *testing.T, database *db.DB, id string) assistant.InboxItem {
+func loadPersistedInboxRow(t *testing.T, database *db.DB, id string) record.InboxItem {
 	t.Helper()
-	var found assistant.InboxItem
+	var found record.InboxItem
 	ok := false
 	if err := database.InboxItems(t.Context(), time.Time{}, func(raw []byte) error {
-		var it assistant.InboxItem
+		var it record.InboxItem
 		if err := json.Unmarshal(raw, &it); err != nil {
 			return err
 		}
@@ -276,13 +277,13 @@ func TestInboxSuggestFollowTargetsAndValidation(t *testing.T) {
 	}
 
 	itemID := "lark:chat_follow:1"
-	seedInboxRow(t, store, assistant.InboxItem{
+	seedInboxRow(t, store, record.InboxItem{
 		ID: itemID, Source: "lark", Kind: assistant.KindDM, Title: "Follow validation",
 		Summary: "Wait for task", Context: "Please update me when ready",
-		Tier: assistant.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
+		Tier: record.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
 		Lark:     &assistant.InboxLark{AccountID: 1, FeedID: "chat_follow", StartPosition: "1"},
-		Agent:    &assistant.InboxAgent{State: assistant.AgentFailed, Error: "start"},
-		Handling: &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingFailed, Error: "start"},
+		Agent:    &record.InboxAgent{State: assistant.AgentFailed, Error: "start"},
+		Handling: &assistant.InboxHandling{Owner: record.HandlingOwner, State: assistant.HandlingFailed, Error: "start"},
 	})
 	if _, _, _, err := taskapp.PersistGovernedInboxLink(ctx, store, "task_open_conf", itemID, "lark", "Follow validation", "", "",
 		links.SourceKindManual(), links.AuthorityExplicit(), links.ConfidenceNone(), now); err != nil {
@@ -301,7 +302,7 @@ func TestInboxSuggestFollowTargetsAndValidation(t *testing.T) {
 		sessionCh:   make(chan sessionSendRecord, 8),
 	}
 	svc := newService(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
-	request[assistant.InboxItem](t, svc, "POST", "/api/v1/inbox/"+itemID+"/retry", "full", map[string]any{}, 200)
+	request[record.InboxItem](t, svc, "POST", "/api/v1/inbox/"+itemID+"/retry", "full", map[string]any{}, 200)
 	var firstPrompt string
 	select {
 	case firstPrompt = <-hub.sentCh:
@@ -309,9 +310,9 @@ func TestInboxSuggestFollowTargetsAndValidation(t *testing.T) {
 		t.Fatal("timed out waiting for twin startup")
 	}
 	turn := processingTurnRe.FindStringSubmatch(firstPrompt)[1]
-	var detail assistant.InboxItem
+	var detail record.InboxItem
 	waitUntil(t, "twin session recorded", func() bool {
-		detail = request[assistant.InboxItem](t, svc, "GET", "/api/v1/inbox/"+itemID, "full", nil, 200)
+		detail = request[record.InboxItem](t, svc, "GET", "/api/v1/inbox/"+itemID, "full", nil, 200)
 		return detail.Agent != nil && detail.Agent.SessionID != ""
 	})
 	sid := detail.Agent.SessionID
@@ -452,61 +453,61 @@ func TestTaskTerminalEndToEndPathsAndGovernance(t *testing.T) {
 	}
 
 	// Path A: non-replyable item WITH an idle twin session -> 0 LLM deterministic archive + NoteClosed (NOT skipped!).
-	seedInboxRow(t, store, assistant.InboxItem{
+	seedInboxRow(t, store, record.InboxItem{
 		ID: "item:path_a", Source: "example", Kind: assistant.KindBot, Title: "Bot notice",
-		Tier: assistant.TierFYI, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
-		Agent:    &assistant.InboxAgent{State: assistant.AgentSkipped, MachineID: "dev-box", SessionID: "sess_path_a", TodoID: "t_path_a", Of: "1"},
-		Handling: &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingWaiting},
+		Tier: record.TierFYI, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
+		Agent:    &record.InboxAgent{State: record.AgentSkipped, MachineID: "dev-box", SessionID: "sess_path_a", TodoID: "t_path_a", Of: "1"},
+		Handling: &assistant.InboxHandling{Owner: record.HandlingOwner, State: record.HandlingWaiting},
 		Follow:   &assistant.InboxFollow{TargetKind: w.FollowTargetTask, TaskID: "t_path_a", CheckAt: &checkAt},
 	})
 	// Path B: replyable DM (CanReply=true via Connector.CanReply) with explicit task follow + idle twin -> WakeTwinOnce.
-	seedInboxRow(t, store, assistant.InboxItem{
+	seedInboxRow(t, store, record.InboxItem{
 		ID: "item:path_b", Source: "github", Kind: assistant.KindDM, Title: "User asked for fix",
-		Tier: assistant.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
+		Tier: record.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
 		Connector: &assistant.InboxConnector{Thread: "org/repo#10", CanReply: true},
-		Agent:     &assistant.InboxAgent{State: assistant.AgentSkipped, MachineID: "dev-box", SessionID: "sess_path_b", TodoID: "t_path_b", Of: "1"},
-		Handling:  &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingWaiting},
+		Agent:     &record.InboxAgent{State: record.AgentSkipped, MachineID: "dev-box", SessionID: "sess_path_b", TodoID: "t_path_b", Of: "1"},
+		Handling:  &assistant.InboxHandling{Owner: record.HandlingOwner, State: record.HandlingWaiting},
 		Follow:    &assistant.InboxFollow{TargetKind: w.FollowTargetTask, TaskID: "t_path_b", Who: "Ship login fix", Next: "Reply with PR link", CheckAt: &checkAt},
 	})
 	// Path C: replyable item with NO twin session and historical Checks=3 -> SurfaceOwnerDue resets Checks=0 (NowCheckDue, NOT NowFollowUpAsk).
-	seedInboxRow(t, store, assistant.InboxItem{
+	seedInboxRow(t, store, record.InboxItem{
 		ID: "item:path_c", Source: "github", Kind: assistant.KindDM, Title: "Customer inquiry",
-		Tier: assistant.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
+		Tier: record.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
 		Connector: &assistant.InboxConnector{Thread: "org/repo#11", CanReply: true},
-		Agent:     &assistant.InboxAgent{State: assistant.AgentSkipped, TodoID: "t_path_c"},
-		Handling:  &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingWaiting},
+		Agent:     &record.InboxAgent{State: record.AgentSkipped, TodoID: "t_path_c"},
+		Handling:  &assistant.InboxHandling{Owner: record.HandlingOwner, State: record.HandlingWaiting},
 		Follow:    &assistant.InboxFollow{TargetKind: w.FollowTargetTask, TaskID: "t_path_c", Who: "Prepare customer answer", Checks: 3, CheckAt: &checkAt},
 	})
 	// Cancelled & failed_start items with explicit task follow + no twin -> SurfaceOwnerDue (NEVER archived!).
-	seedInboxRow(t, store, assistant.InboxItem{
+	seedInboxRow(t, store, record.InboxItem{
 		ID: "item:cancel_due", Source: "example", Kind: assistant.KindBot, Title: "Waiting on cancelled task",
-		Tier: assistant.TierFYI, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
-		Handling: &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingWaiting},
+		Tier: record.TierFYI, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
+		Handling: &assistant.InboxHandling{Owner: record.HandlingOwner, State: record.HandlingWaiting},
 		Follow:   &assistant.InboxFollow{TargetKind: w.FollowTargetTask, TaskID: "t_cancel", CheckAt: &checkAt},
 	})
-	seedInboxRow(t, store, assistant.InboxItem{
+	seedInboxRow(t, store, record.InboxItem{
 		ID: "item:fail_wake", Source: "github", Kind: assistant.KindDM, Title: "Waiting on failed task",
-		Tier: assistant.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
+		Tier: record.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
 		Connector: &assistant.InboxConnector{Thread: "org/repo#12", CanReply: true},
-		Agent:     &assistant.InboxAgent{State: assistant.AgentSkipped, MachineID: "dev-box", SessionID: "sess_fail", TodoID: "t_fail", Of: "1"},
-		Handling:  &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingWaiting},
+		Agent:     &record.InboxAgent{State: record.AgentSkipped, MachineID: "dev-box", SessionID: "sess_fail", TodoID: "t_fail", Of: "1"},
+		Handling:  &assistant.InboxHandling{Owner: record.HandlingOwner, State: record.HandlingWaiting},
 		Follow:    &assistant.InboxFollow{TargetKind: w.FollowTargetTask, TaskID: "t_fail", CheckAt: &checkAt},
 	})
 	// In-flight item (HandlingLooking) -> defers without stamping dedup or closing live turn.
-	seedInboxRow(t, store, assistant.InboxItem{
+	seedInboxRow(t, store, record.InboxItem{
 		ID: "item:inflight", Source: "example", Kind: assistant.KindBot, Title: "Active turn",
-		Tier: assistant.TierFYI, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
-		Agent:    &assistant.InboxAgent{State: assistant.AgentRunning, MachineID: "dev-box", SessionID: "sess_inflight", TodoID: "t_inflight", Of: "1"},
-		Handling: &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingLooking},
+		Tier: record.TierFYI, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
+		Agent:    &record.InboxAgent{State: record.AgentRunning, MachineID: "dev-box", SessionID: "sess_inflight", TodoID: "t_inflight", Of: "1"},
+		Handling: &assistant.InboxHandling{Owner: record.HandlingOwner, State: record.HandlingLooking},
 	})
 	// Governance items: suggested and rejected links must NEVER trigger Path A, B, or C.
-	seedInboxRow(t, store, assistant.InboxItem{
+	seedInboxRow(t, store, record.InboxItem{
 		ID: "item:gov_sugg", Source: "example", Kind: assistant.KindBot, Title: "Suggested only",
-		Tier: assistant.TierFYI, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
+		Tier: record.TierFYI, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
 	})
-	seedInboxRow(t, store, assistant.InboxItem{
+	seedInboxRow(t, store, record.InboxItem{
 		ID: "item:gov_rej", Source: "example", Kind: assistant.KindBot, Title: "Rejected only",
-		Tier: assistant.TierFYI, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
+		Tier: record.TierFYI, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
 	})
 
 	for _, pair := range [][2]string{
@@ -559,12 +560,12 @@ func TestTaskTerminalEndToEndPathsAndGovernance(t *testing.T) {
 		t.Fatalf("path A left pending notes on idle twin session: %+v", gotA.Agent.Pending)
 	}
 	// Listed view must NOT expose TaskEventMarks.
-	listedA := request[assistant.InboxItem](t, svc, "GET", "/api/v1/inbox/item:path_a", "full", nil, 200)
+	listedA := request[record.InboxItem](t, svc, "GET", "/api/v1/inbox/item:path_a", "full", nil, 200)
 	if len(listedA.TaskEventMarks) != 0 {
 		t.Fatalf("TaskEventMarks leaked to wire: %+v", listedA.TaskEventMarks)
 	}
 	// Reopen item:path_a manually; a repeat pass must NOT re-archive it (SettledOf guard).
-	request[assistant.InboxItem](t, svc, "POST", "/api/v1/inbox/item:path_a/done", "full", map[string]any{"done": false}, 200)
+	request[record.InboxItem](t, svc, "POST", "/api/v1/inbox/item:path_a/done", "full", map[string]any{"done": false}, 200)
 
 	// 2. Complete t_path_b -> live edge hook wakes sess_path_b ONCE with sanitized NoteTaskEvent.
 	request[map[string]any](t, svc, "PATCH", "/api/v1/todos/t_path_b", "full", map[string]any{"done": true}, 200)
@@ -586,7 +587,7 @@ func TestTaskTerminalEndToEndPathsAndGovernance(t *testing.T) {
 	// 3. Complete t_path_c -> Path C resets Follow.Checks from 3 to 0 and surfaces NowCheckDue (NOT NowFollowUpAsk).
 	request[map[string]any](t, svc, "PATCH", "/api/v1/todos/t_path_c", "full", map[string]any{"done": true}, 200)
 	waitUntil(t, "path C surfaced check_due", func() bool {
-		gotC := request[assistant.InboxItem](t, svc, "GET", "/api/v1/inbox/item:path_c", "full", nil, 200)
+		gotC := request[record.InboxItem](t, svc, "GET", "/api/v1/inbox/item:path_c", "full", nil, 200)
 		return gotC.Now == assistant.NowCheckDue && gotC.Follow != nil && gotC.Follow.Due && gotC.Follow.CheckAt == nil && gotC.Follow.Checks == 0
 	})
 
@@ -606,7 +607,7 @@ func TestTaskTerminalEndToEndPathsAndGovernance(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitUntil(t, "handPass settles t_cancel and t_fail", func() bool {
-		cancelView := request[assistant.InboxItem](t, svc, "GET", "/api/v1/inbox/item:cancel_due", "full", nil, 200)
+		cancelView := request[record.InboxItem](t, svc, "GET", "/api/v1/inbox/item:cancel_due", "full", nil, 200)
 		return cancelView.Now == assistant.NowCheckDue && len(hub.sendsFor("sess_fail")) == 1
 	})
 	// Run a second handPass to confirm strict idempotency.
@@ -631,7 +632,7 @@ func TestTaskTerminalEndToEndPathsAndGovernance(t *testing.T) {
 	if got := loadPersistedInboxRow(t, database, "item:cancel_due"); got.DoneAt != nil {
 		t.Fatalf("cancelled task must never archive item:cancel_due")
 	}
-	if got := loadPersistedInboxRow(t, database, "item:inflight"); got.DoneAt != nil || got.Handling == nil || got.Handling.State != assistant.HandlingLooking || len(got.TaskEventMarks) != 0 {
+	if got := loadPersistedInboxRow(t, database, "item:inflight"); got.DoneAt != nil || got.Handling == nil || got.Handling.State != record.HandlingLooking || len(got.TaskEventMarks) != 0 {
 		t.Fatalf("in-flight item was mutated instead of deferred: done=%v handling=%+v marks=%+v", got.DoneAt, got.Handling, got.TaskEventMarks)
 	}
 	for _, id := range []string{"item:gov_sugg", "item:gov_rej"} {
@@ -643,12 +644,12 @@ func TestTaskTerminalEndToEndPathsAndGovernance(t *testing.T) {
 	// 6. Concurrency cap test: set concurrency=1 (already occupied by item:inflight in HandlingLooking),
 	//    complete t_cap -> wake MUST stay deferred, preserve Follow.CheckAt, and fall back to Path C when twin disables!
 	hub.setInboxConfig(json.RawMessage(`{"agent":{"enabled":true,"concurrency":1}}`), nil)
-	seedInboxRow(t, store, assistant.InboxItem{
+	seedInboxRow(t, store, record.InboxItem{
 		ID: "item:cap", Source: "github", Kind: assistant.KindDM, Title: "Cap gated item",
-		Tier: assistant.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
+		Tier: record.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
 		Connector: &assistant.InboxConnector{Thread: "org/repo#99", CanReply: true},
-		Agent:     &assistant.InboxAgent{State: assistant.AgentSkipped, MachineID: "dev-box", SessionID: "sess_cap", TodoID: "t_cap", Of: "1"},
-		Handling:  &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingWaiting},
+		Agent:     &record.InboxAgent{State: record.AgentSkipped, MachineID: "dev-box", SessionID: "sess_cap", TodoID: "t_cap", Of: "1"},
+		Handling:  &assistant.InboxHandling{Owner: record.HandlingOwner, State: record.HandlingWaiting},
 		Follow:    &assistant.InboxFollow{TargetKind: w.FollowTargetTask, TaskID: "t_cap", Next: "Notify user", CheckAt: &checkAt},
 	})
 	if _, _, _, err := taskapp.PersistGovernedInboxLink(ctx, store, "t_cap", "item:cap", "github", "Cap gated item", "", "",
@@ -671,7 +672,7 @@ func TestTaskTerminalEndToEndPathsAndGovernance(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitUntil(t, "disabled twin deferred wake falls back to Path C", func() bool {
-		v := request[assistant.InboxItem](t, svc2, "GET", "/api/v1/inbox/item:cap", "full", nil, 200)
+		v := request[record.InboxItem](t, svc2, "GET", "/api/v1/inbox/item:cap", "full", nil, 200)
 		return v.Now == assistant.NowCheckDue && v.Follow != nil && v.Follow.Due && v.Follow.CheckAt == nil
 	})
 	if n := len(hub.sendsFor("sess_cap")); n != 0 {
@@ -726,93 +727,93 @@ func TestTaskTerminalAdversarialRegressions(t *testing.T) {
 
 	// Seed Inbox rows.
 	// Dual terminal confirmed tasks (Path C, no session): both fire once on pass 1 and NEVER ping-pong across passes 2..3!
-	seedInboxRow(t, store, assistant.InboxItem{
+	seedInboxRow(t, store, record.InboxItem{
 		ID: "item:dual_done", Source: "github", Kind: assistant.KindDM, Title: "Dual done item",
-		Tier: assistant.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
+		Tier: record.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
 		Connector: &assistant.InboxConnector{Thread: "org/repo#201", CanReply: true},
-		Handling:  &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingWaiting},
+		Handling:  &assistant.InboxHandling{Owner: record.HandlingOwner, State: record.HandlingWaiting},
 		Follow:    &assistant.InboxFollow{TargetKind: w.FollowTargetTask, TaskID: "t_dual_done_1", Next: "Reply", CheckAt: &checkAt},
 	})
-	seedInboxRow(t, store, assistant.InboxItem{
+	seedInboxRow(t, store, record.InboxItem{
 		ID: "item:dual_cancel", Source: "github", Kind: assistant.KindDM, Title: "Dual cancel item",
-		Tier: assistant.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
+		Tier: record.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
 		Connector: &assistant.InboxConnector{Thread: "org/repo#202", CanReply: true},
-		Agent:     &assistant.InboxAgent{State: assistant.AgentSkipped, MachineID: "dev-box", SessionID: "sess_dual_cancel", Of: "1"},
-		Handling:  &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingWaiting},
+		Agent:     &record.InboxAgent{State: record.AgentSkipped, MachineID: "dev-box", SessionID: "sess_dual_cancel", Of: "1"},
+		Handling:  &assistant.InboxHandling{Owner: record.HandlingOwner, State: record.HandlingWaiting},
 		Follow:    &assistant.InboxFollow{TargetKind: w.FollowTargetTask, TaskID: "t_dual_can_1", Next: "Check", CheckAt: &checkAt},
 	})
-	seedInboxRow(t, store, assistant.InboxItem{
+	seedInboxRow(t, store, record.InboxItem{
 		ID: "item:backlink_sugg", Source: "example", Kind: assistant.KindBot, Title: "Backlink + suggested",
-		Tier: assistant.TierFYI, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
+		Tier: record.TierFYI, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
 	})
-	seedInboxRow(t, store, assistant.InboxItem{
+	seedInboxRow(t, store, record.InboxItem{
 		ID: "item:backlink_extrej", Source: "example", Kind: assistant.KindBot, Title: "Backlink + extref tombstone",
-		Tier: assistant.TierFYI, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
+		Tier: record.TierFYI, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
 	})
-	seedInboxRow(t, store, assistant.InboxItem{
+	seedInboxRow(t, store, record.InboxItem{
 		ID: "item:sib_open_path_a", Source: "example", Kind: assistant.KindBot, Title: "Sib open Path A",
-		Tier: assistant.TierFYI, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
+		Tier: record.TierFYI, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
 	})
-	seedInboxRow(t, store, assistant.InboxItem{
+	seedInboxRow(t, store, record.InboxItem{
 		ID: "item:sib_open_explicit", Source: "github", Kind: assistant.KindDM, Title: "Sib open explicit follow",
-		Tier: assistant.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
+		Tier: record.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
 		Connector: &assistant.InboxConnector{Thread: "org/repo#203", CanReply: true},
-		Agent:     &assistant.InboxAgent{State: assistant.AgentSkipped, MachineID: "dev-box", SessionID: "sess_sib_explicit", Of: "1"},
-		Handling:  &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingWaiting},
+		Agent:     &record.InboxAgent{State: record.AgentSkipped, MachineID: "dev-box", SessionID: "sess_sib_explicit", Of: "1"},
+		Handling:  &assistant.InboxHandling{Owner: record.HandlingOwner, State: record.HandlingWaiting},
 		Follow:    &assistant.InboxFollow{TargetKind: w.FollowTargetTask, TaskID: "t_sib_done_open", Next: "Update on T1", CheckAt: &checkAt},
 	})
-	seedInboxRow(t, store, assistant.InboxItem{
+	seedInboxRow(t, store, record.InboxItem{
 		ID: "item:sib_sugg", Source: "example", Kind: assistant.KindBot, Title: "Sib suggested does not block",
-		Tier: assistant.TierFYI, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
+		Tier: record.TierFYI, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
 	})
-	seedInboxRow(t, store, assistant.InboxItem{
+	seedInboxRow(t, store, record.InboxItem{
 		ID: "item:sib_rej", Source: "example", Kind: assistant.KindBot, Title: "Sib rejected does not block",
-		Tier: assistant.TierFYI, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
+		Tier: record.TierFYI, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
 	})
-	seedInboxRow(t, store, assistant.InboxItem{
+	seedInboxRow(t, store, record.InboxItem{
 		ID: "item:sib_histcan_a", Source: "example", Kind: assistant.KindBot, Title: "Historical cancel does not block Path A",
-		Tier: assistant.TierFYI, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
+		Tier: record.TierFYI, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
 	})
-	seedInboxRow(t, store, assistant.InboxItem{
+	seedInboxRow(t, store, record.InboxItem{
 		ID: "item:sib_histcan_b", Source: "github", Kind: assistant.KindDM, Title: "Historical cancel does not mute explicit follow",
-		Tier: assistant.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
+		Tier: record.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
 		Connector: &assistant.InboxConnector{Thread: "org/repo#204", CanReply: true},
-		Agent:     &assistant.InboxAgent{State: assistant.AgentSkipped, MachineID: "dev-box", SessionID: "sess_sib_histcan", Of: "1"},
-		Handling:  &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingWaiting},
+		Agent:     &record.InboxAgent{State: record.AgentSkipped, MachineID: "dev-box", SessionID: "sess_sib_histcan", Of: "1"},
+		Handling:  &assistant.InboxHandling{Owner: record.HandlingOwner, State: record.HandlingWaiting},
 		Follow:    &assistant.InboxFollow{TargetKind: w.FollowTargetTask, TaskID: "t_sib_done_histcan", Next: "Reply", CheckAt: &checkAt},
 	})
-	seedInboxRow(t, store, assistant.InboxItem{
+	seedInboxRow(t, store, record.InboxItem{
 		ID: "item:reopen", Source: "github", Kind: assistant.KindDM, Title: "Reopened item + task",
-		Tier: assistant.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
+		Tier: record.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
 		SettledOf: "todo:t_reopen",
 		Connector: &assistant.InboxConnector{Thread: "org/repo#205", CanReply: true},
-		Agent:     &assistant.InboxAgent{State: assistant.AgentSkipped, MachineID: "dev-box", SessionID: "sess_reopen", Of: "1"},
-		Handling:  &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingWaiting},
+		Agent:     &record.InboxAgent{State: record.AgentSkipped, MachineID: "dev-box", SessionID: "sess_reopen", Of: "1"},
+		Handling:  &assistant.InboxHandling{Owner: record.HandlingOwner, State: record.HandlingWaiting},
 		Follow:    &assistant.InboxFollow{TargetKind: w.FollowTargetTask, TaskID: "t_reopen", Next: "Send second completion", CheckAt: &checkAt},
 	})
-	seedInboxRow(t, store, assistant.InboxItem{
+	seedInboxRow(t, store, record.InboxItem{
 		ID: "item:personal_only", Source: "example", Kind: assistant.KindBot, Title: "Personal todo must not settle",
-		Tier: assistant.TierFYI, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
+		Tier: record.TierFYI, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
 	})
-	seedInboxRow(t, store, assistant.InboxItem{
+	seedInboxRow(t, store, record.InboxItem{
 		ID: "item:reject_follow", Source: "github", Kind: assistant.KindDM, Title: "SyncInboxTaskLink clears follow",
-		Tier: assistant.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
+		Tier: record.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
 		Connector: &assistant.InboxConnector{Thread: "org/repo#206", CanReply: true},
-		Agent:     &assistant.InboxAgent{State: assistant.AgentSkipped, TodoID: "t_reject_follow"},
-		Handling:  &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingWaiting},
+		Agent:     &record.InboxAgent{State: record.AgentSkipped, TodoID: "t_reject_follow"},
+		Handling:  &assistant.InboxHandling{Owner: record.HandlingOwner, State: record.HandlingWaiting},
 		Follow:    &assistant.InboxFollow{TargetKind: w.FollowTargetTask, TaskID: "t_reject_follow", CheckAt: &checkAt},
 	})
-	seedInboxRow(t, store, assistant.InboxItem{
+	seedInboxRow(t, store, record.InboxItem{
 		ID: "item:policy_pend", Source: "lark", Kind: assistant.KindDM, Title: "Policy pending item",
-		Tier: assistant.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
+		Tier: record.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
 		Lark:     &assistant.InboxLark{AccountID: 1, FeedID: "chat_pol", StartPosition: "1"},
-		Agent:    &assistant.InboxAgent{State: assistant.AgentSkipped, MachineID: "dev-box", SessionID: "sess_policy_pend", Of: "1"},
-		Handling: &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingWaiting},
+		Agent:    &record.InboxAgent{State: record.AgentSkipped, MachineID: "dev-box", SessionID: "sess_policy_pend", Of: "1"},
+		Handling: &assistant.InboxHandling{Owner: record.HandlingOwner, State: record.HandlingWaiting},
 		Follow:   &assistant.InboxFollow{TargetKind: w.FollowTargetTask, TaskID: "t_policy_pend", Next: "Reply", CheckAt: &checkAt},
 	})
-	seedInboxRow(t, store, assistant.InboxItem{
+	seedInboxRow(t, store, record.InboxItem{
 		ID: "item:cold", Source: "example", Kind: assistant.KindBot, Title: "Cold start item",
-		Tier: assistant.TierFYI, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
+		Tier: record.TierFYI, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
 	})
 
 	// Seed links.
@@ -918,7 +919,7 @@ func TestTaskTerminalAdversarialRegressions(t *testing.T) {
 	<-settle.C
 
 	// Assert dual done tasks (Path C): strictly 1 ChainCheck per task (2 total), 0 ping-pong across 3 handPasses!
-	countChecks := func(it assistant.InboxItem) int {
+	countChecks := func(it record.InboxItem) int {
 		n := 0
 		for _, e := range it.Chain {
 			if e.Kind == assistant.ChainCheck {
@@ -982,23 +983,23 @@ func TestTaskTerminalAdversarialRegressions(t *testing.T) {
 	// Assert SyncInboxTaskLink reject clears Follow(task) and exits HandlingWaiting (P2-1):
 	svc.SyncInboxTaskLink(ctx, "item:reject_follow", "t_reject_follow", "")
 	rejRow := loadPersistedInboxRow(t, database, "item:reject_follow")
-	if rejRow.Follow != nil || rejRow.Handling == nil || rejRow.Handling.State != assistant.HandlingDone {
+	if rejRow.Follow != nil || rejRow.Handling == nil || rejRow.Handling.State != record.HandlingDone {
 		t.Fatalf("SyncInboxTaskLink did not clear Follow(task): follow=%+v handling=%+v", rejRow.Follow, rejRow.Handling)
 	}
 
 	// Assert Deferred at cap -> capacity frees up -> admitInboxSourceWake clears Follow.CheckAt and wakes Path B once (P0-3):
-	seedInboxRow(t, store, assistant.InboxItem{
+	seedInboxRow(t, store, record.InboxItem{
 		ID: "item:blocker_reenable", Source: "example", Kind: assistant.KindBot, Title: "Active blocker",
-		Tier: assistant.TierFYI, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
-		Agent:    &assistant.InboxAgent{State: assistant.AgentRunning, MachineID: "dev-box", SessionID: "sess_block_re", Of: "1"},
-		Handling: &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingLooking},
+		Tier: record.TierFYI, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
+		Agent:    &record.InboxAgent{State: record.AgentRunning, MachineID: "dev-box", SessionID: "sess_block_re", Of: "1"},
+		Handling: &assistant.InboxHandling{Owner: record.HandlingOwner, State: record.HandlingLooking},
 	})
-	seedInboxRow(t, store, assistant.InboxItem{
+	seedInboxRow(t, store, record.InboxItem{
 		ID: "item:reenable", Source: "github", Kind: assistant.KindDM, Title: "Deferred then admitted",
-		Tier: assistant.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
+		Tier: record.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
 		Connector: &assistant.InboxConnector{Thread: "org/repo#207", CanReply: true},
-		Agent:     &assistant.InboxAgent{State: assistant.AgentSkipped, MachineID: "dev-box", SessionID: "sess_reenable", TodoID: "t_reenable", Of: "1"},
-		Handling:  &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingWaiting},
+		Agent:     &record.InboxAgent{State: record.AgentSkipped, MachineID: "dev-box", SessionID: "sess_reenable", TodoID: "t_reenable", Of: "1"},
+		Handling:  &assistant.InboxHandling{Owner: record.HandlingOwner, State: record.HandlingWaiting},
 		Follow:    &assistant.InboxFollow{TargetKind: w.FollowTargetTask, TaskID: "t_reenable", Next: "Report after capacity frees", CheckAt: &checkAt},
 	})
 	if _, _, _, err := taskapp.PersistGovernedInboxLink(ctx, store, "t_reenable", "item:reenable", "github", "Deferred then admitted", "", "",

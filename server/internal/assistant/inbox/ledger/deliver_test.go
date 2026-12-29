@@ -40,9 +40,9 @@ func TestDeliveryKeepsWhatCameMeanwhile(t *testing.T) {
 			if !d.Begin(t.Context(), 0, false) {
 				t.Fatal("the delivery did not begin")
 			}
-			b.Hold()
+			b.mu.Lock()
 			it.Tell(record.InstructedNote("second"), true, time.Now())
-			b.Release()
+			b.mu.Unlock()
 			if d.End(t.Context(), tc.end, time.Now()) {
 				t.Fatal("asked for another conversation")
 			}
@@ -68,9 +68,9 @@ func TestDeliveryDoesNotBeginOnceTheItemMoved(t *testing.T) {
 			it := waitingConversation()
 			b, _, _ := loaded(t, it)
 			d := nextDelivery(t, b, it)
-			b.Hold()
+			b.mu.Lock()
 			move(it)
-			b.Release()
+			b.mu.Unlock()
 			if d.Begin(t.Context(), 0, false) || it.Agent.ProcessingTurn != "" || len(it.Agent.Pending) != 1 {
 				t.Fatalf("began, or lost the note: turn %q, pending %v", it.Agent.ProcessingTurn, it.Agent.Pending)
 			}

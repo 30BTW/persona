@@ -181,6 +181,31 @@ func describeTwinTaskLinkError(in wire.TwinTaskLinkInput, err error) error {
 	}
 }
 
+// LinkedRefusal is why the rest of an inbox_suggest call was refused once its task link was made. The link stays, so the
+// caller hears of both and does not make it again.
+type LinkedRefusal struct {
+	link  *wire.TwinTaskLinkResult
+	err   error
+	again bool
+}
+
+// NewLinkedRefusal: again says the turn may hand in the rest once more. Otherwise err itself says how to go on.
+func NewLinkedRefusal(link *wire.TwinTaskLinkResult, err error, again bool) *LinkedRefusal {
+	return &LinkedRefusal{link: link, err: err, again: again}
+}
+
+func (e *LinkedRefusal) Unwrap() error { return e.err }
+
+func (e *LinkedRefusal) Error() string {
+	raw, _ := json.Marshal(e.link)
+	why := strings.Replace(e.err.Error(), "nothing was written; ", "", 1) // the link was
+	next := ""
+	if e.again {
+		next = "; look at the item again and hand in the rest without task_link"
+	}
+	return "Task link updated: " + string(raw) + " The link stands, but the suggestion and the rest of this call were not submitted: " + why + next
+}
+
 // FormatInboxSuggestReply builds the tool reply for inbox_suggest while keeping legacy wording byte-identical
 // when no task_link governance action ran.
 func FormatInboxSuggestReply(linkRes *wire.TwinTaskLinkResult, hasKind, hasFollow, hasRecap, hasReported, fromHandoff, titleIgnored bool) string {

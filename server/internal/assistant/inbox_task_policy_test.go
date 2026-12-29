@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
@@ -86,7 +87,7 @@ func TestInboxTaskRecheckClearsBulkLinkOnly(t *testing.T) {
 	if code != 200 || out["status"] != "cleared" || out["method"] != "policy" || string(rawJSON(before)) != string(rawJSON(after)) {
 		t.Fatalf("correction: %d %+v; agent %+v", code, out, it.Agent)
 	}
-	if !it.Open() || it.Handling.State != HandlingDone || it.Suggestion.Version != 3 || len(calls()) != 0 || len(h.f.notices()) != 0 {
+	if !it.Open() || it.Handling.State != record.HandlingDone || it.Suggestion.Version != 3 || len(calls()) != 0 || len(h.f.notices()) != 0 {
 		t.Fatal("correction changed handling, called the model or notified a conversation")
 	}
 	if got, ok := h.Service.todoNow(todo.ID); !ok || got.DoneAt != nil {
@@ -109,7 +110,7 @@ func TestInboxTaskBulkCorrectionRollsBackFailedSave(t *testing.T) {
 		t.Fatal(err)
 	}
 	it := actionItem("example:notification", time.Now())
-	it.Kind, it.Connector, it.Agent = KindBot, taskNotification("cli_example"), &InboxAgent{State: AgentSkipped, TodoID: "original"}
+	it.Kind, it.Connector, it.Agent = KindBot, taskNotification("cli_example"), &record.InboxAgent{State: record.AgentSkipped, TodoID: "original"}
 	h.Service.inbox.look().Items()[it.ID] = it
 	before := stateOf(h, it)
 	st.failAll = true

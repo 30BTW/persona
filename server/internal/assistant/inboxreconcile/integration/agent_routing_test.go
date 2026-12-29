@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -409,20 +410,20 @@ func TestServiceInboxContinueExistingAgentAndRoundTwoStop(t *testing.T) {
 		"title":      "Release report",
 		"last":       "900",
 		"triaged_at": "900",
-		"tier":       assistant.TierAction,
+		"tier":       record.TierAction,
 		"summary":    "Update the release report",
 		"context":    "Owner colleague: can you add the latency column?",
 		"started_at": t1,
 		"updated_at": t1,
 		"handling": map[string]any{
-			"owner":      assistant.HandlingOwner,
-			"state":      assistant.HandlingLooking,
+			"owner":      record.HandlingOwner,
+			"state":      record.HandlingLooking,
 			"machine_id": "server",
 			"session_id": "s-proc",
 			"since":      t1,
 		},
 		"agent": map[string]any{
-			"state":           assistant.AgentRunning,
+			"state":           record.AgentRunning,
 			"machine_id":      "server",
 			"session_id":      "s-proc",
 			"of":              "900",
@@ -525,7 +526,7 @@ func TestServiceInboxContinueExistingAgentAndRoundTwoStop(t *testing.T) {
 		t.Fatalf("expected DeviceSessionSend to ag-linked-1, got %+v", hub.callsOf(assistant.DeviceSessionSend))
 	}
 	stored = readStoredInboxItem(t, st, itemID)
-	if stored.Handling == nil || stored.Handling.State != assistant.HandlingAgent {
+	if stored.Handling == nil || stored.Handling.State != record.HandlingAgent {
 		t.Fatalf("expected HandlingAgent after confirm, got %+v", stored.Handling)
 	}
 	lastEntry := stored.Chain[len(stored.Chain)-1]
@@ -541,7 +542,7 @@ func TestServiceInboxContinueExistingAgentAndRoundTwoStop(t *testing.T) {
 		return hub.configCalls >= 2
 	})
 	stored = readStoredInboxItem(t, st, itemID)
-	if stored.Handling == nil || stored.Handling.State != assistant.HandlingAgent {
+	if stored.Handling == nil || stored.Handling.State != record.HandlingAgent {
 		t.Fatalf("stale T1 sweep falsely ended HandlingAgent: %+v", stored.Handling)
 	}
 
@@ -629,20 +630,20 @@ func TestServiceInboxAgentTierModelReadonlyAndOverrides(t *testing.T) {
 		"title":      "Check Q4 numbers",
 		"last":       "901",
 		"triaged_at": "901",
-		"tier":       assistant.TierAction,
+		"tier":       record.TierAction,
 		"summary":    "Look up Q4 metrics",
 		"context":    "Colleague: what was Q4 error rate?",
 		"started_at": now,
 		"updated_at": now,
 		"handling": map[string]any{
-			"owner":      assistant.HandlingOwner,
-			"state":      assistant.HandlingLooking,
+			"owner":      record.HandlingOwner,
+			"state":      record.HandlingLooking,
 			"machine_id": "server",
 			"session_id": "s-proc",
 			"since":      now,
 		},
 		"agent": map[string]any{
-			"state":           assistant.AgentRunning,
+			"state":           record.AgentRunning,
 			"machine_id":      "server",
 			"session_id":      "s-proc",
 			"of":              "901",

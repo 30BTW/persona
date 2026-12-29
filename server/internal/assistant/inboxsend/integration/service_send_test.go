@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -99,7 +100,7 @@ func (s *sendMemStore) DoneInboxItemsByID(context.Context, []string) ([][]byte, 
 }
 func (s *sendMemStore) PurgeInboxItems(context.Context, time.Time) (int64, error) { return 0, nil }
 
-func seedSendItem(t *testing.T, st *sendMemStore, it *assistant.InboxItem) {
+func seedSendItem(t *testing.T, st *sendMemStore, it *record.InboxItem) {
 	t.Helper()
 	raw, err := json.Marshal(it)
 	if err != nil {
@@ -128,9 +129,9 @@ func TestConcurrentDuplicateSendGoesOutOnce(t *testing.T) {
 	hub := &sendHub{entered: make(chan struct{}), release: make(chan struct{})}
 	st := newSendMemStore()
 	at := time.Now().UTC()
-	seedSendItem(t, st, &assistant.InboxItem{
+	seedSendItem(t, st, &record.InboxItem{
 		ID: "send1", Source: "example", Kind: assistant.KindDM, Title: "Example thread",
-		Account: "acc", UpdatedAt: at, Last: "m1", Tier: assistant.TierAction,
+		Account: "acc", UpdatedAt: at, Last: "m1", Tier: record.TierAction,
 		Connector: &assistant.InboxConnector{Thread: "thread-1", CanReply: true},
 	})
 	s := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return st }, Logf: func(string, ...any) {}})

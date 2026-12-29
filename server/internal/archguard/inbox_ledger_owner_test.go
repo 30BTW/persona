@@ -1,12 +1,10 @@
 package archguard
 
 import (
-	"bufio"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -18,15 +16,12 @@ import (
 
 // The Inbox's items, their lock, the saves, the filings, the running round and the user's rules are package
 // assistant/inbox/ledger's (#43790, step 2). The compiler keeps the fields and the locks there. These checks keep a
-// second copy out of the assistant root, hold the flows that are still there to a list of names that only shrinks, and
-// keep what a flow or a source is called out of the ledger.
+// second copy out of the assistant root, keep the ledger from handing out its lock or its items, and keep what a flow or a
+// source is called out of it.
 
 const (
 	inboxLedgerDir  = "inbox/ledger"
 	inboxLedgerPath = "github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
-	// inboxHoldList names the root's functions that hold the items or look at them under a hold, each with the step of
-	// #43790 that takes it away. Never add one.
-	inboxHoldList = "testdata/inbox_hold.txt"
 )
 
 // inboxLedgerState are the ledger's fields under the names they had in the root's book.
@@ -38,9 +33,9 @@ var inboxLedgerState = []string{"items", "mark", "filing", "cardFiling", "closin
 var inboxLedgerTypes = []string{"inboxWrite", "inboxFiling", "inboxBatch", "inboxListMemo", "inboxStore", "inboxTeller", "threadIndex",
 	"doneState", "InboxMute", "InboxPolicy"}
 
-// inboxHolds are the ledger's transitional methods: they hand out the items, or keep other saves, rounds and rule
-// changes out while a flow of the root works.
-var inboxHolds = map[string]bool{"Hold": true, "TryHold": true, "Held": true, "HoldSaves": true, "HoldRounds": true, "HoldMutes": true, "HoldPolicies": true}
+// inboxHolds are methods the ledger had while flows of the root worked under its lock: they handed out the items, or kept
+// other saves, rounds and rule changes out. It gives none of them again.
+var inboxHolds = map[string]bool{"Hold": true, "TryHold": true, "Held": true, "HoldSaves": true, "HoldRounds": true, "HoldMutes": true, "HoldPolicies": true, "Release": true, "Lock": true, "Unlock": true}
 
 // inboxLedgerFindings lists what a file of the assistant root declares or does that is the ledger's alone.
 func inboxLedgerFindings(name string, f *ast.File) []string {
@@ -63,161 +58,63 @@ func inboxLedgerFindings(name string, f *ast.File) []string {
 					}
 				}
 			}
-		case *ast.AssignStmt:
-			for _, l := range x.Lhs {
-				if ix, ok := l.(*ast.IndexExpr); ok && inboxHeldItems(ix.X) {
-					out = append(out, name+" puts an item among the held items: use Publish")
-				}
-			}
-		case *ast.CallExpr:
-			if id, ok := x.Fun.(*ast.Ident); ok && (id.Name == "delete" || id.Name == "clear") && len(x.Args) > 0 && inboxHeldItems(x.Args[0]) {
-				out = append(out, name+" takes an item from the held items: use Drop or Unpublish")
-			}
 		}
 		return true
 	})
 	return out
 }
 
-// inboxHeldItems says whether e is ….Held().Items().
-func inboxHeldItems(e ast.Expr) bool {
-	call, ok := ast.Unparen(e).(*ast.CallExpr)
-	if !ok {
-		return false
-	}
-	sel, ok := call.Fun.(*ast.SelectorExpr)
-	if !ok || sel.Sel.Name != "Items" {
-		return false
-	}
-	in, ok := ast.Unparen(sel.X).(*ast.CallExpr)
-	if !ok {
-		return false
-	}
-	held, ok := in.Fun.(*ast.SelectorExpr)
-	return ok && held.Sel.Name == "Held"
-}
+// inboxStepPackages are the packages that decide and change items in a step of the ledger (Book.Step): what the sources
+// hand over, what the models answer, and what the tasks take and give. A step is one hold of the items; the root opens none.
+var inboxStepPackages = []string{"inbox/assist", "inbox/source", "task/inboxlink"}
 
-// inboxHolders are the functions of the root's files that use one of the ledger's holds, by name. fields are the struct
-// fields that are the Inbox's book (inboxBookNames): a hold is a selector on one of them, or on a variable, parameter
-// or receiver that is the book.
-func inboxHolders(files map[string]*ast.File, fields map[string]bool) map[string]bool {
-	out := map[string]bool{}
-	for _, f := range files {
-		for _, d := range f.Decls {
-			fn, ok := d.(*ast.FuncDecl)
-			if !ok || fn.Body == nil {
-				continue
+// inboxStepUses are the places in f that open a step of the ledger or name its type.
+func inboxStepUses(f *ast.File) (uses []ast.Node) {
+	ledger := ""
+	for _, im := range f.Imports {
+		if path, _ := strconv.Unquote(im.Path.Value); path == inboxLedgerPath {
+			ledger = "ledger"
+			if im.Name != nil {
+				ledger = im.Name.Name
 			}
-			books := map[string]bool{}
-			book := func(e ast.Expr) bool {
-				if u, ok := ast.Unparen(e).(*ast.UnaryExpr); ok && u.Op == token.AND {
-					e = u.X
-				}
-				switch x := ast.Unparen(e).(type) {
-				case *ast.Ident:
-					return books[x.Name]
-				case *ast.SelectorExpr:
-					return fields[x.Sel.Name] || x.Sel.Name == "Book"
-				}
-				return false
-			}
-			params := func(l *ast.FieldList) {
-				if l == nil {
-					return
-				}
-				for _, p := range l.List {
-					if namesBook(p.Type) || inboxNamesLedger(p.Type) {
-						for _, id := range p.Names {
-							books[id.Name] = true
-						}
-					}
-				}
-			}
-			params(fn.Recv)
-			params(fn.Type.Params)
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				switch x := n.(type) {
-				case *ast.FuncLit:
-					params(x.Type.Params)
-				case *ast.AssignStmt:
-					for i, l := range x.Lhs {
-						if id, ok := l.(*ast.Ident); ok && len(x.Rhs) == len(x.Lhs) && book(x.Rhs[i]) {
-							books[id.Name] = true
-						}
-					}
-				case *ast.SelectorExpr:
-					if inboxHolds[x.Sel.Name] && book(x.X) {
-						name := fn.Name.Name
-						if fn.Recv != nil && len(fn.Recv.List) == 1 {
-							name = strings.TrimPrefix(typeString(fn.Recv.List[0].Type), "*") + "." + name
-						}
-						out[name] = true
-					}
-				}
-				return true
-			})
 		}
 	}
-	return out
-}
-
-func typeString(e ast.Expr) string {
-	switch x := e.(type) {
-	case *ast.StarExpr:
-		return "*" + typeString(x.X)
-	case *ast.Ident:
-		return x.Name
-	}
-	return ""
-}
-
-func inboxNamesLedger(e ast.Expr) bool {
-	found := false
-	ast.Inspect(e, func(n ast.Node) bool {
-		if s, ok := n.(*ast.SelectorExpr); ok && s.Sel.Name == "Book" {
-			if id, ok := s.X.(*ast.Ident); ok && id.Name == "ledger" {
-				found = true
+	ast.Inspect(f, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.CallExpr: // book.Step(func(b *ledger.Step) {…}): the only method Step that takes a function
+			if sel, ok := x.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Step" && len(x.Args) == 1 {
+				if fn, ok := x.Args[0].(*ast.FuncLit); ok && len(fn.Type.Params.List) == 1 {
+					uses = append(uses, x)
+				}
+			}
+		case *ast.SelectorExpr:
+			if id, ok := x.X.(*ast.Ident); ok && ledger != "" && id.Name == ledger && x.Sel.Name == "Step" {
+				uses = append(uses, x)
 			}
 		}
-		return !found
+		return true
 	})
-	return found
+	return uses
 }
 
-// readInboxHolds reads the list: "<function> <step>" a line, sorted, # for comments.
-func readInboxHolds(src string) (map[string]int, error) {
-	out, last := map[string]int{}, ""
-	for sc := bufio.NewScanner(strings.NewReader(src)); sc.Scan(); {
-		line, _, _ := strings.Cut(sc.Text(), "#")
-		if line = strings.TrimSpace(line); line == "" {
-			continue
-		}
-		name, step, _ := strings.Cut(line, " ")
-		n, err := strconv.Atoi(strings.TrimSpace(step))
-		switch {
-		case err != nil || n < 3 || n > 8:
-			return nil, fmt.Errorf("%q: give the step of #43790 (3 to 8) that takes %s away", line, name)
-		case name <= last:
-			return nil, fmt.Errorf("%s is out of order or listed twice", name)
-		}
-		out[name], last = n, name
-	}
-	return out, nil
-}
-
-// inboxHoldsAdded are the functions listed now that the list did not have then.
-func inboxHoldsAdded(then, now map[string]int) []string {
-	var added []string
-	for _, name := range slices.Sorted(maps.Keys(now)) {
-		if _, ok := then[name]; !ok {
-			added = append(added, name)
+// Only the packages that decide about items open a step: every other flow asks one of them, or the ledger, for the
+// operation it needs.
+func TestInboxStepsAreTheSources(t *testing.T) {
+	t.Parallel()
+	fset := token.NewFileSet()
+	for name, f := range assistantFiles(t, fset) {
+		for _, n := range inboxStepUses(f) {
+			t.Errorf("%s opens a step of the ledger (%s): give %s the operation it needs instead", pos(fset, n), name, strings.Join(inboxStepPackages, ", "))
 		}
 	}
-	return added
+	for _, dir := range inboxStepPackages {
+		found := false
+		inboxOwnerFiles(t, dir, func(_ string, f *ast.File) { found = found || len(inboxStepUses(f)) > 0 })
+		if !found {
+			t.Errorf("inboxStepPackages names %s, which opens no step: drop it", dir)
+		}
+	}
 }
-
-// inboxHoldMost is how many functions the list had when the ledger left the root. Lower it with the list; never raise it.
-const inboxHoldMost = 110
 
 func TestInboxLedgerStaysWithItsOwner(t *testing.T) {
 	const fix = "the ledger decides what of an item is kept: call it, or give it the operation (docs/plans/plan-inbox-vertical-slice.md)"
@@ -231,44 +128,6 @@ func TestInboxLedgerStaysWithItsOwner(t *testing.T) {
 			t.Errorf("%s: %s", finding, "the ledger names no source and no flow, and calls none: a flow asks it, or it asks through a port (ports.go)")
 		}
 	})
-}
-
-func TestInboxHoldsAreListed(t *testing.T) {
-	src, err := os.ReadFile(inboxHoldList)
-	if err != nil {
-		t.Fatal(err)
-	}
-	listed, err := readInboxHolds(string(src))
-	if err != nil {
-		t.Fatalf("%s: %v", inboxHoldList, err)
-	}
-	if len(listed) > inboxHoldMost {
-		t.Errorf("%s has %d functions and may have %d: the list only shrinks", inboxHoldList, len(listed), inboxHoldMost)
-	}
-	if base := domainMergeBase(t); base != "" {
-		if was := domainGit(t, "ls-tree", "-r", "--name-only", base, "--", "internal/archguard/"+inboxHoldList); strings.TrimSpace(was) != "" {
-			then, err := readInboxHolds(domainGit(t, "show", base+":./internal/archguard/"+inboxHoldList))
-			if err != nil {
-				t.Fatalf("%s at %s: %v", inboxHoldList, base, err)
-			}
-			for _, name := range inboxHoldsAdded(then, listed) {
-				t.Errorf("%s gains %s, which it lacks at the merge base: the list only shrinks", inboxHoldList, name)
-			}
-		}
-	}
-	files := assistantFiles(t, token.NewFileSet())
-	fields, _ := inboxBookNames(slices.Collect(maps.Values(files)))
-	got := inboxHolders(files, fields)
-	for _, name := range slices.Sorted(maps.Keys(got)) {
-		if _, ok := listed[name]; !ok {
-			t.Errorf("%s holds the Inbox's items and is not in %s: give the ledger the operation it needs instead", name, inboxHoldList)
-		}
-	}
-	for _, name := range slices.Sorted(maps.Keys(listed)) {
-		if !got[name] {
-			t.Errorf("%s lists %s, which holds the items no more: drop its line and lower inboxHoldMost", inboxHoldList, name)
-		}
-	}
 }
 
 // inboxLedgerForeign are packages the ledger does without: the flows', and those that wait for a model or a machine.
@@ -305,6 +164,14 @@ func inboxLedgerOwnFindings(name string, f *ast.File) []string {
 			}
 		case *ast.Ident:
 			word("the name "+x.Name, x.Name)
+		case *ast.FuncDecl:
+			if x.Recv != nil && len(x.Recv.List) == 1 && inboxHolds[x.Name.Name] {
+				if to, ok := x.Recv.List[0].Type.(*ast.StarExpr); ok {
+					if id, ok := to.X.(*ast.Ident); ok && id.Name == "Book" {
+						out = append(out, fmt.Sprintf("%s/%s hands out its lock: %s", inboxLedgerDir, name, x.Name.Name))
+					}
+				}
+			}
 		case *ast.TypeSpec:
 			st, ok := x.Type.(*ast.StructType)
 			if !ok || !x.Name.IsExported() {
@@ -571,50 +438,24 @@ func TestInboxLedgerComingBackIsFound(t *testing.T) {
 		{"inbox_book.go", "type inboxBook struct { mu sync.Mutex }", "declares inboxBook.mu"},
 		{"another.go", "type inboxWrite struct{ it *InboxItem }", "declares the type inboxWrite"},
 		{"inbox_ledger_save.go", "func save() {}", "is a file of the ledger"},
-		{"inbox_mail.go", "func (b *inboxBook) f(it *InboxItem) { b.Held().Items()[it.ID] = it }", "puts an item among the held items"},
-		{"inbox_mail.go", "func (b *inboxBook) f(id string) { delete(b.Held().Items(), id) }", "takes an item from the held items"},
 	} {
 		if got := inboxLedgerFindings(tc.name, parse(tc.name, tc.src)); !strings.Contains(strings.Join(got, "\n"), tc.want) {
 			t.Errorf("%s with %q: found %q, want %q", tc.name, tc.src, got, tc.want)
 		}
 	}
 	if got := inboxLedgerFindings("inbox_book.go", parse("inbox_book.go", "type inboxBook struct {\n\t*ledger.Book\n\tpace triagepace.Book\n}\ntype InboxMute = ledger.InboxMute\n"+
-		"func (b *inboxBook) f(id string) { it := b.Held().Items()[id]; it.Read = true; b.Publish(id, it) }")); len(got) != 0 {
+		"func (b *inboxBook) f(id string) bool { _, ok := b.ItemCopy(id); return ok }")); len(got) != 0 {
 		t.Errorf("the book that is left: found %q, want nothing", got)
 	}
-	for src, want := range map[string][]string{
-		"func (s *Service) f() { b := &s.inbox; b.Hold(); defer b.Release(); _ = b.Held().Items() }":               {"Service.f"},
-		"func (s *Service) f() { s.inbox.Hold() }":                                                                 {"Service.f"},
-		"func (b *inboxBook) f() int { return len(b.Held().Items()) }":                                             {"inboxBook.f"},
-		"func f(b *inboxBook) { g(b.Hold, b.Release) }":                                                            {"f"},
-		"func f(l *ledger.Book) { l.TryHold() }":                                                                   {"f"},
-		"func (s *Service) f() { l := s.inbox.Book; l.HoldSaves() }":                                               {"Service.f"},
-		"func (s *Service) f() { go func() { s.inbox.HoldMutes() }() }":                                            {"Service.f"},
-		"func (s *Service) f() { defer s.mainConversation().Hold().Release(); _ = s.writerLease.Held() }":          nil,
-		"func (s *Service) f() { s.inbox.SaveUndo(nil, nil, nil); s.inbox.SnapshotItemListed(`x`) }":               nil,
-		"func f(a *Ask) bool { return a.Held() }\ntype Service struct { inbox inboxBook; writerLease *leaseBook }": nil,
+	for src, want := range map[string]int{
+		"func (s *Service) f() { s.inbox.Step(func(b *ledger.Step) { b.Round() }) }": 2,
+		"func f(b *ledger.Step) {}": 1,
+		"func (s *Service) f() { s.inbox.sources.Things(``, ``, nil, nil, s.now()) }": 0,
+		"func f(m *model) { m.Step(1) }":                                              0,
 	} {
-		file := parse("x.go", src)
-		if got := slices.Sorted(maps.Keys(inboxHolders(map[string]*ast.File{"x.go": file}, map[string]bool{"inbox": true}))); !slices.Equal(got, want) {
-			t.Errorf("%s: holders %q, want %q", src, got, want)
+		if got := inboxStepUses(parse("x.go", "import \""+inboxLedgerPath+"\"\n"+src)); len(got) != want {
+			t.Errorf("%s: %d uses of a step, want %d", src, len(got), want)
 		}
-	}
-	for src, want := range map[string]string{
-		"Service.a 3\nService.a 4": "listed twice", "Service.b 3\nService.a 3": "out of order", "Service.a": "give the step", "Service.a 9": "give the step",
-	} {
-		if _, err := readInboxHolds(src); err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("list %q: %v, want %q", src, err, want)
-		}
-	}
-	if got, err := readInboxHolds("# why\nService.a 3\nService.b 8 # its bridge\n"); err != nil || got["Service.a"] != 3 || got["Service.b"] != 8 {
-		t.Errorf("a good list: %v %v", got, err)
-	}
-	then := map[string]int{"Service.a": 3, "Service.b": 4}
-	if got := inboxHoldsAdded(then, map[string]int{"Service.a": 3, "Service.c": 3}); !slices.Equal(got, []string{"Service.c"}) {
-		t.Errorf("one gone and one new: %q, want the new one", got)
-	}
-	if got := inboxHoldsAdded(then, map[string]int{"Service.b": 5}); len(got) != 0 {
-		t.Errorf("a shorter list: %q, want nothing", got)
 	}
 	for src, want := range map[string]string{
 		"import \"" + strings.TrimSuffix(inboxLedgerPath, "/inbox/ledger") + "/models\"": "imports ",
@@ -623,6 +464,7 @@ func TestInboxLedgerComingBackIsFound(t *testing.T) {
 		"const source = \"lark\"":                                                        `says "lark"`,
 		"// after the mail round\nfunc f() {}":                                           `says "mail"`,
 		"type Book struct{ Items map[string]int }":                                       "exports the field Book.Items",
+		"func (b *Book) Hold() { b.mu.Lock() }":                                          "hands out its lock: Hold",
 	} {
 		if got := inboxLedgerOwnFindings("book.go", parse("book.go", src)); !strings.Contains(strings.Join(got, "\n"), want) {
 			t.Errorf("ledger with %q: found %q, want %q", src, got, want)

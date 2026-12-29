@@ -2,17 +2,10 @@ package assistant
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
-	"fmt"
-	"slices"
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
-	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
-	"github.com/nwverse/persona/server/internal/assistant/inboxread"
+	"github.com/nwverse/persona/server/internal/assistant/task/inboxlink"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -37,152 +30,14 @@ func (s *Service) matchPlannedInbox(ctx context.Context, machine, conversation s
 	if todo, ok := s.todoNow(t.ReuseTodo); ok && todo.InboxItem != "" {
 		return nil
 	}
-	text := softTaskText(*t)
-	b := &s.inbox
-	b.Hold()
-	defer b.Release()
-	ids, strong := b.softInboxCandidates(text, *t, time.Now(), func(it *InboxItem) bool {
-		return b.VisibilityWithMembersExcludedLocked(it, cfg.Visibility)
-	})
-	// A previously confirmed handoff wins over inference, but never an unrelated item in this conversation.
-	var handed string
-	for _, id := range ids {
-		if h := handoffTo(b.Held().Items()[id], conversation); h != nil && h.MachineID == machine && h.Op != "" && softStrong(text, b.Held().Items()[id]) {
-			if handed != "" {
-				handed = ""
-				break
-			}
-			handed = id
-		}
-	}
-	if handed != "" && strong {
-		// Omitted sources remain inferred even when a matching handoff exists.
-		// Keep the snapshot so admission cannot overwrite a link acquired meanwhile.
-		t.InboxMatch = b.softInboxVersion(ids)
-		t.InboxItem, t.InboxHandoff = handed, handoffTo(b.Held().Items()[handed], conversation).Op
-		return b.checkTaskInbox(conversation, *t)
-	}
-	t.InboxCandidates = ids
-	if !strong {
-		return nil
-	}
-	t.InboxItem = ids[0]
-	t.InboxMatch = b.softInboxVersion(ids)
-	return nil
+	p, err := s.inboxLinks().Infer(machine, conversation, inboxPlanOf(*t), cfg.Visibility, time.Now())
+	t.InboxItem, t.InboxHandoff, t.InboxMatch, t.InboxCandidates = p.Item(), p.Handoff(), p.Version(), p.Candidates()
+	return err
 }
 
-func softTaskText(t PlanTask) string { return t.Title + "\n" + t.Prompt + "\n" + t.InboxMatchText }
-
-func softMessages(it *InboxItem) []InboxChainMessage {
-	var out []InboxChainMessage
-	for _, e := range it.Chain {
-		if e.Kind == ChainReceived {
-			out = append(out, e.Messages...)
-		}
-	}
-	return out
-}
-
-// softItemView adapts the root's mutable item to the read-only snapshot the
-// inboxread soft-match rules compute from. It runs under the inbox lock.
-func softItemView(it *InboxItem) inboxread.SoftItem {
-	messages := softMessages(it)
-	viewMessages := make([]inboxread.SoftMessage, len(messages))
-	for i, m := range messages {
-		viewMessages[i] = inboxread.NewSoftMessage(m.Sender, m.Text, m.At)
-	}
-	larkPresent := it.Lark != nil
-	feedID := ""
-	if it.Lark != nil {
-		feedID = it.Lark.FeedID
-	}
-	return inboxread.NewSoftItem(it.Source, it.Account, it.Last, it.Sender, it.Where, it.Title,
-		it.TitleBy, it.Preview, larkPresent, feedID, viewMessages)
-}
-
-// softStrong is the root forwarder of inboxread.SoftStrong (#34788, Lane I1).
-func softStrong(text string, it *InboxItem) bool {
-	return inboxread.SoftStrong(text, softItemView(it))
-}
-
-// softPlace is the root forwarder of inboxread.SoftPlace (#34788, Lane I1).
-func softPlace(it *InboxItem) string { return inboxread.SoftPlace(softItemView(it)) }
-
-// softEquivalent is the root forwarder of inboxread.SoftEquivalent (#34788, Lane I1).
-func softEquivalent(a, b *InboxItem) bool {
-	return inboxread.SoftEquivalent(softItemView(a), softItemView(b))
-}
-
-// Under inbox.mu. The complete matching topic must be pairwise equivalent; transitive context overlap is not proof.
-func (b *inboxBook) softInboxCandidates(text string, task PlanTask, now time.Time, excluded func(*InboxItem) bool) ([]string, bool) {
-	var ids []string
-	blocked := false
-	for id, it := range b.Held().Items() {
-		at := it.ArrivedAt
-		if at.IsZero() {
-			at = it.UpdatedAt
-		}
-		if !it.Open() || it.Tier != TierAction || !it.TaskLinkEligible() || excluded(it) || b.MutedByLocked(it) != nil || at.IsZero() || now.Sub(at) > 24*time.Hour || at.After(now.Add(time.Minute)) {
-			continue
-		}
-		if it.Kind != KindGroup && it.Kind != KindMention || it.Lark != nil && !it.Lark.IsGroup {
-			continue
-		}
-		if !inboxread.SoftGroupPhrase(text, softPlace(it)) {
-			continue
-		}
-		if it.Agent != nil && it.Agent.TodoID != "" && it.Agent.TodoID != task.ReuseTodo && it.Agent.TodoID != task.ReservedTodoID && it.Agent.TodoID != task.TodoID {
-			blocked = blocked || softStrong(text, it)
-			continue
-		}
-		ids = append(ids, id)
-	}
-	slices.Sort(ids)
-	if blocked {
-		return ids, false
-	}
-	var strong []string
-	for _, id := range ids {
-		if softStrong(text, b.Held().Items()[id]) {
-			strong = append(strong, id)
-		}
-	}
-	if len(strong) == 0 {
-		return ids, false
-	}
-	// A second topic with the same group is safe only when the input discriminates it. Sender-only matches hit both.
-	for i, id := range strong {
-		it := b.Held().Items()[id]
-		if it.Agent != nil && it.Agent.TodoID != "" && it.Agent.TodoID != task.ReuseTodo && it.Agent.TodoID != task.ReservedTodoID && it.Agent.TodoID != task.TodoID {
-			return ids, false
-		}
-		for _, other := range strong[:i] {
-			if !softEquivalent(it, b.Held().Items()[other]) {
-				return ids, false
-			}
-		}
-	}
-	return strong, true
-}
-func (b *inboxBook) softInboxVersion(ids []string) string {
-	h := sha256.New()
-	for _, id := range ids {
-		it := *b.Held().Items()[id]
-		// Linking changes Agent, not the source evidence. Keep retries idempotent while ownership is checked separately.
-		it.Agent = nil
-		it.Related = nil
-		it.ArrivedOf, it.ArrivedAt = "", time.Time{}
-		raw, _ := json.Marshal(it)
-		h.Write(raw)
-	}
-	return hex.EncodeToString(h.Sum(nil))
-}
-func (b *inboxBook) checkSoftInbox(t PlanTask, now time.Time, excluded func(*InboxItem) bool) error {
-	ids, strong := b.softInboxCandidates(softTaskText(t), t, now, excluded)
-	if !strong || len(ids) == 0 || !slices.Contains(ids, t.InboxItem) || b.softInboxVersion(ids) != t.InboxMatch {
-		return i18n.Err("assistant-tasks.inbox_link_removed")
-	}
-	return nil
+// inboxPlanOf is what task t says of the item it is for.
+func inboxPlanOf(t PlanTask) inboxlink.Plan {
+	return inboxlink.NewPlan(t.InboxItem, t.InboxHandoff, t.InboxMatch, t.InboxCandidates, t.Title+"\n"+t.Prompt+"\n"+t.InboxMatchText, t.ReuseTodo, t.ReservedTodoID, t.TodoID)
 }
 
 // A delayed Start never silently converts a stale soft match into an explicit source or another topic.
@@ -191,17 +46,9 @@ func (s *Service) refreshSoftInbox(ctx context.Context, t *PlanTask) {
 		return
 	}
 	cfg, err := s.inboxConfigFresh(ctx)
-	b := &s.inbox
-	b.Hold()
 	if err == nil {
-		it := b.Held().Items()[t.InboxItem]
-		if it == nil || b.VisibilityWithMembersExcludedLocked(it, cfg.Visibility) {
-			err = fmt.Errorf("excluded")
-		} else {
-			err = b.checkSoftInbox(*t, time.Now(), func(it *InboxItem) bool { return b.VisibilityWithMembersExcludedLocked(it, cfg.Visibility) })
-		}
+		err = s.inboxLinks().Refresh(inboxPlanOf(*t), cfg.Visibility)
 	}
-	b.Release()
 	if err != nil {
 		t.InboxItem, t.InboxMatch, t.InboxMatchText = "", "", ""
 		t.InboxNotice = "automatic_link_removed"
@@ -220,25 +67,4 @@ func (s *Service) inboxPlanNotes(ctx context.Context, tasks []PlanTask) string {
 		}
 	}
 	return out.String()
-}
-
-// Preserve both sources and their reply routes, exposing only the existing Related navigation.
-// Under inbox.mu; primary already has a write snapshot owned by linkPlannedInbox.
-func (b *inboxBook) linkSoftInboxRelated(t PlanTask, primary *InboxItem) []*ledger.Write {
-	if t.InboxMatch == "" {
-		return nil
-	}
-	var writes []*ledger.Write
-	for _, id := range t.InboxCandidates {
-		other := b.Held().Items()[id]
-		if other == nil || other == primary {
-			continue
-		}
-		w := ledger.BeginWrite(other)
-		if record.Relate(primary, other) {
-			b.Settle(w)
-			writes = append(writes, w)
-		}
-	}
-	return writes
 }

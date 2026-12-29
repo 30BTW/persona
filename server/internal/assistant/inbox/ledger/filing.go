@@ -382,3 +382,18 @@ func (b *Book) StageDone(id string, done, dismiss bool, now time.Time) (*Filing,
 	b.SettleFiling(w)
 	return w, nil
 }
+
+// reopenPendingLocked says whether a filed item may come back open once the requests under way settle: one of them
+// reopens it, or its stored row is still open. The caller holds mu.
+func (b *Book) reopenPendingLocked(it *record.InboxItem) bool {
+	if !b.filingHoldsIDLocked(it.ID) {
+		return false
+	}
+	for w := b.filing[it.ID]; w != nil && (!w.settled || w.failed); w = w.previousWrite {
+		if !w.settled && w.applied.DoneAt == nil {
+			return true
+		}
+	}
+	committed, _ := b.filingSnapshot(it, nil)
+	return committed.Open()
+}

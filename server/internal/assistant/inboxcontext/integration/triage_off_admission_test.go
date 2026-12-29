@@ -17,6 +17,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/aiwire"
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -128,11 +129,11 @@ func (a *admission) status() assistant.InboxTriage {
 }
 
 // stored is the row of the item thread made, nil when none was written.
-func (a *admission) stored(thread string) *assistant.InboxItem {
+func (a *admission) stored(thread string) *record.InboxItem {
 	a.t.Helper()
-	var found *assistant.InboxItem
+	var found *record.InboxItem
 	if err := a.st.InboxItems(a.t.Context(), time.Time{}, func(raw []byte) error {
-		var it assistant.InboxItem
+		var it record.InboxItem
 		if err := json.Unmarshal(raw, &it); err != nil {
 			return err
 		}
@@ -163,9 +164,9 @@ func TestTriageOffAdmitsNewPluginItems(t *testing.T) {
 			a := newAdmission(t, mode, w.InboxConfig{})
 			a.triage(false)
 			ruled := noRuleThing("ruled", "a")
-			ruled.Extra = &connector.ThingExtra{RuleTier: assistant.TierAction}
+			ruled.Extra = &connector.ThingExtra{RuleTier: record.TierAction}
 			a.round(noRuleThing("plain", "a"), ruled)
-			for thread, tier := range map[string]string{"plain": assistant.TierFYI, "ruled": assistant.TierAction} {
+			for thread, tier := range map[string]string{"plain": record.TierFYI, "ruled": record.TierAction} {
 				it := a.stored(thread)
 				if it == nil {
 					t.Fatalf("%s did not come in; triage %+v", thread, a.status())
@@ -202,7 +203,7 @@ func TestTriageBackOnLeavesAdmittedItemsAlone(t *testing.T) {
 		a.round(th) // the connector hands the same thing in again
 	}
 	after := a.stored("plain")
-	if after.Tier != assistant.TierFYI || after.Count != before.Count || len(after.Chain) != len(before.Chain) {
+	if after.Tier != record.TierFYI || after.Count != before.Count || len(after.Chain) != len(before.Chain) {
 		t.Fatalf("after triage is back on: tier %q count %d chain %d, was %q %d %d", after.Tier, after.Count, len(after.Chain),
 			before.Tier, before.Count, len(before.Chain))
 	}
@@ -210,7 +211,7 @@ func TestTriageBackOnLeavesAdmittedItemsAlone(t *testing.T) {
 		t.Fatalf("after triage is back on: %d inbox push(es), %d notification(s), %d model call(s), want none", c, n, m)
 	}
 	a.round(noRuleThing("plain", "b"))
-	if it := a.stored("plain"); it.Tier != assistant.TierAction || it.TriagedAt != "b" || a.calls.Load() == 0 {
+	if it := a.stored("plain"); it.Tier != record.TierAction || it.TriagedAt != "b" || a.calls.Load() == 0 {
 		t.Fatalf("new activity: tier %q triaged_at %q, %d call(s), want the model's", it.Tier, it.TriagedAt, a.calls.Load())
 	}
 }
@@ -233,7 +234,7 @@ func TestUnavailableTriageModelStillHoldsNewPluginItems(t *testing.T) {
 			calls := a.calls.Load()
 			a.triage(false)
 			a.round(th)
-			if it, st := a.stored("plain"), a.status(); it == nil || it.Tier != assistant.TierFYI || st.State != "ok" || st.Waiting != 0 {
+			if it, st := a.stored("plain"), a.status(); it == nil || it.Tier != record.TierFYI || st.State != "ok" || st.Waiting != 0 {
 				t.Fatalf("after triage is switched off: %+v, triage %+v, want it in as FYI", it, st)
 			}
 			if n := a.calls.Load() - calls; n != 0 {
@@ -276,7 +277,7 @@ func TestTriageOffKeepsTheOwnersRules(t *testing.T) {
 		a := newAdmission(t, "ok", w.InboxConfig{Visibility: &w.InboxVisibilityConfig{Sources: []string{admissionSource}, Chats: []string{"tagged"}}})
 		a.triage(false)
 		a.round(tagged)
-		if it := a.stored("tagged"); it == nil || it.Tier != assistant.TierAction || !it.VisibilityExcluded {
+		if it := a.stored("tagged"); it == nil || it.Tier != record.TierAction || !it.VisibilityExcluded {
 			t.Fatalf("an excluded item: %+v, want it left to the owner", it)
 		}
 	})

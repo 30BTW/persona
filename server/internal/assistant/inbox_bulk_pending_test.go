@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
@@ -56,7 +57,7 @@ func TestInboxBulkDoesNotAcknowledgePendingFiling(t *testing.T) {
 						h.Service.inbox.CloseHandling(it, "user", time.Now().Add(-time.Minute))
 						it.Agent.Pending = nil
 					}
-					if failed := h.Service.saveInbox(context.Background(), []*InboxItem{it}); len(failed) != 0 {
+					if failed := h.Service.inbox.Save(context.Background(), []*record.InboxItem{it}); len(failed) != 0 {
 						t.Fatal("seeding the existing stored row failed")
 					}
 					before := stateOf(h, it)
@@ -127,7 +128,7 @@ func TestInboxBulkDoesNotAcknowledgePendingFiling(t *testing.T) {
 						t.Fatalf("retry final state/notes = %s / %q", stateOf(h, it), h.f.sentToAgents())
 					}
 					st.imu.Lock()
-					var row InboxItem
+					var row record.InboxItem
 					err := json.Unmarshal(st.rows[it.ID], &row)
 					st.imu.Unlock()
 					if err != nil || stateOf(h, &row) != stateOf(h, it) {
@@ -144,7 +145,7 @@ func TestInboxBulkPendingFilingDoesNotBlockOtherSuccesses(t *testing.T) {
 		t.Run(fmt.Sprint("firstFail=", fail), func(t *testing.T) {
 			h, st := newBulkFailHub(t)
 			pending, other := filingItem(h, "item"), filingItem(h, "other")
-			if failed := h.Service.saveInbox(context.Background(), []*InboxItem{pending, other}); len(failed) != 0 {
+			if failed := h.Service.inbox.Save(context.Background(), []*record.InboxItem{pending, other}); len(failed) != 0 {
 				t.Fatal("seeding stored rows failed")
 			}
 			if fail {
@@ -162,7 +163,7 @@ func TestInboxBulkPendingFilingDoesNotBlockOtherSuccesses(t *testing.T) {
 						}
 						second <- out
 					}()
-					waitForItem(t, h, other.ID, func(it *InboxItem) bool { return it.DoneBy == "dismissed" })
+					waitForItem(t, h, other.ID, func(it *record.InboxItem) bool { return it.DoneBy == "dismissed" })
 				})
 			}
 			inboxCall(t, mux, "POST", "/api/v1/inbox/item/done", `{"done":true}`)
@@ -199,11 +200,11 @@ func TestInboxBulkFilterIncludesPendingReopen(t *testing.T) {
 					h.Service.inbox.File(it, time.Now().Add(-time.Minute), "user")
 					h.Service.inbox.CloseHandling(it, "user", time.Now().Add(-time.Minute))
 					arrived, source, tier := filingItem(h, "arrived"), filingItem(h, "source"), filingItem(h, "tier")
-					for _, item := range []*InboxItem{it, arrived, source, tier} {
-						item.Tier, item.Last = TierFYI, "1"
+					for _, item := range []*record.InboxItem{it, arrived, source, tier} {
+						item.Tier, item.Last = record.TierFYI, "1"
 					}
-					source.Source, tier.Tier = "example-source", TierAction
-					if failed := h.Service.saveInbox(context.Background(), []*InboxItem{it, arrived, source, tier}); len(failed) != 0 {
+					source.Source, tier.Tier = "example-source", record.TierAction
+					if failed := h.Service.inbox.Save(context.Background(), []*record.InboxItem{it, arrived, source, tier}); len(failed) != 0 {
 						t.Fatal("seeding existing stored rows failed")
 					}
 					if fail {
@@ -213,7 +214,7 @@ func TestInboxBulkFilterIncludesPendingReopen(t *testing.T) {
 					var once sync.Once
 					var competing map[string]any
 					var body string
-					var late *InboxItem
+					var late *record.InboxItem
 					st.before = func(string, []byte) {
 						once.Do(func() {
 							code, list := inboxCall(t, mux, "GET", "/api/v1/inbox?sources=all", "")
@@ -238,7 +239,7 @@ func TestInboxBulkFilterIncludesPendingReopen(t *testing.T) {
 							h.Service.inbox.Hold()
 							arrived.Last = "2" // a listed row receives new content after that list
 							late = filingItem(h, "late")
-							late.Tier, late.Last, late.ArrivedOf, late.ArrivedAt = TierFYI, "1", "1", listedAt.Add(time.Second)
+							late.Tier, late.Last, late.ArrivedOf, late.ArrivedAt = record.TierFYI, "1", "1", listedAt.Add(time.Second)
 							h.Service.inbox.Release()
 							body = fmt.Sprintf(`{"action":%q,"filter":{"source":"mail","tier":"fyi"},"as_of":%q}`, action, asOf)
 							code, competing = inboxCall(t, mux, "POST", "/api/v1/inbox/bulk", body)

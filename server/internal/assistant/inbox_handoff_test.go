@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -50,7 +51,7 @@ func toldMain(t *testing.T, h *inboxHub, want string) []string {
 	}
 }
 
-func handedChain(h *inboxHub, it *InboxItem) int {
+func handedChain(h *inboxHub, it *record.InboxItem) int {
 	h.Service.inbox.Hold()
 	defer h.Service.inbox.Release()
 	n := 0
@@ -204,7 +205,7 @@ func TestInboxSuggestFromAHandoff(t *testing.T) {
 	e := it.Chain[len(it.Chain)-1]
 	l := it.Listed()
 	h.Service.inbox.Release()
-	if g == nil || g.Version != 1 || g.Kind != SuggestReply || g.Conversation == nil || g.Conversation.SessionID != "m1" || recap != "张三要报价" ||
+	if g == nil || g.Version != 1 || g.Kind != record.SuggestReply || g.Conversation == nil || g.Conversation.SessionID != "m1" || recap != "张三要报价" ||
 		l.Suggestion.Conversation == nil || l.Status != StatusAction {
 		t.Fatalf("suggestion: %+v / %+v", g, l)
 	}
@@ -338,7 +339,7 @@ func TestInboxSuggestNamingItsOwnItem(t *testing.T) {
 	}
 	h.Service.inbox.Hold()
 	defer h.Service.inbox.Release()
-	if it.Suggestion == nil || it.Suggestion.Conversation != nil || it.Handling.State != HandlingDone || it.Agent.Draft != "好的" {
+	if it.Suggestion == nil || it.Suggestion.Conversation != nil || it.Handling.State != record.HandlingDone || it.Agent.Draft != "好的" {
 		t.Fatalf("%+v %+v", it.Suggestion, it.Handling)
 	}
 }
@@ -363,7 +364,7 @@ func TestInboxSuggestTodoWithItem(t *testing.T) {
 		h.Service.inbox.Hold()
 		defer h.Service.inbox.Release()
 		if it.Suggestion == nil || it.Suggestion.Kind != SuggestTodo || it.Suggestion.Text != "Send the quote" ||
-			it.Suggestion.Due != "2026-11-15" || it.Suggestion.Conversation != nil || it.Handling.State != HandlingDone {
+			it.Suggestion.Due != "2026-11-15" || it.Suggestion.Conversation != nil || it.Handling.State != record.HandlingDone {
 			t.Fatalf("unexpected item state: suggestion=%+v handling=%+v", it.Suggestion, it.Handling)
 		}
 	})
@@ -383,7 +384,7 @@ func TestInboxSuggestTodoWithItem(t *testing.T) {
 	t.Run("own processing conversation naming its own item while agent is starting", func(t *testing.T) {
 		h, _, it := handledHub(t)
 		h.Service.inbox.Hold()
-		it.Agent.State = AgentRunning
+		it.Agent.State = record.AgentRunning
 		it.Agent.SessionID = ""
 		it.Agent.ProcessingTurn = "turn-start"
 		h.Service.inbox.Release()
@@ -436,8 +437,8 @@ func TestInboxSuggestTodoWithItem(t *testing.T) {
 	t.Run("processing conversation naming another item handed to it is refused for todo", func(t *testing.T) {
 		h, _, _ := handledHub(t)
 		now := time.Now()
-		other := &InboxItem{ID: "lark:f2:200", Source: "lark", Kind: KindDM, Account: "feishu", AccountName: "飞书", Title: "李四", Sender: "李四",
-			Last: "200", Count: 1, StartedAt: now.Add(-time.Minute), UpdatedAt: now.Add(-time.Minute), Tier: TierAction, TriagedAt: "200",
+		other := &record.InboxItem{ID: "lark:f2:200", Source: "lark", Kind: KindDM, Account: "feishu", AccountName: "飞书", Title: "李四", Sender: "李四",
+			Last: "200", Count: 1, StartedAt: now.Add(-time.Minute), UpdatedAt: now.Add(-time.Minute), Tier: record.TierAction, TriagedAt: "200",
 			Lark: &InboxLark{AccountID: 1, FeedID: "f2", StartPosition: "200"}}
 		h.Service.inbox.Hold()
 		h.Service.inbox.look().Items()[other.ID] = other
@@ -519,7 +520,7 @@ func TestInboxSuggestTodoStartingItemWithHandoff(t *testing.T) {
 	t.Run("handoff to future own processing session waits and succeeds", func(t *testing.T) {
 		h, _, it := handledHub(t)
 		h.Service.inbox.Hold()
-		it.Agent.State = AgentRunning
+		it.Agent.State = record.AgentRunning
 		it.Agent.SessionID = ""
 		it.Agent.ProcessingTurn = "turn-start"
 		h.Service.inbox.noteHandoff(it, SessionRef{MachineID: "server", SessionID: "s1"}, "op-own-handoff", time.Now())
@@ -551,7 +552,7 @@ func TestInboxSuggestTodoStartingItemWithHandoff(t *testing.T) {
 		if it.Suggestion == nil || it.Suggestion.Kind != SuggestTodo || it.Suggestion.Text != "Send the quote" ||
 			it.Suggestion.Due != "2026-11-15" || it.Suggestion.Conversation != nil ||
 			it.Suggestion.Owner == nil || it.Suggestion.Owner.SessionID != "s1" ||
-			it.Handling == nil || it.Handling.State != HandlingDone {
+			it.Handling == nil || it.Handling.State != record.HandlingDone {
 			t.Fatalf("unexpected item state: suggestion=%+v handling=%+v", it.Suggestion, it.Handling)
 		}
 	})
@@ -559,7 +560,7 @@ func TestInboxSuggestTodoStartingItemWithHandoff(t *testing.T) {
 	t.Run("handoff to future own processing session enforces processing_turn after startup", func(t *testing.T) {
 		h, _, it := handledHub(t)
 		h.Service.inbox.Hold()
-		it.Agent.State = AgentRunning
+		it.Agent.State = record.AgentRunning
 		it.Agent.SessionID = ""
 		it.Agent.ProcessingTurn = "turn-start"
 		h.Service.inbox.noteHandoff(it, SessionRef{MachineID: "server", SessionID: "s1"}, "op-own-handoff-stale", time.Now())
@@ -588,7 +589,7 @@ func TestInboxSuggestTodoStartingItemWithHandoff(t *testing.T) {
 	t.Run("genuine handoff to different session is rejected after startup settles", func(t *testing.T) {
 		h, _, it := handledHub(t)
 		h.Service.inbox.Hold()
-		it.Agent.State = AgentRunning
+		it.Agent.State = record.AgentRunning
 		it.Agent.SessionID = ""
 		it.Agent.ProcessingTurn = "turn-start"
 		h.Service.inbox.noteHandoff(it, SessionRef{MachineID: "server", SessionID: "m1"}, "op-other-handoff", time.Now())
@@ -637,7 +638,7 @@ func TestInboxSuggestTodoStartingItemWithHandoff(t *testing.T) {
 	t.Run("genuine handoff reply still succeeds after startup settles to different session", func(t *testing.T) {
 		h, _, it := handledHub(t)
 		h.Service.inbox.Hold()
-		it.Agent.State = AgentRunning
+		it.Agent.State = record.AgentRunning
 		it.Agent.SessionID = ""
 		h.Service.inbox.noteHandoff(it, SessionRef{MachineID: "server", SessionID: "m1"}, "op-reply-handoff", time.Now())
 		h.Service.inbox.Release()
@@ -663,7 +664,7 @@ func TestInboxSuggestTodoStartingItemWithHandoff(t *testing.T) {
 		}
 		h.Service.inbox.Hold()
 		defer h.Service.inbox.Release()
-		if it.Suggestion == nil || it.Suggestion.Kind != SuggestReply || it.Suggestion.Conversation == nil || it.Suggestion.Conversation.SessionID != "m1" ||
+		if it.Suggestion == nil || it.Suggestion.Kind != record.SuggestReply || it.Suggestion.Conversation == nil || it.Suggestion.Conversation.SessionID != "m1" ||
 			it.Suggestion.ToneCard != (proto.ToneCardRef{ID: "tc_00000000000000f5", Version: 1}) { // written with m1's card (#28985)
 			t.Fatalf("unexpected handoff reply suggestion: %+v", it.Suggestion)
 		}
@@ -773,7 +774,7 @@ func TestInboxSweepLeavesAHandoffAlone(t *testing.T) {
 
 func TestGoldenInboxHandoff(t *testing.T) {
 	golden(t, "inbox_handoff.message", prompts.RenderInboxHandoff(prompts.InboxHandoff{ID: "lark:f1:100", Title: "示例客户", Text: "看下这件事，帮我想想怎么回"}))
-	for name, n := range map[string]inboxNote{
+	for name, n := range map[string]record.InboxNote{
 		"sent":          {Name: prompts.NoteSent, Text: "周五上午给你", Edited: true},
 		"rejected":      {Name: prompts.NoteRejected, Text: "好的"},
 		"instructed":    {Name: prompts.NoteInstructed, Text: "先问时间"},
@@ -814,11 +815,11 @@ func TestInboxHandoffCard(t *testing.T) {
 	h, _, it := handoffHub(t)
 	handOff(t, h, it)
 	steps := []struct{ args, kind string }{
-		{`{"item":"lark:f1:100","kind":"reply","text":"可以，周五上午给你","note":"上次报价 10 月","recap":"张三要报价"}`, SuggestReply},
+		{`{"item":"lark:f1:100","kind":"reply","text":"可以，周五上午给你","note":"上次报价 10 月","recap":"张三要报价"}`, record.SuggestReply},
 		{`{"item":"lark:f1:100","recap":"张三要报价，已定周五"}`, ""},
 		{`{"item":"lark:f1:100","kind":"agent","text":"查一下报价单"}`, ""},
 		{`{"item":"lark:f1:100","kind":"reply","text":"先问一下示例同事","handback":true}`, ""},
-		{`{"item":"lark:f1:100","kind":"reply","text":"周五上午发你报价"}`, SuggestReply},
+		{`{"item":"lark:f1:100","kind":"reply","text":"周五上午发你报价"}`, record.SuggestReply},
 	}
 	want := 0
 	for _, s := range steps {
@@ -834,7 +835,7 @@ func TestInboxHandoffCard(t *testing.T) {
 	}
 	cards := handoffCards(t, h, "m1")
 	first, last := cards[0], cards[1]
-	if first.Version != 1 || first.Kind != SuggestReply || first.Text != "可以，周五上午给你" || first.Note != "上次报价 10 月" ||
+	if first.Version != 1 || first.Kind != record.SuggestReply || first.Text != "可以，周五上午给你" || first.Note != "上次报价 10 月" ||
 		first.Recap != "张三要报价" || first.Title != "张三" || first.Source != "lark" || first.Account != "飞书" || first.Sender != "张三" || first.Outcome != "" {
 		t.Fatalf("first card: %+v", first)
 	}

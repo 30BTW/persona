@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -336,11 +337,11 @@ func TestWorkbenchInboxSingleBatchProjectionServiceIntegration(t *testing.T) {
 	}
 
 	itemConfirmed := newItem("wb-confirmed", now)
-	itemConfirmed.Agent = &assistant.InboxAgent{TodoID: "t-working"}
+	itemConfirmed.Agent = &record.InboxAgent{TodoID: "t-working"}
 	itemSuggested := newItem("wb-suggested", now.Add(-time.Second))
 	itemExcluded := newItem("wb-excluded", now.Add(-2*time.Second))
 	itemExcluded.VisibilityExcluded = true
-	itemExcluded.Agent = &assistant.InboxAgent{TodoID: "t-secret"}
+	itemExcluded.Agent = &record.InboxAgent{TodoID: "t-secret"}
 	seedItems(t, st, itemConfirmed, itemSuggested, itemExcluded)
 
 	// Attach a second confirmed higher-urgency task to wb-confirmed, a suggested-only link to wb-suggested,
@@ -665,7 +666,7 @@ func TestWorkbenchInboxServiceMemoryIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	seedMem := func(items ...assistant.InboxItem) {
+	seedMem := func(items ...record.InboxItem) {
 		for _, it := range items {
 			raw, err := json.Marshal(it)
 			if err != nil {
@@ -735,7 +736,7 @@ func TestWorkbenchInboxServiceMemoryIntegration(t *testing.T) {
 	itemSuggested := newItem("mem-suggested", now.Add(-time.Second))
 	itemExcluded := newItem("mem-excluded", now.Add(-2*time.Second))
 	itemExcluded.VisibilityExcluded = true
-	itemExcluded.Agent = &assistant.InboxAgent{TodoID: wsSecretID}
+	itemExcluded.Agent = &record.InboxAgent{TodoID: wsSecretID}
 	itemNoise := newItem("mem-noise", now.Add(-3*time.Second))
 	itemNoise.Tier = assistant.TierNoise
 	seedMem(itemConfirmed, itemSecond, itemSuggested, itemExcluded, itemNoise)
@@ -880,7 +881,7 @@ func TestWorkbenchInboxVisibilityFailClosed(t *testing.T) {
 		ProgressAt:      progAt,
 	}
 
-	seedMem := func(items ...assistant.InboxItem) {
+	seedMem := func(items ...record.InboxItem) {
 		for _, it := range items {
 			raw, err := json.Marshal(it)
 			if err != nil {
@@ -893,45 +894,45 @@ func TestWorkbenchInboxVisibilityFailClosed(t *testing.T) {
 	}
 
 	// Allowed Lark group (stays eligible unless explicitly named in Chats).
-	grpOpen := assistant.InboxItem{
-		ID: "vis-grp-open", Source: "lark", Kind: assistant.KindGroup, Tier: assistant.TierAction,
+	grpOpen := record.InboxItem{
+		ID: "vis-grp-open", Source: "lark", Kind: assistant.KindGroup, Tier: record.TierAction,
 		Title: "Allowed Group", StartedAt: now, UpdatedAt: now,
 		Lark: &assistant.InboxLark{FeedID: "oc_open", IsGroup: true},
 	}
 	// Lark DM (VisibilityExcluded == false on disk; excluded dynamically when DirectChats == true).
-	larkDM := assistant.InboxItem{
-		ID: "vis-lark-dm", Source: "lark", Kind: assistant.KindDM, Tier: assistant.TierAction,
+	larkDM := record.InboxItem{
+		ID: "vis-lark-dm", Source: "lark", Kind: assistant.KindDM, Tier: record.TierAction,
 		Title: "Private DM", StartedAt: now, UpdatedAt: now.Add(-time.Second),
 		Lark: &assistant.InboxLark{FeedID: "dm_priv", IsGroup: false},
 	}
 	// Explicit-chat Lark group (VisibilityExcluded == false on disk; excluded dynamically when Chats names oc_secret).
-	grpSecret := assistant.InboxItem{
-		ID: "vis-grp-secret", Source: "lark", Kind: assistant.KindGroup, Tier: assistant.TierAction,
+	grpSecret := record.InboxItem{
+		ID: "vis-grp-secret", Source: "lark", Kind: assistant.KindGroup, Tier: record.TierAction,
 		Title: "Secret Group", StartedAt: now, UpdatedAt: now.Add(-2 * time.Second),
 		Lark: &assistant.InboxLark{FeedID: "oc_secret", IsGroup: true},
 	}
 	// Merged survivor whose hidden MergedFrom member is VisibilityExcluded == true.
-	hiddenExclMember := assistant.InboxItem{
-		ID: "vis-hidden-member", Source: "lark", Kind: assistant.KindDM, Tier: assistant.TierAction,
+	hiddenExclMember := record.InboxItem{
+		ID: "vis-hidden-member", Source: "lark", Kind: assistant.KindDM, Tier: record.TierAction,
 		MergedInto: "vis-merged-survivor", VisibilityExcluded: true,
 		StartedAt: now, UpdatedAt: now.Add(-3 * time.Second),
 		Lark: &assistant.InboxLark{FeedID: "dm_hidden", IsGroup: false},
 	}
-	mergedSurvivor := assistant.InboxItem{
-		ID: "vis-merged-survivor", Source: "lark", Kind: assistant.KindGroup, Tier: assistant.TierAction,
+	mergedSurvivor := record.InboxItem{
+		ID: "vis-merged-survivor", Source: "lark", Kind: assistant.KindGroup, Tier: record.TierAction,
 		Title: "Merged Survivor", StartedAt: now, UpdatedAt: now.Add(-3 * time.Second),
 		Lark:       &assistant.InboxLark{FeedID: "oc_open", IsGroup: true},
 		MergedFrom: []assistant.InboxMergeRef{{ID: "vis-hidden-member", Source: "lark"}},
 	}
 	// Survivor holding VisibilityContentRefs to a purged Lark contributor (must fail closed when Lark boundary is active).
-	contentRefSurvivor := assistant.InboxItem{
-		ID: "vis-content-ref", Source: "mail", Kind: assistant.KindMail, Tier: assistant.TierAction,
+	contentRefSurvivor := record.InboxItem{
+		ID: "vis-content-ref", Source: "mail", Kind: record.KindMail, Tier: record.TierAction,
 		Title: "Mail with purged Lark ref", StartedAt: now, UpdatedAt: now.Add(-4 * time.Second),
 		VisibilityContentRefs: []assistant.InboxMergeRef{{ID: "purged-lark-row", Source: "lark"}},
 	}
 	// Third-party provider item without CapInboxVisibility declaration (must fail closed when boundary applies to it).
-	thirdParty := assistant.InboxItem{
-		ID: "vis-third-party", Source: "custom_chat", Kind: assistant.KindGroup, Tier: assistant.TierAction,
+	thirdParty := record.InboxItem{
+		ID: "vis-third-party", Source: "custom_chat", Kind: assistant.KindGroup, Tier: record.TierAction,
 		Title: "Third-party chat", StartedAt: now, UpdatedAt: now.Add(-5 * time.Second),
 	}
 
@@ -1103,7 +1104,7 @@ func TestWorkbenchAndInboxStaleWorkspaceProgressServiceIntegration(t *testing.T)
 	}); err != nil {
 		t.Fatal(err)
 	}
-	for _, it := range []assistant.InboxItem{
+	for _, it := range []record.InboxItem{
 		newItem("ib-multi", now),
 		newItem("ib-stale-only", now.Add(-time.Second)),
 		newItem("ib-retitled", now.Add(-2*time.Second)),
@@ -1179,7 +1180,7 @@ func TestWorkbenchAndInboxStaleWorkspaceProgressServiceIntegration(t *testing.T)
 	}
 
 	// 1. Inbox detail for stale-only item: stale stuck cleared, Core waiting status shown, raw lane routing preserved.
-	staleDetail := requestLang[assistant.InboxItem](t, svc, "GET", "/api/v1/inbox/ib-stale-only", "", "", "en", 200)
+	staleDetail := requestLang[record.InboxItem](t, svc, "GET", "/api/v1/inbox/ib-stale-only", "", "", "en", 200)
 	if len(staleDetail.LinkedTasks) != 1 {
 		t.Fatalf("expected 1 linked task on ib-stale-only, got %+v", staleDetail.LinkedTasks)
 	}
@@ -1195,7 +1196,7 @@ func TestWorkbenchAndInboxStaleWorkspaceProgressServiceIntegration(t *testing.T)
 	}
 
 	// 2. Inbox detail for retitled item: harmless metadata edit bumping UpdatedAt preserves fresh stuck snapshot.
-	retitledDetail := requestLang[assistant.InboxItem](t, svc, "GET", "/api/v1/inbox/ib-retitled", "", "", "en", 200)
+	retitledDetail := requestLang[record.InboxItem](t, svc, "GET", "/api/v1/inbox/ib-retitled", "", "", "en", 200)
 	if len(retitledDetail.LinkedTasks) != 1 {
 		t.Fatalf("expected 1 linked task on ib-retitled, got %+v", retitledDetail.LinkedTasks)
 	}
@@ -1237,7 +1238,7 @@ func TestWorkbenchParentChildOwnViewAndSupervisedParkedIntegration(t *testing.T)
 	}); err != nil {
 		t.Fatal(err)
 	}
-	for _, it := range []assistant.InboxItem{
+	for _, it := range []record.InboxItem{
 		newItem("ib-parent-fresh", now),
 		newItem("ib-parent-ledger", now.Add(-time.Second)),
 		newItem("ib-parked-stale", now.Add(-2*time.Second)),
@@ -1379,7 +1380,7 @@ func TestWorkbenchParentChildOwnViewAndSupervisedParkedIntegration(t *testing.T)
 	}
 
 	// Verify Inbox detail projection.
-	pfDetail := requestLang[assistant.InboxItem](t, svc, "GET", "/api/v1/inbox/ib-parent-fresh", "", "", "en", 200)
+	pfDetail := requestLang[record.InboxItem](t, svc, "GET", "/api/v1/inbox/ib-parent-fresh", "", "", "en", 200)
 	var gotParentFresh *w.InboxLinkedTask
 	for i := range pfDetail.LinkedTasks {
 		if string(pfDetail.LinkedTasks[i].ID) == parentFreshID {
@@ -1391,7 +1392,7 @@ func TestWorkbenchParentChildOwnViewAndSupervisedParkedIntegration(t *testing.T)
 		t.Fatalf("child progress wrongly suppressed parent's fresh workspace progress: %+v", gotParentFresh)
 	}
 
-	plDetail := requestLang[assistant.InboxItem](t, svc, "GET", "/api/v1/inbox/ib-parent-ledger", "", "", "en", 200)
+	plDetail := requestLang[record.InboxItem](t, svc, "GET", "/api/v1/inbox/ib-parent-ledger", "", "", "en", 200)
 	var gotParentLedger *w.InboxLinkedTask
 	for i := range plDetail.LinkedTasks {
 		if string(plDetail.LinkedTasks[i].ID) == parentLedgerID {
@@ -1403,7 +1404,7 @@ func TestWorkbenchParentChildOwnViewAndSupervisedParkedIntegration(t *testing.T)
 		t.Fatalf("parent ledgerWait fallback mismatch with parked child: %+v", gotParentLedger)
 	}
 
-	psDetail := requestLang[assistant.InboxItem](t, svc, "GET", "/api/v1/inbox/ib-parked-stale", "", "", "en", 200)
+	psDetail := requestLang[record.InboxItem](t, svc, "GET", "/api/v1/inbox/ib-parked-stale", "", "", "en", 200)
 	if len(psDetail.LinkedTasks) != 1 {
 		t.Fatalf("expected 1 linked task on ib-parked-stale, got %+v", psDetail.LinkedTasks)
 	}

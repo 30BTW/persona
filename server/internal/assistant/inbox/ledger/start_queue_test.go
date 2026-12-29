@@ -45,8 +45,8 @@ func beginStart(t *testing.T, it *item, others ...*item) (*Book, *Reservation, *
 }
 
 func (b *Book) change(f func()) {
-	b.Hold()
-	defer b.Release()
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	f()
 }
 

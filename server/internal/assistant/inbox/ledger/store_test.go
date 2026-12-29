@@ -250,22 +250,6 @@ func TestNeedsYouIsToldOnceMoreForWhatChangedMeanwhile(t *testing.T) {
 	})
 }
 
-// Held hands the items out only while they are held.
-func TestHeldNeedsAHold(t *testing.T) {
-	b, _, _ := loaded(t, &item{ID: "a"})
-	b.Hold()
-	if b.mu.TryLock() || b.Held().Items()["a"] == nil {
-		t.Fatal("the items were not held")
-	}
-	b.Release()
-	defer func() {
-		if recover() == nil {
-			t.Fatal("the items were handed out without a hold")
-		}
-	}()
-	b.Held()
-}
-
 // While a purge of what is stored is unfinished nobody reads the items, read before or not. The deletion itself goes on.
 func TestAnUnfinishedPurgeKeepsReadersOut(t *testing.T) {
 	b, _, st := loaded(t, &item{ID: "a", Source: "example", UpdatedAt: time.Now()})
@@ -299,9 +283,9 @@ func TestAnUnfinishedPurgeKeepsReadersOut(t *testing.T) {
 func TestReadsCountWhatTheRunningRoundStarted(t *testing.T) {
 	b, _, _ := loaded(t, &item{ID: "root"})
 	r := b.BeginRound(false)
-	b.Hold()
+	b.mu.Lock()
 	r.Stage(&item{ID: "staged", Parent: &record.InboxParent{Kind: ParentInbox, ID: "root"}}, "source")
-	b.Release()
+	b.mu.Unlock()
 	if got := b.ExistingIDs([]string{"root", "staged", "other"}); !got["root"] || !got["staged"] || got["other"] {
 		t.Fatalf("existing = %v", got)
 	}

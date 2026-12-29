@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -128,14 +129,14 @@ func TestServiceL1ForbidsAgentAndL2AdmissionBoundaries(t *testing.T) {
 	seedGenericDMItem(t, st, "item-l1", "dm-l1", "Alice: What is the reimbursement policy?", now, func(row map[string]any) {
 		row["response_tier"] = string(assistantwire.ResponseTierDirectReply)
 		row["agent"] = map[string]any{
-			"state":           assistant.AgentRunning,
+			"state":           record.AgentRunning,
 			"machine_id":      "server",
 			"session_id":      "twin-l1",
 			"of":              "m1",
 			"processing_turn": "turn-l1",
 		}
 		row["handling"] = map[string]any{
-			"state":      assistant.HandlingLooking,
+			"state":      record.HandlingLooking,
 			"machine_id": "server",
 			"session_id": "twin-l1",
 		}
@@ -143,14 +144,14 @@ func TestServiceL1ForbidsAgentAndL2AdmissionBoundaries(t *testing.T) {
 	seedGenericDMItem(t, st, "item-l2", "dm-l2", "Bob: Please dig into the prod logs and code regression.", now, func(row map[string]any) {
 		row["response_tier"] = string(assistantwire.ResponseTierAgentEligible)
 		row["agent"] = map[string]any{
-			"state":           assistant.AgentRunning,
+			"state":           record.AgentRunning,
 			"machine_id":      "server",
 			"session_id":      "twin-l2",
 			"of":              "m1",
 			"processing_turn": "turn-l2",
 		}
 		row["handling"] = map[string]any{
-			"state":      assistant.HandlingLooking,
+			"state":      record.HandlingLooking,
 			"machine_id": "server",
 			"session_id": "twin-l2",
 		}
@@ -247,14 +248,14 @@ func TestServiceSameChatShortWindowSessionReuseAndSecurityBoundaries(t *testing.
 			row["done_at"] = doneAt
 			row["done_by"] = "replied"
 			row["agent"] = map[string]any{
-				"state":           assistant.AgentRunning,
+				"state":           record.AgentRunning,
 				"machine_id":      "server",
 				"session_id":      "twin-a",
 				"of":              "m1",
 				"processing_turn": "old-turn-a",
 			}
 			row["handling"] = map[string]any{
-				"state":      assistant.HandlingDone,
+				"state":      record.HandlingDone,
 				"machine_id": "server",
 				"session_id": "twin-a",
 			}
@@ -360,8 +361,8 @@ func TestServiceSameChatShortWindowSessionReuseAndSecurityBoundaries(t *testing.
 			row["recap"] = "Old recap outside window"
 			row["done_at"] = doneAt
 			row["done_by"] = "replied"
-			row["agent"] = map[string]any{"state": assistant.AgentRunning, "machine_id": "server", "session_id": "twin-old", "of": "m1"}
-			row["handling"] = map[string]any{"state": assistant.HandlingDone, "machine_id": "server", "session_id": "twin-old"}
+			row["agent"] = map[string]any{"state": record.AgentRunning, "machine_id": "server", "session_id": "twin-old", "of": "m1"}
+			row["handling"] = map[string]any{"state": record.HandlingDone, "machine_id": "server", "session_id": "twin-old"}
 		})
 		seedGenericDMItem(t, st, "new-b", "dm-chat-2", "Bob: New topic now", now, nil)
 
@@ -399,8 +400,8 @@ func TestServiceSameChatShortWindowSessionReuseAndSecurityBoundaries(t *testing.
 			row["recap"] = "Confidential recap from prior item"
 			row["done_at"] = doneAt
 			row["done_by"] = "replied"
-			row["agent"] = map[string]any{"state": assistant.AgentRunning, "machine_id": "server", "session_id": "twin-so", "of": "m1"}
-			row["handling"] = map[string]any{"state": assistant.HandlingDone, "machine_id": "server", "session_id": "twin-so"}
+			row["agent"] = map[string]any{"state": record.AgentRunning, "machine_id": "server", "session_id": "twin-so", "of": "m1"}
+			row["handling"] = map[string]any{"state": record.HandlingDone, "machine_id": "server", "session_id": "twin-so"}
 		})
 		seedGenericDMItem(t, st, "so-b", "dm-so", "Bob: Current source-only item", now, nil)
 
@@ -440,8 +441,8 @@ func TestServiceSameChatShortWindowSessionReuseAndSecurityBoundaries(t *testing.
 			row["visibility_excluded"] = true
 			row["done_at"] = doneAt
 			row["done_by"] = "replied"
-			row["agent"] = map[string]any{"state": assistant.AgentRunning, "machine_id": "server", "session_id": "twin-vis", "of": "m1"}
-			row["handling"] = map[string]any{"state": assistant.HandlingDone, "machine_id": "server", "session_id": "twin-vis"}
+			row["agent"] = map[string]any{"state": record.AgentRunning, "machine_id": "server", "session_id": "twin-vis", "of": "m1"}
+			row["handling"] = map[string]any{"state": record.HandlingDone, "machine_id": "server", "session_id": "twin-vis"}
 		})
 		seedGenericDMItem(t, st, "vis-b", "dm-vis", "Bob: New visible item", now, nil)
 
@@ -479,8 +480,8 @@ func TestServiceSameChatShortWindowSessionReuseAndSecurityBoundaries(t *testing.
 			row["recap"] = "Answered with deployment checklist"
 			row["done_at"] = doneAt
 			row["done_by"] = "replied"
-			row["agent"] = map[string]any{"state": assistant.AgentRunning, "machine_id": "server", "session_id": "twin-fb", "of": "m1"}
-			row["handling"] = map[string]any{"state": assistant.HandlingDone, "machine_id": "server", "session_id": "twin-fb"}
+			row["agent"] = map[string]any{"state": record.AgentRunning, "machine_id": "server", "session_id": "twin-fb", "of": "m1"}
+			row["handling"] = map[string]any{"state": record.HandlingDone, "machine_id": "server", "session_id": "twin-fb"}
 		})
 		seedGenericDMItem(t, st, "fb-b", "dm-fb", "Bob: Second follow-up question", now, nil)
 

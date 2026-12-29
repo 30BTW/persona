@@ -21,6 +21,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -149,7 +150,7 @@ func wireDecodeGo(t *testing.T, c wireSample) {
 		target = &proto.QueueEdit{}
 	case "inbox":
 		target = &struct {
-			Items []assistant.InboxItem `json:"items"`
+			Items []record.InboxItem `json:"items"`
 		}{}
 	case "event":
 		target = &struct {
@@ -522,9 +523,9 @@ func wireSamples(t *testing.T) map[string][]wireSample {
 	add("fleet", "fleet_snapshot", "Fleet 使用驼峰字段和 Unix 秒时间。", "fleet", httpJSON(map[string]any{"fleet": fleet}), map[string]any{"/fleet/phase": "needsYou", "/fleet/needsYou": 1, "/fleet/working": 1, "/fleet/unread": 1, "/fleet/workingSince": now.Unix()}, "server/internal/hub/liveactivity.go: buildFleet, FleetState", "apple/Shared/FleetState.swift: FleetState")
 	add("fleet", "fleet_event", "Fleet 事件沿用快照结构。", "event", ws(map[string]any{"type": "fleet", "fleet": fleet}), map[string]any{"/type": "fleet", "/fleet/items/0/kind": "question", "/fleet/items/0/interaction": "ix_question"}, "server/internal/hub/liveactivity.go: liveActivities", "apple/Shared/LiveConnection.swift: ServerEvent.decode")
 
-	inboxLark := assistant.InboxItem{ID: "lark:feed_example:10", Source: "lark", Kind: assistant.KindMention, Account: "feishu", AccountName: "飞书", Title: "示例讨论", Sender: "小王", Preview: "请确认示例。", Count: 1, StartedAt: now, UpdatedAt: now, Tier: assistant.TierAction, Lark: &assistant.InboxLark{FeedID: "feed_example", IsGroup: true, StartPosition: "10", MentionPosition: "10"}, Context: "仅详情展示的示例内容", Last: "10", TriagedAt: "10", Agent: &assistant.InboxAgent{State: "drafted", MachineID: "m1", SessionID: "s1", Draft: "已收到示例。"}}
-	inboxMail := assistant.InboxItem{ID: "mail:account_example:thread_example:11", Source: "mail", Kind: assistant.KindMail, Account: "account_example", AccountName: "user@example.com", Title: "示例邮件", Preview: "示例已确认。", Count: 1, StartedAt: now, UpdatedAt: now, DoneAt: &now, DoneBy: "user", Read: true, Mail: &assistant.InboxMail{AccountID: "account_example", Mailbox: "INBOX", UIDs: []uint32{11}, MessageID: "message_example", From: assistant.MailAddress{Name: "小王", Email: "sender@example.com"}, Thread: "thread_example", Direct: true}}
-	add("inbox", "inbox_list", "收件箱列表包含飞书和邮件条目，并移除内部上下文。", "inbox", httpJSON(map[string]any{"items": []assistant.InboxItem{inboxLark.Listed(), inboxMail.Listed()}}), map[string]any{"/items/0/source": "lark", "/items/0/context": nil, "/items/0/agent/draft": "已收到示例。", "/items/1/source": "mail", "/items/1/mail/uids/0": 11, "/items/1/done_by": "user"}, "server/internal/assistant/inbox/record/item.go: InboxItem.Listed", "server/internal/assistant/inbox_api.go: Service.inboxRoutes", "apple/Shared/InboxModels.swift: InboxItem")
+	inboxLark := record.InboxItem{ID: "lark:feed_example:10", Source: "lark", Kind: assistant.KindMention, Account: "feishu", AccountName: "飞书", Title: "示例讨论", Sender: "小王", Preview: "请确认示例。", Count: 1, StartedAt: now, UpdatedAt: now, Tier: record.TierAction, Lark: &assistant.InboxLark{FeedID: "feed_example", IsGroup: true, StartPosition: "10", MentionPosition: "10"}, Context: "仅详情展示的示例内容", Last: "10", TriagedAt: "10", Agent: &record.InboxAgent{State: "drafted", MachineID: "m1", SessionID: "s1", Draft: "已收到示例。"}}
+	inboxMail := record.InboxItem{ID: "mail:account_example:thread_example:11", Source: "mail", Kind: record.KindMail, Account: "account_example", AccountName: "user@example.com", Title: "示例邮件", Preview: "示例已确认。", Count: 1, StartedAt: now, UpdatedAt: now, DoneAt: &now, DoneBy: "user", Read: true, Mail: &record.InboxMail{AccountID: "account_example", Mailbox: "INBOX", UIDs: []uint32{11}, MessageID: "message_example", From: assistant.MailAddress{Name: "小王", Email: "sender@example.com"}, Thread: "thread_example", Direct: true}}
+	add("inbox", "inbox_list", "收件箱列表包含飞书和邮件条目，并移除内部上下文。", "inbox", httpJSON(map[string]any{"items": []record.InboxItem{inboxLark.Listed(), inboxMail.Listed()}}), map[string]any{"/items/0/source": "lark", "/items/0/context": nil, "/items/0/agent/draft": "已收到示例。", "/items/1/source": "mail", "/items/1/mail/uids/0": 11, "/items/1/done_by": "user"}, "server/internal/assistant/inbox/record/item.go: InboxItem.Listed", "server/internal/assistant/inbox_api.go: Service.inboxRoutes", "apple/Shared/InboxModels.swift: InboxItem")
 	wireInboxEveryBlock(t, add, httpJSON, now)
 	wireFeed(t, add, httpJSON, now)
 	wireErrors(t, add)

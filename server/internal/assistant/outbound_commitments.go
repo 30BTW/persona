@@ -355,7 +355,7 @@ func (s *Service) outboundFeishuSourceTopic(ctx context.Context, chat, message s
 	return fallback
 }
 
-func (s *Service) outboundInboxReply(ctx context.Context, it InboxItem, text, delivery string) outboundReply {
+func (s *Service) outboundInboxReply(ctx context.Context, it record.InboxItem, text, delivery string) outboundReply {
 	r := outboundReply{ID: delivery, Text: text, Topic: it.Source + "/" + it.Account + "/" + it.ID}
 	if it.Agent != nil {
 		r.TodoID, r.Origin = it.Agent.TodoID, it.Agent.SessionID

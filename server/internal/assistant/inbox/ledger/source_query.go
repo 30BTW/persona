@@ -23,6 +23,23 @@ func (b *Book) SourcePresence() assistantwire.InboxStoredSources {
 	return out
 }
 
+// NamedSources are the sources an item or one of the user's rules names, each mapped to false for the caller to fill.
+func (b *Book) NamedSources() map[string]bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := map[string]bool{}
+	for _, it := range b.items {
+		out[it.Source] = false
+	}
+	for _, m := range b.mutes {
+		out[m.Source] = false
+	}
+	for _, p := range b.policies {
+		out[p.Source] = false
+	}
+	return out
+}
+
 // SourceLabels returns the distinct (source, label) pairs live items carry, as values, for the source-options list.
 func (b *Book) SourceLabels() [][2]string {
 	b.mu.Lock()

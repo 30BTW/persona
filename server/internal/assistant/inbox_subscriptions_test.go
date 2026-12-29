@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/subscriptions"
@@ -72,10 +73,10 @@ func caughtUp(t *testing.T) subscriptionSource {
 	return subscriptionSource{svc: svc, id: sub.ID}
 }
 
-func subscriptionItems(h *inboxHub, source string) []*InboxItem {
+func subscriptionItems(h *inboxHub, source string) []*record.InboxItem {
 	h.Service.inbox.Hold()
 	defer h.Service.inbox.Release()
-	var out []*InboxItem
+	var out []*record.InboxItem
 	for _, it := range h.Service.inbox.look().Items() {
 		if it.Source == source {
 			out = append(out, it)
@@ -97,7 +98,7 @@ func TestASubscriptionCatchUpIsOneDigestTriagedOnce(t *testing.T) {
 		t.Fatalf("%d triage calls, want one for the digest and one for the deadline", n)
 	}
 	digest := itemOf(h, src.id, "sub:"+src.id+":catchup")
-	if digest == nil || digest.Kind != "sub_digest" || digest.Tier != TierFYI || digest.Summary != "示例摘要" ||
+	if digest == nil || digest.Kind != "sub_digest" || digest.Tier != record.TierFYI || digest.Summary != "示例摘要" ||
 		!strings.Contains(digest.Title, "29 items") {
 		t.Fatalf("the digest: %+v", digest)
 	}
@@ -122,7 +123,7 @@ func TestASubscriptionWithoutATriageModelComesInByItsFallback(t *testing.T) {
 	collectAndAdmit(h)
 	digest := itemOf(h, src.id, "sub:"+src.id+":catchup")
 	deadline := itemOf(h, src.id, "sub:"+src.id+":all")
-	if digest == nil || digest.Tier != TierFYI || deadline == nil || deadline.Tier != TierAction {
+	if digest == nil || digest.Tier != record.TierFYI || deadline == nil || deadline.Tier != record.TierAction {
 		t.Fatalf("without a model: the digest %+v, the deadline %+v", digest, deadline)
 	}
 	if _, status := inboxTriageOf(t, h); status.Waiting != 0 {

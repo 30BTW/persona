@@ -140,7 +140,7 @@ func (s *Service) needsUserExternalInfoStillHolds(ctx context.Context, t Todo, g
 		delivers, err = s.stageDelivery(ctx, t.ID, g.PRURL)
 	}
 	if foreign := false; delivers && g.Inbox != nil {
-		foreign, err = s.inboxForeignPRChecked(ctx, t, g.Inbox.Item, s.inboxItemLinksNow(g.Inbox.Item, g.Inbox.URL, g.Inbox.PRs...))
+		foreign, err = s.inboxForeignPRChecked(ctx, t, g.Inbox.Item, s.inboxLinks().PRsNow(g.Inbox.Item, g.Inbox.URL, g.Inbox.PRs...))
 		delivers = !foreign && err == nil
 	}
 	if round := "@round:" + s.needsUserRoundKey(t); !delivers || g.PREventID == "" {

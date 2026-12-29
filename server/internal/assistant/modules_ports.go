@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/briefingadapt"
 	"github.com/nwverse/persona/server/internal/assistant/conversationtopics/topicprogress"
 	"github.com/nwverse/persona/server/internal/assistant/filetransfer"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxread"
 	"github.com/nwverse/persona/server/internal/assistant/isolatedreview"
 	"github.com/nwverse/persona/server/internal/assistant/kernel"
@@ -297,7 +298,7 @@ func (p briefInboxPort) FollowingSignals(ctx context.Context) []modapi.BriefInbo
 	return toBriefInboxSignals(p.s.followingInboxItems(ctx))
 }
 
-func toBriefInboxSignals(items []InboxItem) []modapi.BriefInboxSignal {
+func toBriefInboxSignals(items []record.InboxItem) []modapi.BriefInboxSignal {
 	return inboxread.BriefSignals(followingViews(items))
 }
 

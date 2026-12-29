@@ -28,9 +28,9 @@ const (
 // DoneByMuted marks a filing a mute caused.
 const DoneByMuted = "muted"
 
-// MutedByLocked returns the mute that covers it, nil when none does. Extension-created mutes never cover an item the
+// mutedByLocked returns the mute that covers it, nil when none does. Extension-created mutes never cover an item the
 // extension rule snapshot hides. The caller holds mu.
-func (b *Book) MutedByLocked(it *record.InboxItem) *InboxMute {
+func (b *Book) mutedByLocked(it *record.InboxItem) *InboxMute {
 	return inboxcontext.MatchMute(b.mutes, record.MutesOf(it), it.Source, it.MuteSkipsSender(),
 		func(o record.MuteOption) (string, string) { return o.Tag, o.Value },
 		func(m *InboxMute) (string, string, string, string) {
@@ -152,7 +152,7 @@ func (b *Book) ApplyMutesLocked(now time.Time, only map[string]bool) []*Write {
 		if !it.Open() {
 			continue
 		}
-		if m := b.MutedByLocked(it); m != nil {
+		if m := b.mutedByLocked(it); m != nil {
 			w := BeginWrite(it)
 			b.FileMutedLocked(it, now, m.Name)
 			b.Settle(w)

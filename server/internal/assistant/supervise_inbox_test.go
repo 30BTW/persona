@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
@@ -22,7 +23,7 @@ func TestInboxSignalOnLink(t *testing.T) {
 	turnInboxSignalsOn(t, s)
 	todo := supervisedTodo(t, s, "修登录崩溃")
 	it := linkedItem(s, "lark:f1:12", todo.ID, "12", "登录那个崩溃今天能修好吗？\n下午要发版", 2)
-	s.superviseInbox(context.Background(), []*InboxItem{it}, map[*InboxItem]bool{it: true})
+	s.superviseInbox(context.Background(), []*record.InboxItem{it}, map[*record.InboxItem]bool{it: true})
 	waitFor(t, "the message", func() bool { return len(f.notices()) == 1 })
 	n := f.notices()[0]
 	for _, want := range []string{"📋 督办", "任务「修登录崩溃」", "收件箱里有别人发来的新消息说到它（2 条）",
@@ -32,7 +33,7 @@ func TestInboxSignalOnLink(t *testing.T) {
 			t.Errorf("message lacks %q:\n%s", want, n)
 		}
 	}
-	s.superviseInbox(context.Background(), []*InboxItem{it}, nil)
+	s.superviseInbox(context.Background(), []*record.InboxItem{it}, nil)
 	if g, ok := pendingInbox(s, todo.ID); ok {
 		t.Fatalf("the same message raised again: %+v", g.Inbox)
 	}
@@ -41,7 +42,7 @@ func TestInboxSignalOnLink(t *testing.T) {
 	s.inbox.Hold()
 	receive(&s.inbox, it, "13", "好的，那我等你", 1)
 	s.inbox.Release()
-	s.superviseInbox(context.Background(), []*InboxItem{it}, nil)
+	s.superviseInbox(context.Background(), []*record.InboxItem{it}, nil)
 	waitFor(t, "the second message", func() bool { return len(f.notices()) == 2 })
 	if n := f.notices()[1]; !strings.Contains(n, "收件箱里有别人发来的新消息说到它\n") || !strings.Contains(n, "「好的，那我等你」") {
 		t.Fatalf("second message:\n%s", n)
@@ -59,7 +60,7 @@ func TestInboxSignalAfterJudgeMatchStales(t *testing.T) {
 	it.Agent.TaskMatchOf = it.Last
 	s.inbox.Release()
 
-	s.superviseInbox(t.Context(), []*InboxItem{it}, nil)
+	s.superviseInbox(t.Context(), []*record.InboxItem{it}, nil)
 	if _, ok := pendingInbox(s, todo.ID); ok {
 		t.Fatal("a hint for the current version raised a supervisor signal")
 	}
@@ -68,7 +69,7 @@ func TestInboxSignalAfterJudgeMatchStales(t *testing.T) {
 	receive(&s.inbox, it, "13", "Release needs approval", 1)
 	s.inbox.Release()
 	// Re-judging did not produce a new match. The old marker must not silence this version.
-	s.superviseInbox(t.Context(), []*InboxItem{it}, nil)
+	s.superviseInbox(t.Context(), []*record.InboxItem{it}, nil)
 	g, ok := pendingInbox(s, todo.ID)
 	if !ok || g.Key != it.ID+"@13" || g.Inbox == nil || g.Inbox.Preview != "Release needs approval" {
 		t.Fatalf("expected the new version in the supervisor's signal, got %+v", g)
@@ -84,14 +85,14 @@ func TestInboxSignalsCollapse(t *testing.T) {
 	todo := supervisedTodo(t, s, "修登录崩溃")
 	ctx := context.Background()
 	a := linkedItem(s, "lark:f1:12", todo.ID, "12", "今天能修好吗？", 1)
-	s.superviseInbox(ctx, []*InboxItem{a}, map[*InboxItem]bool{a: true})
+	s.superviseInbox(ctx, []*record.InboxItem{a}, map[*record.InboxItem]bool{a: true})
 	s.inbox.Hold()
 	receive(&s.inbox, a, "13", "急，下午要发版", 2)
 	s.inbox.Release()
-	s.superviseInbox(ctx, []*InboxItem{a}, nil)
+	s.superviseInbox(ctx, []*record.InboxItem{a}, nil)
 	other := linkedItem(s, "mail:acc:x:7", todo.ID, "7", "崩溃日志附上了", 1)
 	other.Title, other.Sender = "登录崩溃复现", "李雷"
-	s.superviseInbox(ctx, []*InboxItem{other}, map[*InboxItem]bool{other: true})
+	s.superviseInbox(ctx, []*record.InboxItem{other}, map[*record.InboxItem]bool{other: true})
 	if g, ok := pendingInbox(s, todo.ID); !ok || g.Inbox.Count != 4 || g.Inbox.Item != other.ID {
 		t.Fatalf("pending = %+v", g.Inbox)
 	}
@@ -108,21 +109,21 @@ func TestInboxSignalsLeftOut(t *testing.T) {
 	ctx := context.Background()
 	for _, c := range []struct {
 		name string
-		set  func(t *testing.T, s *Service, todo *Todo, it *InboxItem)
+		set  func(t *testing.T, s *Service, todo *Todo, it *record.InboxItem)
 	}{
-		{"switch off", func(t *testing.T, s *Service, _ *Todo, _ *InboxItem) {
+		{"switch off", func(t *testing.T, s *Service, _ *Todo, _ *record.InboxItem) {
 			setSettings(t, s, func(v *Settings) { v.InboxSignals = nil })
 		}},
-		{"unsupervised task", func(t *testing.T, s *Service, todo *Todo, it *InboxItem) {
+		{"unsupervised task", func(t *testing.T, s *Service, todo *Todo, it *record.InboxItem) {
 			plain, err := s.createTodo(ctx, "写周报", "写周报", "conv1", "")
 			if err != nil {
 				t.Fatal(err)
 			}
 			*todo, it.Agent.TodoID = plain, plain.ID
 		}},
-		{"Persona's own send", func(_ *testing.T, _ *Service, _ *Todo, it *InboxItem) { it.Agent.SentOf = it.Last }},
-		{"bot chat", func(_ *testing.T, _ *Service, _ *Todo, it *InboxItem) { it.Kind = KindBot }},
-		{"linked to no task", func(_ *testing.T, _ *Service, _ *Todo, it *InboxItem) { it.Agent.TodoID = "" }},
+		{"Persona's own send", func(_ *testing.T, _ *Service, _ *Todo, it *record.InboxItem) { it.Agent.SentOf = it.Last }},
+		{"bot chat", func(_ *testing.T, _ *Service, _ *Todo, it *record.InboxItem) { it.Kind = KindBot }},
+		{"linked to no task", func(_ *testing.T, _ *Service, _ *Todo, it *record.InboxItem) { it.Agent.TodoID = "" }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s, f := newQuietService(t)
@@ -130,7 +131,7 @@ func TestInboxSignalsLeftOut(t *testing.T) {
 			todo := supervisedTodo(t, s, "修登录崩溃")
 			it := linkedItem(s, "lark:f1:12", todo.ID, "12", "今天能修好吗？", 1)
 			c.set(t, s, &todo, it)
-			s.superviseInbox(ctx, []*InboxItem{it}, map[*InboxItem]bool{it: true})
+			s.superviseInbox(ctx, []*record.InboxItem{it}, map[*record.InboxItem]bool{it: true})
 			if g, ok := pendingInbox(s, todo.ID); ok { // nothing waits, so no message can carry one
 				t.Fatalf("raised: %+v", g)
 			}
@@ -150,7 +151,7 @@ func TestInboxSignalDroppedMeanwhile(t *testing.T) {
 	turnInboxSignalsOn(t, s)
 	todo := supervisedTodo(t, s, "修登录崩溃")
 	it := linkedItem(s, "lark:f1:12", todo.ID, "12", "今天能修好吗？", 1)
-	s.superviseInbox(ctx, []*InboxItem{it}, map[*InboxItem]bool{it: true})
+	s.superviseInbox(ctx, []*record.InboxItem{it}, map[*record.InboxItem]bool{it: true})
 	g, ok := pendingInbox(s, todo.ID)
 	if !ok {
 		t.Fatal("not raised")
@@ -210,7 +211,7 @@ func TestInboxSignalFromTheTwinsPass(t *testing.T) {
 			h.Service.inbox.Hold()
 			it.Agent.TodoID = todo.ID
 			h.Service.inbox.Release()
-			s.superviseInbox(ctx, []*InboxItem{it}, map[*InboxItem]bool{it: true})
+			s.superviseInbox(ctx, []*record.InboxItem{it}, map[*record.InboxItem]bool{it: true})
 			if !on {
 				if g, ok := pendingInbox(s, todo.ID); ok {
 					t.Fatalf("raised with the switch off: %+v", g.Inbox)
@@ -247,8 +248,8 @@ func TestInboxSignalsSetting(t *testing.T) {
 // The messages counted use the item's Count as the watermark: every message of an item linked just now, those after
 // the last count for one counted before, and only the newest received entry when nothing was counted in this run.
 func TestReceivedSince(t *testing.T) {
-	it := &InboxItem{Count: 6, Chain: []InboxChainEntry{{ID: "c1", Kind: ChainReceived, Count: 2}, {ID: "c2", Kind: ChainTriaged},
-		{ID: "c3", Kind: ChainReceived, Count: 3}, {ID: "c4", Kind: ChainReceived}}}
+	it := &record.InboxItem{Count: 6, Chain: []record.InboxChainEntry{{ID: "c1", Kind: record.ChainReceived, Count: 2}, {ID: "c2", Kind: record.ChainTriaged},
+		{ID: "c3", Kind: record.ChainReceived, Count: 3}, {ID: "c4", Kind: record.ChainReceived}}}
 	for _, c := range []struct {
 		name          string
 		since         int
@@ -284,7 +285,7 @@ func TestFollowContinuationsRespectsRejectedTombstone(t *testing.T) {
 	if _, err := st.TaskLinks().RejectInboxTaskLink(ctx, next.ID, "link-cont-rej", it.ID, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
-	e.s.superviseInbox(ctx, []*InboxItem{it}, nil)
+	e.s.superviseInbox(ctx, []*record.InboxItem{it}, nil)
 	if it.Agent.TodoID != prev.ID {
 		t.Fatalf("continuation migrated past rejected tombstone to %q", it.Agent.TodoID)
 	}

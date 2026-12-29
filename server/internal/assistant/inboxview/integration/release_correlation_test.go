@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -64,7 +65,7 @@ func (m *releaseMemStore) StoredInboxSources(context.Context) ([]string, error) 
 	defer m.mu.Unlock()
 	seen := map[string]bool{}
 	for _, row := range m.rows {
-		var item assistant.InboxItem
+		var item record.InboxItem
 		if json.Unmarshal(row.raw, &item) == nil && item.Source != "" {
 			seen[item.Source] = true
 		}
@@ -97,7 +98,7 @@ func (m *releaseMemStore) DeleteInboxSource(_ context.Context, source string, id
 	deleted := []string{}
 	for _, id := range ids {
 		if row, ok := m.rows[id]; ok {
-			var item assistant.InboxItem
+			var item record.InboxItem
 			if json.Unmarshal(row.raw, &item) == nil && item.Source == source {
 				delete(m.rows, id)
 				deleted = append(deleted, id)
@@ -131,13 +132,13 @@ func releaseThing(thread, last string, at time.Time) connector.InboxThing {
 		ReleaseEntity: &connectorwire.ReleaseEntity{Platform: "example", Site: "region-a", Scope: "workspace", ID: "0009007199254740993"}}
 }
 
-func releaseItem(t *testing.T, s *assistant.Service, id string) assistant.InboxItem {
+func releaseItem(t *testing.T, s *assistant.Service, id string) record.InboxItem {
 	t.Helper()
 	raw, ok := s.InboxItemJSON(t.Context(), id)
 	if !ok {
 		t.Fatalf("item %s not found", id)
 	}
-	var item assistant.InboxItem
+	var item record.InboxItem
 	if err := json.Unmarshal(raw, &item); err != nil {
 		t.Fatal(err)
 	}
@@ -155,14 +156,14 @@ func openReleaseMatters(t *testing.T, s *assistant.Service) int {
 	return n
 }
 
-func releaseList(t *testing.T, s *assistant.Service) []assistant.InboxItem {
+func releaseList(t *testing.T, s *assistant.Service) []record.InboxItem {
 	t.Helper()
 	page := request[struct {
 		Items []json.RawMessage `json:"items"`
 	}](t, s, "GET", "/api/v1/inbox?sources=all", "", "", 200)
-	out := make([]assistant.InboxItem, 0, len(page.Items))
+	out := make([]record.InboxItem, 0, len(page.Items))
 	for _, raw := range page.Items {
-		var item assistant.InboxItem
+		var item record.InboxItem
 		if err := json.Unmarshal(raw, &item); err != nil {
 			t.Fatal(err)
 		}

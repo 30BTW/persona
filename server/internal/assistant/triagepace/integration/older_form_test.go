@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/connector"
 )
 
@@ -50,7 +51,7 @@ func callInboxAPI(t *testing.T, svc *assistant.Service, method, path, body strin
 func TestAPolicySortsAtOnceOnlyWhereItSetsTheTier(t *testing.T) {
 	t.Run("bot_handoff_under_chat_action_and_twin_first", func(t *testing.T) {
 		e := newEnv(t, nil,
-			assistant.InboxPolicy{ID: "p-bh", Source: "larkcli", Tag: connector.TagChat, Value: "oc_bh", Name: "BH", Tier: "action", Twin: assistant.TwinFirst},
+			ledger.InboxPolicy{ID: "p-bh", Source: "larkcli", Tag: connector.TagChat, Value: "oc_bh", Name: "BH", Tier: "action", Twin: assistant.TwinFirst},
 		)
 		e.model.set(func(m *model) { m.tier = func(string) string { return "action" } })
 		bh := e.thread("larkcli", "oc_bh:handoff:1", "bot_handoff", "fyi")
@@ -82,8 +83,8 @@ func TestAPolicySortsAtOnceOnlyWhereItSetsTheTier(t *testing.T) {
 
 	t.Run("repo_policy_precedence_and_patch_transitions", func(t *testing.T) {
 		e := newEnv(t, nil,
-			assistant.InboxPolicy{ID: "p-repo", Source: "gh", Tag: connector.TagRepo, Value: "org/app", Name: "org/app", Tier: "action"},
-			assistant.InboxPolicy{ID: "p-bot", Source: "gh", Tag: connector.TagSender, Value: "dependabot", Name: "dependabot", Tier: "fyi"},
+			ledger.InboxPolicy{ID: "p-repo", Source: "gh", Tag: connector.TagRepo, Value: "org/app", Name: "org/app", Tier: "action"},
+			ledger.InboxPolicy{ID: "p-bot", Source: "gh", Tag: connector.TagSender, Value: "dependabot", Name: "dependabot", Tier: "fyi"},
 		)
 		pr := e.thread("gh", "org/app#42", "comment", "fyi")
 		pr.tags = []connector.Tag{
@@ -157,7 +158,7 @@ func TestAPolicySortsAtOnceOnlyWhereItSetsTheTier(t *testing.T) {
 
 	t.Run("fyi_policy_matching_fyi_group_item_still_keeps_by_rule", func(t *testing.T) {
 		e := newEnv(t, nil,
-			assistant.InboxPolicy{ID: "p-chat-fyi", Source: "lark", Tag: connector.TagChat, Value: "fyi_room", Name: "FYI", Tier: "fyi"},
+			ledger.InboxPolicy{ID: "p-chat-fyi", Source: "lark", Tag: connector.TagChat, Value: "fyi_room", Name: "FYI", Tier: "fyi"},
 		)
 		g := e.larkChat("fyi_room", "group", true)
 		g.lark.SenderID = "ou_bob"

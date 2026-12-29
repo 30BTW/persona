@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/decisionbrief"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/source"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/supervisionrole"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
@@ -1276,7 +1278,7 @@ func continuesService(t *testing.T) (*Service, *inboxMemStore) {
 }
 
 // heldItem is linkedItem kept in the inbox, as a pass finds it.
-func heldItem(s *Service, todo string) *InboxItem {
+func heldItem(s *Service, todo string) *record.InboxItem {
 	it := linkedItem(s, "lark:f1:12", todo, "12", "改好了，你再试试", 1)
 	s.inbox.Hold()
 	s.inbox.look().Items()[it.ID] = it
@@ -1284,7 +1286,7 @@ func heldItem(s *Service, todo string) *InboxItem {
 	return it
 }
 
-func linkOf(s *Service, it *InboxItem) string {
+func linkOf(s *Service, it *record.InboxItem) string {
 	s.inbox.Hold()
 	defer s.inbox.Release()
 	return it.Agent.TodoID
@@ -1309,21 +1311,21 @@ func supervisedTodo(t *testing.T, s *Service, title string) Todo {
 }
 
 // linkedItem is an Inbox item the judge linked to task todo, its newest batch of count messages just received (Last last) and taken by the twin's pass.
-func linkedItem(s *Service, id, todo, last, preview string, count int) *InboxItem {
+func linkedItem(s *Service, id, todo, last, preview string, count int) *record.InboxItem {
 	b := &s.inbox
 	b.Hold()
 	defer b.Release()
-	it := &InboxItem{ID: id, Source: "lark", Kind: KindDM, Title: "客户端发版群", Sender: "陈晓", UpdatedAt: time.Now(),
-		Agent: &InboxAgent{State: AgentQueued, TodoID: todo}}
+	it := &record.InboxItem{ID: id, Source: "lark", Kind: KindDM, Title: "客户端发版群", Sender: "陈晓", UpdatedAt: time.Now(),
+		Agent: &record.InboxAgent{State: record.AgentQueued, TodoID: todo}}
 	receive(b, it, last, preview, count)
 	return it
 }
 
 // receive puts a new batch of count messages into it, as a source's round does (noteReceived), and the twin's pass takes it (escalate: Of). Under b.mu.
-func receive(b *inboxBook, it *InboxItem, last, preview string, count int) {
-	prev := seenOf(it)
+func receive(b *inboxBook, it *record.InboxItem, last, preview string, count int) {
+	prev := source.SeenOf(it)
 	it.Last, it.Preview, it.Count, it.TriagedAt = last, preview, it.Count+count, last
-	b.noteReceived(it, prev, nil)
+	b.bare().NoteReceived(it, prev, nil)
 	it.Agent.Of = last
 }
 

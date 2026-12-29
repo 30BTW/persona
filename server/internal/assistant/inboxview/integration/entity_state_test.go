@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/aiwire"
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/externalbinding/externalbindingadapt"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -454,31 +455,31 @@ func TestInboxFoldedNoiseAndDonePreservesExternalEntityState(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	sibReview := assistant.InboxItem{
-		ID: "sib-review", Source: "github", Kind: "review_requested", Tier: assistant.TierAction,
+	sibReview := record.InboxItem{
+		ID: "sib-review", Source: "github", Kind: "review_requested", Tier: record.TierAction,
 		Title: "PR #88 review", StartedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour), Last: "r1",
 		ExternalPath: prPath,
 		Connector:    &assistant.InboxConnector{Thread: "org/repo#88-old-review", ThreadState: "open", URL: "https://github.com/org/repo/pull/88"},
 	}
-	sibDraft := assistant.InboxItem{
-		ID: "sib-draft", Source: "github", Kind: "review_requested", Tier: assistant.TierAction,
+	sibDraft := record.InboxItem{
+		ID: "sib-draft", Source: "github", Kind: "review_requested", Tier: record.TierAction,
 		Title: "PR #88 with unsent draft", StartedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour), Last: "r2",
 		ExternalPath: prPath,
 		Connector:    &assistant.InboxConnector{Thread: "org/repo#88-draft", ThreadState: "open", URL: "https://github.com/org/repo/pull/88"},
-		Suggestion:   &assistant.InboxSuggestion{Version: 1, Kind: assistant.SuggestReply, Text: "LGTM once green", At: now.Add(-30 * time.Minute)},
+		Suggestion:   &record.InboxSuggestion{Version: 1, Kind: record.SuggestReply, Text: "LGTM once green", At: now.Add(-30 * time.Minute)},
 	}
-	sibVisExcluded := assistant.InboxItem{
-		ID: "sib-vis", Source: "github", Kind: "review_requested", Tier: assistant.TierFYI,
+	sibVisExcluded := record.InboxItem{
+		ID: "sib-vis", Source: "github", Kind: "review_requested", Tier: record.TierFYI,
 		Title: "PR #88 hidden", StartedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour), Last: "r3",
 		VisibilityExcluded: true,
 		ExternalPath:       prPath,
 		Connector:          &assistant.InboxConnector{Thread: "org/repo#88-vis", ThreadState: "open", URL: "https://github.com/org/repo/pull/88"},
 	}
 	since := now.Add(-30 * time.Minute)
-	waitCard := assistant.InboxItem{
-		ID: "wait-customer", Source: "mail", Tier: assistant.TierAction,
+	waitCard := record.InboxItem{
+		ID: "wait-customer", Source: "mail", Tier: record.TierAction,
 		Title: "Tell customer when PR #88 merges", StartedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour), Last: "m1",
-		Handling: &assistant.InboxHandling{State: assistant.HandlingWaiting, Since: &since},
+		Handling: &assistant.InboxHandling{State: record.HandlingWaiting, Since: &since},
 		Follow: &assistant.InboxFollow{
 			TargetKind:  w.FollowTargetExternalEntity,
 			ExternalRef: "github:pr/org/repo#88",
@@ -487,7 +488,7 @@ func TestInboxFoldedNoiseAndDonePreservesExternalEntityState(t *testing.T) {
 			CheckAt:     &future,
 		},
 	}
-	canonicalCard := assistant.InboxItem{
+	canonicalCard := record.InboxItem{
 		ID: "gh-88", Source: "github", Kind: "author", Tier: assistant.TierNoise,
 		Title: "PR #88 updates", StartedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour), Last: "m-old",
 		ExternalPath: prPath,
@@ -531,7 +532,7 @@ func TestInboxFoldedNoiseAndDonePreservesExternalEntityState(t *testing.T) {
 		t.Fatalf("InboxCollected: %v", err)
 	}
 
-	gotReview := requestLang[assistant.InboxItem](t, s, "GET", "/api/v1/inbox/sib-review", "", "", "en", 200)
+	gotReview := requestLang[record.InboxItem](t, s, "GET", "/api/v1/inbox/sib-review", "", "", "en", 200)
 	if gotReview.DoneAt == nil || gotReview.DoneBy != "superseded" || gotReview.Now != assistant.NowDoneSuperseded {
 		t.Fatalf("sib-review not superseded cleanly: doneAt=%v doneBy=%q now=%q", gotReview.DoneAt, gotReview.DoneBy, gotReview.Now)
 	}
@@ -542,17 +543,17 @@ func TestInboxFoldedNoiseAndDonePreservesExternalEntityState(t *testing.T) {
 		t.Fatalf("sib-review Reason = %q, want %q", gotReview.Reason, wantReason)
 	}
 
-	gotDraft := requestLang[assistant.InboxItem](t, s, "GET", "/api/v1/inbox/sib-draft", "", "", "en", 200)
+	gotDraft := requestLang[record.InboxItem](t, s, "GET", "/api/v1/inbox/sib-draft", "", "", "en", 200)
 	if gotDraft.DoneAt != nil || gotDraft.Suggestion == nil || gotDraft.Suggestion.Text != "LGTM once green" {
 		t.Fatalf("sib-draft unsent reply must be preserved: %+v", gotDraft)
 	}
 
-	gotVis := requestLang[assistant.InboxItem](t, s, "GET", "/api/v1/inbox/sib-vis", "", "", "en", 200)
+	gotVis := requestLang[record.InboxItem](t, s, "GET", "/api/v1/inbox/sib-vis", "", "", "en", 200)
 	if gotVis.DoneAt != nil || gotVis.Connector.ThreadState != "open" {
 		t.Fatalf("sib-vis must remain untouched: %+v", gotVis)
 	}
 
-	gotWait := requestLang[assistant.InboxItem](t, s, "GET", "/api/v1/inbox/wait-customer", "", "", "en", 200)
+	gotWait := requestLang[record.InboxItem](t, s, "GET", "/api/v1/inbox/wait-customer", "", "", "en", 200)
 	if gotWait.Follow == nil || !gotWait.Follow.Due || gotWait.Now != assistant.NowCheckDue {
 		t.Fatalf("wait-customer should be woken to check_due: follow=%+v now=%q", gotWait.Follow, gotWait.Now)
 	}
@@ -583,16 +584,16 @@ func TestInboxFoldedNoiseAndDonePreservesExternalEntityState(t *testing.T) {
 		t.Fatal(err)
 	}
 	seedItems(t, st,
-		assistant.InboxItem{
-			ID: "sib-issue-fyi", Source: "github", Kind: "author", Tier: assistant.TierFYI,
+		record.InboxItem{
+			ID: "sib-issue-fyi", Source: "github", Kind: "author", Tier: record.TierFYI,
 			Title: "Issue #99", StartedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour), Last: "i1",
 			ExternalPath: issuePath,
 			Connector:    &assistant.InboxConnector{Thread: "org/repo#99-old", ThreadState: "open", URL: "https://github.com/org/repo/issues/99"},
 		},
-		assistant.InboxItem{
-			ID: "wait-issue", Source: "mail", Tier: assistant.TierAction,
+		record.InboxItem{
+			ID: "wait-issue", Source: "mail", Tier: record.TierAction,
 			Title: "Follow Issue #99", StartedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour), Last: "i2",
-			Handling: &assistant.InboxHandling{State: assistant.HandlingWaiting, Since: &since},
+			Handling: &assistant.InboxHandling{State: record.HandlingWaiting, Since: &since},
 			Follow: &assistant.InboxFollow{
 				TargetKind: w.FollowTargetExternalEntity, ExternalRef: "github:issue/org/repo#99",
 				Who: "Issue #99", Next: "Close ticket", CheckAt: &future,
@@ -622,11 +623,11 @@ func TestInboxFoldedNoiseAndDonePreservesExternalEntityState(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("InboxCollected folded noise issue: %v", err)
 	}
-	gotIssueSib := requestLang[assistant.InboxItem](t, s2, "GET", "/api/v1/inbox/sib-issue-fyi", "", "", "en", 200)
+	gotIssueSib := requestLang[record.InboxItem](t, s2, "GET", "/api/v1/inbox/sib-issue-fyi", "", "", "en", 200)
 	if gotIssueSib.DoneBy != "superseded" || gotIssueSib.Now != assistant.NowDoneSuperseded {
 		t.Fatalf("folded noise failed to supersede issue sibling: %+v", gotIssueSib)
 	}
-	gotIssueWait := requestLang[assistant.InboxItem](t, s2, "GET", "/api/v1/inbox/wait-issue", "", "", "en", 200)
+	gotIssueWait := requestLang[record.InboxItem](t, s2, "GET", "/api/v1/inbox/wait-issue", "", "", "en", 200)
 	if gotIssueWait.Follow == nil || !gotIssueWait.Follow.Due || gotIssueWait.Now != assistant.NowCheckDue {
 		t.Fatalf("folded noise failed to wake external_entity wait: %+v", gotIssueWait)
 	}
@@ -656,9 +657,9 @@ func TestInboxPollReplayIdempotencyWakeCircuitBreakerAndProtectionMatrix(t *test
 		t.Fatal(err)
 	}
 
-	makeSib := func(id string) assistant.InboxItem {
-		return assistant.InboxItem{
-			ID: id, Source: "github", Kind: "review_requested", Tier: assistant.TierFYI,
+	makeSib := func(id string) record.InboxItem {
+		return record.InboxItem{
+			ID: id, Source: "github", Kind: "review_requested", Tier: record.TierFYI,
 			Title: "PR #188 " + id, StartedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour), Last: "r-" + id,
 			ExternalPath: prPath,
 			Connector:    &assistant.InboxConnector{Thread: "org/repo#188-" + id, ThreadState: "open", URL: "https://github.com/org/repo/pull/188"},
@@ -666,28 +667,28 @@ func TestInboxPollReplayIdempotencyWakeCircuitBreakerAndProtectionMatrix(t *test
 	}
 	// Protected supersede candidates (P1-5):
 	sibHandback := makeSib("keep-handback")
-	sibHandback.Suggestion = &assistant.InboxSuggestion{Version: 1, Kind: assistant.SuggestConclusion, Handback: true, Text: "Decide rollout", At: since}
+	sibHandback.Suggestion = &record.InboxSuggestion{Version: 1, Kind: assistant.SuggestConclusion, Handback: true, Text: "Decide rollout", At: since}
 
 	sibLegacyDraft := makeSib("keep-legacy-draft")
-	sibLegacyDraft.Agent = &assistant.InboxAgent{Draft: "Legacy draft text"}
+	sibLegacyDraft.Agent = &record.InboxAgent{Draft: "Legacy draft text"}
 
 	sibSending := makeSib("keep-sending")
-	sibSending.SuggestionAttempts = []*assistant.InboxSuggestionAttempt{{Version: 1, Status: "sending", Text: "Sending..."}}
+	sibSending.SuggestionAttempts = []*record.InboxSuggestionAttempt{{Version: 1, Status: "sending", Text: "Sending..."}}
 
 	sibUnknown := makeSib("keep-unknown")
-	sibUnknown.SuggestionAttempts = []*assistant.InboxSuggestionAttempt{{Version: 1, Status: "unknown", Text: "Uncertain..."}}
+	sibUnknown.SuggestionAttempts = []*record.InboxSuggestionAttempt{{Version: 1, Status: "unknown", Text: "Uncertain..."}}
 
 	sibWake := makeSib("keep-agent-wake")
-	sibWake.Agent = &assistant.InboxAgent{Wake: true}
+	sibWake.Agent = &record.InboxAgent{Wake: true}
 
 	sibDeferred := makeSib("keep-agent-deferred")
-	sibDeferred.Agent = &assistant.InboxAgent{DeferredAt: &since}
+	sibDeferred.Agent = &record.InboxAgent{DeferredAt: &since}
 
 	sibRunning := makeSib("keep-agent-running")
-	sibRunning.Agent = &assistant.InboxAgent{State: assistant.AgentRunning}
+	sibRunning.Agent = &record.InboxAgent{State: record.AgentRunning}
 
 	sibQueued := makeSib("keep-agent-queued")
-	sibQueued.Agent = &assistant.InboxAgent{State: assistant.AgentQueued}
+	sibQueued.Agent = &record.InboxAgent{State: record.AgentQueued}
 
 	sibTaskFollow := makeSib("keep-follow-task")
 	sibTaskFollow.Follow = &assistant.InboxFollow{TargetKind: w.FollowTargetTask, TaskID: "t-1", CheckAt: &future}
@@ -699,7 +700,7 @@ func TestInboxPollReplayIdempotencyWakeCircuitBreakerAndProtectionMatrix(t *test
 	sibEligible := makeSib("sib-eligible")
 
 	// Canonical open PR row:
-	canonical := assistant.InboxItem{
+	canonical := record.InboxItem{
 		ID: "gh-188", Source: "github", Kind: "author", Tier: assistant.TierNoise,
 		Title: "PR #188", StartedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour), Last: "m-open",
 		ExternalPath: prPath,
@@ -708,43 +709,43 @@ func TestInboxPollReplayIdempotencyWakeCircuitBreakerAndProtectionMatrix(t *test
 
 	// P0-2 + P1-3 wait cards:
 	// 1) Twin ON + matching Agent.Of == Last + HandlingWaiting + Checks=2 -> pulls CheckAt to now WITHOUT resetting Checks!
-	waitTwinOK := assistant.InboxItem{
-		ID: "wait-twin-ok", Source: "mail", Tier: assistant.TierAction,
+	waitTwinOK := record.InboxItem{
+		ID: "wait-twin-ok", Source: "mail", Tier: record.TierAction,
 		Title: "Wait Twin OK", StartedAt: since, UpdatedAt: since, Last: "w1",
-		Agent:    &assistant.InboxAgent{SessionID: "sess-1", MachineID: "mac-1", Of: "w1"},
-		Handling: &assistant.InboxHandling{State: assistant.HandlingWaiting, Since: &since},
+		Agent:    &record.InboxAgent{SessionID: "sess-1", MachineID: "mac-1", Of: "w1"},
+		Handling: &assistant.InboxHandling{State: record.HandlingWaiting, Since: &since},
 		Follow: &assistant.InboxFollow{
 			TargetKind: w.FollowTargetExternalEntity, ExternalRef: "github:pr/org/repo#188",
 			Who: "PR #188", Next: "Notify customer", CheckAt: &future, Checks: 2,
 		},
 	}
 	// 2) Stale Agent.Of != Last -> must surface Follow.Due = true & HandlingDone (never stall!).
-	waitStaleOf := assistant.InboxItem{
-		ID: "wait-stale-of", Source: "mail", Tier: assistant.TierAction,
+	waitStaleOf := record.InboxItem{
+		ID: "wait-stale-of", Source: "mail", Tier: record.TierAction,
 		Title: "Wait Stale Of", StartedAt: since, UpdatedAt: since, Last: "w2-new",
-		Agent:    &assistant.InboxAgent{SessionID: "sess-2", MachineID: "mac-1", Of: "w2-old"},
-		Handling: &assistant.InboxHandling{State: assistant.HandlingWaiting, Since: &since},
+		Agent:    &record.InboxAgent{SessionID: "sess-2", MachineID: "mac-1", Of: "w2-old"},
+		Handling: &assistant.InboxHandling{State: record.HandlingWaiting, Since: &since},
 		Follow: &assistant.InboxFollow{
 			TargetKind: w.FollowTargetExternalEntity, ExternalRef: "github:pr/org/repo#188",
 			Who: "PR #188", Next: "Surface stale", CheckAt: &future, Checks: 1,
 		},
 	}
 	// 3) Active HandlingLooking -> must NOT be interrupted or overwritten to HandlingDone!
-	waitLooking := assistant.InboxItem{
-		ID: "wait-looking", Source: "mail", Tier: assistant.TierAction,
+	waitLooking := record.InboxItem{
+		ID: "wait-looking", Source: "mail", Tier: record.TierAction,
 		Title: "Wait Looking", StartedAt: since, UpdatedAt: since, Last: "w3",
-		Handling: &assistant.InboxHandling{State: assistant.HandlingLooking, Since: &since},
+		Handling: &assistant.InboxHandling{State: record.HandlingLooking, Since: &since},
 		Follow: &assistant.InboxFollow{
 			TargetKind: w.FollowTargetExternalEntity, ExternalRef: "github:pr/org/repo#188",
 			Who: "PR #188", Next: "Active turn", CheckAt: &future,
 		},
 	}
 	// 4) Pending Suggestion on wait card -> must NOT be overwritten to HandlingDone!
-	waitPendingSug := assistant.InboxItem{
-		ID: "wait-pending-sug", Source: "mail", Tier: assistant.TierAction,
+	waitPendingSug := record.InboxItem{
+		ID: "wait-pending-sug", Source: "mail", Tier: record.TierAction,
 		Title: "Wait Pending Sug", StartedAt: since, UpdatedAt: since, Last: "w4",
-		Handling:   &assistant.InboxHandling{State: assistant.HandlingWaiting, Since: &since},
-		Suggestion: &assistant.InboxSuggestion{Version: 1, Kind: assistant.SuggestConclusion, Text: "Already drafted", At: since},
+		Handling:   &assistant.InboxHandling{State: record.HandlingWaiting, Since: &since},
+		Suggestion: &record.InboxSuggestion{Version: 1, Kind: assistant.SuggestConclusion, Text: "Already drafted", At: since},
 		Follow: &assistant.InboxFollow{
 			TargetKind: w.FollowTargetExternalEntity, ExternalRef: "github:pr/org/repo#188",
 			Who: "PR #188", Next: "Pending sug", CheckAt: &future,
@@ -788,7 +789,7 @@ func TestInboxPollReplayIdempotencyWakeCircuitBreakerAndProtectionMatrix(t *test
 	case <-time.After(10 * time.Second):
 		t.Fatalf("timed out waiting for Poll 1 handInbox Twin wake on wait-twin-ok")
 	}
-	gotEligible := requestLang[assistant.InboxItem](t, s, "GET", "/api/v1/inbox/sib-eligible", "", "", "en", 200)
+	gotEligible := requestLang[record.InboxItem](t, s, "GET", "/api/v1/inbox/sib-eligible", "", "", "en", 200)
 	if gotEligible.DoneBy != "superseded" {
 		t.Fatalf("sib-eligible should be superseded: %+v", gotEligible)
 	}
@@ -798,7 +799,7 @@ func TestInboxPollReplayIdempotencyWakeCircuitBreakerAndProtectionMatrix(t *test
 		"keep-agent-wake", "keep-agent-deferred", "keep-agent-running", "keep-agent-queued",
 		"keep-follow-task", "keep-follow-counterparty",
 	} {
-		got := requestLang[assistant.InboxItem](t, s, "GET", "/api/v1/inbox/"+id, "", "", "en", 200)
+		got := requestLang[record.InboxItem](t, s, "GET", "/api/v1/inbox/"+id, "", "", "en", 200)
 		if got.DoneAt != nil {
 			t.Fatalf("protected sibling %s must NOT be superseded: doneBy=%q", id, got.DoneBy)
 		}
@@ -806,21 +807,21 @@ func TestInboxPollReplayIdempotencyWakeCircuitBreakerAndProtectionMatrix(t *test
 	// Assert P0-2 + P1-3 wake semantics: CheckAt was pulled immediately WITHOUT resetting Checks=2,
 	// so handInbox incremented Checks from 2 -> 3 (preserving the inboxFollowUpAskChecks=3 circuit breaker)
 	// and transitioned wait-twin-ok into HandlingLooking.
-	gotTwinOK := requestLang[assistant.InboxItem](t, s, "GET", "/api/v1/inbox/wait-twin-ok", "", "", "en", 200)
+	gotTwinOK := requestLang[record.InboxItem](t, s, "GET", "/api/v1/inbox/wait-twin-ok", "", "", "en", 200)
 	if gotTwinOK.Follow == nil || gotTwinOK.Follow.Checks != 3 || gotTwinOK.Follow.Due ||
-		gotTwinOK.Handling == nil || gotTwinOK.Handling.State != assistant.HandlingLooking {
+		gotTwinOK.Handling == nil || gotTwinOK.Handling.State != record.HandlingLooking {
 		t.Fatalf("wait-twin-ok mismatch (must wake Twin and increment Checks 2->3 without reset): follow=%+v handling=%+v", gotTwinOK.Follow, gotTwinOK.Handling)
 	}
-	gotStale := requestLang[assistant.InboxItem](t, s, "GET", "/api/v1/inbox/wait-stale-of", "", "", "en", 200)
-	if gotStale.Follow == nil || !gotStale.Follow.Due || gotStale.Follow.CheckAt != nil || gotStale.Handling.State != assistant.HandlingDone || gotStale.Follow.Checks != 1 {
+	gotStale := requestLang[record.InboxItem](t, s, "GET", "/api/v1/inbox/wait-stale-of", "", "", "en", 200)
+	if gotStale.Follow == nil || !gotStale.Follow.Due || gotStale.Follow.CheckAt != nil || gotStale.Handling.State != record.HandlingDone || gotStale.Follow.Checks != 1 {
 		t.Fatalf("wait-stale-of must surface due+HandlingDone preserving Checks=1: follow=%+v handling=%+v", gotStale.Follow, gotStale.Handling)
 	}
-	gotLooking := requestLang[assistant.InboxItem](t, s, "GET", "/api/v1/inbox/wait-looking", "", "", "en", 200)
-	if gotLooking.Handling == nil || gotLooking.Handling.State != assistant.HandlingLooking || gotLooking.Follow.Due {
+	gotLooking := requestLang[record.InboxItem](t, s, "GET", "/api/v1/inbox/wait-looking", "", "", "en", 200)
+	if gotLooking.Handling == nil || gotLooking.Handling.State != record.HandlingLooking || gotLooking.Follow.Due {
 		t.Fatalf("wait-looking active turn must NOT be interrupted: follow=%+v handling=%+v", gotLooking.Follow, gotLooking.Handling)
 	}
-	gotPendingSug := requestLang[assistant.InboxItem](t, s, "GET", "/api/v1/inbox/wait-pending-sug", "", "", "en", 200)
-	if gotPendingSug.Handling == nil || gotPendingSug.Handling.State != assistant.HandlingWaiting || gotPendingSug.Follow.Due {
+	gotPendingSug := requestLang[record.InboxItem](t, s, "GET", "/api/v1/inbox/wait-pending-sug", "", "", "en", 200)
+	if gotPendingSug.Handling == nil || gotPendingSug.Handling.State != record.HandlingWaiting || gotPendingSug.Follow.Due {
 		t.Fatalf("wait-pending-sug must NOT be overwritten to HandlingDone: follow=%+v handling=%+v", gotPendingSug.Follow, gotPendingSug.Handling)
 	}
 
@@ -841,14 +842,14 @@ func TestInboxPollReplayIdempotencyWakeCircuitBreakerAndProtectionMatrix(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	var persistedTwin assistant.InboxItem
+	var persistedTwin record.InboxItem
 	if err := json.Unmarshal(rawTwin, &persistedTwin); err != nil {
 		t.Fatal(err)
 	}
 	if len(persistedTwin.TaskEventMarks) == 0 {
 		t.Fatalf("expected persisted entity dedup mark on wait-twin-ok")
 	}
-	persistedTwin.Handling.State = assistant.HandlingWaiting
+	persistedTwin.Handling.State = record.HandlingWaiting
 	persistedTwin.Follow.CheckAt = &future
 	seedItems(t, base, persistedTwin)
 	sReload := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return st }, Modules: []modapi.Module{}})
@@ -864,17 +865,17 @@ func TestInboxPollReplayIdempotencyWakeCircuitBreakerAndProtectionMatrix(t *test
 	}); err != nil {
 		t.Fatalf("Poll 3 InboxCollected: %v", err)
 	}
-	gotTwinAgain := requestLang[assistant.InboxItem](t, sReload, "GET", "/api/v1/inbox/wait-twin-ok", "", "", "en", 200)
+	gotTwinAgain := requestLang[record.InboxItem](t, sReload, "GET", "/api/v1/inbox/wait-twin-ok", "", "", "en", 200)
 	if gotTwinAgain.Follow.CheckAt == nil || !gotTwinAgain.Follow.CheckAt.Equal(future) || gotTwinAgain.Follow.Checks != 3 {
 		t.Fatalf("persisted watermark must block duplicate wake for same (ref, merged): follow=%+v", gotTwinAgain.Follow)
 	}
 
 	// P1-3 Twin disabled: waiting card with valid Agent.Of == Last surfaces Follow.Due=true + HandlingDone instead of stalling!
-	waitTwinOff := assistant.InboxItem{
-		ID: "wait-twin-off", Source: "mail", Tier: assistant.TierAction,
+	waitTwinOff := record.InboxItem{
+		ID: "wait-twin-off", Source: "mail", Tier: record.TierAction,
 		Title: "Wait Twin Off", StartedAt: since, UpdatedAt: since, Last: "wo1",
-		Agent:    &assistant.InboxAgent{SessionID: "sess-off", MachineID: "mac-1", Of: "wo1"},
-		Handling: &assistant.InboxHandling{State: assistant.HandlingWaiting, Since: &since},
+		Agent:    &record.InboxAgent{SessionID: "sess-off", MachineID: "mac-1", Of: "wo1"},
+		Handling: &assistant.InboxHandling{State: record.HandlingWaiting, Since: &since},
 		Follow: &assistant.InboxFollow{
 			TargetKind: w.FollowTargetExternalEntity, ExternalRef: "github:pr/org/repo#189",
 			Who: "PR #189", Next: "Follow up", CheckAt: &future, Checks: 1,
@@ -895,8 +896,8 @@ func TestInboxPollReplayIdempotencyWakeCircuitBreakerAndProtectionMatrix(t *test
 	}); err != nil {
 		t.Fatalf("Twin OFF InboxCollected: %v", err)
 	}
-	gotOff := requestLang[assistant.InboxItem](t, sOff, "GET", "/api/v1/inbox/wait-twin-off", "", "", "en", 200)
-	if gotOff.Follow == nil || !gotOff.Follow.Due || gotOff.Follow.CheckAt != nil || gotOff.Handling.State != assistant.HandlingDone || gotOff.Follow.Checks != 1 {
+	gotOff := requestLang[record.InboxItem](t, sOff, "GET", "/api/v1/inbox/wait-twin-off", "", "", "en", 200)
+	if gotOff.Follow == nil || !gotOff.Follow.Due || gotOff.Follow.CheckAt != nil || gotOff.Handling.State != record.HandlingDone || gotOff.Follow.Checks != 1 {
 		t.Fatalf("Twin OFF must surface due+HandlingDone instead of stalling: follow=%+v handling=%+v", gotOff.Follow, gotOff.Handling)
 	}
 }
@@ -917,28 +918,28 @@ func TestInboxLiveVisibilityAndUnadmittedPluginIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	seedItems(t, st,
-		assistant.InboxItem{
-			ID: "sib-secret", Source: "lark", Kind: assistant.KindGroup, Tier: assistant.TierFYI,
+		record.InboxItem{
+			ID: "sib-secret", Source: "lark", Kind: assistant.KindGroup, Tier: record.TierFYI,
 			Title: "Secret thread", StartedAt: since, UpdatedAt: since, Last: "l1",
 			Lark: &assistant.InboxLark{FeedID: "oc_secret", IsGroup: true}, ExternalPath: larkPath,
 		},
-		assistant.InboxItem{
-			ID: "wait-secret", Source: "mail", Tier: assistant.TierAction,
+		record.InboxItem{
+			ID: "wait-secret", Source: "mail", Tier: record.TierAction,
 			Title: "Wait secret", StartedAt: since, UpdatedAt: since, Last: "w1",
-			Handling: &assistant.InboxHandling{State: assistant.HandlingWaiting, Since: &since},
+			Handling: &assistant.InboxHandling{State: record.HandlingWaiting, Since: &since},
 			Follow: &assistant.InboxFollow{
 				TargetKind: w.FollowTargetExternalEntity, ExternalRef: "lark:oc_secret#omt_secret",
 				Who: "Secret", Next: "Act", CheckAt: &future,
 			},
 		},
 		// Merged survivor whose hidden MergedFrom member is in excluded chat "oc_secret":
-		assistant.InboxItem{
-			ID: "member-secret", Source: "lark", Kind: assistant.KindGroup, Tier: assistant.TierFYI,
+		record.InboxItem{
+			ID: "member-secret", Source: "lark", Kind: assistant.KindGroup, Tier: record.TierFYI,
 			Title: "Hidden member", StartedAt: since, UpdatedAt: since, Last: "m1",
 			MergedInto: "survivor-mixed", Lark: &assistant.InboxLark{FeedID: "oc_secret", IsGroup: true},
 		},
-		assistant.InboxItem{
-			ID: "survivor-mixed", Source: "github", Kind: "review_requested", Tier: assistant.TierFYI,
+		record.InboxItem{
+			ID: "survivor-mixed", Source: "github", Kind: "review_requested", Tier: record.TierFYI,
 			Title: "Mixed survivor", StartedAt: since, UpdatedAt: since, Last: "s1",
 			MergedFrom: []assistant.InboxMergeRef{{ID: "member-secret", Source: "lark"}},
 			Connector:  &assistant.InboxConnector{Thread: "org/repo#301-mix", ThreadState: "open", URL: "https://github.com/org/repo/pull/301"},
@@ -966,10 +967,10 @@ func TestInboxLiveVisibilityAndUnadmittedPluginIsolation(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("live visibility InboxCollected: %v", err)
 	}
-	if got := requestLang[assistant.InboxItem](t, sVis, "GET", "/api/v1/inbox/sib-secret", "", "", "en", 200); got.DoneAt != nil {
+	if got := requestLang[record.InboxItem](t, sVis, "GET", "/api/v1/inbox/sib-secret", "", "", "en", 200); got.DoneAt != nil {
 		t.Fatalf("live cfg.Visibility excluded source superseded sibling: %+v", got)
 	}
-	if got := requestLang[assistant.InboxItem](t, sVis, "GET", "/api/v1/inbox/wait-secret", "", "", "en", 200); got.Follow.Due {
+	if got := requestLang[record.InboxItem](t, sVis, "GET", "/api/v1/inbox/wait-secret", "", "", "en", 200); got.Follow.Due {
 		t.Fatalf("live cfg.Visibility excluded source woke wait card: %+v", got)
 	}
 	// Public GitHub PR #301 merges, but candidate survivor-mixed contains hidden excluded Lark member -> MUST NOT be superseded!
@@ -985,7 +986,7 @@ func TestInboxLiveVisibilityAndUnadmittedPluginIsolation(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("merged member visibility InboxCollected: %v", err)
 	}
-	if got := requestLang[assistant.InboxItem](t, sVis, "GET", "/api/v1/inbox/survivor-mixed", "", "", "en", 200); got.DoneAt != nil {
+	if got := requestLang[record.InboxItem](t, sVis, "GET", "/api/v1/inbox/survivor-mixed", "", "", "en", 200); got.DoneAt != nil {
 		t.Fatalf("survivor with visibility-excluded merged member must NOT be superseded: %+v", got)
 	}
 
@@ -993,8 +994,8 @@ func TestInboxLiveVisibilityAndUnadmittedPluginIsolation(t *testing.T) {
 	pr302 := w.ExternalRef{
 		Provider: "github", Container: w.ExternalRefNode{Kind: "repository", ID: "org/repo"}, Item: w.ExternalRefNode{Kind: "pull_request", ID: "302"},
 	}
-	seedItems(t, st, assistant.InboxItem{
-		ID: "sib-cfg-err", Source: "github", Kind: "review_requested", Tier: assistant.TierFYI,
+	seedItems(t, st, record.InboxItem{
+		ID: "sib-cfg-err", Source: "github", Kind: "review_requested", Tier: record.TierFYI,
 		Title: "PR #302", StartedAt: since, UpdatedAt: since, Last: "c1",
 		ExternalPath: []w.ExternalRef{pr302},
 		Connector:    &assistant.InboxConnector{Thread: "org/repo#302-sib", ThreadState: "open", URL: "https://github.com/org/repo/pull/302"},
@@ -1013,7 +1014,7 @@ func TestInboxLiveVisibilityAndUnadmittedPluginIsolation(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("cfg error InboxCollected: %v", err)
 	}
-	if got := requestLang[assistant.InboxItem](t, sErr, "GET", "/api/v1/inbox/sib-cfg-err", "", "", "en", 200); got.DoneAt != nil {
+	if got := requestLang[record.InboxItem](t, sErr, "GET", "/api/v1/inbox/sib-cfg-err", "", "", "en", 200); got.DoneAt != nil {
 		t.Fatalf("config error must fail closed (no supersede): %+v", got)
 	}
 
@@ -1022,8 +1023,8 @@ func TestInboxLiveVisibilityAndUnadmittedPluginIsolation(t *testing.T) {
 	pr303 := w.ExternalRef{
 		Provider: "github", Container: w.ExternalRefNode{Kind: "repository", ID: "org/repo"}, Item: w.ExternalRefNode{Kind: "pull_request", ID: "303"},
 	}
-	seedItems(t, st, assistant.InboxItem{
-		ID: "sib-plugin-unadmitted", Source: "github", Kind: "review_requested", Tier: assistant.TierFYI,
+	seedItems(t, st, record.InboxItem{
+		ID: "sib-plugin-unadmitted", Source: "github", Kind: "review_requested", Tier: record.TierFYI,
 		Title: "PR #303", StartedAt: since, UpdatedAt: since, Last: "p1",
 		ExternalPath: []w.ExternalRef{pr303},
 		Connector:    &assistant.InboxConnector{Thread: "org/repo#303-sib", ThreadState: "open", URL: "https://github.com/org/repo/pull/303"},
@@ -1043,7 +1044,7 @@ func TestInboxLiveVisibilityAndUnadmittedPluginIsolation(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("unadmitted plugin InboxCollected: %v", err)
 	}
-	if got := requestLang[assistant.InboxItem](t, sPlug, "GET", "/api/v1/inbox/sib-plugin-unadmitted", "", "", "en", 200); got.DoneAt != nil {
+	if got := requestLang[record.InboxItem](t, sPlug, "GET", "/api/v1/inbox/sib-plugin-unadmitted", "", "", "en", 200); got.DoneAt != nil {
 		t.Fatalf("unadmitted plugin item must NOT reconcile before admission: %+v", got)
 	}
 }
@@ -1147,18 +1148,18 @@ func TestExternalWatchDeliveryPreservesTerminalEvents(t *testing.T) {
 
 	// Seed 3 open PR items and their outbox events directly (and also test InboxCollected WatchOnly preservation on PR #204).
 	seedItems(t, base,
-		assistant.InboxItem{
-			ID: "item-fyi-201", Source: "github", Kind: "author", Tier: assistant.TierFYI,
+		record.InboxItem{
+			ID: "item-fyi-201", Source: "github", Kind: "author", Tier: record.TierFYI,
 			TriagedAt: "c201", TriageRev: 1, Last: "c201",
 			Title: "PR #201 merged", StartedAt: since, UpdatedAt: now, ExternalPath: prFYI,
 			Connector: &assistant.InboxConnector{Thread: "org/watchrepo#201", ThreadState: "merged", URL: "https://github.com/org/watchrepo/pull/201"},
 		},
-		assistant.InboxItem{
+		record.InboxItem{
 			ID: "item-ignore-202", Source: "github", Kind: "author", Tier: "", Last: "c202",
 			Title: "PR #202 closed", StartedAt: since, UpdatedAt: now, ExternalPath: prIgnore,
 			Connector: &assistant.InboxConnector{Thread: "org/watchrepo#202", ThreadState: "closed", URL: "https://github.com/org/watchrepo/pull/202"},
 		},
-		assistant.InboxItem{
+		record.InboxItem{
 			ID: "item-midclose-203", Source: "github", Kind: "author", Tier: "", Last: "c203",
 			Title: "PR #203 closed mid-triage", StartedAt: since, UpdatedAt: now, ExternalPath: prMidClose,
 			Connector: &assistant.InboxConnector{Thread: "org/watchrepo#203", ThreadState: "closed", URL: "https://github.com/org/watchrepo/pull/203"},
@@ -1179,8 +1180,8 @@ func TestExternalWatchDeliveryPreservesTerminalEvents(t *testing.T) {
 	}, since); err != nil {
 		t.Fatal(err)
 	}
-	seedItems(t, base, assistant.InboxItem{
-		ID: "gh-204", Source: "github", Kind: "author", Tier: assistant.TierFYI,
+	seedItems(t, base, record.InboxItem{
+		ID: "gh-204", Source: "github", Kind: "author", Tier: record.TierFYI,
 		Title: "PR #204", StartedAt: since, UpdatedAt: since, Last: "o204", ExternalPath: pr204,
 		Connector: &assistant.InboxConnector{Thread: "org/watchrepo#204", ThreadState: "open", URL: "https://github.com/org/watchrepo/pull/204"},
 	})
@@ -1279,14 +1280,14 @@ func TestWriteGroupAndMigratedTerminalReconciliation(t *testing.T) {
 		Item:      w.ExternalRefNode{Kind: "thread", ID: "omt_9"},
 	}
 	seedItems(t, st,
-		assistant.InboxItem{
-			ID: "sib-lark-acc2", Source: "larkcli", Kind: assistant.KindGroup, Tier: assistant.TierFYI,
+		record.InboxItem{
+			ID: "sib-lark-acc2", Source: "larkcli", Kind: assistant.KindGroup, Tier: record.TierFYI,
 			Title: "Account 2 thread", StartedAt: since, UpdatedAt: since, Last: "a2-1",
 			Connector:    &assistant.InboxConnector{Thread: "larkcli:chat:oc_multi:thread:omt_9:acc2"},
 			ExternalPath: []w.ExternalRef{acc2Ref},
 		},
-		assistant.InboxItem{
-			ID: "sib-lark-acc1", Source: "larkcli", Kind: assistant.KindGroup, Tier: assistant.TierFYI,
+		record.InboxItem{
+			ID: "sib-lark-acc1", Source: "larkcli", Kind: assistant.KindGroup, Tier: record.TierFYI,
 			Title: "Account 1 thread", StartedAt: since, UpdatedAt: since, Last: "a1-1",
 			Connector:    &assistant.InboxConnector{Thread: "larkcli:chat:oc_multi:thread:omt_9:acc1"},
 			ExternalPath: []w.ExternalRef{acc1Ref},
@@ -1298,16 +1299,16 @@ func TestWriteGroupAndMigratedTerminalReconciliation(t *testing.T) {
 		Provider: "github", Container: w.ExternalRefNode{Kind: "repository", ID: "org/repo"}, Item: w.ExternalRefNode{Kind: "pull_request", ID: "401"},
 	}
 	seedItems(t, st,
-		assistant.InboxItem{
-			ID: "sib-grouped-old", Source: "grp-gh", Kind: "review_requested", Tier: assistant.TierFYI,
+		record.InboxItem{
+			ID: "sib-grouped-old", Source: "grp-gh", Kind: "review_requested", Tier: record.TierFYI,
 			Title: "Old PR #401", StartedAt: since, UpdatedAt: since, Last: "g-old",
 			ExternalPath: []w.ExternalRef{pr401},
 			Connector:    &assistant.InboxConnector{Thread: "org/repo#401-old", ThreadState: "open", URL: "https://github.com/org/repo/pull/401"},
 		},
-		assistant.InboxItem{
-			ID: "wait-grouped-401", Source: "mail", Tier: assistant.TierAction,
+		record.InboxItem{
+			ID: "wait-grouped-401", Source: "mail", Tier: record.TierAction,
 			Title: "Wait PR #401", StartedAt: since, UpdatedAt: since, Last: "wg1",
-			Handling: &assistant.InboxHandling{State: assistant.HandlingWaiting, Since: &since},
+			Handling: &assistant.InboxHandling{State: record.HandlingWaiting, Since: &since},
 			Follow: &assistant.InboxFollow{
 				TargetKind: w.FollowTargetExternalEntity, ExternalRef: "github:pr/org/repo#401",
 				Who: "PR #401", Next: "Proceed", CheckAt: &future,
@@ -1347,10 +1348,10 @@ func TestWriteGroupAndMigratedTerminalReconciliation(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("applyMigrated InboxCollected: %v", err)
 	}
-	if got2 := requestLang[assistant.InboxItem](t, s, "GET", "/api/v1/inbox/sib-lark-acc2", "", "", "en", 200); got2.DoneBy != "superseded" {
+	if got2 := requestLang[record.InboxItem](t, s, "GET", "/api/v1/inbox/sib-lark-acc2", "", "", "en", 200); got2.DoneBy != "superseded" {
 		t.Fatalf("applyMigrated must supersede matching account-2 sibling: %+v", got2)
 	}
-	if got1 := requestLang[assistant.InboxItem](t, s, "GET", "/api/v1/inbox/sib-lark-acc1", "", "", "en", 200); got1.DoneAt != nil {
+	if got1 := requestLang[record.InboxItem](t, s, "GET", "/api/v1/inbox/sib-lark-acc1", "", "", "en", 200); got1.DoneAt != nil {
 		t.Fatalf("applyMigrated account-2 event must NOT cross-supersede account-1 sibling: %+v", got1)
 	}
 
@@ -1387,14 +1388,14 @@ func TestWriteGroupAndMigratedTerminalReconciliation(t *testing.T) {
 	}
 
 	// Prior sibling MUST be superseded and waiter MUST be woken; newly grouped event MUST remain open (no self-supersede!).
-	if gotOld := requestLang[assistant.InboxItem](t, sGrp, "GET", "/api/v1/inbox/sib-grouped-old", "", "", "en", 200); gotOld.DoneBy != "superseded" {
+	if gotOld := requestLang[record.InboxItem](t, sGrp, "GET", "/api/v1/inbox/sib-grouped-old", "", "", "en", 200); gotOld.DoneBy != "superseded" {
 		t.Fatalf("writeGroup failed to supersede prior sibling: %+v", gotOld)
 	}
-	if gotWait := requestLang[assistant.InboxItem](t, sGrp, "GET", "/api/v1/inbox/wait-grouped-401", "", "", "en", 200); gotWait.Follow == nil || !gotWait.Follow.Due {
+	if gotWait := requestLang[record.InboxItem](t, sGrp, "GET", "/api/v1/inbox/wait-grouped-401", "", "", "en", 200); gotWait.Follow == nil || !gotWait.Follow.Due {
 		t.Fatalf("writeGroup failed to wake external_entity wait: %+v", gotWait)
 	}
 	type listResp struct {
-		Items []assistant.InboxItem `json:"items"`
+		Items []record.InboxItem `json:"items"`
 	}
 	listed := requestLang[listResp](t, sGrp, "GET", "/api/v1/inbox?sources=all", "", "", "en", 200)
 	foundNewOpen := false
@@ -1422,8 +1423,8 @@ func TestTagOnlyTerminalWatermarkAndAdmitBatchWriteDedupRollback(t *testing.T) {
 	tagRef := w.ExternalRef{
 		Provider: "github", Container: w.ExternalRefNode{Kind: "repository", ID: "org/repo"}, Item: w.ExternalRefNode{Kind: "issue", ID: "502"},
 	}
-	seedItems(t, base, assistant.InboxItem{
-		ID: "gh-502-open", Source: "github", Kind: "author", Tier: assistant.TierFYI,
+	seedItems(t, base, record.InboxItem{
+		ID: "gh-502-open", Source: "github", Kind: "author", Tier: record.TierFYI,
 		Title: "Issue #502", StartedAt: since, UpdatedAt: since, Last: "t1",
 		ExternalPath: []w.ExternalRef{tagRef},
 		Connector:    &assistant.InboxConnector{Thread: "org/repo#502", ThreadState: "", URL: "https://github.com/org/repo/issues/502"},
@@ -1446,7 +1447,7 @@ func TestTagOnlyTerminalWatermarkAndAdmitBatchWriteDedupRollback(t *testing.T) {
 	if err := sTag.InboxCollected(ctx, tagRound); err != nil {
 		t.Fatalf("tag-only Poll 1: %v", err)
 	}
-	gotTag := requestLang[assistant.InboxItem](t, sTag, "GET", "/api/v1/inbox/gh-502-open", "", "", "en", 200)
+	gotTag := requestLang[record.InboxItem](t, sTag, "GET", "/api/v1/inbox/gh-502-open", "", "", "en", 200)
 	if gotTag.Connector == nil || gotTag.Connector.ThreadState != "resolved" {
 		t.Fatalf("Poll 1 must stamp Connector.ThreadState=resolved from tag, got %+v", gotTag.Connector)
 	}
@@ -1515,7 +1516,7 @@ func TestTagOnlyTerminalWatermarkAndAdmitBatchWriteDedupRollback(t *testing.T) {
 		}
 	}
 	type listResp struct {
-		Items []assistant.InboxItem `json:"items"`
+		Items []record.InboxItem `json:"items"`
 	}
 	listedOK := requestLang[listResp](t, sOK, "GET", "/api/v1/inbox?sources=all", "", "", "en", 200)
 	var foundSuperseded, foundMergedOpen bool

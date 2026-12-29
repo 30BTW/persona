@@ -8,17 +8,18 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxread"
 	"github.com/nwverse/persona/server/internal/connector"
 )
 
-func pairedLarkMentions() (*InboxItem, *InboxItem) {
+func pairedLarkMentions() (*record.InboxItem, *record.InboxItem) {
 	at := time.Now().UTC().Truncate(time.Minute)
 	const first = "@Alex Could you check the upload report?"
 	const second = "The second line identifies which report."
-	cli := &InboxItem{
+	cli := &record.InboxItem{
 		ID: "larkcli:1", Source: "larkcli", Kind: "mention", Title: "Project group", Sender: "Jamie",
-		Last: "om_test", Preview: first + "[害羞]", UpdatedAt: at, Tier: TierAction, Count: 4,
+		Last: "om_test", Preview: first + "[害羞]", UpdatedAt: at, Tier: record.TierAction, Count: 4,
 		Context: "Preamble" + inboxread.LarkCurrentMessages + "[" + at.Format(time.RFC3339) + "] Jamie（@了我）: " +
 			first + "[害羞]\n" + second + inboxread.LarkBackground + "Earlier activity from only this source.",
 		Connector: &InboxConnector{Thread: "cli-topic", CanReply: true, Tags: []connector.Tag{
@@ -26,10 +27,10 @@ func pairedLarkMentions() (*InboxItem, *InboxItem) {
 			{Key: connector.TagSender, Value: "ou_test", Name: "Jamie"},
 		}},
 	}
-	other := &InboxItem{
+	other := &record.InboxItem{
 		ID: "larkx:1", Source: "larkx", Kind: "mention", Title: "Project group", Sender: "Jamie",
 		Last: "1234", Preview: first + "[表情]\n" + second,
-		Context: "Jamie: " + first + "[表情]\n" + second, UpdatedAt: at.Add(53 * time.Second), Tier: TierAction, Count: 3,
+		Context: "Jamie: " + first + "[表情]\n" + second, UpdatedAt: at.Add(53 * time.Second), Tier: record.TierAction, Count: 3,
 		Connector: &InboxConnector{Thread: "5678", CanReply: true, Tags: []connector.Tag{
 			{Key: connector.TagChat, Value: "5678", Name: "Project group"},
 			{Key: connector.TagSender, Value: "9012", Name: "Jamie"},
@@ -92,12 +93,12 @@ func TestInboxLarkDuplicateListDetailAndReply(t *testing.T) {
 			otherReply.got[0].Thread != other.Connector.Thread || otherReply.got[0].Last != other.Last {
 			t.Fatalf("reply target changed: cli=%+v, preferred=%+v", cliReply.got, otherReply.got)
 		}
-		change(h, other.ID, func(it *InboxItem) { it.Tier = TierFYI })
+		change(h, other.ID, func(it *record.InboxItem) { it.Tier = record.TierFYI })
 		list := getSince(t, h, "0", true)
 		if rows := byID(t, list.Items); len(rows) != 1 || !strings.Contains(rows[other.ID], `"done_by":"replied"`) {
 			t.Fatalf("replied copy should remain the sole row: %v", rows)
 		}
-		change(h, other.ID, func(it *InboxItem) {
+		change(h, other.ID, func(it *record.InboxItem) {
 			it.Last = "1235"
 			it.Preview = "@Alex Here is a different request from the same person."
 			it.DoneAt = nil
@@ -112,30 +113,36 @@ func TestInboxLarkDuplicateListDetailAndReply(t *testing.T) {
 func TestInboxLarkDuplicateLeavesUncertainPairsVisible(t *testing.T) {
 	tests := []struct {
 		name   string
-		change func(cli, other *InboxItem) []*InboxItem
+		change func(cli, other *record.InboxItem) []*record.InboxItem
 	}{
-		{"later minute", func(_, other *InboxItem) []*InboxItem { other.UpdatedAt = other.UpdatedAt.Add(time.Minute); return nil }},
-		{"same first line", func(_, other *InboxItem) []*InboxItem { other.Preview += " Different report."; return nil }},
-		{"clipped companion preview", func(_, other *InboxItem) []*InboxItem {
+		{"later minute", func(_, other *record.InboxItem) []*record.InboxItem {
+			other.UpdatedAt = other.UpdatedAt.Add(time.Minute)
+			return nil
+		}},
+		{"same first line", func(_, other *record.InboxItem) []*record.InboxItem {
+			other.Preview += " Different report."
+			return nil
+		}},
+		{"clipped companion preview", func(_, other *record.InboxItem) []*record.InboxItem {
 			other.Context += " A new line absent from the preview."
 			return nil
 		}},
-		{"missing current body", func(cli, _ *InboxItem) []*InboxItem { cli.Context = ""; return nil }},
-		{"distinct activity in CLI batch", func(cli, _ *InboxItem) []*InboxItem {
+		{"missing current body", func(cli, _ *record.InboxItem) []*record.InboxItem { cli.Context = ""; return nil }},
+		{"distinct activity in CLI batch", func(cli, _ *record.InboxItem) []*record.InboxItem {
 			cli.Context = strings.Replace(cli.Context, inboxread.LarkBackground, "\n["+cli.UpdatedAt.Format(time.RFC3339)+"] Someone: Another request."+inboxread.LarkBackground, 1)
 			return nil
 		}},
-		{"CLI is the only reply route", func(_, other *InboxItem) []*InboxItem { other.Connector.CanReply = false; return nil }},
-		{"same minute repeat", func(_, other *InboxItem) []*InboxItem {
+		{"CLI is the only reply route", func(_, other *record.InboxItem) []*record.InboxItem { other.Connector.CanReply = false; return nil }},
+		{"same minute repeat", func(_, other *record.InboxItem) []*record.InboxItem {
 			another := *other
 			another.ID, another.Last = "larkx:2", "4321"
-			return []*InboxItem{&another}
+			return []*record.InboxItem{&another}
 		}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			cli, other := pairedLarkMentions()
-			items := append([]*InboxItem{cli, other}, test.change(cli, other)...)
+			items := append([]*record.InboxItem{cli, other}, test.change(cli, other)...)
 			h := memoInbox(t, nil)
 			h.Service.inbox.Hold()
 			for _, it := range items {

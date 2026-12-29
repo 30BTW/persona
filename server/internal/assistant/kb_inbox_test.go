@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/kb"
 )
@@ -44,7 +45,7 @@ func newKBInboxFixture(t *testing.T) *kbInboxFixture {
 	return f
 }
 
-func (f *kbInboxFixture) add(items ...*InboxItem) {
+func (f *kbInboxFixture) add(items ...*record.InboxItem) {
 	for _, it := range items {
 		f.s.inbox.look().Items()[it.ID] = it
 	}
@@ -98,16 +99,16 @@ func (f *kbInboxFixture) line(at time.Time, sender, text string) assistantwire.K
 	return assistantwire.KBChatInboxLine{Day: at.In(f.zone).Format("2006-01-02"), Line: l[:len(l)-1]}
 }
 
-func kbReceived(at time.Time, sender string, texts ...string) InboxChainEntry {
-	e := InboxChainEntry{Kind: ChainReceived, At: at, Sender: sender, Count: len(texts)}
+func kbReceived(at time.Time, sender string, texts ...string) record.InboxChainEntry {
+	e := record.InboxChainEntry{Kind: record.ChainReceived, At: at, Sender: sender, Count: len(texts)}
 	for _, x := range texts {
 		e.Messages = append(e.Messages, InboxChainMessage{Sender: sender, Text: x})
 	}
 	return e
 }
 
-func kbConnectorItem(id, source, thread string, at time.Time) *InboxItem {
-	return &InboxItem{ID: id, Source: source, Kind: KindGroup, Title: "Release group", StartedAt: at, UpdatedAt: at,
+func kbConnectorItem(id, source, thread string, at time.Time) *record.InboxItem {
+	return &record.InboxItem{ID: id, Source: source, Kind: KindGroup, Title: "Release group", StartedAt: at, UpdatedAt: at,
 		Connector: &InboxConnector{Thread: thread}}
 }
 
@@ -130,16 +131,16 @@ func TestKBChatInboxJoin(t *testing.T) {
 	old := now.Add(-ledger.KeepDone - time.Hour)
 
 	open := kbConnectorItem("larkx:c1:2", "larkx", "c1", at)
-	open.Tier, open.Summary = TierAction, "Asks for a review"
+	open.Tier, open.Summary = record.TierAction, "Asks for a review"
 	older := kbConnectorItem("larkx:c1:1", "larkx", "c1", at.Add(-time.Hour))
-	older.Tier = TierFYI
+	older.Tier = record.TierFYI
 	filed := kbConnectorItem("larkx:c1:0", "larkx", "c1", at.Add(time.Minute))
 	filed.Tier, filed.DoneAt, filed.DoneBy = TierNoise, &done, "user"
 	gone := kbConnectorItem("larkx:c1:old", "larkx", "c1", at.Add(-2*time.Hour))
 	gone.DoneAt, gone.DoneBy = &old, "user"
 	member := kbConnectorItem("larkx:c1:m", "larkx", "c1", at.Add(-3*time.Hour))
 	survivor := kbConnectorItem("larkx:c9:s", "larkx", "c9", at.Add(-90*time.Minute))
-	survivor.Tier, survivor.MergedFrom = TierAction, []InboxMergeRef{{ID: member.ID}}
+	survivor.Tier, survivor.MergedFrom = record.TierAction, []InboxMergeRef{{ID: member.ID}}
 	member.MergedInto = survivor.ID
 	f.add(open, older, filed, gone, member, survivor,
 		kbConnectorItem("github:c1", "github", "c1", at),      // another connector, the same thread id
@@ -153,7 +154,7 @@ func TestKBChatInboxJoin(t *testing.T) {
 	if got, want := kbInboxIDs(list), []string{open.ID, older.ID, survivor.ID, filed.ID}; !slices.Equal(got, want) {
 		t.Fatalf("listed %v, want %v", got, want)
 	}
-	if x := list[0]; x.Tier != TierAction || x.Status != StatusAction || x.Summary != "Asks for a review" || !x.DoneAt.IsZero() || !x.UpdatedAt.Equal(at) {
+	if x := list[0]; x.Tier != record.TierAction || x.Status != StatusAction || x.Summary != "Asks for a review" || !x.DoneAt.IsZero() || !x.UpdatedAt.Equal(at) {
 		t.Fatalf("the open item: %+v", x)
 	}
 	if x := list[3]; x.Tier != TierNoise || x.DoneAt.IsZero() || !x.DoneAt.Equal(done) || x.Status != "" {
@@ -161,8 +162,8 @@ func TestKBChatInboxJoin(t *testing.T) {
 	}
 
 	// The Feishu chat's page lists its Feishu items (the chat the AI twin reads for them), and only those.
-	lark := &InboxItem{ID: "lark:f1:1", Source: "lark", Kind: KindGroup, Title: "Design group", UpdatedAt: at, Lark: &InboxLark{FeedID: "f1", IsGroup: true}}
-	f.add(lark, &InboxItem{ID: "lark:f2:1", Source: "lark", Kind: KindGroup, UpdatedAt: at, Lark: &InboxLark{FeedID: "f2", IsGroup: true}})
+	lark := &record.InboxItem{ID: "lark:f1:1", Source: "lark", Kind: KindGroup, Title: "Design group", UpdatedAt: at, Lark: &InboxLark{FeedID: "f1", IsGroup: true}}
+	f.add(lark, &record.InboxItem{ID: "lark:f2:1", Source: "lark", Kind: KindGroup, UpdatedAt: at, Lark: &InboxLark{FeedID: "f2", IsGroup: true}})
 	if list, _ := f.inbox(f.feishu.ID, ""); !slices.Equal(kbInboxIDs(list), []string{lark.ID}) {
 		t.Fatalf("the Feishu chat lists %v", kbInboxIDs(list))
 	}
@@ -194,12 +195,12 @@ func TestKBChatInboxEmptyAndVisibility(t *testing.T) {
 	}
 }
 
-// An item's page names its knowledge base chat, by its connector's thread or by the chat kbChatOf names, with the
+// An item's page names its knowledge base chat, by its connector's thread or by the chat the source directory names, with the
 // chat page's path; an item whose chat the knowledge base doesn't have names none.
 func TestInboxItemKBChat(t *testing.T) {
 	f := newKBInboxFixture(t)
 	it := kbConnectorItem("larkx:c1:1", "larkx", "c1", f.at)
-	lark := &InboxItem{ID: "lark:f1:1", Source: "lark", Kind: KindGroup, UpdatedAt: f.at, Lark: &InboxLark{FeedID: "f1", IsGroup: true}}
+	lark := &record.InboxItem{ID: "lark:f1:1", Source: "lark", Kind: KindGroup, UpdatedAt: f.at, Lark: &InboxLark{FeedID: "f1", IsGroup: true}}
 	none := kbConnectorItem("larkx:c3:1", "larkx", "c3", f.at)
 	other := kbConnectorItem("github:c1", "github", "c1", f.at) // the chat larkx-c1 is not its connector's
 	f.add(it, lark, none, other)
@@ -231,7 +232,7 @@ func TestInboxItemKBChat(t *testing.T) {
 // A chat its connector files under another name (an archive source of its manifest, connectorwire.ChatBatch.Source)
 // is still its: the chat's page lists the connector's items of that thread, and such an item names the chat. A chat
 // of the same thread another connector wrote, under the same name, is neither; nor is a chat of another id, since
-// nothing in the connector protocol relates an Inbox thread to an archive chat of another id (only kbChatOf does, for
+// nothing in the connector protocol relates an Inbox thread to an archive chat of another id (only the source directory does, for
 // the sources it knows).
 func TestKBChatInboxArchiveSourceAlias(t *testing.T) {
 	f := newKBInboxFixture(t)
@@ -260,7 +261,7 @@ func TestKBChatInboxArchiveSourceAlias(t *testing.T) {
 	if !ok || json.Unmarshal(raw, &c) != nil || c.ID != alias.ID || c.Path != "/kb/chats/"+alias.ID {
 		t.Fatalf("the item names %s", raw)
 	}
-	for _, x := range []*InboxItem{notDecoy, notElsewhere} {
+	for _, x := range []*record.InboxItem{notDecoy, notElsewhere} {
 		if raw, ok := f.get("/api/v1/inbox/"+string(x.ID), "")["kb_chat"]; ok {
 			t.Fatalf("%s names %s", x.ID, raw)
 		}
@@ -284,12 +285,12 @@ func TestKBChatInboxMessageRows(t *testing.T) {
 		kb.Line{At: t1.Add(30 * time.Minute), Sender: "Dan", Text: "At its own time"},
 	)
 	it := kbConnectorItem("larkx:c1:1", "larkx", "c1", t0)
-	it.Chain = []InboxChainEntry{kbReceived(t1, "Alice", "First of two", "Second of two with a second line")}
+	it.Chain = []record.InboxChainEntry{kbReceived(t1, "Alice", "First of two", "Second of two with a second line")}
 	cut := kbConnectorItem("larkx:c1:2", "larkx", "c1", t1.Add(20*time.Minute))
-	cut.Chain = []InboxChainEntry{kbReceived(t1.Add(25*time.Minute), "Cara", clip(long, 40))}
+	cut.Chain = []record.InboxChainEntry{kbReceived(t1.Add(25*time.Minute), "Cara", clip(long, 40))}
 	own := t1.Add(30 * time.Minute)
 	timed := kbConnectorItem("larkx:c1:3", "larkx", "c1", t1)
-	timed.Chain = []InboxChainEntry{{Kind: ChainReceived, At: own.Add(time.Hour), Messages: []InboxChainMessage{
+	timed.Chain = []record.InboxChainEntry{{Kind: record.ChainReceived, At: own.Add(time.Hour), Messages: []InboxChainMessage{
 		{Sender: "Dan", Text: "At its own time", At: &own}, {Sender: "Dan", Text: "Never archived"}}}}
 	f.add(it, cut, timed)
 
@@ -327,11 +328,11 @@ func TestKBChatInboxMergedRows(t *testing.T) {
 	f.write(f.chat, kb.Line{At: t0, Sender: "Alice", Text: "Before the merge"}, kb.Line{At: t2, Sender: "Alice", Text: "After the merge"})
 	f.write(other, kb.Line{At: t1, Sender: "Bob", Text: "In the other chat"})
 	member := kbConnectorItem("larkx:c1:m", "larkx", "c1", t0)
-	member.Chain = []InboxChainEntry{kbReceived(t0, "Alice", "Before the merge"), kbReceived(t2, "Alice", "After the merge")}
+	member.Chain = []record.InboxChainEntry{kbReceived(t0, "Alice", "Before the merge"), kbReceived(t2, "Alice", "After the merge")}
 	survivor := kbConnectorItem("larkx:c9:s", "larkx", "c9", t1)
 	// merge copies the member's entries into the survivor's chain; followMerged adds a count without messages.
-	survivor.Chain = []InboxChainEntry{kbReceived(t0, "Alice", "Before the merge"), kbReceived(t1, "Bob", "In the other chat"),
-		{Kind: ChainReceived, At: t2, Count: 1, Sender: "Alice"}}
+	survivor.Chain = []record.InboxChainEntry{kbReceived(t0, "Alice", "Before the merge"), kbReceived(t1, "Bob", "In the other chat"),
+		{Kind: record.ChainReceived, At: t2, Count: 1, Sender: "Alice"}}
 	survivor.MergedFrom, member.MergedInto = []InboxMergeRef{{ID: member.ID}}, survivor.ID
 	f.add(member, survivor)
 
@@ -358,10 +359,10 @@ func TestKBChatInboxQuarantined(t *testing.T) {
 	f.write(f.chat, kb.Line{At: t0, Sender: "Alice", Text: "Kept from the AI"}, kb.Line{At: t1, Sender: "Bob", Text: "Also kept"})
 	quarantined := kbConnectorItem("larkx:c1:q", "larkx", "c1", t0)
 	quarantined.VisibilityExcluded = true
-	quarantined.Chain = []InboxChainEntry{kbReceived(t0, "Alice", "Kept from the AI")}
+	quarantined.Chain = []record.InboxChainEntry{kbReceived(t0, "Alice", "Kept from the AI")}
 	member := kbConnectorItem("larkx:c1:m", "larkx", "c1", t1)
 	member.VisibilityExcluded = true
-	member.Chain = []InboxChainEntry{kbReceived(t1, "Bob", "Also kept")}
+	member.Chain = []record.InboxChainEntry{kbReceived(t1, "Bob", "Also kept")}
 	survivor := kbConnectorItem("larkx:c2:s", "larkx", "c2", t1.Add(time.Minute))
 	survivor.MergedFrom, member.MergedInto = []InboxMergeRef{{ID: member.ID}}, survivor.ID
 	f.add(quarantined, member, survivor)

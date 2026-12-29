@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/aiwire"
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
@@ -92,7 +93,7 @@ func TestServiceDraftPatternDGroundingIsolationAndDowngrade(t *testing.T) {
 		_ = kbStore.AppendMessages(&kb.Chat{ID: chatID, Source: "chatconn", Name: "Alert Room", Kind: "group"}, []kb.Line{
 			{At: now.Add(-2 * time.Hour), Sender: "AlertBot", Text: "Old resolved incident INC-8812 on pay.core.gateway P0"},
 		})
-		item := assistant.InboxItem{
+		item := record.InboxItem{
 			ID:        id,
 			Source:    "chatconn",
 			Kind:      "bot",
@@ -100,7 +101,7 @@ func TestServiceDraftPatternDGroundingIsolationAndDowngrade(t *testing.T) {
 			Sender:    "AlertBot",
 			Preview:   "服务告警通知卡片",
 			Context:   "AlertBot: 服务告警通知卡片",
-			Tier:      assistant.TierAction,
+			Tier:      record.TierAction,
 			Last:      "m1",
 			StartedAt: now,
 			UpdatedAt: now,
@@ -159,7 +160,7 @@ func TestServiceDraftPatternDGroundingIsolationAndDowngrade(t *testing.T) {
 		if err != nil || !ok {
 			t.Fatalf("load saved item: ok=%v err=%v", ok, err)
 		}
-		var saved assistant.InboxItem
+		var saved record.InboxItem
 		if err := json.Unmarshal(raw, &saved); err != nil {
 			t.Fatal(err)
 		}
@@ -172,7 +173,7 @@ func TestServiceDraftPatternDGroundingIsolationAndDowngrade(t *testing.T) {
 		if len(saved.Suggestion.Links) == 0 || saved.Suggestion.Links[0].URL != openURL {
 			t.Fatalf("expected original card link in downgraded suggestion, got %+v", saved.Suggestion.Links)
 		}
-		if saved.Tier != assistant.TierAction {
+		if saved.Tier != record.TierAction {
 			t.Fatalf("tier = %q, want action", saved.Tier)
 		}
 	})
@@ -217,7 +218,7 @@ func TestServiceDraftPatternDGroundingIsolationAndDowngrade(t *testing.T) {
 		svc, kbStore, st, _ := newDraftServiceHarness(t, "Alex", "zh-Hans", "", w.InboxConfig{})
 		chatID := kb.ChatID("chatconn", "oc_alert")
 		_ = kbStore.PutChat(&kb.Chat{ID: chatID, Source: "chatconn", Name: "Alert Room", Kind: "group"})
-		item := assistant.InboxItem{
+		item := record.InboxItem{
 			ID:        "chatconn:oc_alert:5",
 			Source:    "chatconn",
 			Kind:      "bot",
@@ -225,12 +226,12 @@ func TestServiceDraftPatternDGroundingIsolationAndDowngrade(t *testing.T) {
 			Sender:    "AlertBot",
 			Preview:   "服务告警通知卡片",
 			Context:   "AlertBot: 服务告警通知卡片",
-			Tier:      assistant.TierAction,
+			Tier:      record.TierAction,
 			Last:      "m5",
 			StartedAt: now,
 			UpdatedAt: now,
-			Agent: &assistant.InboxAgent{
-				State:          assistant.AgentRunning,
+			Agent: &record.InboxAgent{
+				State:          record.AgentRunning,
 				MachineID:      "mac",
 				SessionID:      "sess-grounding-1",
 				ProcessingTurn: "turn-1",
@@ -272,7 +273,7 @@ func TestServiceDraftPatternDGroundingIsolationAndDowngrade(t *testing.T) {
 		if err != nil || !ok {
 			t.Fatalf("load saved item: ok=%v err=%v", ok, err)
 		}
-		var saved assistant.InboxItem
+		var saved record.InboxItem
 		if err := json.Unmarshal(savedRaw, &saved); err != nil {
 			t.Fatal(err)
 		}
@@ -285,7 +286,7 @@ func TestServiceDraftPatternDGroundingIsolationAndDowngrade(t *testing.T) {
 		if len(saved.Suggestion.Links) != 1 || saved.Suggestion.Links[0].URL != openURL {
 			t.Fatalf("expected ONLY original card link preserved (hallucinated link dropped), got %+v", saved.Suggestion.Links)
 		}
-		if saved.Tier != assistant.TierAction {
+		if saved.Tier != record.TierAction {
 			t.Fatalf("tier = %q, want action", saved.Tier)
 		}
 	})
@@ -326,7 +327,7 @@ func TestServiceDraftPatternDGroundingIsolationAndDowngrade(t *testing.T) {
 		if err != nil || !ok {
 			t.Fatalf("load saved item: ok=%v err=%v", ok, err)
 		}
-		var saved assistant.InboxItem
+		var saved record.InboxItem
 		if err := json.Unmarshal(raw, &saved); err != nil {
 			t.Fatal(err)
 		}
@@ -346,7 +347,7 @@ func TestServiceDraftPatternDGroundingIsolationAndDowngrade(t *testing.T) {
 		if err != nil || !ok {
 			t.Fatalf("load published item: ok=%v err=%v", ok, err)
 		}
-		var savedPub assistant.InboxItem
+		var savedPub record.InboxItem
 		if err := json.Unmarshal(rawPub, &savedPub); err != nil {
 			t.Fatal(err)
 		}
@@ -359,7 +360,7 @@ func TestServiceDraftPatternDGroundingIsolationAndDowngrade(t *testing.T) {
 		svc, kbStore, st, _ := newDraftServiceHarness(t, "Alex", "zh-Hans", "", w.InboxConfig{})
 		chatID := kb.ChatID("chatconn", "oc_alert")
 		_ = kbStore.PutChat(&kb.Chat{ID: chatID, Source: "chatconn", Name: "Alert Room", Kind: "group"})
-		item := assistant.InboxItem{
+		item := record.InboxItem{
 			ID:        "chatconn:oc_alert:7",
 			Source:    "chatconn",
 			Kind:      "bot",
@@ -367,7 +368,7 @@ func TestServiceDraftPatternDGroundingIsolationAndDowngrade(t *testing.T) {
 			Sender:    "AlertBot",
 			Preview:   "服务告警通知卡片",
 			Context:   "AlertBot: 服务告警通知卡片",
-			Tier:      assistant.TierAction,
+			Tier:      record.TierAction,
 			Last:      "m7",
 			StartedAt: now,
 			UpdatedAt: now,
@@ -377,13 +378,13 @@ func TestServiceDraftPatternDGroundingIsolationAndDowngrade(t *testing.T) {
 				At:                now,
 				PendingSuggestion: true,
 			}},
-			Chain: []assistant.InboxChainEntry{{
+			Chain: []record.InboxChainEntry{{
 				ID:     "c1",
 				Kind:   assistant.ChainHandling,
 				At:     now,
 				Via:    assistant.ViaUser,
 				Detail: "告诉对方 INC-9999 我已经在排查了",
-				Link:   &assistant.InboxChainLink{Type: assistant.LinkSession, MachineID: "mac", SessionID: "sess-draft-agent-7"},
+				Link:   &record.InboxChainLink{Type: assistant.LinkSession, MachineID: "mac", SessionID: "sess-draft-agent-7"},
 			}},
 			Connector: &w.InboxConnector{
 				Thread:                "chat:oc_alert",
@@ -421,7 +422,7 @@ func TestServiceDraftPatternDGroundingIsolationAndDowngrade(t *testing.T) {
 		if err != nil || !ok {
 			t.Fatalf("load saved item: ok=%v err=%v", ok, err)
 		}
-		var saved assistant.InboxItem
+		var saved record.InboxItem
 		if err := json.Unmarshal(savedRaw, &saved); err != nil {
 			t.Fatal(err)
 		}
@@ -440,7 +441,7 @@ func TestServiceDraftPatternDGroundingIsolationAndDowngrade(t *testing.T) {
 		_ = kbStore.AppendMessages(&kb.Chat{ID: chatID, Source: "chatconn", Name: "Alert Room", Kind: "group"}, []kb.Line{
 			{At: now.Add(-2 * time.Hour), Sender: "AlertBot", Text: "Old resolved incident INC-8812"},
 		})
-		item := assistant.InboxItem{
+		item := record.InboxItem{
 			ID:        "chatconn:oc_ja_alert:1",
 			Source:    "chatconn",
 			Kind:      "bot",
@@ -448,7 +449,7 @@ func TestServiceDraftPatternDGroundingIsolationAndDowngrade(t *testing.T) {
 			Sender:    "AlertBot",
 			Preview:   "[カード]",
 			Context:   "AlertBot: [カード]",
-			Tier:      assistant.TierAction,
+			Tier:      record.TierAction,
 			Last:      "m_ja_1",
 			StartedAt: now,
 			UpdatedAt: now,

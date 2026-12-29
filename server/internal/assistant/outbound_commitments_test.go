@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
@@ -242,10 +243,10 @@ func testOutwardInboxSend(t *testing.T, mode string) {
 	h.Service.todos.mu.Unlock()
 	h.Service.inbox.Hold()
 	it.Connector.URL = "https://github.com/example/project/issues/17"
-	it.Agent = &InboxAgent{TodoID: task.ID}
+	it.Agent = &record.InboxAgent{TodoID: task.ID}
 	h.Service.inbox.Release()
 	text := "I'll share the results within 2 hours."
-	g := &InboxSuggestion{Kind: SuggestReply, Version: 1, Text: text, At: now}
+	g := &record.InboxSuggestion{Kind: record.SuggestReply, Version: 1, Text: text, At: now}
 	switch mode {
 	case "comment":
 		_, err = h.Service.replyInboxAs(ctx, it.ID, text, "")
@@ -594,7 +595,7 @@ func TestOutboundPromiseFulfillmentRestoresPriorSupervisionAfterRestart(t *testi
 	}
 }
 
-func outwardReviewInbox(t *testing.T) (*inboxHub, *InboxItem, *replyRacingConnector) {
+func outwardReviewInbox(t *testing.T) (*inboxHub, *record.InboxItem, *replyRacingConnector) {
 	t.Helper()
 	h := newInboxHub(t)
 	c := &replyRacingConnector{inboxConnector: inboxConnector{things: []connector.InboxThing{thing("a", time.Now())}}}
@@ -616,7 +617,7 @@ func TestOutboundPromiseInboxLocalRepeatIsNotAnotherDelivery(t *testing.T) {
 				h.in.mail = &fakeMail{}
 				h.Service.inbox.Hold()
 				it.Connector = nil
-				it.Mail = &InboxMail{AccountID: "example", Mailbox: "INBOX", UIDs: []uint32{1}}
+				it.Mail = &record.InboxMail{AccountID: "example", Mailbox: "INBOX", UIDs: []uint32{1}}
 				h.Service.inbox.Release()
 			}
 			text := "I'll share the results later."
@@ -656,7 +657,7 @@ func TestOutboundPromiseInboxFreshDeliveryUsesActualSendTime(t *testing.T) {
 				h.in.mail = &fakeMail{}
 				h.Service.inbox.Hold()
 				it.Connector = nil
-				it.Mail = &InboxMail{AccountID: "example", Mailbox: "INBOX", UIDs: []uint32{1}}
+				it.Mail = &record.InboxMail{AccountID: "example", Mailbox: "INBOX", UIDs: []uint32{1}}
 				h.Service.inbox.Release()
 				topic = it.Source + "/" + it.Account + "/" + it.ID
 				topicURL = "/inbox/" + it.ID
@@ -694,7 +695,7 @@ func TestOutboundPromiseUnsupportedInboxReplyLeavesNoIntent(t *testing.T) {
 				changes = []DocChange{{Ref: "row", Field: "status", Value: "done"}}
 			case "mail changes", "empty mail":
 				it.Connector = nil
-				it.Mail = &InboxMail{AccountID: "example", Mailbox: "INBOX"}
+				it.Mail = &record.InboxMail{AccountID: "example", Mailbox: "INBOX"}
 				if source == "mail changes" {
 					it.Mail.UIDs = []uint32{1}
 					changes = []DocChange{{Ref: "row", Field: "status", Value: "done"}}

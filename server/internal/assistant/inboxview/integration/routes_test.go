@@ -16,6 +16,8 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/externalbinding/externalbindingadapt"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
@@ -69,11 +71,11 @@ func openStore(t *testing.T) *observedStore {
 	return &observedStore{Store: repositorystore.New(database)}
 }
 
-func newItem(id string, now time.Time) assistant.InboxItem {
-	return assistant.InboxItem{ID: id, Title: "Prepare the examples", Source: "mail", StartedAt: now, UpdatedAt: now, Tier: assistant.TierAction}
+func newItem(id string, now time.Time) record.InboxItem {
+	return record.InboxItem{ID: id, Title: "Prepare the examples", Source: "mail", StartedAt: now, UpdatedAt: now, Tier: record.TierAction}
 }
 
-func seedItems(t *testing.T, st *observedStore, items ...assistant.InboxItem) {
+func seedItems(t *testing.T, st *observedStore, items ...record.InboxItem) {
 	t.Helper()
 	for _, item := range items {
 		raw, err := json.Marshal(item)
@@ -188,8 +190,8 @@ func personalTodoAndUndo(t *testing.T, checklist bool) {
 	}
 	checkPersonal(t, st, todoID, "manual", "Home")
 	checkPersonal(t, st, legacy.Todos[0].Todo.ID, "legacy", "")
-	item := request[assistant.InboxItem](t, s, "GET", "/api/v1/inbox/manual", "", "", 200)
-	linked := func(item assistant.InboxItem) []string {
+	item := request[record.InboxItem](t, s, "GET", "/api/v1/inbox/manual", "", "", 200)
+	linked := func(item record.InboxItem) []string {
 		var ids []string
 		for _, task := range item.LinkedTasks {
 			ids = append(ids, "task:"+string(task.ID))
@@ -207,7 +209,7 @@ func personalTodoAndUndo(t *testing.T, checklist bool) {
 		t.Fatalf("filed Inbox item links %v, want %v: %+v", got, want, item)
 	}
 	result := request[struct {
-		Changed []assistant.InboxItem `json:"changed"`
+		Changed []record.InboxItem `json:"changed"`
 	}](t, s, "POST", path+"/undo", string(made.Undo), "", 200)
 	if len(result.Changed) != 1 || result.Changed[0].ID != "manual" || result.Changed[0].DoneAt != nil {
 		t.Fatalf("undo did not reopen the row: %+v", result)
@@ -218,7 +220,7 @@ func personalTodoAndUndo(t *testing.T, checklist bool) {
 	if details, err := st.PersonalTodoDetails(t.Context(), []string{todoID}); err != nil || len(details) != 0 {
 		t.Fatalf("extension row after undo: %+v, %v", details, err)
 	}
-	item = request[assistant.InboxItem](t, s, "GET", "/api/v1/inbox/manual", "", "", 200)
+	item = request[record.InboxItem](t, s, "GET", "/api/v1/inbox/manual", "", "", 200)
 	if got := linked(item); len(got) != 0 {
 		t.Fatalf("undo left a projected link: %v", got)
 	}
@@ -242,7 +244,7 @@ func TestInboxConfirmPersonalTodoPreservesPromiseID(t *testing.T) {
 	item := newItem("promise", now)
 	item.Source, item.Last = "larkcli", "om_example"
 	item.Connector = &assistant.InboxConnector{OwnerPromise: &connectorwire.OwnerPromise{ChatID: "oc_example", TopicID: "omt_example"}}
-	item.Suggestion = &assistant.InboxSuggestion{Version: 1, Kind: assistant.SuggestTodo, Text: "Check the example import", At: now}
+	item.Suggestion = &record.InboxSuggestion{Version: 1, Kind: assistant.SuggestTodo, Text: "Check the example import", At: now}
 	item.SuggestSeq = 1
 	seedItems(t, st, item)
 	s := newService(st)
@@ -250,7 +252,7 @@ func TestInboxConfirmPersonalTodoPreservesPromiseID(t *testing.T) {
 	bad := fmt.Sprintf(`{"version":1,"action":"confirm","section":%q}`, strings.Repeat("a", 65))
 	request[json.RawMessage](t, s, "POST", path, bad, "", 400)
 	const body = `{"version":1,"action":"confirm","section":"Follow up"}`
-	request[assistant.InboxItem](t, s, "POST", path, body, "", 200)
+	request[record.InboxItem](t, s, "POST", path, body, "", 200)
 	digest := sha256.Sum256([]byte("owner-promise-todo\npromise"))
 	checkPersonal(t, st, fmt.Sprintf("todo_%x", digest[:8]), item.ID, "Follow up")
 	request[json.RawMessage](t, newService(st), "POST", path, body, "", 409)
@@ -280,9 +282,9 @@ func projectsLiveAssociations(t *testing.T, checklist bool) {
 	}
 	item, history := newItem("inbox-live", now), newItem("inbox-history", now)
 	item.ExternalPath, history.ExternalPath, history.DoneAt = path, path, &now
-	history.Parent = &assistant.InboxParent{Kind: assistant.ParentInbox, ID: item.ID}
-	item.Agent = &assistant.InboxAgent{TodoID: "agent"}
-	item.TodoForward = &assistant.InboxTodoForward{TodoID: "forward"}
+	history.Parent = &record.InboxParent{Kind: ledger.ParentInbox, ID: item.ID}
+	item.Agent = &record.InboxAgent{TodoID: "agent"}
+	item.TodoForward = &record.InboxTodoForward{TodoID: "forward"}
 	seedItems(t, st, item, history, newItem("plain", now), newItem("17", now))
 	create := func(id, item, itemType string, doneAt *time.Time) {
 		t.Helper()
@@ -322,15 +324,15 @@ func projectsLiveAssociations(t *testing.T, checklist bool) {
 		s = assistant.New(assistant.Options{Hub: testHub{}, Store: func() assistant.Store { return st }, Modules: []modapi.Module{checklistModule{}}})
 	}
 	type page struct {
-		Cursor string                `json:"cursor"`
-		Delta  bool                  `json:"delta"`
-		Items  []assistant.InboxItem `json:"items"`
+		Cursor string             `json:"cursor"`
+		Delta  bool               `json:"delta"`
+		Items  []record.InboxItem `json:"items"`
 	}
 	first := request[page](t, s, "GET", "/api/v1/inbox?chain=last&since=0", "", "", 200)
 	if st.linkReads != 1 || st.bindingReads != 1 || st.requestedRefs != len(path) {
 		t.Fatalf("batch reads: links %d, bindings %d, refs %d", st.linkReads, st.bindingReads, st.requestedRefs)
 	}
-	detail := request[assistant.InboxItem](t, s, "GET", "/api/v1/inbox/inbox-live", "", "", 200)
+	detail := request[record.InboxItem](t, s, "GET", "/api/v1/inbox/inbox-live", "", "", 200)
 	regular := request[page](t, s, "GET", "/api/v1/inbox", "", "", 200)
 	for _, list := range []page{first, regular} {
 		found := false
@@ -398,7 +400,7 @@ func projectsLiveAssociations(t *testing.T, checklist bool) {
 	if !foundScoped {
 		t.Fatalf("scoped list did not project full linked_tasks metadata: %+v", scoped.Items)
 	}
-	if got := request[assistant.InboxItem](t, s, "GET", "/api/v1/inbox/inbox-live", "", "extension", 200); len(got.LinkedTasks) != 0 || len(got.LinkedPersonalTodos) != 0 {
+	if got := request[record.InboxItem](t, s, "GET", "/api/v1/inbox/inbox-live", "", "extension", 200); len(got.LinkedTasks) != 0 || len(got.LinkedPersonalTodos) != 0 {
 		t.Fatalf("extension received private task summaries: %+v", got.InboxItemProjection)
 	}
 	request[json.RawMessage](t, s, "PATCH", "/api/v1/todos/follow", `{"title":"Updated title","done":true}`, "", 200)
@@ -406,7 +408,7 @@ func projectsLiveAssociations(t *testing.T, checklist bool) {
 	if !delta.Delta || len(delta.Items) != 2 {
 		t.Fatalf("a task-only change did not update its Inbox rows: %+v", delta)
 	}
-	detail = request[assistant.InboxItem](t, s, "GET", "/api/v1/inbox/inbox-live", "", "", 200)
+	detail = request[record.InboxItem](t, s, "GET", "/api/v1/inbox/inbox-live", "", "", 200)
 	if got := detail.LinkedTasks[2]; got.ID != "follow" || got.Title != "Updated title" || got.Phase != w.CoreTaskPhaseDone ||
 		got.Via != w.InboxTaskViaLink || got.Following || got.BindingID != "" ||
 		got.LinkID != "inbox-follow" || got.LinkState != w.TaskLinkStateConfirmed || got.SourceKind != w.TaskLinkSourceManual {
@@ -433,8 +435,8 @@ func TestInboxProjectionSuppressesRejectedTombstonesAndShowsSuggested(t *testing
 	}
 	item := newItem("inbox-gov", now)
 	item.ExternalPath = path
-	item.Agent = &assistant.InboxAgent{TodoID: "rejected-agent"}
-	item.TodoForward = &assistant.InboxTodoForward{TodoID: "rejected-forward"}
+	item.Agent = &record.InboxAgent{TodoID: "rejected-agent"}
+	item.TodoForward = &record.InboxTodoForward{TodoID: "rejected-forward"}
 	seedItems(t, st, item)
 	create := func(id, backlink string) {
 		t.Helper()
@@ -478,7 +480,7 @@ func TestInboxProjectionSuppressesRejectedTombstonesAndShowsSuggested(t *testing
 		}
 	}
 	s := newService(st)
-	detail := request[assistant.InboxItem](t, s, "GET", "/api/v1/inbox/inbox-gov", "", "", 200)
+	detail := request[record.InboxItem](t, s, "GET", "/api/v1/inbox/inbox-gov", "", "", 200)
 	want := []w.InboxLinkedTask{
 		{ID: "confirmed-keep", Title: "confirmed-keep title", Phase: w.CoreTaskPhaseIdle, Via: w.InboxTaskViaLink, LinkID: "l-confirmed", LinkState: w.TaskLinkStateConfirmed, SourceKind: w.TaskLinkSourceManual, StatusLine: "Not started"},
 		{ID: "entity-follow", Title: "entity-follow title", Phase: w.CoreTaskPhaseIdle, Via: w.InboxTaskViaEntity, Following: true, BindingID: binding.ID, LinkState: w.TaskLinkStateConfirmed, SourceKind: w.TaskLinkSourceBinding, StatusLine: "Not started"},
@@ -488,7 +490,7 @@ func TestInboxProjectionSuppressesRejectedTombstonesAndShowsSuggested(t *testing
 		t.Fatalf("linked_tasks with tombstones: got %+v, want %+v", detail.LinkedTasks, want)
 	}
 	type page struct {
-		Items []assistant.InboxItem `json:"items"`
+		Items []record.InboxItem `json:"items"`
 	}
 	beforeReads := st.linkReads
 	listed := request[page](t, s, "GET", "/api/v1/inbox?chain=last&since=0", "", "", 200)

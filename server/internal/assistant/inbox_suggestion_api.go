@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/source"
 	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
@@ -97,18 +98,18 @@ func (s *Service) inboxSuggestionRoutes() {
 // actOnSuggestion confirms, rejects or answers the item's current suggestion, at the version the user saw. An
 // instruction at version 0 is also accepted when no suggestion is current. full is false for an answer-only device
 // (the watch): it may only confirm a reply or a conclusion, as text.
-func (s *Service) actOnSuggestion(ctx context.Context, id string, in suggestionReq, full bool) (InboxItem, error) {
+func (s *Service) actOnSuggestion(ctx context.Context, id string, in suggestionReq, full bool) (record.InboxItem, error) {
 	if in.SelectedSender != "" {
 		if !full {
-			return InboxItem{}, errAnswerOnly
+			return record.InboxItem{}, errAnswerOnly
 		}
 		if in.Action != suggestConfirm || !validSelectedSenderKey(in.SelectedSender) {
-			return InboxItem{}, record.ErrInvalidSender
+			return record.InboxItem{}, record.ErrInvalidSender
 		}
 	}
 	inboxCfg := s.inboxConfig(ctx)
 	haveFreshCfg := false
-	var preVeto *InboxReplyPolicySnapshot
+	var preVeto *record.InboxReplyPolicySnapshot
 	var vetoErr error
 	b := &s.inbox
 	if in.Action == suggestConfirm {
@@ -128,7 +129,7 @@ func (s *Service) actOnSuggestion(ctx context.Context, id string, in suggestionR
 			if err == nil {
 				inboxCfg, haveFreshCfg = freshCfg, true
 			} else if inboxCfg.Visibility != nil {
-				return InboxItem{}, record.ErrCannotReply
+				return record.InboxItem{}, record.ErrCannotReply
 			}
 		}
 	}
@@ -185,13 +186,13 @@ func (s *Service) actOnSuggestion(ctx context.Context, id string, in suggestionR
 		}
 		return out, err
 	}
-	return InboxItem{}, record.ErrSuggestionStale
+	return record.InboxItem{}, record.ErrSuggestionStale
 }
 
 // authorizeConfirm reads the rules a confirmed reply or Agent start goes by, and judges the user's own text under them.
 // The edit veto runs before consuming any card or reserving a send, and a second fresh read closes a policy transition
 // during its model call. A veto that is to be recorded on the reply comes back as judgeErr.
-func (s *Service) authorizeConfirm(ctx context.Context, id string, in suggestionReq, full bool, p ledger.ConfirmPreview) (cfg assistantwire.InboxConfig, judged *InboxReplyPolicySnapshot, judgeErr error, out InboxItem, err error) {
+func (s *Service) authorizeConfirm(ctx context.Context, id string, in suggestionReq, full bool, p ledger.ConfirmPreview) (cfg assistantwire.InboxConfig, judged *record.InboxReplyPolicySnapshot, judgeErr error, out record.InboxItem, err error) {
 	b := &s.inbox
 	unread := func(fallback error) error {
 		if !full {
@@ -235,8 +236,8 @@ func (s *Service) authorizeConfirm(ctx context.Context, id string, in suggestion
 	return
 }
 
-func executeInboxAgentConfirm(ctx context.Context, s *Service, it *InboxItem, g *InboxSuggestion, text, callerSession string,
-	startNewOverride, readonlyOverride *bool, auto bool, queryFresh func(context.Context) (assistantwire.InboxConfig, error), hs *handoffStart) (continued bool, machine, session string, turnFloor *time.Time, aborted bool, abortedOut InboxItem, err error) {
+func executeInboxAgentConfirm(ctx context.Context, s *Service, it *record.InboxItem, g *record.InboxSuggestion, text, callerSession string,
+	startNewOverride, readonlyOverride *bool, auto bool, queryFresh func(context.Context) (assistantwire.InboxConfig, error), hs *handoffStart) (continued bool, machine, session string, turnFloor *time.Time, aborted bool, abortedOut record.InboxItem, err error) {
 	hubMachine := s.settings(ctx).MachineID
 	continueSession, effectiveReadonly := inboxreconcile.ResolveAgentConfirmOverrides(g.SessionID != "", g.Readonly, startNewOverride, readonlyOverride)
 	launchPrompt := text
@@ -265,7 +266,7 @@ func executeInboxAgentConfirm(ctx context.Context, s *Service, it *InboxItem, g 
 		}
 	}
 	if err != nil {
-		return continueSession, machine, session, nil, false, InboxItem{}, err
+		return continueSession, machine, session, nil, false, record.InboxItem{}, err
 	}
 	continued, machine, session, turnFloor, err = inboxreconcile.DispatchAgentConfirm(
 		continueSession, machine, cwd, session, launchPrompt, g.Tier, g.Model, effectiveReadonly, linked, priorStopTurnAt,
@@ -284,16 +285,16 @@ func executeInboxAgentConfirm(ctx context.Context, s *Service, it *InboxItem, g 
 			return err
 		},
 	)
-	return continued, machine, session, turnFloor, false, InboxItem{}, err
+	return continued, machine, session, turnFloor, false, record.InboxItem{}, err
 }
 
 // confirmAgent starts or continues the Agent with the confirmed instruction: new starts use agent_start with
 // optional tier/model/readonly routing, while verified ChainAgent continuations use agent_send (with resume).
-func (s *Service) confirmAgent(ctx context.Context, it *InboxItem, g *InboxSuggestion, text string, edited bool, startNewOverride, readonlyOverride *bool) (InboxItem, error) {
+func (s *Service) confirmAgent(ctx context.Context, it *record.InboxItem, g *record.InboxSuggestion, text string, edited bool, startNewOverride, readonlyOverride *bool) (record.InboxItem, error) {
 	return startConfirmedInboxAgent(ctx, s, it, g, text, edited, false, startNewOverride, readonlyOverride)
 }
 
-func startConfirmedInboxAgent(ctx context.Context, s *Service, it *InboxItem, g *InboxSuggestion, text string, edited, auto bool, startNewOverride, readonlyOverride *bool) (InboxItem, error) {
+func startConfirmedInboxAgent(ctx context.Context, s *Service, it *record.InboxItem, g *record.InboxSuggestion, text string, edited, auto bool, startNewOverride, readonlyOverride *bool) (record.InboxItem, error) {
 	self := s.inbox.ItemConversation(it)
 	continued, machine, session, turnFloor, aborted, abortedOut, err := executeInboxAgentConfirm(ctx, s, it, g, text, self, startNewOverride, readonlyOverride, auto, s.queryInboxConfig, nil)
 	if aborted {
@@ -334,9 +335,9 @@ func clearInboxDebouncesForCfg(ctx context.Context, s *Service, cfg InboxAgentCo
 	}
 	var among func(id, last string) bool
 	if len(only) > 0 {
-		among = func(id, last string) bool { return slices.Contains(only, inboxMove{id, last}) }
+		among = func(id, last string) bool { return slices.Contains(only, source.NewMove(id, last)) }
 	}
-	b.EndQuiet(ctx, now, func(it *InboxItem) bool { return inboxItemDebounceEnabled(b, it, cfg, now) }, among)
+	b.EndQuiet(ctx, now, func(it *record.InboxItem) bool { return inboxItemDebounceEnabled(b, it, cfg, now) }, among)
 }
 
 func syncInboxDebounceWake(s *Service, cfg InboxAgentConfig, now time.Time) {

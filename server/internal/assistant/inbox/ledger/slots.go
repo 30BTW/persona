@@ -37,9 +37,9 @@ func (b *Book) wakesLocked(due []*record.InboxItem) []inboxreconcile.Wake[*recor
 		func(it *record.InboxItem) string { return it.ID })
 }
 
-// AdmitFreshWakesLocked lets the held wakes of the items in fresh go at once, but only while none overtakes an older
+// admitFreshWakesLocked lets the held wakes of the items in fresh go at once, but only while none overtakes an older
 // one or a due look. The caller holds mu.
-func (b *Book) AdmitFreshWakesLocked(cfg assistantwire.InboxAgentConfig, now time.Time, fresh map[*record.InboxItem]bool) {
+func (b *Book) admitFreshWakesLocked(cfg assistantwire.InboxAgentConfig, now time.Time, fresh map[*record.InboxItem]bool) {
 	if !cfg.Enabled || len(fresh) == 0 {
 		return
 	}

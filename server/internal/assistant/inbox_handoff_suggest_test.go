@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	directionowner "github.com/nwverse/persona/server/internal/assistant/conversation/direction"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -45,7 +46,7 @@ func seedHandoffTargets(t *testing.T, s *Service, f *fakeHub, includeProcessing 
 	putTodo(s, Todo{ID: "todo_1", Title: "Fix login crash", Origin: "task-chat-1"})
 }
 
-func handoffSuggestHub(t *testing.T) (*inboxHub, *extensionLark, *InboxItem) {
+func handoffSuggestHub(t *testing.T) (*inboxHub, *extensionLark, *record.InboxItem) {
 	t.Helper()
 	h, lark, it := handledHub(t)
 	seedHandoffTargets(t, h.Service, h.f, true)
@@ -55,7 +56,7 @@ func handoffSuggestHub(t *testing.T) (*inboxHub, *extensionLark, *InboxItem) {
 	return h, lark, it
 }
 
-func chainKindCount(it *InboxItem, kind string) int {
+func chainKindCount(it *record.InboxItem, kind string) int {
 	n := 0
 	for _, e := range it.Chain {
 		if e.Kind == kind {
@@ -155,9 +156,9 @@ func TestInboxSuggestHandoffRefusesIneligibleTargets(t *testing.T) {
 
 func TestInboxSuggestHandoffConfirmDeliversAndAllowsWriteBack(t *testing.T) {
 	for _, tc := range []struct{ name, session, wantChainText, wantState string }{
-		{"main", "m1", "交给了 Persona 主对话", HandlingDone},
-		{"leader", "lead-1", "交给了「Release Ops」", HandlingDone},
-		{"task", "task-chat-1", "交给了「Login fix chat」", HandlingWaiting},
+		{"main", "m1", "交给了 Persona 主对话", record.HandlingDone},
+		{"leader", "lead-1", "交给了「Release Ops」", record.HandlingDone},
+		{"task", "task-chat-1", "交给了「Login fix chat」", record.HandlingWaiting},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, lark, it := handoffSuggestHub(t)
@@ -185,7 +186,7 @@ func TestInboxSuggestHandoffConfirmDeliversAndAllowsWriteBack(t *testing.T) {
 			}
 			h.Service.inbox.Hold()
 			handlingState := it.Handling.State
-			var handedEntry, confirmedEntry *InboxChainEntry
+			var handedEntry, confirmedEntry *record.InboxChainEntry
 			for i := range it.Chain {
 				e := &it.Chain[i]
 				if e.Kind == ChainConfirmed {
@@ -219,7 +220,7 @@ func TestInboxSuggestHandoffConfirmDeliversAndAllowsWriteBack(t *testing.T) {
 			if wbOut, err := mainSuggest(h, tc.session, `{"item":"lark:f1:100","kind":"reply","text":"Fixed in next release.","note":"Checked with team","recap":"Target handled it"}`); err != nil || !strings.Contains(wbOut, "told here") {
 				t.Fatalf("write-back suggest: %q %v", wbOut, err)
 			}
-			if cards := handoffCards(t, h, tc.session); len(cards) != 1 || cards[0].Kind != SuggestReply || cards[0].Text != "Fixed in next release." {
+			if cards := handoffCards(t, h, tc.session); len(cards) != 1 || cards[0].Kind != record.SuggestReply || cards[0].Text != "Fixed in next release." {
 				t.Fatalf("write-back cards: %+v", cards)
 			}
 			if code, res := suggestionCall(t, h, it.ID, `{"version":2,"action":"confirm"}`); code != 200 || res["done_by"] != "replied" || len(lark.got) != 1 || lark.got[0].Text != "Fixed in next release." {
@@ -350,7 +351,7 @@ func TestInboxSuggestHandoffRecoverableFailurePreservesCardAndRetries(t *testing
 		}
 		h.Service.inbox.Hold()
 		defer h.Service.inbox.Release()
-		if it.Suggestion != nil || it.ReplyInstruction == nil || it.Handling.State != HandlingLooking {
+		if it.Suggestion != nil || it.ReplyInstruction == nil || it.Handling.State != record.HandlingLooking {
 			t.Fatalf("resurrected card across instruct: sug=%+v instr=%+v state=%q", it.Suggestion, it.ReplyInstruction, it.Handling.State)
 		}
 	})
@@ -429,7 +430,7 @@ func TestInboxProcessingPromptListsEligibleHandoffTargets(t *testing.T) {
 		m["dir_outside"] = &directionowner.Direction{Name: "Outside", By: directionowner.ByUser, Outside: &directionowner.DirectionOutside{MachineID: "server", SessionID: "agent-1"}}
 	})
 	it := actionItem("lark:f1:55", time.Now())
-	it.Agent = &InboxAgent{State: AgentQueued, Task: "Check release question", TodoID: "todo_1"}
+	it.Agent = &record.InboxAgent{State: record.AgentQueued, Task: "Check release question", TodoID: "todo_1"}
 	h.Service.inbox.look().Items()[it.ID] = it
 	h.Service.startInboxAgents(context.Background(), InboxAgentConfig{Enabled: true})
 	promptText, _ := h.f.lastSend(t)["text"].(string)
@@ -475,7 +476,7 @@ func TestInboxSuggestHandoffSurvivesReload(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.Service.inbox.Hold()
-	h.Service.inbox.look().SetItems(map[string]*InboxItem{})
+	h.Service.inbox.look().SetItems(map[string]*record.InboxItem{})
 	h.Service.inbox.look().SetLoaded(false)
 	h.Service.inbox.Release()
 	if err := h.Service.inboxReady(context.Background()); err != nil {

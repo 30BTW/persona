@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
@@ -206,7 +207,7 @@ func seedFailedInboxItem(t *testing.T, st *failingReconcileStore, id, sid string
 		"summary":    "Investigate outage",
 		"context":    "Please check the service error.",
 		"recap":      "Already checked logs and narrowed down the failing route.",
-		"tier":       assistant.TierAction,
+		"tier":       record.TierAction,
 		"last":       "m1",
 		"updated_at": now,
 		"arrived_at": now,
@@ -341,13 +342,13 @@ func TestServiceInboxRetrySameEngineModelUpdateAndExplicitPick(t *testing.T) {
 		const itemID = "lark:f1:resume-msg"
 		seedInboxItemJSON(t, st, map[string]any{
 			"id": itemID, "source": "lark", "kind": "dm", "title": "Follow-up",
-			"context": "New counterpart message", "tier": assistant.TierAction, "last": "m2",
+			"context": "New counterpart message", "tier": record.TierAction, "last": "m2",
 			"updated_at": now, "arrived_at": now,
 			"handling": map[string]any{
-				"owner": "ai", "state": assistant.HandlingLooking, "machine_id": "server", "session_id": "s-resume-msg", "since": now,
+				"owner": "ai", "state": record.HandlingLooking, "machine_id": "server", "session_id": "s-resume-msg", "since": now,
 			},
 			"agent": map[string]any{
-				"state": assistant.AgentRunning, "machine_id": "server", "session_id": "s-resume-msg",
+				"state": record.AgentRunning, "machine_id": "server", "session_id": "s-resume-msg",
 				"of": "m2", "wake": true, "started_at": now,
 				"pending": []map[string]any{{"name": prompts.NoteNewMessages, "context": "New counterpart message"}},
 			},
@@ -500,8 +501,8 @@ func TestServiceInboxRetryCrossEngineSwitchDetachesAndStartsFresh(t *testing.T) 
 			handling string
 			noteName string
 		}{
-			{"note_sent_on_waiting", assistant.HandlingWaiting, prompts.NoteSent},
-			{"note_agent_started_on_agent", assistant.HandlingAgent, prompts.NoteAgentStarted},
+			{"note_sent_on_waiting", record.HandlingWaiting, prompts.NoteSent},
+			{"note_agent_started_on_agent", record.HandlingAgent, prompts.NoteAgentStarted},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				ctx := t.Context()
@@ -515,13 +516,13 @@ func TestServiceInboxRetryCrossEngineSwitchDetachesAndStartsFresh(t *testing.T) 
 				itemID := "lark:f1:nonwake:" + tc.name
 				seedInboxItemJSON(t, st, map[string]any{
 					"id": itemID, "source": "lark", "kind": "dm", "title": "Waiting item",
-					"context": "Original context", "tier": assistant.TierAction, "last": "m1",
+					"context": "Original context", "tier": record.TierAction, "last": "m1",
 					"updated_at": now, "arrived_at": now,
 					"handling": map[string]any{
 						"owner": "ai", "state": tc.handling, "machine_id": "server", "session_id": "s-keep-claude", "since": now,
 					},
 					"agent": map[string]any{
-						"state": assistant.AgentRunning, "machine_id": "server", "session_id": "s-keep-claude",
+						"state": record.AgentRunning, "machine_id": "server", "session_id": "s-keep-claude",
 						"of": "m1", "wake": false, "started_at": now,
 						"pending": []map[string]any{{"name": tc.noteName, "text": "FYI notice"}},
 					},
@@ -574,7 +575,7 @@ func TestServiceInboxRetryCrossEngineSwitchDetachesAndStartsFresh(t *testing.T) 
 		const itemID = "lark:f1:failed-no-resurrect"
 		seedInboxItemJSON(t, st, map[string]any{
 			"id": itemID, "source": "lark", "kind": "dm", "title": "Timed out",
-			"context": "Original context", "tier": assistant.TierAction, "last": "m1",
+			"context": "Original context", "tier": record.TierAction, "last": "m1",
 			"updated_at": now, "arrived_at": now,
 			"handling": map[string]any{
 				"owner": "ai", "state": assistant.HandlingFailed, "error": "Timed out without a suggestion",
@@ -627,19 +628,19 @@ func TestServiceInboxTwinReuseEngineCompatibilityAndSameEngineSync(t *testing.T)
 		// Closed previous item on the same chat with a Claude twin session.
 		seedInboxItemJSON(t, st, map[string]any{
 			"id": "lark:f-reuse:1", "source": "lark", "kind": "dm", "title": "Old matter",
-			"context": "Old message", "tier": assistant.TierAction, "last": "m1",
+			"context": "Old message", "tier": record.TierAction, "last": "m1",
 			"updated_at": now.Add(-5 * time.Minute), "arrived_at": now.Add(-5 * time.Minute),
 			"done_at": now.Add(-2 * time.Minute), "done_by": "replied",
 			"lark":  map[string]any{"account_id": 1, "feed_id": "f-reuse"},
-			"agent": map[string]any{"state": assistant.AgentDrafted, "machine_id": "server", "session_id": "s-closed-claude"},
+			"agent": map[string]any{"state": record.AgentDrafted, "machine_id": "server", "session_id": "s-closed-claude"},
 		})
 		// New queued item on the same chat.
 		seedInboxItemJSON(t, st, map[string]any{
 			"id": "lark:f-reuse:2", "source": "lark", "kind": "dm", "title": "New matter",
-			"context": "Follow up message", "tier": assistant.TierAction, "last": "m2",
+			"context": "Follow up message", "tier": record.TierAction, "last": "m2",
 			"updated_at": now, "arrived_at": now,
 			"lark":  map[string]any{"account_id": 1, "feed_id": "f-reuse"},
-			"agent": map[string]any{"state": assistant.AgentQueued, "of": "m2"},
+			"agent": map[string]any{"state": record.AgentQueued, "of": "m2"},
 		})
 
 		svc := assistant.New(assistant.Options{
@@ -681,18 +682,18 @@ func TestServiceInboxTwinReuseEngineCompatibilityAndSameEngineSync(t *testing.T)
 
 		seedInboxItemJSON(t, st, map[string]any{
 			"id": "lark:f-reuse2:1", "source": "lark", "kind": "dm", "title": "Old matter",
-			"context": "Old message", "tier": assistant.TierAction, "last": "m1",
+			"context": "Old message", "tier": record.TierAction, "last": "m1",
 			"updated_at": now.Add(-5 * time.Minute), "arrived_at": now.Add(-5 * time.Minute),
 			"done_at": now.Add(-2 * time.Minute), "done_by": "replied",
 			"lark":  map[string]any{"account_id": 1, "feed_id": "f-reuse2"},
-			"agent": map[string]any{"state": assistant.AgentDrafted, "machine_id": "server", "session_id": "s-closed-claude-ok"},
+			"agent": map[string]any{"state": record.AgentDrafted, "machine_id": "server", "session_id": "s-closed-claude-ok"},
 		})
 		seedInboxItemJSON(t, st, map[string]any{
 			"id": "lark:f-reuse2:2", "source": "lark", "kind": "dm", "title": "New matter",
-			"context": "Follow up message", "tier": assistant.TierAction, "last": "m2",
+			"context": "Follow up message", "tier": record.TierAction, "last": "m2",
 			"updated_at": now, "arrived_at": now,
 			"lark":  map[string]any{"account_id": 1, "feed_id": "f-reuse2"},
-			"agent": map[string]any{"state": assistant.AgentQueued, "of": "m2"},
+			"agent": map[string]any{"state": record.AgentQueued, "of": "m2"},
 		})
 
 		svc := assistant.New(assistant.Options{
@@ -734,18 +735,18 @@ func TestServiceInboxTwinReuseEngineCompatibilityAndSameEngineSync(t *testing.T)
 		})
 		seedInboxItemJSON(t, st, map[string]any{
 			"id": "lark:f-reuse3:1", "source": "lark", "kind": "dm", "title": "Old picked",
-			"context": "Old message", "tier": assistant.TierAction, "last": "m1",
+			"context": "Old message", "tier": record.TierAction, "last": "m1",
 			"updated_at": now.Add(-5 * time.Minute), "arrived_at": now.Add(-5 * time.Minute),
 			"done_at": now.Add(-2 * time.Minute), "done_by": "replied",
 			"lark":  map[string]any{"account_id": 1, "feed_id": "f-reuse3"},
-			"agent": map[string]any{"state": assistant.AgentDrafted, "machine_id": "server", "session_id": "s-closed-picked"},
+			"agent": map[string]any{"state": record.AgentDrafted, "machine_id": "server", "session_id": "s-closed-picked"},
 		})
 		seedInboxItemJSON(t, st, map[string]any{
 			"id": "lark:f-reuse3:2", "source": "lark", "kind": "dm", "title": "New matter",
-			"context": "Follow up message", "tier": assistant.TierAction, "last": "m2",
+			"context": "Follow up message", "tier": record.TierAction, "last": "m2",
 			"updated_at": now, "arrived_at": now,
 			"lark":  map[string]any{"account_id": 1, "feed_id": "f-reuse3"},
-			"agent": map[string]any{"state": assistant.AgentQueued, "of": "m2"},
+			"agent": map[string]any{"state": record.AgentQueued, "of": "m2"},
 		})
 
 		svc := assistant.New(assistant.Options{
@@ -921,9 +922,9 @@ func TestServiceInboxUpstreamTurnAndStartFailuresSurfacedInAllLocales(t *testing
 				// Attempts=2 -> next attempt is #3 (max), so start failure settles AgentFailed immediately.
 				seedInboxItemJSON(t, st, map[string]any{
 					"id": itemID, "source": "lark", "kind": "dm", "title": "Start fail",
-					"context": "Needs reply", "tier": assistant.TierAction, "last": "m1",
+					"context": "Needs reply", "tier": record.TierAction, "last": "m1",
 					"updated_at": now, "arrived_at": now,
-					"agent": map[string]any{"state": assistant.AgentQueued, "of": "m1", "attempts": 2},
+					"agent": map[string]any{"state": record.AgentQueued, "of": "m1", "attempts": 2},
 				})
 
 				svc := assistant.New(assistant.Options{
@@ -978,7 +979,7 @@ func TestServiceInboxUpstreamTurnAndStartFailuresSurfacedInAllLocales(t *testing
 		linkAt := now.Add(-2 * time.Minute)
 		seedInboxItemJSON(t, st, map[string]any{
 			"id": itemID, "source": "lark", "kind": "dm", "title": "Sub-agent test",
-			"context": "Check PR", "tier": assistant.TierAction, "last": "m1",
+			"context": "Check PR", "tier": record.TierAction, "last": "m1",
 			"updated_at": now, "arrived_at": now,
 			"chain": []map[string]any{
 				{
@@ -987,10 +988,10 @@ func TestServiceInboxUpstreamTurnAndStartFailuresSurfacedInAllLocales(t *testing
 				},
 			},
 			"handling": map[string]any{
-				"owner": "ai", "state": assistant.HandlingAgent, "machine_id": "server", "session_id": "s-proc", "since": linkAt,
+				"owner": "ai", "state": record.HandlingAgent, "machine_id": "server", "session_id": "s-proc", "since": linkAt,
 			},
 			"agent": map[string]any{
-				"state": assistant.AgentRunning, "machine_id": "server", "session_id": "s-proc",
+				"state": record.AgentRunning, "machine_id": "server", "session_id": "s-proc",
 				"of": "m1", "started_at": linkAt,
 			},
 		})
@@ -1055,9 +1056,9 @@ func TestServiceInboxUpstreamTurnAndStartFailuresSurfacedInAllLocales(t *testing
 		const itemID = "lark:f9:start:definite-local"
 		seedInboxItemJSON(t, st, map[string]any{
 			"id": itemID, "source": "lark", "kind": "dm", "title": "Definite start fail",
-			"context": "Needs reply", "tier": assistant.TierAction, "last": "m1",
+			"context": "Needs reply", "tier": record.TierAction, "last": "m1",
 			"updated_at": now, "arrived_at": now,
-			"agent": map[string]any{"state": assistant.AgentQueued, "of": "m1"},
+			"agent": map[string]any{"state": record.AgentQueued, "of": "m1"},
 		})
 
 		svc := assistant.New(assistant.Options{
@@ -1233,7 +1234,7 @@ func TestServiceInboxModelPickReadOutageFailsClosedAndRecovers(t *testing.T) {
 				if it.Agent == nil || it.Agent.SessionID != sid || len(it.Agent.Lost) != 0 {
 					t.Fatalf("pick-read outage detached or modified session binding: %+v", it.Agent)
 				}
-				if it.Handling == nil || it.Handling.State != assistant.HandlingLooking {
+				if it.Handling == nil || it.Handling.State != record.HandlingLooking {
 					t.Fatalf("pick-read outage settled handling out of Looking: %+v", it.Handling)
 				}
 				if recs := inboxAgentPurposeHealthRecords(t, svc); len(recs) != 0 {
@@ -1279,13 +1280,13 @@ func TestServiceInboxModelPickReadOutageFailsClosedAndRecovers(t *testing.T) {
 		)
 		seedInboxItemJSON(t, baseStore, map[string]any{
 			"id": itemID, "source": "lark", "kind": "dm", "title": "Resume outage",
-			"context": "Follow up message", "tier": assistant.TierAction, "last": "m2",
+			"context": "Follow up message", "tier": record.TierAction, "last": "m2",
 			"updated_at": now, "arrived_at": now,
 			"handling": map[string]any{
-				"owner": "ai", "state": assistant.HandlingLooking, "machine_id": "server", "session_id": sid, "since": now,
+				"owner": "ai", "state": record.HandlingLooking, "machine_id": "server", "session_id": sid, "since": now,
 			},
 			"agent": map[string]any{
-				"state": assistant.AgentRunning, "machine_id": "server", "session_id": sid,
+				"state": record.AgentRunning, "machine_id": "server", "session_id": sid,
 				"of": "m2", "wake": true, "started_at": now,
 				"pending": []map[string]any{{"name": prompts.NoteNewMessages, "context": "Follow up message"}},
 			},
@@ -1333,7 +1334,7 @@ func TestServiceInboxModelPickReadOutageFailsClosedAndRecovers(t *testing.T) {
 		if it.Agent == nil || it.Agent.SessionID != sid || len(it.Agent.Lost) != 0 {
 			t.Fatalf("cache-miss pick outage detached session: %+v", it.Agent)
 		}
-		if it.Handling == nil || it.Handling.State != assistant.HandlingLooking {
+		if it.Handling == nil || it.Handling.State != record.HandlingLooking {
 			t.Fatalf("cache-miss pick outage altered handling state: %+v", it.Handling)
 		}
 		if recs := inboxAgentPurposeHealthRecords(t, svc); len(recs) != 0 {
@@ -1358,18 +1359,18 @@ func TestServiceInboxModelPickReadOutageFailsClosedAndRecovers(t *testing.T) {
 		})
 		seedInboxItemJSON(t, baseStore, map[string]any{
 			"id": "lark:f-reuse-outage:1", "source": "lark", "kind": "dm", "title": "Old picked",
-			"context": "Old message", "tier": assistant.TierAction, "last": "m1",
+			"context": "Old message", "tier": record.TierAction, "last": "m1",
 			"updated_at": now.Add(-5 * time.Minute), "arrived_at": now.Add(-5 * time.Minute),
 			"done_at": now.Add(-2 * time.Minute), "done_by": "replied",
 			"lark":  map[string]any{"account_id": 1, "feed_id": "f-reuse-outage"},
-			"agent": map[string]any{"state": assistant.AgentDrafted, "machine_id": "server", "session_id": "s-closed-outage"},
+			"agent": map[string]any{"state": record.AgentDrafted, "machine_id": "server", "session_id": "s-closed-outage"},
 		})
 		seedInboxItemJSON(t, baseStore, map[string]any{
 			"id": "lark:f-reuse-outage:2", "source": "lark", "kind": "dm", "title": "New matter",
-			"context": "Follow up message", "tier": assistant.TierAction, "last": "m2",
+			"context": "Follow up message", "tier": record.TierAction, "last": "m2",
 			"updated_at": now, "arrived_at": now,
 			"lark":  map[string]any{"account_id": 1, "feed_id": "f-reuse-outage"},
-			"agent": map[string]any{"state": assistant.AgentQueued, "of": "m2"},
+			"agent": map[string]any{"state": record.AgentQueued, "of": "m2"},
 		})
 		st.setPickReadErr(errors.New("model_picks store temporarily unavailable"))
 
@@ -1468,9 +1469,9 @@ func TestServiceInboxStartBackupChainFailoverProgression(t *testing.T) {
 		at := now.Add(time.Duration(i-2) * time.Second)
 		seedInboxItemJSON(t, st, map[string]any{
 			"id": id, "source": "lark", "kind": "dm", "title": "Failover " + id,
-			"context": "Needs reply", "tier": assistant.TierAction, "last": "m1",
+			"context": "Needs reply", "tier": record.TierAction, "last": "m1",
 			"updated_at": at, "arrived_at": at,
-			"agent": map[string]any{"state": assistant.AgentQueued, "of": "m1", "attempts": 2},
+			"agent": map[string]any{"state": record.AgentQueued, "of": "m1", "attempts": 2},
 		})
 	}
 
@@ -1498,7 +1499,7 @@ func TestServiceInboxStartBackupChainFailoverProgression(t *testing.T) {
 			if it.Handling != nil && it.Handling.State == assistant.HandlingFailed {
 				failedCount++
 			}
-			if it.Agent != nil && it.Agent.State == assistant.AgentRunning && it.Agent.SessionID != "" {
+			if it.Agent != nil && it.Agent.State == record.AgentRunning && it.Agent.SessionID != "" {
 				runningCount++
 			}
 		}

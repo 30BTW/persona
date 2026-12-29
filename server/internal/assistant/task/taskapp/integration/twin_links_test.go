@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/aiwire"
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/task/links"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
@@ -161,6 +163,7 @@ type twinTestHub struct {
 	helloModels    w.HubModels
 	sessions       []proto.Session
 	onInboxChanged func(w.InboxChanged)
+	afterConfig    func() // runs once the Inbox settings are read, before they are handed over
 }
 
 func (h *twinTestHub) notifyChanged() {
@@ -199,8 +202,14 @@ func (h *twinTestHub) Hello(context.Context) (w.Hello, error) {
 
 func (h *twinTestHub) AppCall(_ context.Context, call w.AppCall) (json.RawMessage, error) {
 	if call.Method == w.InboxConfigMethod {
-		if len(h.inboxConfigRaw) > 0 {
-			return h.inboxConfigRaw, nil
+		h.mu.Lock()
+		raw, after := h.inboxConfigRaw, h.afterConfig
+		h.mu.Unlock()
+		if after != nil {
+			after()
+		}
+		if len(raw) > 0 {
+			return raw, nil
 		}
 		return json.RawMessage(`{"agent":{"enabled":true,"concurrency":4}}`), nil
 	}
@@ -297,7 +306,7 @@ func TestTwinContextSuggestedLinksAndSuggestTaskLinkActions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	seedItem := func(it assistant.InboxItem) {
+	seedItem := func(it record.InboxItem) {
 		t.Helper()
 		raw, err := json.Marshal(it)
 		if err != nil {
@@ -309,19 +318,19 @@ func TestTwinContextSuggestedLinksAndSuggestTaskLinkActions(t *testing.T) {
 	}
 
 	// Primary item starts in failed state so POST /api/v1/inbox/{id}/retry exercises the full startInboxAgents flow.
-	seedItem(assistant.InboxItem{
+	seedItem(record.InboxItem{
 		ID: "lark:chat_twin:100", Source: "lark", Kind: assistant.KindDM, Title: "Release inquiry",
 		Summary: "Counterpart asked about rollout timing", Context: "Hi, when does the rollout land?",
-		Tier: assistant.TierAction, TriagedAt: "100", Last: "100", StartedAt: now, UpdatedAt: now,
+		Tier: record.TierAction, TriagedAt: "100", Last: "100", StartedAt: now, UpdatedAt: now,
 		Lark:     &assistant.InboxLark{AccountID: 1, FeedID: "chat_twin", StartPosition: "100"},
-		Agent:    &assistant.InboxAgent{State: assistant.AgentFailed, Error: "retry setup"},
-		Handling: &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingFailed, Error: "retry setup"},
+		Agent:    &record.InboxAgent{State: assistant.AgentFailed, Error: "retry setup"},
+		Handling: &assistant.InboxHandling{Owner: record.HandlingOwner, State: assistant.HandlingFailed, Error: "retry setup"},
 	})
 	// Second item (separate inbox item) and a third item handed off to a main session to verify strict scope isolation.
-	seedItem(assistant.InboxItem{
+	seedItem(record.InboxItem{
 		ID: "lark:chat_other:200", Source: "lark", Kind: assistant.KindDM, Title: "Other conversation",
 		Summary: "Unrelated question", Context: "Unrelated content",
-		Tier: assistant.TierAction, TriagedAt: "200", Last: "200", StartedAt: now, UpdatedAt: now,
+		Tier: record.TierAction, TriagedAt: "200", Last: "200", StartedAt: now, UpdatedAt: now,
 		Lark: &assistant.InboxLark{AccountID: 1, FeedID: "chat_other", StartPosition: "200"},
 		Handoffs: []assistant.InboxHandoff{
 			{MachineID: "dev-box", SessionID: "main_chat", Op: "op-1", At: now},
@@ -345,7 +354,7 @@ func TestTwinContextSuggestedLinksAndSuggestTaskLinkActions(t *testing.T) {
 	svc := newService(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
 
 	// 1. Trigger AI twin startup via /retry and verify the initial prompt shows suggested tasks and hides rejected tombstones.
-	request[assistant.InboxItem](t, svc, "POST", "/api/v1/inbox/lark:chat_twin:100/retry", "full", map[string]any{}, 200)
+	request[record.InboxItem](t, svc, "POST", "/api/v1/inbox/lark:chat_twin:100/retry", "full", map[string]any{}, 200)
 	// The second item is an open Needs-you event too, so it gets its own processing conversation, started in either
 	// order: take the retried item's first prompt, not whichever reached the hub first.
 	var firstPrompt string
@@ -374,13 +383,13 @@ func TestTwinContextSuggestedLinksAndSuggestTaskLinkActions(t *testing.T) {
 	turn := turnMatch[1]
 
 	// Wait for startInboxAgents to persist SessionID on the item using event notification + ticker (no fixed Sleep).
-	var detail assistant.InboxItem
+	var detail record.InboxItem
 	timer := time.NewTimer(5 * time.Second)
 	defer timer.Stop()
 	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		detail = request[assistant.InboxItem](t, svc, "GET", "/api/v1/inbox/lark:chat_twin:100", "full", nil, 200)
+		detail = request[record.InboxItem](t, svc, "GET", "/api/v1/inbox/lark:chat_twin:100", "full", nil, 200)
 		if detail.Agent != nil && detail.Agent.SessionID != "" {
 			break
 		}
@@ -424,17 +433,17 @@ func TestTwinContextSuggestedLinksAndSuggestTaskLinkActions(t *testing.T) {
 	}
 
 	type inboxListPage struct {
-		Cursor string                `json:"cursor"`
-		Delta  bool                  `json:"delta"`
-		Items  []assistant.InboxItem `json:"items"`
+		Cursor string             `json:"cursor"`
+		Delta  bool               `json:"delta"`
+		Items  []record.InboxItem `json:"items"`
 	}
-	findItem := func(items []assistant.InboxItem, id string) (assistant.InboxItem, bool) {
+	findItem := func(items []record.InboxItem, id string) (record.InboxItem, bool) {
 		for _, it := range items {
 			if it.ID == id {
 				return it, true
 			}
 		}
-		return assistant.InboxItem{}, false
+		return record.InboxItem{}, false
 	}
 
 	// Capture cursor BEFORE standalone confirm so we can assert immediate delta refresh afterwards.
@@ -442,7 +451,7 @@ func TestTwinContextSuggestedLinksAndSuggestTaskLinkActions(t *testing.T) {
 	if beforePage.Cursor == "" {
 		t.Fatalf("expected non-empty inbox cursor: %+v", beforePage)
 	}
-	if detail.Handling == nil || detail.Handling.State != assistant.HandlingLooking || detail.Agent.State != assistant.AgentRunning {
+	if detail.Handling == nil || detail.Handling.State != record.HandlingLooking || detail.Agent.State != record.AgentRunning {
 		t.Fatalf("expected item in HandlingLooking/AgentRunning before standalone task_link: handling=%+v agent=%+v", detail.Handling, detail.Agent)
 	}
 
@@ -461,12 +470,12 @@ func TestTwinContextSuggestedLinksAndSuggestTaskLinkActions(t *testing.T) {
 	if !taskapp.InboxLinkAllowsAutomation(ctx, store, "task_sugg", "lark:chat_twin:100", "") {
 		t.Fatal("confirmed link must allow automation")
 	}
-	loadPersistedItem := func(id string) assistant.InboxItem {
+	loadPersistedItem := func(id string) record.InboxItem {
 		t.Helper()
-		var found assistant.InboxItem
+		var found record.InboxItem
 		ok := false
 		if err := database.InboxItems(ctx, time.Time{}, func(raw []byte) error {
-			var it assistant.InboxItem
+			var it record.InboxItem
 			if err := json.Unmarshal(raw, &it); err != nil {
 				return err
 			}
@@ -483,14 +492,14 @@ func TestTwinContextSuggestedLinksAndSuggestTaskLinkActions(t *testing.T) {
 		return found
 	}
 
-	detail = request[assistant.InboxItem](t, svc, "GET", "/api/v1/inbox/lark:chat_twin:100", "full", nil, 200)
-	if detail.Agent == nil || detail.Agent.TodoID != "task_sugg" || detail.Agent.State != assistant.AgentRunning {
+	detail = request[record.InboxItem](t, svc, "GET", "/api/v1/inbox/lark:chat_twin:100", "full", nil, 200)
+	if detail.Agent == nil || detail.Agent.TodoID != "task_sugg" || detail.Agent.State != record.AgentRunning {
 		t.Fatalf("standalone confirm corrupted listed Agent state: %+v", detail.Agent)
 	}
-	if detail.Handling == nil || detail.Handling.State != assistant.HandlingLooking {
+	if detail.Handling == nil || detail.Handling.State != record.HandlingLooking {
 		t.Fatalf("standalone confirm exited HandlingLooking: %+v", detail.Handling)
 	}
-	if persisted := loadPersistedItem("lark:chat_twin:100"); persisted.Agent == nil || persisted.Agent.ProcessingTurn != turn || persisted.Handling == nil || persisted.Handling.State != assistant.HandlingLooking {
+	if persisted := loadPersistedItem("lark:chat_twin:100"); persisted.Agent == nil || persisted.Agent.ProcessingTurn != turn || persisted.Handling == nil || persisted.Handling.State != record.HandlingLooking {
 		t.Fatalf("standalone confirm altered persisted turn/handling: agent=%+v handling=%+v", persisted.Agent, persisted.Handling)
 	}
 	if len(detail.LinkedTasks) != 1 || detail.LinkedTasks[0].LinkState != w.TaskLinkStateConfirmed {
@@ -517,8 +526,8 @@ func TestTwinContextSuggestedLinksAndSuggestTaskLinkActions(t *testing.T) {
 	if res.IsError {
 		t.Fatalf("metadata + task_link failed: %s", resultText(res))
 	}
-	detail = request[assistant.InboxItem](t, svc, "GET", "/api/v1/inbox/lark:chat_twin:100", "full", nil, 200)
-	if detail.Handling == nil || detail.Handling.State != assistant.HandlingLooking || detail.Title != "Rollout status" {
+	detail = request[record.InboxItem](t, svc, "GET", "/api/v1/inbox/lark:chat_twin:100", "full", nil, 200)
+	if detail.Handling == nil || detail.Handling.State != record.HandlingLooking || detail.Title != "Rollout status" {
 		t.Fatalf("metadata + task_link unexpectedly exited HandlingLooking or dropped title: handling=%+v title=%q", detail.Handling, detail.Title)
 	}
 
@@ -542,7 +551,7 @@ func TestTwinContextSuggestedLinksAndSuggestTaskLinkActions(t *testing.T) {
 	if row, found, err := store.TaskLinks().GetInboxTaskLinkState(ctx, "task_rej", taskapp.InboxLinkID("task_rej", "lark:chat_twin:100"), "lark:chat_twin:100"); err != nil || !found || row.State != db.TaskLinkStateRejected {
 		t.Fatalf("failed twin action mutated task_rej tombstone: found=%t row=%+v err=%v", found, row, err)
 	}
-	detail = request[assistant.InboxItem](t, svc, "GET", "/api/v1/inbox/lark:chat_twin:100", "full", nil, 200)
+	detail = request[record.InboxItem](t, svc, "GET", "/api/v1/inbox/lark:chat_twin:100", "full", nil, 200)
 	if detail.Agent == nil || detail.Agent.TodoID != "task_sugg" {
 		t.Fatalf("failed twin rebind mutated Agent.TodoID: %+v", detail.Agent)
 	}
@@ -571,8 +580,8 @@ func TestTwinContextSuggestedLinksAndSuggestTaskLinkActions(t *testing.T) {
 	if taskapp.InboxLinkAllowsAutomation(ctx, store, "task_sugg", "lark:chat_twin:100", "") {
 		t.Fatal("rejected tombstone must block automation")
 	}
-	detail = request[assistant.InboxItem](t, svc, "GET", "/api/v1/inbox/lark:chat_twin:100", "full", nil, 200)
-	if len(detail.LinkedTasks) != 0 || (detail.Agent != nil && detail.Agent.TodoID != "") || detail.Handling == nil || detail.Handling.State != assistant.HandlingLooking {
+	detail = request[record.InboxItem](t, svc, "GET", "/api/v1/inbox/lark:chat_twin:100", "full", nil, 200)
+	if len(detail.LinkedTasks) != 0 || (detail.Agent != nil && detail.Agent.TodoID != "") || detail.Handling == nil || detail.Handling.State != record.HandlingLooking {
 		t.Fatalf("reject did not clear projection/TodoID or exited HandlingLooking: links=%+v agent=%+v handling=%+v", detail.LinkedTasks, detail.Agent, detail.Handling)
 	}
 	for _, src := range []links.SourceKind{links.SourceKindJudge(), links.SourceKindURL()} {
@@ -617,8 +626,8 @@ func TestTwinContextSuggestedLinksAndSuggestTaskLinkActions(t *testing.T) {
 	if err != nil || !foundNew || newRow.State != db.TaskLinkStateConfirmed || newRow.RejectedAt != nil {
 		t.Fatalf("rebind did not confirm task_target: found=%t row=%+v err=%v", foundNew, newRow, err)
 	}
-	detail = request[assistant.InboxItem](t, svc, "GET", "/api/v1/inbox/lark:chat_twin:100", "full", nil, 200)
-	if detail.Suggestion == nil || detail.Suggestion.Kind != assistant.SuggestReply || detail.DoneAt != nil {
+	detail = request[record.InboxItem](t, svc, "GET", "/api/v1/inbox/lark:chat_twin:100", "full", nil, 200)
+	if detail.Suggestion == nil || detail.Suggestion.Kind != record.SuggestReply || detail.DoneAt != nil {
 		t.Fatalf("combined suggestion should remain pending owner confirmation: suggestion=%+v done=%v", detail.Suggestion, detail.DoneAt)
 	}
 	if len(detail.LinkedTasks) != 1 || detail.LinkedTasks[0].ID != "task_target" ||
@@ -672,7 +681,7 @@ func TestTwinContextSuggestedLinksAndSuggestTaskLinkActions(t *testing.T) {
 	}); !r.IsError {
 		t.Fatalf("cross-item task_link succeeded unexpectedly: %s", resultText(r))
 	}
-	if other := request[assistant.InboxItem](t, svc, "GET", "/api/v1/inbox/lark:chat_other:200", "full", nil, 200); len(other.LinkedTasks) != 0 {
+	if other := request[record.InboxItem](t, svc, "GET", "/api/v1/inbox/lark:chat_other:200", "full", nil, 200); len(other.LinkedTasks) != 0 {
 		t.Fatalf("cross-item attempt mutated lark:chat_other:200: %+v", other.LinkedTasks)
 	}
 
@@ -693,7 +702,7 @@ func TestTwinContextSuggestedLinksAndSuggestTaskLinkActions(t *testing.T) {
 	}
 
 	// 5e. Filed item refuses task_link.
-	request[assistant.InboxItem](t, svc, "POST", "/api/v1/inbox/lark:chat_twin:100/done", "full", map[string]any{"done": true}, 200)
+	request[record.InboxItem](t, svc, "POST", "/api/v1/inbox/lark:chat_twin:100/done", "full", map[string]any{"done": true}, 200)
 	if r := callSuggest(twinSession, assistant.OriginInbox, map[string]any{
 		"processing_turn": turn,
 		"task_link":       map[string]any{"action": "reject", "task_id": "task_target"},
@@ -737,18 +746,18 @@ func TestTwinStandaloneTaskLinkPreservesExistingSuggestionFollowBackWake(t *test
 	}); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := json.Marshal(assistant.InboxItem{
+	raw, err := json.Marshal(record.InboxItem{
 		ID: itemID, Source: "lark", Kind: assistant.KindDM, Title: "Keep state item",
-		Summary: "Waiting on check", Context: "Any update?", Tier: assistant.TierAction,
+		Summary: "Waiting on check", Context: "Any update?", Tier: record.TierAction,
 		TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
 		Lark: &assistant.InboxLark{AccountID: 1, FeedID: "chat_keep", StartPosition: "1"},
-		Agent: &assistant.InboxAgent{
-			State: assistant.AgentRunning, MachineID: "dev-box", SessionID: sessID,
-			ProcessingTurn: turn, Back: assistant.HandlingWaiting, Wake: true,
+		Agent: &record.InboxAgent{
+			State: record.AgentRunning, MachineID: "dev-box", SessionID: sessID,
+			ProcessingTurn: turn, Back: record.HandlingWaiting, Wake: true,
 		},
-		Handling: &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingLooking, MachineID: "dev-box", SessionID: sessID},
-		Suggestion: &assistant.InboxSuggestion{
-			Version: 3, Kind: assistant.SuggestReply, Text: "Existing draft kept intact", At: now,
+		Handling: &assistant.InboxHandling{Owner: record.HandlingOwner, State: record.HandlingLooking, MachineID: "dev-box", SessionID: sessID},
+		Suggestion: &record.InboxSuggestion{
+			Version: 3, Kind: record.SuggestReply, Text: "Existing draft kept intact", At: now,
 		},
 		Follow: &assistant.InboxFollow{Who: "Counterpart", Next: "Ping again", CheckAt: &checkAt},
 	})
@@ -768,17 +777,17 @@ func TestTwinStandaloneTaskLinkPreservesExistingSuggestionFollowBackWake(t *test
 	if res.IsError {
 		t.Fatalf("standalone task_link failed: %+v", res)
 	}
-	got := request[assistant.InboxItem](t, svc, "GET", "/api/v1/inbox/"+itemID, "full", nil, 200)
-	if got.Handling == nil || got.Handling.State != assistant.HandlingLooking {
+	got := request[record.InboxItem](t, svc, "GET", "/api/v1/inbox/"+itemID, "full", nil, 200)
+	if got.Handling == nil || got.Handling.State != record.HandlingLooking {
 		t.Fatalf("Handling.State altered: %+v", got.Handling)
 	}
-	if got.Agent == nil || got.Agent.State != assistant.AgentRunning || got.Agent.TodoID != "task_keep" {
+	if got.Agent == nil || got.Agent.State != record.AgentRunning || got.Agent.TodoID != "task_keep" {
 		t.Fatalf("listed Agent fields altered: %+v", got.Agent)
 	}
-	var persisted assistant.InboxItem
+	var persisted record.InboxItem
 	foundPersisted := false
 	if err := database.InboxItems(ctx, time.Time{}, func(raw []byte) error {
-		var it assistant.InboxItem
+		var it record.InboxItem
 		if err := json.Unmarshal(raw, &it); err != nil {
 			return err
 		}
@@ -789,8 +798,8 @@ func TestTwinStandaloneTaskLinkPreservesExistingSuggestionFollowBackWake(t *test
 	}); err != nil || !foundPersisted {
 		t.Fatalf("load persisted inbox item: found=%t err=%v", foundPersisted, err)
 	}
-	if persisted.Agent == nil || persisted.Agent.State != assistant.AgentRunning || persisted.Agent.ProcessingTurn != turn ||
-		persisted.Agent.Back != assistant.HandlingWaiting || !persisted.Agent.Wake || persisted.Agent.TodoID != "task_keep" {
+	if persisted.Agent == nil || persisted.Agent.State != record.AgentRunning || persisted.Agent.ProcessingTurn != turn ||
+		persisted.Agent.Back != record.HandlingWaiting || !persisted.Agent.Wake || persisted.Agent.TodoID != "task_keep" {
 		t.Fatalf("persisted Agent bookkeeping altered: %+v", persisted.Agent)
 	}
 	if got.Suggestion == nil || got.Suggestion.Version != 3 || got.Suggestion.Text != "Existing draft kept intact" {
@@ -832,16 +841,16 @@ func TestTwinTaskLinkCombinedHandoffAtomicityAndSessionMismatch(t *testing.T) {
 
 	seedOpenItem := func(itemID, sessID, turn, todoID string) {
 		t.Helper()
-		raw, err := json.Marshal(assistant.InboxItem{
+		raw, err := json.Marshal(record.InboxItem{
 			ID: itemID, Source: "lark", Kind: assistant.KindDM, Title: "Handoff atomicity",
-			Summary: "Needs handoff", Context: "Please route this", Tier: assistant.TierAction,
+			Summary: "Needs handoff", Context: "Please route this", Tier: record.TierAction,
 			TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
 			Lark: &assistant.InboxLark{AccountID: 1, FeedID: "chat_" + itemID, StartPosition: "1"},
-			Agent: &assistant.InboxAgent{
-				State: assistant.AgentRunning, MachineID: "dev-box", SessionID: sessID,
+			Agent: &record.InboxAgent{
+				State: record.AgentRunning, MachineID: "dev-box", SessionID: sessID,
 				ProcessingTurn: turn, TodoID: todoID,
 			},
-			Handling: &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingLooking, MachineID: "dev-box", SessionID: sessID},
+			Handling: &assistant.InboxHandling{Owner: record.HandlingOwner, State: record.HandlingLooking, MachineID: "dev-box", SessionID: sessID},
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -935,7 +944,7 @@ func TestTwinTaskLinkCombinedHandoffAtomicityAndSessionMismatch(t *testing.T) {
 	if row, found, err := store.TaskLinks().GetInboxTaskLinkState(ctx, "task_t1", taskapp.InboxLinkID("task_t1", "lark:ho:1"), "lark:ho:1"); err != nil || !found || row.State != db.TaskLinkStateConfirmed {
 		t.Fatalf("positive combined handoff missing confirmed link: found=%t row=%+v err=%v", found, row, err)
 	}
-	got := request[assistant.InboxItem](t, svc, "GET", "/api/v1/inbox/lark:ho:1", "full", nil, 200)
+	got := request[record.InboxItem](t, svc, "GET", "/api/v1/inbox/lark:ho:1", "full", nil, 200)
 	if got.Suggestion == nil || got.Suggestion.Kind != assistant.SuggestHandoff || got.Suggestion.SessionID != "chat_t1" {
 		t.Fatalf("positive combined handoff missing handoff suggestion: %+v", got.Suggestion)
 	}
@@ -966,13 +975,13 @@ func TestTwinTaskLinkCombinedHandoffAtomicityAndSessionMismatch(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			raw, _ := json.Marshal(assistant.InboxItem{
+			raw, _ := json.Marshal(record.InboxItem{
 				ID: itemID, Source: "lark", Kind: assistant.KindDM, Title: "Race item",
-				Summary: "Race test", Context: "Hi", Tier: assistant.TierAction,
+				Summary: "Race test", Context: "Hi", Tier: record.TierAction,
 				TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
 				Lark:     &assistant.InboxLark{AccountID: 1, FeedID: "chat_race", StartPosition: "1"},
-				Agent:    &assistant.InboxAgent{State: assistant.AgentRunning, MachineID: "dev-box", SessionID: sessID, ProcessingTurn: turn},
-				Handling: &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingLooking, MachineID: "dev-box", SessionID: sessID},
+				Agent:    &record.InboxAgent{State: record.AgentRunning, MachineID: "dev-box", SessionID: sessID, ProcessingTurn: turn},
+				Handling: &assistant.InboxHandling{Owner: record.HandlingOwner, State: record.HandlingLooking, MachineID: "dev-box", SessionID: sessID},
 			})
 			if err := store.PutInboxItem(ctx, itemID, raw, now, nil); err != nil {
 				t.Fatal(err)
@@ -995,8 +1004,8 @@ func TestTwinTaskLinkCombinedHandoffAtomicityAndSessionMismatch(t *testing.T) {
 			if !res.IsError {
 				t.Fatalf("session mismatch with %s unexpectedly succeeded: %s", tc.name, textOf(res))
 			}
-			if strings.Contains(textOf(res), "suggestion is in the user's inbox") {
-				t.Fatalf("session mismatch lied about suggestion submission: %s", textOf(res))
+			if got := textOf(res); strings.Contains(got, "suggestion is in the user's inbox") || !strings.Contains(got, "The link stands") {
+				t.Fatalf("session mismatch lied about suggestion submission or the link: %s", got)
 			}
 		})
 	}
@@ -1057,13 +1066,13 @@ func TestTwinTaskLinkOriginFailClosedBeforeReplyPolicyLLM(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range append(denied, validCase) {
-		raw, err := json.Marshal(assistant.InboxItem{
+		raw, err := json.Marshal(record.InboxItem{
 			ID: tc.itemID, Source: "lark", Kind: assistant.KindDM, Title: "Origin gate item",
-			Summary: "Check origin before LLM", Context: "Can you share an update?", Tier: assistant.TierAction,
+			Summary: "Check origin before LLM", Context: "Can you share an update?", Tier: record.TierAction,
 			TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
 			Lark:     &assistant.InboxLark{AccountID: 1, FeedID: "chat_" + tc.name, StartPosition: "1"},
-			Agent:    &assistant.InboxAgent{State: assistant.AgentRunning, MachineID: "dev-box", SessionID: tc.sessID, ProcessingTurn: "turn_1"},
-			Handling: &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingLooking, MachineID: "dev-box", SessionID: tc.sessID},
+			Agent:    &record.InboxAgent{State: record.AgentRunning, MachineID: "dev-box", SessionID: tc.sessID, ProcessingTurn: "turn_1"},
+			Handling: &assistant.InboxHandling{Owner: record.HandlingOwner, State: record.HandlingLooking, MachineID: "dev-box", SessionID: tc.sessID},
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -1116,5 +1125,75 @@ func TestTwinTaskLinkOriginFailClosedBeforeReplyPolicyLLM(t *testing.T) {
 	}
 	if got := llmCalls.Load(); got == 0 {
 		t.Fatal("expected valid OriginInbox session to reach reply-policy LLM classifier")
+	}
+
+	// The user asks for another answer right after the next call's link is written: the link stays, the old answer is not
+	// taken, and the caller hears of both.
+	if err := store.CreateTodo(ctx, db.TodoRow{ID: "task_next", Title: "Next Task", ItemType: db.ItemTypeTask, CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	nextLink := func() (db.TaskLinkRow, bool) {
+		t.Helper()
+		row, found, err := store.TaskLinks().GetInboxTaskLinkState(ctx, "task_next", taskapp.InboxLinkID("task_next", w.ExternalInboxItemID(validCase.itemID)), validCase.itemID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row, found
+	}
+	var asked atomic.Bool
+	hub.mu.Lock()
+	hub.onInboxChanged = func(w.InboxChanged) {
+		if !asked.Swap(true) {
+			request[any](t, svc, "POST", "/api/v1/inbox/"+validCase.itemID+"/suggestion", "full", map[string]any{"version": 1, "action": "instruct", "text": "Say no instead"}, 200)
+		}
+	}
+	hub.mu.Unlock()
+	raw, _ = json.Marshal(map[string]any{
+		"processing_turn": "turn_1",
+		"task_link":       map[string]any{"action": "confirm", "task_id": "task_next"},
+		"kind":            "reply",
+		"text":            "The answer to the old question.",
+	})
+	// But first the reply policy changes after the text was judged: not even the link is written.
+	hub.mu.Lock()
+	told := hub.onInboxChanged
+	hub.onInboxChanged = nil
+	hub.afterConfig = func() {
+		if strings.Contains(string(debug.Stack()), "(*suggesting).judged") {
+			hub.mu.Lock()
+			hub.inboxConfigRaw = json.RawMessage(strings.Replace(string(hub.inboxConfigRaw), "rev-1", "rev-2", 1))
+			hub.mu.Unlock()
+		}
+	}
+	hub.mu.Unlock()
+	res = svc.Tool(ctx, assistant.ToolCall{MachineID: "dev-box", SessionID: validCase.sessID, Name: "inbox_suggest", Arguments: raw})
+	if !res.IsError || !strings.Contains(res.Content[0].Text, "stale reply policy snapshot") {
+		t.Fatalf("a text judged under the old policy: %+v", res)
+	}
+	if _, found := nextLink(); found {
+		t.Fatal("the link was written for a text judged under the old policy")
+	}
+	hub.mu.Lock()
+	hub.onInboxChanged, hub.afterConfig = told, nil
+	hub.mu.Unlock()
+
+	res = svc.Tool(ctx, assistant.ToolCall{MachineID: "dev-box", SessionID: validCase.sessID, Name: "inbox_suggest", Arguments: raw})
+	if !asked.Load() || !res.IsError {
+		t.Fatalf("asked %v, result %+v", asked.Load(), res)
+	}
+	said := res.Content[0].Text
+	for _, want := range []string{"Task link updated: ", "task_next", "The link stands", "were not submitted", "end this turn"} {
+		if !strings.Contains(said, want) {
+			t.Fatalf("the refusal does not say %q: %s", want, said)
+		}
+	}
+	if strings.Contains(said, "nothing was written") {
+		t.Fatalf("the refusal denies the link: %s", said)
+	}
+	if row, found := nextLink(); !found || row.State != db.TaskLinkStateConfirmed {
+		t.Fatalf("the link is gone: found=%t row=%+v", found, row)
+	}
+	if got := request[record.InboxItem](t, svc, "GET", "/api/v1/inbox/"+validCase.itemID, "full", nil, 200); got.Suggestion != nil {
+		t.Fatalf("the old answer was taken: %+v", got.Suggestion)
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/server/internal/aiwire"
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connectorwire"
@@ -212,7 +213,7 @@ func (h *sendFactsPgHub) relaysFor(session string) []string {
 func seedInboxItemPostgres(t *testing.T, database *db.DB, id, kind, feedID, lastMsgID, draftText string, draftSeq int64, isGroup bool) {
 	t.Helper()
 	now := time.Now().UTC().Add(-2 * time.Minute)
-	item := assistant.InboxItem{
+	item := record.InboxItem{
 		ID:        id,
 		Source:    "lark",
 		Kind:      kind,
@@ -220,15 +221,15 @@ func seedInboxItemPostgres(t *testing.T, database *db.DB, id, kind, feedID, last
 		Last:      lastMsgID,
 		UpdatedAt: now,
 		ArrivedAt: now,
-		Tier:      assistant.TierAction,
+		Tier:      record.TierAction,
 		Lark: &assistant.InboxLark{
 			FeedID:    feedID,
 			AccountID: 1,
 			IsGroup:   isGroup,
 			ReplyTo:   lastMsgID,
 		},
-		Suggestion: &assistant.InboxSuggestion{
-			Kind:          assistant.SuggestReply,
+		Suggestion: &record.InboxSuggestion{
+			Kind:          record.SuggestReply,
 			Version:       1,
 			Text:          draftText,
 			At:            now,
@@ -335,11 +336,11 @@ func confirmInboxSuggestionHTTP(t *testing.T, s *assistant.Service, id, text str
 	return w
 }
 
-func readInboxItemFromPostgres(t *testing.T, database *db.DB, id string) assistant.InboxItem {
+func readInboxItemFromPostgres(t *testing.T, database *db.DB, id string) record.InboxItem {
 	t.Helper()
-	var found *assistant.InboxItem
+	var found *record.InboxItem
 	if err := database.InboxItems(t.Context(), time.Time{}, func(raw []byte) error {
-		var it assistant.InboxItem
+		var it record.InboxItem
 		if err := json.Unmarshal(raw, &it); err != nil {
 			return err
 		}
@@ -744,10 +745,10 @@ func (s *sendFactsHookStore) SentAsUserWatermark(ctx context.Context, q db.SendF
 func seedConnectorInboxItemPostgres(t *testing.T, database *db.DB, id, kind, thread, lastMsgID, draftText string, draftSeq int64, draftSeqKnown bool) {
 	t.Helper()
 	now := time.Now().UTC().Add(-2 * time.Minute)
-	var sug *assistant.InboxSuggestion
+	var sug *record.InboxSuggestion
 	if draftText != "" {
-		sug = &assistant.InboxSuggestion{
-			Kind:          assistant.SuggestReply,
+		sug = &record.InboxSuggestion{
+			Kind:          record.SuggestReply,
 			Version:       1,
 			Text:          draftText,
 			At:            now,
@@ -755,7 +756,7 @@ func seedConnectorInboxItemPostgres(t *testing.T, database *db.DB, id, kind, thr
 			DraftSeqKnown: draftSeqKnown,
 		}
 	}
-	item := assistant.InboxItem{
+	item := record.InboxItem{
 		ID:        id,
 		Source:    "larkcli",
 		Kind:      kind,
@@ -763,7 +764,7 @@ func seedConnectorInboxItemPostgres(t *testing.T, database *db.DB, id, kind, thr
 		Last:      lastMsgID,
 		UpdatedAt: now,
 		ArrivedAt: now,
-		Tier:      assistant.TierAction,
+		Tier:      record.TierAction,
 		Connector: &assistant.InboxConnector{
 			Thread:   thread,
 			CanReply: true,
@@ -821,10 +822,10 @@ func TestConsumeSendFactsReviewFixesScopeSymmetricAndPreLLMDraftSeqPostgres(t *t
 
 	// Seed pre-draft item with NO suggestion yet on empty sent_as_user (CurrentSentAsUserSeq == 0).
 	now := time.Now().UTC().Add(-2 * time.Minute)
-	preDraftItem := assistant.InboxItem{
+	preDraftItem := record.InboxItem{
 		ID: "it_predraft", Source: "lark", Kind: "group", Title: "PreDraft Group",
 		Context: "Can someone confirm Q4 release?", Preview: "Can someone confirm Q4 release?",
-		Last: "om_predraft_1", UpdatedAt: now, ArrivedAt: now, Tier: assistant.TierAction,
+		Last: "om_predraft_1", UpdatedAt: now, ArrivedAt: now, Tier: record.TierAction,
 		Lark: &assistant.InboxLark{FeedID: "feed_predraft", AccountID: 1, IsGroup: true, ReplyTo: "om_predraft_1"},
 	}
 	rawPre, _ := json.Marshal(preDraftItem)

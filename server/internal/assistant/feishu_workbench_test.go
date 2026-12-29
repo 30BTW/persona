@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -525,9 +526,9 @@ func TestWorkbenchInboxCardFilesAnItem(t *testing.T) {
 	e.s.inboxReady(context.Background())
 	now := time.Now()
 	e.s.inbox.Hold()
-	e.s.inbox.look().Items()["lark:f1:1"] = &InboxItem{ID: "lark:f1:1", Kind: KindDM, Tier: TierAction, Sender: "Alex", Summary: "asks whether the release is out",
+	e.s.inbox.look().Items()["lark:f1:1"] = &record.InboxItem{ID: "lark:f1:1", Kind: KindDM, Tier: record.TierAction, Sender: "Alex", Summary: "asks whether the release is out",
 		UpdatedAt: now.Add(-time.Hour), Lark: &InboxLark{FeedID: "f1"}}
-	e.s.inbox.look().Items()["lark:f2:1"] = &InboxItem{ID: "lark:f2:1", Kind: KindDM, Tier: TierFYI, Sender: "Sam", Summary: "shared the slides",
+	e.s.inbox.look().Items()["lark:f2:1"] = &record.InboxItem{ID: "lark:f2:1", Kind: KindDM, Tier: record.TierFYI, Sender: "Sam", Summary: "shared the slides",
 		UpdatedAt: now, Lark: &InboxLark{FeedID: "f2"}}
 	e.s.inbox.Release()
 

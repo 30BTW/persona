@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -466,7 +467,7 @@ func extractProcessingTurn(t *testing.T, promptText string) string {
 func seedLookingTurnItem(t *testing.T, st *failingReconcileStore, id, sid string, startedAt time.Time, turnRetries int, extra map[string]any) {
 	t.Helper()
 	agent := map[string]any{
-		"state":      assistant.AgentRunning,
+		"state":      record.AgentRunning,
 		"machine_id": "server",
 		"session_id": sid,
 		"of":         "500",
@@ -487,14 +488,14 @@ func seedLookingTurnItem(t *testing.T, st *failingReconcileStore, id, sid string
 		"title":      "Project Update",
 		"last":       "500",
 		"triaged_at": "500",
-		"tier":       assistant.TierAction,
+		"tier":       record.TierAction,
 		"summary":    "Confirm timeline",
 		"context":    "Colleague: can we ship this week?",
 		"started_at": startedAt,
 		"updated_at": startedAt,
 		"handling": map[string]any{
-			"owner":      assistant.HandlingOwner,
-			"state":      assistant.HandlingLooking,
+			"owner":      record.HandlingOwner,
+			"state":      record.HandlingLooking,
 			"machine_id": "server",
 			"session_id": sid,
 			"since":      startedAt,
@@ -568,7 +569,7 @@ func TestServiceSignInChangedImmediateRetryAndSuggestResetsTurnRetries(t *testin
 
 	// Verify deliverNotes success persisted TurnRetries == 1 (MUST NOT reset TurnRetries to 0!).
 	it := readStoredInboxItem(t, st, itemID)
-	if it.Handling == nil || it.Handling.State != assistant.HandlingLooking {
+	if it.Handling == nil || it.Handling.State != record.HandlingLooking {
 		t.Fatalf("expected HandlingLooking after retry, got %+v", it.Handling)
 	}
 	if it.Agent == nil || it.Agent.SessionID != sid || it.Agent.TurnRetries != 1 {
@@ -590,7 +591,7 @@ func TestServiceSignInChangedImmediateRetryAndSuggestResetsTurnRetries(t *testin
 	// Simulate the retried turn succeeding via inbox_suggest with the fresh processing_turn.
 	turnToken := extractProcessingTurn(t, sentPrompt)
 	args, err := json.Marshal(map[string]any{
-		"kind":            assistant.SuggestReply,
+		"kind":            record.SuggestReply,
 		"text":            "Yes, we can ship on Thursday.",
 		"recap":           "Checked release readiness and drafted reply.",
 		"processing_turn": turnToken,
@@ -609,7 +610,7 @@ func TestServiceSignInChangedImmediateRetryAndSuggestResetsTurnRetries(t *testin
 	}
 
 	after := readStoredInboxItem(t, st, itemID)
-	if after.Handling == nil || after.Handling.State != assistant.HandlingDone || after.Suggestion == nil {
+	if after.Handling == nil || after.Handling.State != record.HandlingDone || after.Suggestion == nil {
 		t.Fatalf("expected HandlingDone with suggestion, got handling=%+v suggestion=%+v", after.Handling, after.Suggestion)
 	}
 	if after.Agent == nil || after.Agent.TurnRetries != 0 {
@@ -682,8 +683,8 @@ func TestServiceTurnRetryBackoffAndExhaustion(t *testing.T) {
 		}
 		it2 := readStoredInboxItem(t, st, id2)
 		it3 := readStoredInboxItem(t, st, id3)
-		if it2.Handling == nil || it2.Handling.State != assistant.HandlingLooking || len(it2.Agent.Pending) != 1 ||
-			it3.Handling == nil || it3.Handling.State != assistant.HandlingLooking || len(it3.Agent.Pending) != 1 {
+		if it2.Handling == nil || it2.Handling.State != record.HandlingLooking || len(it2.Agent.Pending) != 1 ||
+			it3.Handling == nil || it3.Handling.State != record.HandlingLooking || len(it3.Agent.Pending) != 1 {
 			t.Fatalf("expected both backed-off items to stay Looking with 1 pending continue note: it2=%+v it3=%+v", it2.Agent, it3.Agent)
 		}
 	})
@@ -904,9 +905,9 @@ func TestServiceTurnRetryPreservesWaitingAndExistingSuggestion(t *testing.T) {
 			idNonRetry  = "lark:f9:wait-nonretry"
 		)
 		follow := map[string]any{"check_at": now.Add(2 * time.Hour)}
-		seedLookingTurnItem(t, st, idRetry, "s-wait-retry", now.Add(-3*time.Minute), 0, map[string]any{"back": assistant.HandlingWaiting, "follow": follow})
-		seedLookingTurnItem(t, st, idExhausted, "s-wait-exhausted", now.Add(-3*time.Minute), 3, map[string]any{"back": assistant.HandlingWaiting, "follow": follow})
-		seedLookingTurnItem(t, st, idNonRetry, "s-wait-nonretry", now.Add(-3*time.Minute), 0, map[string]any{"back": assistant.HandlingWaiting, "follow": follow})
+		seedLookingTurnItem(t, st, idRetry, "s-wait-retry", now.Add(-3*time.Minute), 0, map[string]any{"back": record.HandlingWaiting, "follow": follow})
+		seedLookingTurnItem(t, st, idExhausted, "s-wait-exhausted", now.Add(-3*time.Minute), 3, map[string]any{"back": record.HandlingWaiting, "follow": follow})
+		seedLookingTurnItem(t, st, idNonRetry, "s-wait-nonretry", now.Add(-3*time.Minute), 0, map[string]any{"back": record.HandlingWaiting, "follow": follow})
 
 		svc := assistant.New(assistant.Options{
 			Hub:     hub,
@@ -921,8 +922,8 @@ func TestServiceTurnRetryPreservesWaitingAndExistingSuggestion(t *testing.T) {
 			e := readStoredInboxItem(t, st, idExhausted)
 			n := readStoredInboxItem(t, st, idNonRetry)
 			return r.Agent != nil && r.Agent.TurnRetries == 1 && !r.Agent.Wake &&
-				e.Handling != nil && e.Handling.State == assistant.HandlingWaiting &&
-				n.Handling != nil && n.Handling.State == assistant.HandlingWaiting
+				e.Handling != nil && e.Handling.State == record.HandlingWaiting &&
+				n.Handling != nil && n.Handling.State == record.HandlingWaiting
 		})
 
 		hub.mu.Lock()
@@ -932,7 +933,7 @@ func TestServiceTurnRetryPreservesWaitingAndExistingSuggestion(t *testing.T) {
 			t.Fatalf("expected only s-wait-retry to be retried, got sent=%v", sent)
 		}
 		r := readStoredInboxItem(t, st, idRetry)
-		if r.Handling == nil || r.Handling.State != assistant.HandlingLooking || r.Agent.Back != assistant.HandlingWaiting {
+		if r.Handling == nil || r.Handling.State != record.HandlingLooking || r.Agent.Back != record.HandlingWaiting {
 			t.Fatalf("retrying waiting item lost Back=waiting: handling=%+v agent=%+v", r.Handling, r.Agent)
 		}
 		e := readStoredInboxItem(t, st, idExhausted)
@@ -971,7 +972,7 @@ func TestServiceTurnRetryPreservesWaitingAndExistingSuggestion(t *testing.T) {
 		)
 		existing := map[string]any{
 			"version": 1,
-			"kind":    assistant.SuggestReply,
+			"kind":    record.SuggestReply,
 			"text":    "Existing draft",
 			"at":      now.Add(-10 * time.Minute),
 		}
@@ -990,11 +991,11 @@ func TestServiceTurnRetryPreservesWaitingAndExistingSuggestion(t *testing.T) {
 			r := readStoredInboxItem(t, st, idRetry)
 			e := readStoredInboxItem(t, st, idExhausted)
 			return r.Agent != nil && r.Agent.TurnRetries == 1 && !r.Agent.Wake &&
-				e.Handling != nil && e.Handling.State == assistant.HandlingDone
+				e.Handling != nil && e.Handling.State == record.HandlingDone
 		})
 
 		r := readStoredInboxItem(t, st, idRetry)
-		if r.Handling == nil || r.Handling.State != assistant.HandlingLooking {
+		if r.Handling == nil || r.Handling.State != record.HandlingLooking {
 			t.Fatalf("expected existing-suggestion follow-up to retry in HandlingLooking, got %+v", r.Handling)
 		}
 		e := readStoredInboxItem(t, st, idExhausted)
@@ -1027,13 +1028,13 @@ func TestServiceTurnRetriesResetsRollbackAndGenuineNoDraft(t *testing.T) {
 			"title":      "Retry Target",
 			"last":       "600",
 			"triaged_at": "600",
-			"tier":       assistant.TierAction,
+			"tier":       record.TierAction,
 			"summary":    "Handle",
 			"context":    "User: ping",
 			"started_at": now.Add(-5 * time.Minute),
 			"updated_at": now.Add(-5 * time.Minute),
 			"handling": map[string]any{
-				"owner":      assistant.HandlingOwner,
+				"owner":      record.HandlingOwner,
 				"state":      assistant.HandlingFailed,
 				"machine_id": "server",
 				"session_id": sid,
@@ -1095,13 +1096,13 @@ func TestServiceTurnRetriesResetsRollbackAndGenuineNoDraft(t *testing.T) {
 			"title":      "New Message",
 			"last":       "601",
 			"triaged_at": "601",
-			"tier":       assistant.TierAction,
+			"tier":       record.TierAction,
 			"summary":    "Follow up",
 			"context":    "User: updated question",
 			"started_at": now.Add(-5 * time.Minute),
 			"updated_at": now.Add(-10 * time.Second),
 			"handling": map[string]any{
-				"owner":      assistant.HandlingOwner,
+				"owner":      record.HandlingOwner,
 				"state":      assistant.HandlingFailed,
 				"machine_id": "server",
 				"session_id": sid,
@@ -1130,7 +1131,7 @@ func TestServiceTurnRetriesResetsRollbackAndGenuineNoDraft(t *testing.T) {
 			sends := hub.sendCalls
 			hub.mu.Unlock()
 			it := readStoredInboxItem(t, st, itemID)
-			return sends >= 1 && it.Handling != nil && it.Handling.State == assistant.HandlingLooking &&
+			return sends >= 1 && it.Handling != nil && it.Handling.State == record.HandlingLooking &&
 				it.Agent != nil && it.Agent.Of == "601" && it.Agent.TurnRetries == 0
 		})
 	})
@@ -1157,26 +1158,26 @@ func TestServiceTurnRetriesResetsRollbackAndGenuineNoDraft(t *testing.T) {
 			"title":      "Reject Reset",
 			"last":       "602",
 			"triaged_at": "602",
-			"tier":       assistant.TierAction,
+			"tier":       record.TierAction,
 			"summary":    "Reply",
 			"context":    "User: thoughts?",
 			"started_at": now.Add(-5 * time.Minute),
 			"updated_at": now.Add(-5 * time.Minute),
 			"handling": map[string]any{
-				"owner":      assistant.HandlingOwner,
-				"state":      assistant.HandlingDone,
+				"owner":      record.HandlingOwner,
+				"state":      record.HandlingDone,
 				"machine_id": "server",
 				"session_id": sid,
 				"since":      now.Add(-2 * time.Minute),
 			},
 			"suggestion": map[string]any{
 				"version": 1,
-				"kind":    assistant.SuggestReply,
+				"kind":    record.SuggestReply,
 				"text":    "Old draft",
 				"at":      now.Add(-2 * time.Minute),
 			},
 			"agent": map[string]any{
-				"state":        assistant.AgentDrafted,
+				"state":        record.AgentDrafted,
 				"machine_id":   "server",
 				"session_id":   sid,
 				"of":           "602",
@@ -1200,7 +1201,7 @@ func TestServiceTurnRetriesResetsRollbackAndGenuineNoDraft(t *testing.T) {
 
 		waitUntil(t, 5*time.Second, "reject resets turn_retries", func() bool {
 			it := readStoredInboxItem(t, st, itemID)
-			return it.Agent != nil && it.Agent.TurnRetries == 0 && it.Handling != nil && it.Handling.State == assistant.HandlingLooking
+			return it.Agent != nil && it.Agent.TurnRetries == 0 && it.Handling != nil && it.Handling.State == record.HandlingLooking
 		})
 	})
 
@@ -1233,27 +1234,27 @@ func TestServiceTurnRetriesResetsRollbackAndGenuineNoDraft(t *testing.T) {
 					"title":      "Action Reset",
 					"last":       "603",
 					"triaged_at": "603",
-					"tier":       assistant.TierAction,
+					"tier":       record.TierAction,
 					"summary":    "Reply",
 					"context":    "User: update?",
 					"started_at": now.Add(-5 * time.Minute),
 					"updated_at": now.Add(-5 * time.Minute),
 					"handling": map[string]any{
-						"owner":      assistant.HandlingOwner,
-						"state":      assistant.HandlingDone,
+						"owner":      record.HandlingOwner,
+						"state":      record.HandlingDone,
 						"machine_id": "server",
 						"session_id": sid,
 						"since":      now.Add(-2 * time.Minute),
 					},
 					"suggestion": map[string]any{
 						"version":  1,
-						"kind":     assistant.SuggestReply,
+						"kind":     record.SuggestReply,
 						"text":     "Draft text",
 						"handback": tc.handback,
 						"at":       now.Add(-2 * time.Minute),
 					},
 					"agent": map[string]any{
-						"state":        assistant.AgentDrafted,
+						"state":        record.AgentDrafted,
 						"machine_id":   "server",
 						"session_id":   sid,
 						"of":           "603",
@@ -1277,7 +1278,7 @@ func TestServiceTurnRetriesResetsRollbackAndGenuineNoDraft(t *testing.T) {
 
 				waitUntil(t, 5*time.Second, tc.name+" resets turn_retries", func() bool {
 					it := readStoredInboxItem(t, st, itemID)
-					return it.Agent != nil && it.Agent.TurnRetries == 0 && it.Handling != nil && it.Handling.State == assistant.HandlingLooking
+					return it.Agent != nil && it.Agent.TurnRetries == 0 && it.Handling != nil && it.Handling.State == record.HandlingLooking
 				})
 			})
 		}
@@ -1431,14 +1432,14 @@ func TestServiceFreshRoundsResetTurnRetriesAndClearStaleContinue(t *testing.T) {
 			"title":      "Sub-agent Investigation",
 			"last":       "700",
 			"triaged_at": "700",
-			"tier":       assistant.TierAction,
+			"tier":       record.TierAction,
 			"summary":    "Investigate regression",
 			"context":    "Colleague: can you check the failure?",
 			"started_at": now.Add(-5 * time.Minute),
 			"updated_at": now.Add(-5 * time.Minute),
 			"handling": map[string]any{
-				"owner":      assistant.HandlingOwner,
-				"state":      assistant.HandlingAgent,
+				"owner":      record.HandlingOwner,
+				"state":      record.HandlingAgent,
 				"machine_id": "server",
 				"session_id": parentSID,
 				"since":      now.Add(-2 * time.Minute),
@@ -1454,7 +1455,7 @@ func TestServiceFreshRoundsResetTurnRetriesAndClearStaleContinue(t *testing.T) {
 				},
 			}},
 			"agent": map[string]any{
-				"state":        assistant.AgentRunning,
+				"state":        record.AgentRunning,
 				"machine_id":   "server",
 				"session_id":   parentSID,
 				"of":           "700",
@@ -1477,7 +1478,7 @@ func TestServiceFreshRoundsResetTurnRetriesAndClearStaleContinue(t *testing.T) {
 			sends := hub.sendCalls
 			hub.mu.Unlock()
 			it := readStoredInboxItem(t, st, itemID)
-			return sends >= 1 && it.Handling != nil && it.Handling.State == assistant.HandlingLooking &&
+			return sends >= 1 && it.Handling != nil && it.Handling.State == record.HandlingLooking &&
 				it.Agent != nil && it.Agent.TurnRetries == 0 && !it.Agent.Wake
 		})
 
@@ -1517,14 +1518,14 @@ func TestServiceFreshRoundsResetTurnRetriesAndClearStaleContinue(t *testing.T) {
 			"title":      "Scheduled Check",
 			"last":       "701",
 			"triaged_at": "701",
-			"tier":       assistant.TierAction,
+			"tier":       record.TierAction,
 			"summary":    "Wait for confirmation",
 			"context":    "Bob: I will confirm tomorrow",
 			"started_at": now.Add(-10 * time.Minute),
 			"updated_at": now.Add(-10 * time.Minute),
 			"handling": map[string]any{
-				"owner":      assistant.HandlingOwner,
-				"state":      assistant.HandlingWaiting,
+				"owner":      record.HandlingOwner,
+				"state":      record.HandlingWaiting,
 				"machine_id": "server",
 				"session_id": sid,
 				"since":      now.Add(-5 * time.Minute),
@@ -1536,7 +1537,7 @@ func TestServiceFreshRoundsResetTurnRetriesAndClearStaleContinue(t *testing.T) {
 				"checks":   0,
 			},
 			"agent": map[string]any{
-				"state":        assistant.AgentSkipped,
+				"state":        record.AgentSkipped,
 				"machine_id":   "server",
 				"session_id":   sid,
 				"of":           "701",
@@ -1558,7 +1559,7 @@ func TestServiceFreshRoundsResetTurnRetriesAndClearStaleContinue(t *testing.T) {
 			sends := hub.sendCalls
 			hub.mu.Unlock()
 			it := readStoredInboxItem(t, st, itemID)
-			return sends >= 1 && it.Handling != nil && it.Handling.State == assistant.HandlingLooking &&
+			return sends >= 1 && it.Handling != nil && it.Handling.State == record.HandlingLooking &&
 				it.Agent != nil && it.Agent.TurnRetries == 0 && !it.Agent.Wake
 		})
 
@@ -1863,7 +1864,7 @@ func TestServiceTurnRetryDeliveryWakeFiresPromptlyAndStopsOnDisable(t *testing.T
 			t.Fatalf("unexpected deliveryWake send: sessions=%v texts=%v", sentSessions, sentTexts)
 		}
 		it := readStoredInboxItem(t, st, itemID)
-		if it.Handling == nil || it.Handling.State != assistant.HandlingLooking {
+		if it.Handling == nil || it.Handling.State != record.HandlingLooking {
 			t.Fatalf("expected item to stay HandlingLooking after deliveryWake send, got %+v", it.Handling)
 		}
 	})

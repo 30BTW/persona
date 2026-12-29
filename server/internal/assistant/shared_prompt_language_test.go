@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/kb"
 )
 
@@ -36,7 +37,7 @@ func TestGoldenSharedKBAtInboxStart(t *testing.T) {
 				t.Fatal(err)
 			}
 			it := actionItem("lark:f1:42", time.Now())
-			it.Agent = &InboxAgent{State: AgentQueued, Task: "Original task #42"}
+			it.Agent = &record.InboxAgent{State: record.AgentQueued, Task: "Original task #42"}
 			h.Service.inbox.look().Items()[it.ID] = it
 			h.Service.startInboxAgents(t.Context(), InboxAgentConfig{Enabled: true})
 			p := h.f.lastSend(t)

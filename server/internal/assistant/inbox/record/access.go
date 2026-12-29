@@ -150,6 +150,26 @@ func (it *InboxItem) ApplyUserPath(path *string) {
 	it.Folder, it.FolderBy, it.FolderOf = "", "", ""
 }
 
+// ApplyModelPath files the item where a model says it goes, and marks what it holds now as asked about even when that is
+// no usable path.
+func (it *InboxItem) ApplyModelPath(path string) {
+	if f := NormalizePath(path); f != "" {
+		it.Folder, it.FolderBy = f, FolderByModel
+	}
+	it.FolderOf = it.Last
+}
+
+// PlacedByUser says the user filed the item under a path by hand.
+func (it *InboxItem) PlacedByUser() bool { return it.FolderBy == PathByUser && it.Folder != "" }
+
+// RetitleMerged gives a merged row the title written for all its rows, and remembers the one it had before the first.
+func (it *InboxItem) RetitleMerged(title string) {
+	if it.MergeTitle == "" {
+		it.PreMergeTitle, it.PreMergeTitleBy = it.Title, it.TitleBy
+	}
+	it.Title, it.TitleBy, it.MergeTitle = title, TitleByMerged, title
+}
+
 // VisibilityMatches evaluates only stored metadata against the configured visibility boundary. Explicit ids match
 // groups and direct chats; the direct-chat switch fails closed when a verifiable type is missing.
 func (it *InboxItem) VisibilityMatches(cfg *assistantwire.InboxVisibilityConfig) bool {
@@ -291,4 +311,28 @@ func (it *InboxItem) TierChainNote(lang i18n.Lang) (InboxChainEntry, bool) {
 		func(c InboxChainEntry) string { return c.Kind },
 		func(c InboxChainEntry) string { return c.Text })
 	return e, needs
+}
+
+// Lean is a listed copy as a list asked with chain=last lists it (#4742): a done item keeps its newest chain entry and
+// says how many it has. nil when the copy is listed the same either way.
+func (it *InboxItem) Lean() *InboxItem {
+	chain, count, ok := inboxview.LeanChain(it.DoneAt != nil, it.Chain)
+	if !ok {
+		return nil
+	}
+	l := *it
+	l.Chain, l.ChainCount = chain, count
+	return &l
+}
+
+// Viewed is what the item's associations are read by.
+func (it *InboxItem) Viewed() inboxview.Item {
+	var forward, agent string
+	if it.TodoForward != nil {
+		forward = it.TodoForward.TodoID
+	}
+	if it.Agent != nil {
+		agent = it.Agent.TodoID
+	}
+	return inboxview.NewItem(it.ExternalPath, forward, agent).WithEntityContext(it.EntityContext())
 }

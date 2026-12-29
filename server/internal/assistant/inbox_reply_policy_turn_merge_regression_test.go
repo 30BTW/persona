@@ -31,7 +31,7 @@ func TestInboxReplyPolicyOldTurnCannotPublishAfterNewContentClassificationLegacy
 	it.Context = "Synthetic newer coordination content"
 	it.Lark.ReplyTo = "synthetic-new-target"
 	it.ReplyCategory, it.ReplyMode, it.ReplyClassifiedOf, it.ReplyPolicyRev = "", "", "", ""
-	it.Agent.Pending = []inboxNote{{Name: prompts.NoteNewMessages, Text: it.Context}}
+	it.Agent.Pending = []record.InboxNote{{Name: prompts.NoteNewMessages, Text: it.Context}}
 	it.Agent.Wake = true
 	h.Service.inbox.Release()
 	var suggestErr error
@@ -41,7 +41,7 @@ func TestInboxReplyPolicyOldTurnCannotPublishAfterNewContentClassificationLegacy
 			t.Errorf("test did not reach the post-classification / pre-delivery window: %+v", it)
 			return
 		}
-		_, _, suggestErr = h.Service.suggest(context.Background(), "s1", suggestIn{Kind: SuggestReply,
+		_, _, suggestErr = h.Service.suggest(context.Background(), "s1", suggestIn{Kind: record.SuggestReply,
 			Text: "Old turn text that predates the classified content", ProcessingTurn: oldTurn})
 	}
 	h.Service.handPass(context.Background())
@@ -106,7 +106,7 @@ func TestInboxReplyPolicyRemergeUndoPreUpgradeSurvivorKeepsMemberScopeLegacySche
 	h.Service.inbox.Hold()
 	h.Service.inbox.look().Items()[member.ID] = member
 	h.Service.inbox.look().Items()[newer.ID] = newer
-	survivor, _ := h.Service.inbox.Merge([]*InboxItem{old, newer}, time.Now())
+	survivor, _ := h.Service.inbox.Merge([]*record.InboxItem{old, newer}, time.Now())
 	if survivor != newer {
 		h.Service.inbox.Release()
 		t.Fatalf("remerge survivor = %+v, want newer row", survivor)
@@ -127,16 +127,16 @@ func TestInboxReplyPolicyRemergeUndoPreUpgradeSurvivorKeepsMemberScopeLegacySche
 func TestInboxReplyPolicyCollectionFollowMergedAppliesBothMembersNewestFirst(t *testing.T) {
 	h := agentHub(t)
 	base := time.Now().Add(-time.Hour)
-	survivor := &InboxItem{ID: "synthetic:survivor", Source: "synthetic", Last: "base", Context: "Original survivor context",
-		Count: 1, UpdatedAt: base, StartedAt: base, Tier: TierAction,
+	survivor := &record.InboxItem{ID: "synthetic:survivor", Source: "synthetic", Last: "base", Context: "Original survivor context",
+		Count: 1, UpdatedAt: base, StartedAt: base, Tier: record.TierAction,
 		MergedFrom: []InboxMergeRef{{ID: "synthetic:new", Source: "synthetic"}, {ID: "synthetic:old", Source: "synthetic"}}}
-	newer := &InboxItem{ID: "synthetic:new", Source: "synthetic", Last: "new-0", Count: 1, UpdatedAt: base, StartedAt: base,
+	newer := &record.InboxItem{ID: "synthetic:new", Source: "synthetic", Last: "new-0", Count: 1, UpdatedAt: base, StartedAt: base,
 		MergedInto: survivor.ID, Connector: &InboxConnector{Thread: "new-member"}}
-	older := &InboxItem{ID: "synthetic:old", Source: "synthetic", Last: "old-0", Count: 1, UpdatedAt: base, StartedAt: base,
+	older := &record.InboxItem{ID: "synthetic:old", Source: "synthetic", Last: "old-0", Count: 1, UpdatedAt: base, StartedAt: base,
 		MergedInto: survivor.ID, Connector: &InboxConnector{Thread: "old-member"}}
 	h.Service.inbox.Hold()
 	h.Service.inbox.look().Items()[survivor.ID], h.Service.inbox.look().Items()[newer.ID], h.Service.inbox.look().Items()[older.ID] = survivor, newer, older
-	changed := h.Service.inbox.applyConnector("synthetic", "Synthetic", []connector.InboxThing{
+	changed := h.Service.inbox.bare().ApplyConnector("synthetic", "Synthetic", []connector.InboxThing{
 		{Thread: "new-member", Last: "new-1", At: base.Add(2 * time.Minute), Context: "Restricted newest member update"},
 		{Thread: "old-member", Last: "old-1", At: base.Add(time.Minute), Context: "Restricted older member update"},
 	}, time.Now())
@@ -177,7 +177,7 @@ func TestInboxReplyPolicyOldTurnCannotPublishAfterNewContentClassification(t *te
 		replyPolicyTestSetContentVersion(it, "")
 		replyPolicyTestSetPolicyRevision(it, "")
 	}
-	it.Agent.Pending = []inboxNote{{Name: prompts.NoteNewMessages, Text: it.Context}}
+	it.Agent.Pending = []record.InboxNote{{Name: prompts.NoteNewMessages, Text: it.Context}}
 	it.Agent.Wake = true
 	h.Service.inbox.Release()
 	var suggestErr error
@@ -188,7 +188,7 @@ func TestInboxReplyPolicyOldTurnCannotPublishAfterNewContentClassification(t *te
 			t.Errorf("test did not reach the post-classification / pre-delivery window: %+v", it)
 			return
 		}
-		_, _, suggestErr = h.Service.suggest(context.Background(), "s1", suggestIn{Kind: SuggestReply,
+		_, _, suggestErr = h.Service.suggest(context.Background(), "s1", suggestIn{Kind: record.SuggestReply,
 			Text: "Old turn text that predates the classified content", ProcessingTurn: oldTurn})
 	}
 	h.Service.handPass(context.Background())
@@ -252,7 +252,7 @@ func TestInboxReplyPolicyRemergeUndoPreUpgradeSurvivorKeepsMemberScope(t *testin
 	h.Service.inbox.Hold()
 	h.Service.inbox.look().Items()[member.ID] = member
 	h.Service.inbox.look().Items()[newer.ID] = newer
-	survivor, _ := h.Service.inbox.Merge([]*InboxItem{old, newer}, time.Now())
+	survivor, _ := h.Service.inbox.Merge([]*record.InboxItem{old, newer}, time.Now())
 	if survivor != newer {
 		h.Service.inbox.Release()
 		t.Fatalf("remerge survivor = %+v, want newer row", survivor)

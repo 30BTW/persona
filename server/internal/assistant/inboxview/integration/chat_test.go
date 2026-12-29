@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/aiwire"
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -182,7 +183,7 @@ func TestDraftReplyUses4096MaxTokensAndResolvesConnectorChat(t *testing.T) {
 	}
 
 	var list struct {
-		Items []assistant.InboxItem `json:"items"`
+		Items []record.InboxItem `json:"items"`
 	}
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/inbox?sources=all", nil)
 	res := httptest.NewRecorder()

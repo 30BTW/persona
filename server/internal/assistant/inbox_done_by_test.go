@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -18,9 +20,9 @@ func TestInboxDoneChainBy(t *testing.T) {
 	for _, by := range []string{"user", "dismissed", "read", doneByManager} {
 		t.Run(by, func(t *testing.T) {
 			b := newInbox()
-			it := &InboxItem{ID: "item"}
+			it := &record.InboxItem{ID: "item"}
 			b.File(it, at, by)
-			if it.DoneBy != by || len(it.Chain) != 1 || it.Chain[0].Kind != ChainDone || it.Chain[0].By != by {
+			if it.DoneBy != by || len(it.Chain) != 1 || it.Chain[0].Kind != record.ChainDone || it.Chain[0].By != by {
 				t.Fatalf("done_by=%q chain=%+v, want by %q", it.DoneBy, it.Chain, by)
 			}
 			raw, err := json.Marshal(it.Chain[0])
@@ -33,9 +35,9 @@ func TestInboxDoneChainBy(t *testing.T) {
 
 func TestInboxMutedDoneChainBy(t *testing.T) {
 	b := newInbox()
-	it := &InboxItem{ID: "item"}
+	it := &record.InboxItem{ID: "item"}
 	b.FileMutedLocked(it, time.Now().UTC(), "Repository")
-	if it.DoneBy != "read" || len(it.Chain) != 1 || it.Chain[0].Kind != ChainDone || it.Chain[0].By != DoneByMuted {
+	if it.DoneBy != "read" || len(it.Chain) != 1 || it.Chain[0].Kind != record.ChainDone || it.Chain[0].By != DoneByMuted {
 		t.Fatalf("done_by=%q chain=%+v, want read and by %q", it.DoneBy, it.Chain, DoneByMuted)
 	}
 	raw, err := json.Marshal(it.Chain[0])
@@ -45,7 +47,7 @@ func TestInboxMutedDoneChainBy(t *testing.T) {
 }
 
 func TestInboxOldDoneChainOmitsBy(t *testing.T) {
-	raw, err := json.Marshal(InboxChainEntry{Kind: ChainDone})
+	raw, err := json.Marshal(record.InboxChainEntry{Kind: record.ChainDone})
 	if err != nil || bytes.Contains(raw, []byte(`"by"`)) {
 		t.Fatalf("old done entry JSON=%s, err=%v", raw, err)
 	}
@@ -53,15 +55,15 @@ func TestInboxOldDoneChainOmitsBy(t *testing.T) {
 
 // newestDoneEntry is the last done entry of an item's chain (state keys read the newest one, an older muted entry
 // says nothing once the item was filed again).
-func newestDoneEntry(t *testing.T, it *InboxItem) InboxChainEntry {
+func newestDoneEntry(t *testing.T, it *record.InboxItem) record.InboxChainEntry {
 	t.Helper()
 	for i := len(it.Chain) - 1; i >= 0; i-- {
-		if it.Chain[i].Kind == ChainDone {
+		if it.Chain[i].Kind == record.ChainDone {
 			return it.Chain[i]
 		}
 	}
 	t.Fatalf("no done entry in the chain: %+v", it.Chain)
-	return InboxChainEntry{}
+	return record.InboxChainEntry{}
 }
 
 // The user's own filing over the API records how it filed the item on the chain, and the listed JSON carries it:
@@ -74,7 +76,7 @@ func TestInboxDoneChainByOverHTTP(t *testing.T) {
 		t.Run(tc.by, func(t *testing.T) {
 			text := i18n.T(i18n.Default, tc.key)
 			h := newInboxHub(t)
-			it := &InboxItem{ID: "lark:f1:1", Source: "lark", Kind: KindDM, Last: "1", Title: "Alice",
+			it := &record.InboxItem{ID: "lark:f1:1", Source: "lark", Kind: KindDM, Last: "1", Title: "Alice",
 				StartedAt: time.Now().Add(-time.Minute), UpdatedAt: time.Now().Add(-time.Minute)}
 			h.Service.inbox.Hold()
 			h.Service.inbox.look().Items()[it.ID] = it
@@ -103,10 +105,10 @@ func TestInboxDoneChainByOverHTTP(t *testing.T) {
 func TestInboxMutedThenFiledAgainByTheUser(t *testing.T) {
 	h := newInboxHub(t)
 	now := time.Now().UTC()
-	mute := InboxMute{Source: "example", Tag: connector.TagRepo, Value: "example/repository", Name: "Repository"}
+	mute := ledger.InboxMute{Source: "example", Tag: connector.TagRepo, Value: "example/repository", Name: "Repository"}
 	h.Service.inbox.Hold()
-	h.Service.inbox.look().SetMutes([]InboxMute{mute})
-	it := &InboxItem{ID: "example:1", Source: mute.Source, Last: "1", Title: "Example", Tier: TierAction, UpdatedAt: now,
+	h.Service.inbox.look().SetMutes([]ledger.InboxMute{mute})
+	it := &record.InboxItem{ID: "example:1", Source: mute.Source, Last: "1", Title: "Example", Tier: record.TierAction, UpdatedAt: now,
 		Connector: &InboxConnector{Tags: []connector.Tag{{Key: mute.Tag, Value: mute.Value, Name: mute.Name}}}}
 	h.Service.inbox.look().Items()[it.ID] = it
 	writes := h.Service.inbox.ApplyMutesLocked(now, nil)
@@ -144,16 +146,16 @@ func TestInboxConnectorDoneBy(t *testing.T) {
 		by        string
 		wantEntry bool
 	}{
-		{connector.DoneRead, ChainDone, "read", true},
-		{connector.DoneReplied, ChainSelfReplied, "", false},
+		{connector.DoneRead, record.ChainDone, "read", true},
+		{connector.DoneReplied, record.ChainSelfReplied, "", false},
 	} {
 		t.Run(tc.done, func(t *testing.T) {
 			h := newInboxHub(t)
-			it := &InboxItem{ID: "example:1", Source: "example", Last: "1", Title: "Example", Tier: TierAction, UpdatedAt: now,
+			it := &record.InboxItem{ID: "example:1", Source: "example", Last: "1", Title: "Example", Tier: record.TierAction, UpdatedAt: now,
 				Connector: &InboxConnector{Thread: "t1"}}
 			h.Service.inbox.Hold()
 			h.Service.inbox.look().Items()[it.ID] = it
-			changed := h.Service.inbox.settleThing(it, connector.InboxThing{Thread: "t1", Kind: "review_requested", Last: "1", Done: tc.done}, now)
+			changed := h.Service.inbox.bare().SettleThing(it, connector.InboxThing{Thread: "t1", Kind: "review_requested", Last: "1", Done: tc.done}, now)
 			h.Service.inbox.Release()
 			if !changed || it.DoneBy != tc.done {
 				t.Fatalf("settled=%v done_by=%q chain=%+v", changed, it.DoneBy, it.Chain)
@@ -166,7 +168,7 @@ func TestInboxConnectorDoneBy(t *testing.T) {
 				t.Fatalf("done entry by = %q, want %q", last.By, tc.by)
 			}
 			for _, e := range it.Chain {
-				if e.Kind == ChainDone && !tc.wantEntry {
+				if e.Kind == record.ChainDone && !tc.wantEntry {
 					t.Fatalf("a replied thread added a done entry: %+v", e)
 				}
 			}
@@ -179,21 +181,21 @@ func TestInboxConnectorDoneBy(t *testing.T) {
 func TestInboxDoneChainBySurvivesStorage(t *testing.T) {
 	h := newInboxHub(t)
 	at := time.Now().UTC()
-	old := &InboxItem{ID: "old", Source: "lark", Kind: KindDM, Last: "1", StartedAt: at, UpdatedAt: at, DoneAt: &at, DoneBy: "read",
-		Chain: []InboxChainEntry{{ID: "c1", At: at, Kind: ChainDone, Text: i18n.T(i18n.En, "assistant-inbox_chain.done_read")}}}
-	fresh := &InboxItem{ID: "new", Source: "lark", Kind: KindDM, Last: "2", StartedAt: at, UpdatedAt: at}
+	old := &record.InboxItem{ID: "old", Source: "lark", Kind: KindDM, Last: "1", StartedAt: at, UpdatedAt: at, DoneAt: &at, DoneBy: "read",
+		Chain: []record.InboxChainEntry{{ID: "c1", At: at, Kind: record.ChainDone, Text: i18n.T(i18n.En, "assistant-inbox_chain.done_read")}}}
+	fresh := &record.InboxItem{ID: "new", Source: "lark", Kind: KindDM, Last: "2", StartedAt: at, UpdatedAt: at}
 	h.Service.inbox.Hold()
 	h.Service.inbox.look().Items()[old.ID], h.Service.inbox.look().Items()[fresh.ID] = old, fresh
 	h.Service.inbox.FileMutedLocked(fresh, at, "Repository")
 	h.Service.inbox.Release()
 
 	// Both as the store keeps them, read back the way loadInbox does.
-	for _, it := range []*InboxItem{old, fresh} {
+	for _, it := range []*record.InboxItem{old, fresh} {
 		raw, err := json.Marshal(it)
 		if err != nil {
 			t.Fatal(err)
 		}
-		back := &InboxItem{}
+		back := &record.InboxItem{}
 		if err := json.Unmarshal(raw, back); err != nil {
 			t.Fatal(err)
 		}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	todoproj "github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
@@ -327,7 +328,7 @@ func TestInboxProgressProjectionBatchAndLanguageDelta(t *testing.T) {
 	}
 
 	item1 := newItem("inbox-1", now)
-	item1.Agent = &assistant.InboxAgent{TodoID: "t-confirmed"}
+	item1.Agent = &record.InboxAgent{TodoID: "t-confirmed"}
 	item2 := newItem("inbox-2", now.Add(-time.Second))
 	seedItems(t, st, item1, item2)
 	if _, err := st.TaskLinks().CreateLink(ctx, db.TaskLinkRow{
@@ -340,9 +341,9 @@ func TestInboxProgressProjectionBatchAndLanguageDelta(t *testing.T) {
 	}
 
 	type page struct {
-		Cursor string                `json:"cursor"`
-		Delta  bool                  `json:"delta"`
-		Items  []assistant.InboxItem `json:"items"`
+		Cursor string             `json:"cursor"`
+		Delta  bool               `json:"delta"`
+		Items  []record.InboxItem `json:"items"`
 	}
 
 	// 1. Pure Core mode (task-workspace module NOT loaded): 0 progress DB queries, graceful degradation.
@@ -352,7 +353,7 @@ func TestInboxProgressProjectionBatchAndLanguageDelta(t *testing.T) {
 	if st.progressReads != 0 {
 		t.Fatalf("Pure Core must issue 0 task_workspace_tasks queries, got %d", st.progressReads)
 	}
-	byID := map[string]assistant.InboxItem{}
+	byID := map[string]record.InboxItem{}
 	for _, it := range coreList.Items {
 		byID[it.ID] = it
 	}
@@ -376,7 +377,7 @@ func TestInboxProgressProjectionBatchAndLanguageDelta(t *testing.T) {
 	if enPage.Delta || enPage.Cursor == "" {
 		t.Fatalf("initial since=0 page: delta=%v cursor=%q", enPage.Delta, enPage.Cursor)
 	}
-	byID = map[string]assistant.InboxItem{}
+	byID = map[string]record.InboxItem{}
 	for _, it := range enPage.Items {
 		byID[it.ID] = it
 	}
@@ -399,7 +400,7 @@ func TestInboxProgressProjectionBatchAndLanguageDelta(t *testing.T) {
 	if zhPage.Delta || len(zhPage.Items) != 2 {
 		t.Fatalf("language switch en->zh-Hans must return full snapshot, got delta=%v items=%d", zhPage.Delta, len(zhPage.Items))
 	}
-	zhByID := map[string]assistant.InboxItem{}
+	zhByID := map[string]record.InboxItem{}
 	for _, it := range zhPage.Items {
 		zhByID[it.ID] = it
 	}
@@ -410,7 +411,7 @@ func TestInboxProgressProjectionBatchAndLanguageDelta(t *testing.T) {
 	if jaPage.Delta || len(jaPage.Items) != 2 {
 		t.Fatalf("language switch zh-Hans->ja must return full snapshot, got delta=%v items=%d", jaPage.Delta, len(jaPage.Items))
 	}
-	jaByID := map[string]assistant.InboxItem{}
+	jaByID := map[string]record.InboxItem{}
 	for _, it := range jaPage.Items {
 		jaByID[it.ID] = it
 	}
@@ -424,7 +425,7 @@ func TestInboxProgressProjectionBatchAndLanguageDelta(t *testing.T) {
 	}
 
 	// 4. Role guard: non-owner ("extension") role must receive zero projections.
-	extDetail := requestLang[assistant.InboxItem](t, wsSvc, "GET", "/api/v1/inbox/inbox-1", "", "extension", "en", 200)
+	extDetail := requestLang[record.InboxItem](t, wsSvc, "GET", "/api/v1/inbox/inbox-1", "", "extension", "en", 200)
 	if len(extDetail.LinkedTasks) != 0 {
 		t.Fatalf("extension role must not receive task projections: %+v", extDetail.LinkedTasks)
 	}
@@ -432,7 +433,7 @@ func TestInboxProgressProjectionBatchAndLanguageDelta(t *testing.T) {
 	// 5. Fail-open when ListTaskWorkspaceProgress returns an error: degrades cleanly to Core Task StatusLine.
 	st.progressErr = errors.New("temporary db hiccup")
 	defer func() { st.progressErr = nil }()
-	degraded := requestLang[assistant.InboxItem](t, wsSvc, "GET", "/api/v1/inbox/inbox-1", "", "", "en", 200)
+	degraded := requestLang[record.InboxItem](t, wsSvc, "GET", "/api/v1/inbox/inbox-1", "", "", "en", 200)
 	if len(degraded.LinkedTasks) != 1 || degraded.LinkedTasks[0].ProgressState != "" || degraded.LinkedTasks[0].StatusLine != "Payments · Not started" {
 		t.Fatalf("fail-open degradation mismatch: %+v", degraded.LinkedTasks)
 	}
@@ -479,25 +480,25 @@ func TestInboxOwnerDirectoryFiltersArchivedAndDeletedLeaders(t *testing.T) {
 		}
 	}
 	itArc := newItem("inbox-arc", now)
-	itArc.Agent = &assistant.InboxAgent{TodoID: "t-arc"}
+	itArc.Agent = &record.InboxAgent{TodoID: "t-arc"}
 	itDel := newItem("inbox-del", now.Add(-time.Second))
-	itDel.Agent = &assistant.InboxAgent{TodoID: "t-del"}
+	itDel.Agent = &record.InboxAgent{TodoID: "t-del"}
 	itAct := newItem("inbox-act", now.Add(-2*time.Second))
-	itAct.Agent = &assistant.InboxAgent{TodoID: "t-act"}
+	itAct.Agent = &record.InboxAgent{TodoID: "t-act"}
 	seedItems(t, st, itArc, itDel, itAct)
 
 	svc := newService(st)
-	gotArc := requestLang[assistant.InboxItem](t, svc, "GET", "/api/v1/inbox/inbox-arc", "", "", "en", 200)
+	gotArc := requestLang[record.InboxItem](t, svc, "GET", "/api/v1/inbox/inbox-arc", "", "", "en", 200)
 	if len(gotArc.LinkedTasks) != 1 || gotArc.LinkedTasks[0].LeaderSessionID == "leader-archived" ||
 		gotArc.LinkedTasks[0].LeaderMachineID != "mac-main" || gotArc.LinkedTasks[0].LeaderSessionID != "main-conv" {
 		t.Fatalf("archived leader must be skipped to main: %+v", gotArc.LinkedTasks)
 	}
-	gotDel := requestLang[assistant.InboxItem](t, svc, "GET", "/api/v1/inbox/inbox-del", "", "", "en", 200)
+	gotDel := requestLang[record.InboxItem](t, svc, "GET", "/api/v1/inbox/inbox-del", "", "", "en", 200)
 	if len(gotDel.LinkedTasks) != 1 || gotDel.LinkedTasks[0].LeaderSessionID == "leader-deleted" ||
 		gotDel.LinkedTasks[0].LeaderMachineID != "mac-main" || gotDel.LinkedTasks[0].LeaderSessionID != "main-conv" {
 		t.Fatalf("deleted leader must be skipped to main: %+v", gotDel.LinkedTasks)
 	}
-	gotAct := requestLang[assistant.InboxItem](t, svc, "GET", "/api/v1/inbox/inbox-act", "", "", "en", 200)
+	gotAct := requestLang[record.InboxItem](t, svc, "GET", "/api/v1/inbox/inbox-act", "", "", "en", 200)
 	if len(gotAct.LinkedTasks) != 1 || gotAct.LinkedTasks[0].LeaderName != "Active Team" ||
 		gotAct.LinkedTasks[0].LeaderMachineID != "mac-default" || gotAct.LinkedTasks[0].LeaderSessionID != "leader-active" {
 		t.Fatalf("active non-main leader without machine_id must fall back to cfg.MachineID: %+v", gotAct.LinkedTasks)

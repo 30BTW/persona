@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/managerhost"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/buswire"
@@ -504,7 +505,7 @@ func TestExternalWatchOneShotOriginWake(t *testing.T) {
 			hub := &watchRunIfIntegrationHub{firstWakeErr: tc.err}
 			st := newWatchRunIfIntegrationStore(t, watch)
 			ev := w.ExternalInboxEvent{Key: "event-1", InboxID: "item-1", Ref: ref, Path: []w.ExternalRef{ref}, Summary: "alert", WatchOnly: true}
-			st.items[ev.InboxID], _ = json.Marshal(assistant.InboxItem{ID: string(ev.InboxID), Source: string(ref.Provider), ExternalPath: ev.Path})
+			st.items[ev.InboxID], _ = json.Marshal(record.InboxItem{ID: string(ev.InboxID), Source: string(ref.Provider), ExternalPath: ev.Path})
 			st.events[ev.Key] = w.ExternalInboxWork{ExternalInboxEvent: ev, ReceivedAt: time.Now()}
 
 			// Make the same outbox event ready for each pass, preserving the watch and its receipt.

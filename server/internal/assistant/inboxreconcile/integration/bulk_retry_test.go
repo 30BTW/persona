@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -74,16 +75,16 @@ func retryFixture(t *testing.T, enabled bool) (*assistant.Service, *retryStore) 
 	store.spaces = map[string]string{}
 	past := time.Now().UTC().Add(-time.Hour)
 	for _, id := range []string{"first", "second", "closed", "running", "suggested", "lost", "hidden", "private", "mixed", "legacy"} {
-		item := assistant.InboxItem{ID: id, Last: "1", Source: "mail", Kind: "mail", UpdatedAt: past,
-			Agent:    &assistant.InboxAgent{State: assistant.AgentFailed, MachineID: "server", SessionID: id},
+		item := record.InboxItem{ID: id, Last: "1", Source: "mail", Kind: "mail", UpdatedAt: past,
+			Agent:    &record.InboxAgent{State: assistant.AgentFailed, MachineID: "server", SessionID: id},
 			Handling: &assistantwire.InboxHandling{State: assistant.HandlingFailed}}
 		switch id {
 		case "closed":
 			item.DoneAt = &past
 		case "running":
-			item.Agent.State = assistant.AgentRunning
+			item.Agent.State = record.AgentRunning
 		case "suggested":
-			item.Suggestion = &assistant.InboxSuggestion{Kind: "reply", Text: "ready", Version: 1}
+			item.Suggestion = &record.InboxSuggestion{Kind: "reply", Text: "ready", Version: 1}
 		case "hidden":
 			item.VisibilityExcluded = true
 		case "private":
@@ -112,18 +113,18 @@ func TestInboxBulkRetry(t *testing.T) {
 	response := postRetry(service, "full", `{"action":"retry","items":[{"id":"second","version":"old"}],"ids":["first","first","second","lost","private","hidden","absent","closed","running","suggested","legacy"]}`)
 	var out struct {
 		Action                 string
-		Changed                []assistant.InboxItem
+		Changed                []record.InboxItem
 		IDs, Unchanged, Failed []string
 		Skipped                []struct{ ID, Reason string }
 		Undo                   any
 	}
 	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &out) != nil || out.Action != "retry" || out.Undo != nil ||
-		!slices.Equal(out.IDs, []string{"first", "legacy"}) || len(out.Changed) != 2 || out.Changed[0].Handling.State != assistant.HandlingLooking ||
+		!slices.Equal(out.IDs, []string{"first", "legacy"}) || len(out.Changed) != 2 || out.Changed[0].Handling.State != record.HandlingLooking ||
 		!slices.Equal(out.Unchanged, []string{"closed", "running", "suggested"}) || !slices.Equal(out.Failed, []string{"lost"}) ||
 		!slices.Equal(out.Skipped, []struct{ ID, Reason string }{{"second", "changed"}, {"private", "missing"}, {"hidden", "missing"}, {"absent", "missing"}}) {
 		t.Fatalf("%d %s", response.Code, response.Body)
 	}
-	var saved assistant.InboxItem
+	var saved record.InboxItem
 	if err := json.Unmarshal(store.items["first"], &saved); err != nil || saved.Agent.DeferredAt == nil || saved.Agent.HasReadyPending() || !saved.Agent.HasRetryNote() {
 		t.Fatalf("retry bypassed wake admission: %s", store.items["first"])
 	}
@@ -171,7 +172,7 @@ func TestInboxBulkRetryDuringSave(t *testing.T) {
 		t.Fatalf("first %s, duplicate %s", saved.Body, second.Body)
 	}
 	for _, id := range []string{"first", "second"} {
-		var item assistant.InboxItem
+		var item record.InboxItem
 		if err := json.Unmarshal(store.items[id], &item); err != nil || item.Agent.DeferredAt == nil || item.Agent.HasReadyPending() || len(item.Agent.Pending) != 1 {
 			t.Fatalf("unexpected wake: %s", store.items[id])
 		}
@@ -234,8 +235,8 @@ func TestInboxBulkRetryLinkedAgentConcurrency(t *testing.T) {
 				child := "child-" + id
 				seedFailedInboxItem(t, store.failingReconcileStore, id, id, now)
 				item := readStoredInboxItem(t, store.failingReconcileStore, id)
-				item.Chain = append(item.Chain, assistant.InboxChainEntry{Kind: assistant.ChainAgent, At: now,
-					Link: &assistant.InboxChainLink{Type: assistant.LinkSession, MachineID: "server", SessionID: child}})
+				item.Chain = append(item.Chain, record.InboxChainEntry{Kind: assistant.ChainAgent, At: now,
+					Link: &record.InboxChainLink{Type: assistant.LinkSession, MachineID: "server", SessionID: child}})
 				store.items[id], _ = json.Marshal(item)
 				hub.sessions["server"] = append(hub.sessions["server"], proto.Session{MachineID: "server", SessionID: id, Assistant: true,
 					Agent: "claude", Launcher: "claude", Status: proto.StatusIdle, Capabilities: &proto.SessionCapabilities{Read: true, Send: true}})
@@ -255,7 +256,7 @@ func TestInboxBulkRetryLinkedAgentConcurrency(t *testing.T) {
 				held := 0
 				for _, id := range ids {
 					item := readStoredInboxItem(t, store.failingReconcileStore, id)
-					if item.Handling.State != assistant.HandlingLooking {
+					if item.Handling.State != record.HandlingLooking {
 						return false
 					}
 					if item.Agent.DeferredAt != nil && !item.Agent.HasReadyPending() && item.Agent.HasRetryNote() {
@@ -290,7 +291,7 @@ func TestInboxBulkRetryFilterRespectsConcurrency(t *testing.T) {
 			item := readStoredInboxItem(t, store, id)
 			states[item.Agent.State]++
 		}
-		return states[assistant.AgentRunning] == 1 && states[assistant.AgentQueued] == 1
+		return states[record.AgentRunning] == 1 && states[record.AgentQueued] == 1
 	})
 	hub.mu.Lock()
 	defer hub.mu.Unlock()

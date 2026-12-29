@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/source"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -19,7 +20,7 @@ func TestLangFollowsHello(t *testing.T) {
 	if got := s.lang(ctx); got != i18n.ZhHans {
 		t.Fatalf("no locale: %q", got)
 	}
-	if got := s.inbox.byRules(); got != "按规则" {
+	if got := source.ByRules(s.inbox.UserLang()); got != "按规则" {
 		t.Fatalf("by rules = %q", got)
 	}
 	f.mu.Lock()

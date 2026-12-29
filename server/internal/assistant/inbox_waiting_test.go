@@ -21,7 +21,7 @@ import (
 // the looks, and a "say something" whose turn only updates the recap goes back to where it was.
 
 // followOf is the item's follow, under the inbox's lock (nil when it has none).
-func followOf(h *inboxHub, it *InboxItem) *InboxFollow {
+func followOf(h *inboxHub, it *record.InboxItem) *InboxFollow {
 	h.Service.inbox.Hold()
 	defer h.Service.inbox.Release()
 	if it.Follow == nil {
@@ -32,7 +32,7 @@ func followOf(h *inboxHub, it *InboxItem) *InboxFollow {
 }
 
 // wantCheckIn says the item's check_at is about d from now.
-func wantCheckIn(t *testing.T, h *inboxHub, it *InboxItem, d time.Duration, what string) {
+func wantCheckIn(t *testing.T, h *inboxHub, it *record.InboxItem, d time.Duration, what string) {
 	t.Helper()
 	f := followOf(h, it)
 	if f == nil || f.CheckAt == nil {
@@ -44,7 +44,7 @@ func wantCheckIn(t *testing.T, h *inboxHub, it *InboxItem, d time.Duration, what
 }
 
 // handlingNow is the item's handling state and whether its conversation was woken, under the inbox's lock.
-func handlingNow(h *inboxHub, it *InboxItem) (state string, wake bool, back string) {
+func handlingNow(h *inboxHub, it *record.InboxItem) (state string, wake bool, back string) {
 	h.Service.inbox.Hold()
 	defer h.Service.inbox.Release()
 	if it.Handling != nil {
@@ -69,7 +69,7 @@ func TestInboxFollowWaitsOnTheOtherSide(t *testing.T) {
 		t.Fatalf("follow %+v", f)
 	}
 	wantCheckIn(t, h, it, 4*time.Hour, "check_in 4h")
-	if state, wake, back := handlingNow(h, it); state != HandlingWaiting || wake || back != "" {
+	if state, wake, back := handlingNow(h, it); state != record.HandlingWaiting || wake || back != "" {
 		t.Fatalf("handling %q, wake %v, back %q", state, wake, back)
 	}
 	if it.Suggestion != nil {
@@ -78,7 +78,7 @@ func TestInboxFollowWaitsOnTheOtherSide(t *testing.T) {
 	h.Service.inbox.Hold()
 	last := it.Chain[len(it.Chain)-1]
 	h.Service.inbox.Release()
-	if last.Kind != ChainWaiting || last.Via != ViaAssistant || last.Detail != "等他给报价" {
+	if last.Kind != ChainWaiting || last.Via != record.ViaAssistant || last.Detail != "等他给报价" {
 		t.Fatalf("waiting step: %+v", last)
 	}
 	if strings.TrimSpace(last.Text) == "" || !strings.Contains(last.Text, "张三") || strings.Contains(last.Text, "{") {
@@ -250,7 +250,7 @@ func TestInboxFollowBesideASuggestion(t *testing.T) {
 	h.Service.inbox.Hold()
 	s := it.Suggestion
 	h.Service.inbox.Release()
-	if s == nil || s.Kind != SuggestReply || s.Text != "可以，周四给你" || s.Version != 1 {
+	if s == nil || s.Kind != record.SuggestReply || s.Text != "可以，周四给你" || s.Version != 1 {
 		t.Fatalf("the suggestion went away: %+v", s)
 	}
 	f := followOf(h, it)
@@ -319,7 +319,7 @@ func TestInboxConfirmReplyWaitsWithTheDefaultFollow(t *testing.T) {
 	if len(lark.got) != 1 {
 		t.Fatalf("sent: %+v", lark.got)
 	}
-	if state, _, _ := handlingNow(h, it); state != HandlingWaiting {
+	if state, _, _ := handlingNow(h, it); state != record.HandlingWaiting {
 		t.Fatalf("handling after the send: %q", state)
 	}
 	f := followOf(h, it)
@@ -355,7 +355,7 @@ func TestInboxReplyWithAConversationWaits(t *testing.T) {
 		t.Fatalf("sent: %+v", lark.got)
 	}
 	state, wake, back := handlingNow(h, it)
-	if state != HandlingWaiting || wake || back != "" {
+	if state != record.HandlingWaiting || wake || back != "" {
 		t.Fatalf("handling %q, wake %v, back %q", state, wake, back)
 	}
 	f := followOf(h, it)
@@ -386,7 +386,7 @@ func TestInboxReplyWithAConversationWaits(t *testing.T) {
 		handling := it.Handling.State
 		h.Service.inbox.Release()
 		if pending == 0 {
-			if handling != HandlingWaiting {
+			if handling != record.HandlingWaiting {
 				t.Fatalf("after delivery: handling %q", handling)
 			}
 			if (started == nil) != (startedNow == nil) || started != nil && !started.Equal(*startedNow) {
@@ -427,7 +427,7 @@ func TestInboxHandbackRecapOnlyKeepsWaiting(t *testing.T) {
 	if code, out := suggestionCall(t, h, it.ID, `{"version":1,"action":"confirm"}`); code != 200 {
 		t.Fatalf("confirm the handback: %d %v", code, out)
 	}
-	if state, wake, _ := handlingNow(h, it); state != HandlingLooking || !wake {
+	if state, wake, _ := handlingNow(h, it); state != record.HandlingLooking || !wake {
 		t.Fatalf("after the handback: %q wake %v", state, wake)
 	}
 	if _, err := suggestTool(t, h, `{"recap":"问过了，等张三回口径"}`); err != nil {
@@ -435,7 +435,7 @@ func TestInboxHandbackRecapOnlyKeepsWaiting(t *testing.T) {
 	}
 	// A handback comes after a suggestion, which had left the item at done (waiting for the user): a recap-only turn
 	// goes back there, not to waiting. What must survive is the follow it waits on.
-	if state, _, _ := handlingNow(h, it); state == HandlingLooking {
+	if state, _, _ := handlingNow(h, it); state == record.HandlingLooking {
 		t.Fatalf("a recap-only turn after the handback left it looking: %q", state)
 	}
 	f := followOf(h, it)
@@ -469,7 +469,7 @@ func TestInboxDirectReplySupersedesASuggestion(t *testing.T) {
 	if len(lark.got) != 1 {
 		t.Fatalf("the stale confirmation sent again: %+v", lark.got)
 	}
-	if state, _, _ := handlingNow(h, it); state != HandlingWaiting {
+	if state, _, _ := handlingNow(h, it); state != record.HandlingWaiting {
 		t.Fatalf("handling: %q", state)
 	}
 }
@@ -499,15 +499,15 @@ func TestInboxDirectReplyRepeatRecordsOnce(t *testing.T) {
 func TestInboxMailWaitingRepeatRecordsOnce(t *testing.T) {
 	h := newInboxHub(t)
 	now := time.Now()
-	it := &InboxItem{ID: "mail:acc1:t:9", Source: "mail", Kind: KindMail, Title: "季度汇报", Last: "9", Count: 1,
-		StartedAt: now.Add(-time.Minute), UpdatedAt: now.Add(-time.Minute), Tier: TierAction, TriagedAt: "9",
-		Mail:  &InboxMail{AccountID: "acc1", Mailbox: "INBOX", UIDs: []uint32{9}, Thread: "季度汇报"},
-		Agent: &InboxAgent{State: AgentRunning, MachineID: "server", SessionID: "s1"}}
+	it := &record.InboxItem{ID: "mail:acc1:t:9", Source: "mail", Kind: record.KindMail, Title: "季度汇报", Last: "9", Count: 1,
+		StartedAt: now.Add(-time.Minute), UpdatedAt: now.Add(-time.Minute), Tier: record.TierAction, TriagedAt: "9",
+		Mail:  &record.InboxMail{AccountID: "acc1", Mailbox: "INBOX", UIDs: []uint32{9}, Thread: "季度汇报"},
+		Agent: &record.InboxAgent{State: record.AgentRunning, MachineID: "server", SessionID: "s1"}}
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = true })
 	h.in.mail = &fakeMail{}
 	h.Service.inbox.Hold()
 	h.Service.inbox.look().Items()[it.ID] = it
-	it.SetHandling(HandlingLooking, "", now)
+	it.SetHandling(record.HandlingLooking, "", now)
 	h.Service.inbox.Release()
 	h.f.setSessions("server", proto.Session{SessionID: "s1", Status: proto.StatusWorking})
 
@@ -526,7 +526,7 @@ func TestInboxMailWaitingRepeatRecordsOnce(t *testing.T) {
 	follow := it.Follow
 	state := it.Handling.State
 	h.Service.inbox.Release()
-	if !open || state != HandlingWaiting || follow == nil {
+	if !open || state != record.HandlingWaiting || follow == nil {
 		t.Fatalf("the mail item after its reply: open %v, %q, follow %+v", open, state, follow)
 	}
 	joined := strings.Join(kinds, ",")
@@ -541,15 +541,15 @@ func TestInboxMailWaitingRepeatRecordsOnce(t *testing.T) {
 func TestInboxMailWaitingInDoubtRetryWritesTheWait(t *testing.T) {
 	h := newInboxHub(t)
 	now := time.Now()
-	it := &InboxItem{ID: "mail:acc1:t:9", Source: "mail", Kind: KindMail, Title: "季度汇报", Last: "9", Count: 1,
-		StartedAt: now.Add(-time.Minute), UpdatedAt: now.Add(-time.Minute), Tier: TierAction, TriagedAt: "9",
-		Mail:  &InboxMail{AccountID: "acc1", Mailbox: "INBOX", UIDs: []uint32{9}, Thread: "季度汇报"},
-		Agent: &InboxAgent{State: AgentRunning, MachineID: "server", SessionID: "s1"}}
+	it := &record.InboxItem{ID: "mail:acc1:t:9", Source: "mail", Kind: record.KindMail, Title: "季度汇报", Last: "9", Count: 1,
+		StartedAt: now.Add(-time.Minute), UpdatedAt: now.Add(-time.Minute), Tier: record.TierAction, TriagedAt: "9",
+		Mail:  &record.InboxMail{AccountID: "acc1", Mailbox: "INBOX", UIDs: []uint32{9}, Thread: "季度汇报"},
+		Agent: &record.InboxAgent{State: record.AgentRunning, MachineID: "server", SessionID: "s1"}}
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = true })
 	h.in.mail = &fakeMail{}
 	h.Service.inbox.Hold()
 	h.Service.inbox.look().Items()[it.ID] = it
-	it.SetHandling(HandlingLooking, "", now)
+	it.SetHandling(record.HandlingLooking, "", now)
 	h.Service.inbox.Release()
 	h.f.setSessions("server", proto.Session{SessionID: "s1", Status: proto.StatusWorking})
 	h.in.inDoubt = true
@@ -561,7 +561,7 @@ func TestInboxMailWaitingInDoubtRetryWritesTheWait(t *testing.T) {
 	h.Service.inbox.Hold()
 	stateBefore, followBefore := it.Handling.State, it.Follow
 	h.Service.inbox.Release()
-	if stateBefore != HandlingLooking || followBefore != nil {
+	if stateBefore != record.HandlingLooking || followBefore != nil {
 		t.Fatalf("the cut-off send wrote a state: %q %+v", stateBefore, followBefore)
 	}
 
@@ -577,7 +577,7 @@ func TestInboxMailWaitingInDoubtRetryWritesTheWait(t *testing.T) {
 	open, follow, state := it.Open(), it.Follow, it.Handling.State
 	h.Service.inbox.Release()
 	joined := strings.Join(kinds, ",")
-	if !open || state != HandlingWaiting || follow == nil {
+	if !open || state != record.HandlingWaiting || follow == nil {
 		t.Fatalf("after the retry: open %v, %q, follow %+v", open, state, follow)
 	}
 	if strings.Count(joined, ChainSent) != 1 || strings.Count(joined, ChainWaiting) != 1 {
@@ -603,7 +603,7 @@ func TestInboxSecondDirectReplyRefreshesTheWait(t *testing.T) {
 	if strings.Count(strings.Join(kinds, ","), ChainWaiting) != 2 || kinds[len(kinds)-1] != ChainWaiting {
 		t.Fatalf("chain after two replies: %v", kinds)
 	}
-	if state, _, _ := handlingNow(h, it); state != HandlingWaiting {
+	if state, _, _ := handlingNow(h, it); state != record.HandlingWaiting {
 		t.Fatalf("handling: %q", state)
 	}
 }
@@ -619,7 +619,7 @@ func TestInboxCardSendStillFiles(t *testing.T) {
 	if len(lark.got) != 1 {
 		t.Fatalf("sent: %+v", lark.got)
 	}
-	if state, _, _ := handlingNow(h, it); state != HandlingDone {
+	if state, _, _ := handlingNow(h, it); state != record.HandlingDone {
 		t.Fatalf("handling after a card send: %q", state)
 	}
 	if f := followOf(h, it); f != nil {
@@ -685,7 +685,7 @@ func TestInboxRewritingTheWaitKeepsTheLooks(t *testing.T) {
 	old := time.Now().UTC().Add(time.Hour)
 	h.Service.inbox.Hold()
 	it.Follow = &InboxFollow{Who: "张三", Next: "等他回话", CheckAt: &old, Checks: 2, Due: true}
-	it.SetHandling(HandlingWaiting, "", time.Now())
+	it.SetHandling(record.HandlingWaiting, "", time.Now())
 	h.Service.inbox.Release()
 
 	if _, err := suggestTool(t, h, `{"recap":"又问了一次","follow":{"who":"张三的同事","next":"等他给新时间","check_in":"4h"}}`); err != nil {
@@ -740,7 +740,7 @@ func TestInboxNewMessagesClearTheLooks(t *testing.T) {
 	at := time.Now().UTC().Add(time.Hour)
 	h.Service.inbox.Hold()
 	it.Follow = &InboxFollow{Who: "张三", Next: "等他回话", CheckAt: &at, Checks: 2, Due: true}
-	it.SetHandling(HandlingWaiting, "", time.Now())
+	it.SetHandling(record.HandlingWaiting, "", time.Now())
 	it.Last, it.Context, it.UpdatedAt = "101", "飞书私聊（张三）的新消息：\n[11-05 11:00] 张三：在吗", time.Now()
 	h.Service.inbox.Release()
 
@@ -753,7 +753,7 @@ func TestInboxNewMessagesClearTheLooks(t *testing.T) {
 	if f.Who != "张三" || f.Next != "等他回话" || f.CheckAt == nil || !f.CheckAt.Equal(at) {
 		t.Fatalf("new messages dropped what it waits on: %+v", f)
 	}
-	if state, wake, _ := handlingNow(h, it); state != HandlingLooking || !wake {
+	if state, wake, _ := handlingNow(h, it); state != record.HandlingLooking || !wake {
 		t.Fatalf("new messages did not start a turn: %q wake %v", state, wake)
 	}
 }
@@ -768,7 +768,7 @@ func TestInboxInstructRecapOnlyReturnsToWaiting(t *testing.T) {
 	if code, out := suggestionCall(t, h, it.ID, `{"version":0,"action":"instruct","text":"先问问他预算"}`); code != 200 {
 		t.Fatalf("instruct: %d %v", code, out)
 	}
-	if state, _, _ := handlingNow(h, it); state != HandlingLooking {
+	if state, _, _ := handlingNow(h, it); state != record.HandlingLooking {
 		t.Fatalf("after the instruction: %q", state)
 	}
 	// The recap answers the prompt that carries the instruction, and so the processing turn issued with it (#9447).
@@ -777,14 +777,14 @@ func TestInboxInstructRecapOnlyReturnsToWaiting(t *testing.T) {
 	if _, err := suggestTool(t, h, `{"recap":"问过了，等他回预算"}`); err != nil {
 		t.Fatal(err)
 	}
-	if state, _, _ := handlingNow(h, it); state != HandlingWaiting {
+	if state, _, _ := handlingNow(h, it); state != record.HandlingWaiting {
 		t.Fatalf("a recap-only turn after the instruction: %q", state)
 	}
 	// And once more: a stale "back" left on the item must not send a later recap-only turn elsewhere.
 	if _, err := suggestTool(t, h, `{"recap":"还是在等他回预算"}`); err != nil {
 		t.Fatal(err)
 	}
-	if state, _, _ := handlingNow(h, it); state != HandlingWaiting {
+	if state, _, _ := handlingNow(h, it); state != record.HandlingWaiting {
 		t.Fatalf("a second recap-only turn: %q", state)
 	}
 	if f := followOf(h, it); f == nil || f.Who != "张三" || f.Checks != 0 {
@@ -796,7 +796,7 @@ func TestInboxInstructRecapOnlyReturnsToWaiting(t *testing.T) {
 func TestInboxInstructRecapOnlyReturnsToAgent(t *testing.T) {
 	h, _, it := handledHub(t)
 	h.Service.inbox.Hold()
-	it.SetHandling(HandlingAgent, "", time.Now())
+	it.SetHandling(record.HandlingAgent, "", time.Now())
 	h.Service.inbox.Release()
 	if code, out := suggestionCall(t, h, it.ID, `{"version":0,"action":"instruct","text":"顺便看看文档"}`); code != 200 {
 		t.Fatalf("instruct: %d %v", code, out)
@@ -805,7 +805,7 @@ func TestInboxInstructRecapOnlyReturnsToAgent(t *testing.T) {
 	if _, err := suggestTool(t, h, `{"recap":"交给它去查了"}`); err != nil {
 		t.Fatal(err)
 	}
-	if state, _, _ := handlingNow(h, it); state != HandlingAgent {
+	if state, _, _ := handlingNow(h, it); state != record.HandlingAgent {
 		t.Fatalf("a recap-only turn after the instruction: %q", state)
 	}
 }
@@ -815,21 +815,21 @@ func TestInboxInstructRecapOnlyReturnsToAgent(t *testing.T) {
 func TestInboxRejectRecapOnlyReturnsToWaiting(t *testing.T) {
 	h, _, it := handledHub(t)
 	h.Service.inbox.Hold()
-	it.Suggestion = &InboxSuggestion{Version: 1, Kind: SuggestReply, Text: "可以，周四给你", At: time.Now().UTC()}
+	it.Suggestion = &record.InboxSuggestion{Version: 1, Kind: record.SuggestReply, Text: "可以，周四给你", At: time.Now().UTC()}
 	it.SuggestSeq = 1
-	it.SetHandling(HandlingWaiting, "", time.Now())
+	it.SetHandling(record.HandlingWaiting, "", time.Now())
 	h.Service.inbox.Release()
 	if code, out := suggestionCall(t, h, it.ID, `{"version":1,"action":"reject"}`); code != 200 {
 		t.Fatalf("reject: %d %v", code, out)
 	}
-	if state, _, _ := handlingNow(h, it); state != HandlingLooking {
+	if state, _, _ := handlingNow(h, it); state != record.HandlingLooking {
 		t.Fatalf("after the rejection: %q", state)
 	}
 	toldConv(t, h, "驳回了你的建议") // the recap answers the delivered rejection and its turn
 	if _, err := suggestTool(t, h, `{"recap":"他不要这个说法，等新口径"}`); err != nil {
 		t.Fatal(err)
 	}
-	if state, _, _ := handlingNow(h, it); state != HandlingWaiting {
+	if state, _, _ := handlingNow(h, it); state != record.HandlingWaiting {
 		t.Fatalf("a recap-only turn after the rejection: %q", state)
 	}
 }

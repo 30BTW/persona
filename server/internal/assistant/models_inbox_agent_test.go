@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -75,9 +76,9 @@ func TestTraexIsOfferedForTerminalAgentsAndInboxExecution(t *testing.T) {
 	if w := modelRequest(s, http.MethodPatch, "agent.new", `{"revision":1,"permission_mode":"default"}`); w.Code != http.StatusBadRequest {
 		t.Fatalf("terminal TRAE permission write: %d %s", w.Code, w.Body.String())
 	}
-	it := &InboxItem{ID: "event-traex", Title: "Fixture", Agent: &InboxAgent{State: AgentRunning, ProcessingTurn: "traex-model"}}
+	it := &record.InboxItem{ID: "event-traex", Title: "Fixture", Agent: &record.InboxAgent{State: record.AgentRunning, ProcessingTurn: "traex-model"}}
 	s.inbox.Hold()
-	s.inbox.look().SetItems(map[string]*InboxItem{it.ID: it})
+	s.inbox.look().SetItems(map[string]*record.InboxItem{it.ID: it})
 	s.inbox.Release()
 	before := len(f.sends)
 	if _, _, err := s.startInboxAgent(context.Background(), InboxAgentConfig{Enabled: true}, it, "TRAE Inbox fixture"); err != nil {
@@ -147,9 +148,9 @@ func TestInboxAgentModelOverrideAndReset(t *testing.T) {
 		} else if p.Override != (ModelBinding{}) || p.InheritedFrom == "" {
 			t.Fatalf("inheritance not exposed: %+v", p)
 		}
-		it := &InboxItem{ID: "event", Title: "Message", Agent: &InboxAgent{State: AgentRunning, ProcessingTurn: "model-override"}}
+		it := &record.InboxItem{ID: "event", Title: "Message", Agent: &record.InboxAgent{State: record.AgentRunning, ProcessingTurn: "model-override"}}
 		s.inbox.Hold()
-		s.inbox.look().SetItems(map[string]*InboxItem{it.ID: it})
+		s.inbox.look().SetItems(map[string]*record.InboxItem{it.ID: it})
 		s.inbox.Release()
 		before := len(f.sends)
 		machine, session, err := s.startInboxAgent(ctx, InboxAgentConfig{Enabled: true}, it, "Model configuration test only")
@@ -478,9 +479,9 @@ func TestInboxAgentAgyPermissionModeGuard(t *testing.T) {
 			t.Fatalf("inboxPermissionMode(%q) with stored auto = (%q, %v), want (default, nil)", used, gotMode, err)
 		}
 	}
-	it := &InboxItem{ID: "event-agy-auto", Title: "Fixture", Agent: &InboxAgent{State: AgentRunning, ProcessingTurn: "agy-auto"}}
+	it := &record.InboxItem{ID: "event-agy-auto", Title: "Fixture", Agent: &record.InboxAgent{State: record.AgentRunning, ProcessingTurn: "agy-auto"}}
 	s.inbox.Hold()
-	s.inbox.look().SetItems(map[string]*InboxItem{it.ID: it})
+	s.inbox.look().SetItems(map[string]*record.InboxItem{it.ID: it})
 	s.inbox.Release()
 	before := len(f.sends)
 	if _, _, err := s.startInboxAgent(ctx, InboxAgentConfig{Enabled: true}, it, "AGY auto clamp fixture"); err != nil {

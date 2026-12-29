@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/modapi"
@@ -59,7 +60,7 @@ func TestInitialInboxCatchUp(t *testing.T) {
 			t.Fatalf("partial response for %s", q)
 		}
 	}
-	request[assistant.InboxItem](t, s, "POST", "/api/v1/inbox/"+last.ID+"/done", `{"done":true}`, "full", 200)
+	request[record.InboxItem](t, s, "POST", "/api/v1/inbox/"+last.ID+"/done", `{"done":true}`, "full", 200)
 	collectFoldedTestItems(t, s, foldedTestItem("new arrival", connectorwire.TierAction, at.Add(time.Minute)))
 	follow := get("&since=" + first.Cursor)
 	if follow.Partial || !follow.Delta || len(follow.Items) != 13 {

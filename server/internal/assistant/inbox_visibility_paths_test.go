@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -178,7 +179,7 @@ func TestInboxVisibilitySettlementVetoBeforeHistoryAndModel(t *testing.T) {
 func TestInboxVisibilityFolderToolFiltersPrivateMetadata(t *testing.T) {
 	h := newInboxHub(t)
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.Visibility = visibilityTestConfig() })
-	newRow := func(id, chat, title, sender string, persistent bool) *InboxItem {
+	newRow := func(id, chat, title, sender string, persistent bool) *record.InboxItem {
 		it := actionItem(id, time.Now())
 		it.Source = "lark"
 		it.Lark.FeedID = chat

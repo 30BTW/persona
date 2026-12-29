@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/externalbinding/externalbindingadapt"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -151,7 +152,7 @@ func TestLarkbridgeStandaloneWatchMatchesAndBypassesTierNoise(t *testing.T) {
 		Thread: noiseChatID, Kind: "group",
 		Tags: []connector.Tag{{Key: connector.TagChat, Value: noiseChatID, Name: "Ops Noise Group"}},
 	})
-	seedItems(t, base, assistant.InboxItem{
+	seedItems(t, base, record.InboxItem{
 		ID: "lb-noise-1", Source: "larkbridge", Kind: "group", Tier: assistant.TierNoise,
 		TriagedAt: "lb_noise_cursor", TriageRev: 1, Last: "lb_noise_cursor",
 		Title: "Ops Noise Group", Preview: "Urgent deploy window opening", Sender: "Dave",

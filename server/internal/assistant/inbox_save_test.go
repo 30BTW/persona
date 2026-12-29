@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/db"
@@ -41,15 +42,15 @@ func (s *inboxBatchMemStore) PutInboxItems(ctx context.Context, rows []db.InboxR
 	return nil
 }
 
-func inboxSaveItems(n int) []*InboxItem {
-	items := make([]*InboxItem, n)
+func inboxSaveItems(n int) []*record.InboxItem {
+	items := make([]*record.InboxItem, n)
 	for i := range items {
-		items[i] = &InboxItem{ID: fmt.Sprintf("example:%d", i), Source: "example", Kind: "review_requested", Title: "示例", UpdatedAt: time.Now()}
+		items[i] = &record.InboxItem{ID: fmt.Sprintf("example:%d", i), Source: "example", Kind: "review_requested", Title: "示例", UpdatedAt: time.Now()}
 	}
 	return items
 }
 
-func registerInboxSaveItems(s *Service, items []*InboxItem) {
+func registerInboxSaveItems(s *Service, items []*record.InboxItem) {
 	s.inbox.Hold()
 	defer s.inbox.Release()
 	for _, it := range items {
@@ -81,7 +82,7 @@ func BenchmarkSaveInbox(b *testing.B) {
 		registerInboxSaveItems(s, items)
 		b.Run(fmt.Sprintf("n=%d", n), func(b *testing.B) {
 			for b.Loop() {
-				s.saveInbox(ctx, items)
+				s.inbox.Save(ctx, items)
 			}
 		})
 	}
@@ -108,7 +109,7 @@ func TestInboxSaveAfterTheWriterLeaseIsLost(t *testing.T) {
 	it := filingItem(h, "item")
 	filingConversation(h, it, "filing-session")
 	it.Agent.Pending, it.Agent.Wake = nil, false // it is owed nothing
-	if failed := s.saveInbox(ctx, []*InboxItem{it}); len(failed) != 0 {
+	if failed := s.inbox.Save(ctx, []*record.InboxItem{it}); len(failed) != 0 {
 		t.Fatalf("save with the lease: %v", failed)
 	}
 	row := func() (raw string) {
@@ -121,7 +122,7 @@ func TestInboxSaveAfterTheWriterLeaseIsLost(t *testing.T) {
 	if _, err := database.TakeoverManagerWriterLease(ctx, "arriving", time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.setInboxDone(ctx, it.ID, true, false); err != errInboxNotPersisted {
+	if _, err := s.setInboxDone(ctx, it.ID, true, false); err != ledger.ErrNotPersisted {
 		t.Errorf("filing without the lease: %v", err)
 	}
 	s.inbox.Hold()
@@ -129,7 +130,7 @@ func TestInboxSaveAfterTheWriterLeaseIsLost(t *testing.T) {
 	it.Title = "Changed"
 	s.inbox.Settle(w)
 	s.inbox.Release()
-	if failed := s.saveWrites(ctx, []*ledger.Write{w}, "a change"); !failed[it.ID] || !w.Undone() {
+	if failed := s.inbox.SaveWrites(ctx, []*ledger.Write{w}, "a change"); !failed[it.ID] || !w.Undone() {
 		t.Errorf("a change without the lease: failed %v, undone %v", failed, w.Undone())
 	}
 	s.deliverNotes(ctx, it)
@@ -146,7 +147,7 @@ func TestInboxSavesFilingsAndRoundsInterleave(t *testing.T) {
 	now := time.Now().Add(-time.Hour)
 	at := func(i, n int) connector.InboxThing {
 		x := thing(fmt.Sprintf("m%d", n), now.Add(time.Duration(n)*time.Second))
-		x.Thread, x.Tier = fmt.Sprintf("example-org/example-repo#%d", i), TierFYI
+		x.Thread, x.Tier = fmt.Sprintf("example-org/example-repo#%d", i), record.TierFYI
 		return x
 	}
 	first := make([]connector.InboxThing, threads)
@@ -155,7 +156,7 @@ func TestInboxSavesFilingsAndRoundsInterleave(t *testing.T) {
 	}
 	h, st, c := roundHub(t, false, first...)
 	h.round(t, roundPoll)
-	items := make([]*InboxItem, threads)
+	items := make([]*record.InboxItem, threads)
 	for i := range items {
 		items[i] = itemOf(h, "example", first[i].Thread)
 	}
@@ -177,7 +178,7 @@ func TestInboxSavesFilingsAndRoundsInterleave(t *testing.T) {
 			it.Summary = fmt.Sprintf("changed %d", n)
 			h.Service.inbox.Settle(w)
 			h.Service.inbox.Release()
-			h.Service.saveWrites(t.Context(), []*ledger.Write{w}, "a change")
+			h.Service.inbox.SaveWrites(t.Context(), []*ledger.Write{w}, "a change")
 		}
 	})
 	all.Go(func() {
@@ -211,7 +212,7 @@ func TestInboxSavesFilingsAndRoundsInterleave(t *testing.T) {
 	h.Service.inbox.Hold()
 	for id, it := range h.Service.inbox.look().Items() {
 		live[id] = string(mustJSON(it))
-		if h.Service.inbox.Held().Filing(id) {
+		if h.Service.inbox.look().Filing(id) {
 			t.Errorf("%s still has a filing under way", id)
 		}
 	}

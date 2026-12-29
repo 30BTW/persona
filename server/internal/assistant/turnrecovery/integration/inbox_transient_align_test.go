@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -538,14 +539,14 @@ func TestInboxLookingItemOwnedBySweepNotAgentsWork(t *testing.T) {
 		st.seedOrigin(t, "box", sid, assistant.OriginInbox, itemID)
 		st.seedInboxItem(t, map[string]any{
 			"id": itemID, "source": "lark", "kind": "dm", "title": "Active item",
-			"context": "hello", "tier": assistant.TierAction, "last": "m1",
+			"context": "hello", "tier": record.TierAction, "last": "m1",
 			"updated_at": now, "arrived_at": now,
 			"handling": map[string]any{
-				"owner": "ai", "state": assistant.HandlingLooking,
+				"owner": "ai", "state": record.HandlingLooking,
 				"machine_id": "box", "session_id": sid, "since": now,
 			},
 			"agent": map[string]any{
-				"state": assistant.AgentRunning, "machine_id": "box", "session_id": sid,
+				"state": record.AgentRunning, "machine_id": "box", "session_id": sid,
 				"of": "m1", "started_at": now,
 			},
 		})
@@ -576,14 +577,14 @@ func TestInboxLookingItemOwnedBySweepNotAgentsWork(t *testing.T) {
 		st.seedOrigin(t, "box", sid, assistant.OriginInbox, itemID)
 		st.seedInboxItem(t, map[string]any{
 			"id": itemID, "source": "lark", "kind": "dm", "title": "Active item",
-			"context": "hello", "tier": assistant.TierAction, "last": "m1",
+			"context": "hello", "tier": record.TierAction, "last": "m1",
 			"updated_at": now, "arrived_at": now,
 			"handling": map[string]any{
-				"owner": "ai", "state": assistant.HandlingLooking,
+				"owner": "ai", "state": record.HandlingLooking,
 				"machine_id": "box", "session_id": sid, "since": now,
 			},
 			"agent": map[string]any{
-				"state": assistant.AgentRunning, "machine_id": "box", "session_id": sid,
+				"state": record.AgentRunning, "machine_id": "box", "session_id": sid,
 				"of": "m1", "started_at": now,
 			},
 		})
@@ -623,8 +624,8 @@ func TestInboxTerminalDetachedAndDisabledRetireTransientWakes(t *testing.T) {
 				st.seedInboxItem(t, map[string]any{
 					"id": "lark:f1:closed", "source": "lark", "kind": "dm", "title": "Closed",
 					"done_at": doneAt, "done_by": "replied", "updated_at": now, "arrived_at": now,
-					"handling": map[string]any{"owner": "ai", "state": assistant.HandlingDone, "machine_id": "box", "session_id": "s-retire"},
-					"agent":    map[string]any{"state": assistant.AgentSkipped, "machine_id": "box", "session_id": "s-retire"},
+					"handling": map[string]any{"owner": "ai", "state": record.HandlingDone, "machine_id": "box", "session_id": "s-retire"},
+					"agent":    map[string]any{"state": record.AgentSkipped, "machine_id": "box", "session_id": "s-retire"},
 				})
 			},
 		},
@@ -649,8 +650,8 @@ func TestInboxTerminalDetachedAndDisabledRetireTransientWakes(t *testing.T) {
 				st.seedInboxItem(t, map[string]any{
 					"id": "lark:f1:done", "source": "lark", "kind": "dm", "title": "Settled",
 					"updated_at": now, "arrived_at": now,
-					"handling": map[string]any{"owner": "ai", "state": assistant.HandlingDone, "machine_id": "box", "session_id": "s-retire"},
-					"agent":    map[string]any{"state": assistant.AgentDrafted, "machine_id": "box", "session_id": "s-retire"},
+					"handling": map[string]any{"owner": "ai", "state": record.HandlingDone, "machine_id": "box", "session_id": "s-retire"},
+					"agent":    map[string]any{"state": record.AgentDrafted, "machine_id": "box", "session_id": "s-retire"},
 				})
 			},
 		},
@@ -662,8 +663,8 @@ func TestInboxTerminalDetachedAndDisabledRetireTransientWakes(t *testing.T) {
 				st.seedInboxItem(t, map[string]any{
 					"id": "lark:f1:detached", "source": "lark", "kind": "dm", "title": "Detached",
 					"updated_at": now, "arrived_at": now,
-					"handling": map[string]any{"owner": "ai", "state": assistant.HandlingLooking, "machine_id": "box", "session_id": "s-replacement"},
-					"agent":    map[string]any{"state": assistant.AgentRunning, "machine_id": "box", "session_id": "s-replacement", "lost": []string{"s-retire"}},
+					"handling": map[string]any{"owner": "ai", "state": record.HandlingLooking, "machine_id": "box", "session_id": "s-replacement"},
+					"agent":    map[string]any{"state": record.AgentRunning, "machine_id": "box", "session_id": "s-replacement", "lost": []string{"s-retire"}},
 				})
 			},
 		},
@@ -986,8 +987,8 @@ func TestInboxOwnerContinuedClosedItemRecoversWithAlignedModel(t *testing.T) {
 	st.seedInboxItem(t, map[string]any{
 		"id": itemID, "source": "lark", "kind": "dm", "title": "Already replied",
 		"done_at": doneAt, "done_by": "replied", "updated_at": now, "arrived_at": now,
-		"handling": map[string]any{"owner": "ai", "state": assistant.HandlingDone, "machine_id": "box", "session_id": sid},
-		"agent":    map[string]any{"state": assistant.AgentSkipped, "machine_id": "box", "session_id": sid},
+		"handling": map[string]any{"owner": "ai", "state": record.HandlingDone, "machine_id": "box", "session_id": sid},
+		"agent":    map[string]any{"state": record.AgentSkipped, "machine_id": "box", "session_id": sid},
 	})
 	seedInboxAgentBinding(t, st, assistantwire.ModelBinding{
 		Provider: "launcher.ark-plan",
@@ -1512,8 +1513,8 @@ func TestInboxBackfillMemoizesInboxConfigPerPass(t *testing.T) {
 		st.seedInboxItem(t, map[string]any{
 			"id": itemID, "source": "lark", "kind": "dm", "title": "Old closed",
 			"done_at": now.Add(-time.Hour), "done_by": "replied", "updated_at": now, "arrived_at": now,
-			"handling": map[string]any{"owner": "ai", "state": assistant.HandlingDone, "machine_id": "box", "session_id": sid},
-			"agent":    map[string]any{"state": assistant.AgentSkipped, "machine_id": "box", "session_id": sid},
+			"handling": map[string]any{"owner": "ai", "state": record.HandlingDone, "machine_id": "box", "session_id": sid},
+			"agent":    map[string]any{"state": record.AgentSkipped, "machine_id": "box", "session_id": sid},
 		})
 		sessions = append(sessions, inboxFailedSession(sid, itemID, "super-relay", "claude", "sonnet-5-5", errText, turnAt))
 	}

@@ -24,7 +24,7 @@ func TestInboxReplyApprovalStaleCleanupRemovesOnlyItsWarning(t *testing.T) {
 				base := "Original note\n" + explanation
 				s.inbox.Hold()
 				it.Suggestion.Note = base
-				it.Chain = []InboxChainEntry{{ID: "existing-check", Kind: ChainCheck, Text: explanation}}
+				it.Chain = []record.InboxChainEntry{{ID: "existing-check", Kind: ChainCheck, Text: explanation}}
 				if legacy {
 					legacyApprovalDraft(it)
 				}
@@ -104,7 +104,7 @@ func TestInboxReplyApprovalStaleCleanupFailureProtectsNotesAndChain(t *testing.T
 				reminderID := it.Chain[len(it.Chain)-1].ID
 				remaining := len(it.Chain) - 1
 				if legacy {
-					it.Agent.State = AgentSkipped
+					it.Agent.State = record.AgentSkipped
 				} else {
 					it.Suggestion.Version = 2
 				}
@@ -132,7 +132,7 @@ func TestInboxReplyApprovalStaleCleanupFailureProtectsNotesAndChain(t *testing.T
 						it.Suggestion.Note = "New explanation"
 					}
 				case "new chain":
-					it.Chain = append(it.Chain, InboxChainEntry{ID: "new-check", Kind: ChainCheck, Text: "A new check"})
+					it.Chain = append(it.Chain, record.InboxChainEntry{ID: "new-check", Kind: ChainCheck, Text: "A new check"})
 				}
 				newer, _ := json.Marshal(it)
 				s.inbox.Release()
@@ -178,8 +178,8 @@ func TestInboxReplyApprovalStaleCleanupSurvivesRestart(t *testing.T) {
 				t.Fatal(err)
 			}
 			now := time.Now().UTC()
-			it := &InboxItem{ID: "cleanup-restart", Source: "example", Tier: TierAction, Last: "a",
-				Suggestion: &InboxSuggestion{Version: 1, Kind: SuggestReply, Text: "Original draft",
+			it := &record.InboxItem{ID: "cleanup-restart", Source: "example", Tier: record.TierAction, Last: "a",
+				Suggestion: &record.InboxSuggestion{Version: 1, Kind: record.SuggestReply, Text: "Original draft",
 					Note: "Original note", At: now.Add(-5 * time.Hour)}}
 			if legacy {
 				legacyApprovalDraft(it)
@@ -200,7 +200,7 @@ func TestInboxReplyApprovalStaleCleanupSurvivesRestart(t *testing.T) {
 				t.Fatal("restart lost the reminder receipt")
 			}
 			if legacy {
-				recovered.Agent.State = AgentSkipped
+				recovered.Agent.State = record.AgentSkipped
 			} else {
 				recovered.Suggestion.Version = 2
 			}
@@ -248,10 +248,10 @@ func TestInboxReplyApprovalStaleCleanupPreservesUnownedText(t *testing.T) {
 			const note = "Original note\nAn older waiting-time explanation"
 			s.inbox.Hold()
 			it.Suggestion.Note = note
-			it.ReplyApproval = &inboxReplyApproval{Version: 0, Explanation: "An older waiting-time explanation",
+			it.ReplyApproval = &record.InboxReplyApproval{Version: 0, Explanation: "An older waiting-time explanation",
 				PreviousReason: it.Reason, Notified: true}
 			it.Urgent, it.Reason = true, it.ReplyApproval.Explanation
-			it.Chain = []InboxChainEntry{{ID: "existing-check", Kind: ChainCheck, Text: it.ReplyApproval.Explanation}}
+			it.Chain = []record.InboxChainEntry{{ID: "existing-check", Kind: ChainCheck, Text: it.ReplyApproval.Explanation}}
 			if legacy {
 				legacyApprovalDraft(it)
 			}
@@ -274,7 +274,7 @@ func TestInboxReplyApprovalStaleCleanupPreservesUnrelatedAgentNote(t *testing.T)
 	explanation := i18n.T(s.inbox.UserLang(), "assistant-commitments.approval_overdue", i18n.Args{"hours": 20})
 	note := "An earlier agent's note\n" + explanation
 	s.inbox.Hold()
-	it.Agent = &InboxAgent{State: AgentSkipped, Note: note}
+	it.Agent = &record.InboxAgent{State: record.AgentSkipped, Note: note}
 	s.inbox.Release()
 	s.checkInboxReplyApprovals(context.Background(), now)
 	s.inbox.Hold()

@@ -116,7 +116,7 @@ func (s *Service) completeQueuedInboxHandoff(ctx context.Context, in queuedInbox
 	if in.MarkDone && in.Version != "" {
 		filed := s.setInboxBulk(ctx, bulkDone, []inboxBulkTarget{{ID: in.Item, Version: in.Version}}, nil, time.Time{}, time.Now())
 		if len(filed.Failed) > 0 {
-			return errInboxNotPersisted
+			return ledger.ErrNotPersisted
 		}
 	}
 	return nil

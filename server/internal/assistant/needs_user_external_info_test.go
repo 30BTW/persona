@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/channel"
@@ -336,7 +337,7 @@ func TestInboxAndThreadAndPrereqSignalsWakeDuringNeedsUser(t *testing.T) {
 		beforeAgentSent := len(sentToAgent(f))
 
 		it := linkedItem(s, "lark:chat1:msg99", todo.ID, "msg99", "Collaborator confirmed rollout is approved", 1)
-		s.superviseInbox(ctx, []*InboxItem{it}, map[*InboxItem]bool{it: true})
+		s.superviseInbox(ctx, []*record.InboxItem{it}, map[*record.InboxItem]bool{it: true})
 
 		waitFor(t, "inbox external info wake", func() bool {
 			for _, n := range f.notices()[beforeNotices:] {
@@ -362,7 +363,7 @@ func TestInboxAndThreadAndPrereqSignalsWakeDuringNeedsUser(t *testing.T) {
 		s.inbox.Hold()
 		it.Source, it.Connector = "github", &InboxConnector{Thread: "example/app#12", URL: "https://github.com/example/app/pull/12"}
 		s.inbox.Release()
-		s.superviseInbox(context.Background(), []*InboxItem{it}, map[*InboxItem]bool{it: true})
+		s.superviseInbox(context.Background(), []*record.InboxItem{it}, map[*record.InboxItem]bool{it: true})
 		if got := pendingKinds(s, todo.ID); slices.ContainsFunc(got, func(k string) bool { return strings.HasPrefix(k, sigNeedsUserExternalInfo) }) {
 			t.Fatalf("a comment on another task's PR woke the needs_user supervisor: %v", got)
 		}

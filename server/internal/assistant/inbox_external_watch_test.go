@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/source"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 )
@@ -500,12 +502,12 @@ func TestInboxConnectorEventCarriesTheNewestMessageFullTextOnce(t *testing.T) {
 	long := strings.Repeat("status update, nothing to do yet. ", 8) + "Please review https://git.example.com/group/repo/-/merge_requests/1"
 	for _, lastText := range []string{long, ""} {
 		h := newInboxHub(t)
-		h.Service.inbox.externalCapture = true
+		h.Service.inbox.sources.Capture(true, source.EntityStates{})
 		thing := connector.InboxThing{Thread: "oc_example", Kind: KindGroup, Title: "Ops chat", Preview: clipRunesTo(long, 200),
 			LastText: lastText, Mentioned: true, Last: "om_1", At: time.Now(), Tags: []connector.Tag{{Key: connector.TagChat, Value: "oc_example"}}}
 		h.Service.inbox.Hold()
-		h.Service.inbox.applyConnector("larkx", "LarkX", []connector.InboxThing{thing}, time.Now())
-		it := h.Service.inbox.look().Items()[connectorInboxItemID("larkx", thing.Thread, thing.Last)]
+		h.Service.inbox.bare().ApplyConnector("larkx", "LarkX", []connector.InboxThing{thing}, time.Now())
+		it := h.Service.inbox.look().Items()[source.ItemID("larkx", thing.Thread, thing.Last)]
 		h.Service.inbox.Release()
 		if it == nil || len(it.CapturedMoves()) != 1 || it.CapturedMoves()[0].Body != lastText || it.CapturedMoves()[0].Summary != thing.Preview || !slices.Equal(it.CapturedMoves()[0].Mentions, []string{w.ExternalMentionMe}) {
 			t.Fatalf("item %+v; want one event with body %q, the preview as summary and the owner's mention", it, lastText)
@@ -519,20 +521,20 @@ func TestInboxConnectorEventCarriesTheNewestMessageFullTextOnce(t *testing.T) {
 // Kept full text never goes with another message's event or outlives a thing without last_text, for connector and
 // migrated things; it is folded to one line before it is cut, so blank lines do not push its words out.
 func TestInboxExternalUpdateSendsFullTextOnlyForItsOwnMessage(t *testing.T) {
-	fills := map[string]func(*InboxItem, connector.InboxThing){"connector": fillConnectorItem, "migrated": fillMigrated}
+	fills := map[string]func(*record.InboxItem, connector.InboxThing){"connector": source.FillConnector, "migrated": source.FillMigrated}
 	for name, fill := range fills {
-		it, extra := &InboxItem{ID: "larkx:oc_example:om_1", Source: "larkx"}, &connector.ThingExtra{}
+		it, extra := &record.InboxItem{ID: "larkx:oc_example:om_1", Source: "larkx"}, &connector.ThingExtra{}
 		fill(it, connector.InboxThing{Thread: "oc_example", Kind: KindGroup, Last: "om_2", Extra: extra, Mentioned: true,
-			LastText: strings.Repeat("\n", inboxLastTextMax) + "Please review it"})
-		if ev := inboxExternalUpdate(it); ev.Body != "Please review it" || ev.Kind != KindGroup || !slices.Equal(ev.Mentions, []string{w.ExternalMentionMe}) {
+			LastText: strings.Repeat("\n", source.LastTextMost) + "Please review it"})
+		if ev := source.Update(it); ev.Body != "Please review it" || ev.Kind != KindGroup || !slices.Equal(ev.Mentions, []string{w.ExternalMentionMe}) {
 			t.Fatalf("%s: event body %q, kind %q and mentions %q, want the newest message's full text, kind %q and the owner's mention", name, ev.Body, ev.Kind, ev.Mentions, KindGroup)
 		}
 		it.Last = "om_1"
-		if ev := inboxExternalUpdate(it); ev.Body != "" || len(ev.Mentions) != 0 {
+		if ev := source.Update(it); ev.Body != "" || len(ev.Mentions) != 0 {
 			t.Fatalf("%s: an event of the earlier message carried the newer message's text %q or mentions %q", name, ev.Body, ev.Mentions)
 		}
 		fill(it, connector.InboxThing{Thread: "oc_example", Kind: KindGroup, Last: "om_3", Extra: extra})
-		if ev := inboxExternalUpdate(it); it.NewestText() != "" || it.NewestMentionsOwner() || ev.Body != "" || len(ev.Mentions) != 0 {
+		if ev := source.Update(it); it.NewestText() != "" || it.NewestMentionsOwner() || ev.Body != "" || len(ev.Mentions) != 0 {
 			t.Fatalf("%s: a thing without last_text or mentioned kept %q and sent %q with mentions %q", name, it.NewestText(), ev.Body, ev.Mentions)
 		}
 	}
