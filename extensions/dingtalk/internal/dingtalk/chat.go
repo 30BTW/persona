@@ -134,6 +134,10 @@ func (b *Bot) forward(ctx context.Context, c *api.Client, gen uint64, m api.Mess
 	if empty(msg) || b.opt.Hub == nil {
 		return true
 	}
+	// isGenOwner after compose confirmed the sender is still the paired owner on this generation; attest that to
+	// the hub, which only runs commands and answers cards for an attested owner.
+	owner := true
+	msg.Owner = &owner
 	if err := b.opt.Hub.Receive(ctx, msg); err != nil {
 		if ctx.Err() != nil {
 			return false

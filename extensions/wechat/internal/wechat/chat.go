@@ -81,6 +81,10 @@ func (b *Bot) handle(ctx context.Context, c *ilink.Client, creds ilink.Credentia
 		log.Printf("wechat: no hub to hand the message to")
 		return
 	}
+	// The sender was compared with the bound user above and the binding rechecked after composing; attest that
+	// verification to the hub, which only runs commands and answers cards for an attested owner.
+	owner := true
+	msg.Owner = &owner
 	if err := b.opt.Hub.Receive(ctx, msg); err != nil {
 		if ctx.Err() != nil || !b.isBoundClient(c, creds) {
 			return
