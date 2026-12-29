@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -17,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexask"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
@@ -75,6 +75,7 @@ type codexCard struct {
 	ask      *transcript.CodexAsk
 	approval *screen.CodexApprovalDialog
 	desktop  *codexSource
+	main     *codexConn
 }
 
 type codexCards struct {
@@ -153,68 +154,11 @@ func (n *Node) syncCodexCards(ctx context.Context) {
 	factWire, _ := json.Marshal(facts)
 	now := time.Now()
 	n.cx.mu.Lock()
-	var list []proto.Interaction
-	var ids []string
-	var skipIDs []proto.CodexQuestionID
-	var occurrences []string
-	var outsideAsks map[string]string
-	for _, ix := range cards {
-		if _, gone := n.cx.dismissed[ix.ID]; gone {
-			codexask.TouchDismissed(n.cx.dismissed, ix.ID, now) // still asked: still the computer's
-			continue
-		}
-		if n.cx.holds.Active(ix.ID, now) {
-			continue
-		}
-		list = append(list, ix)
-		ids = append(ids, ix.ID)
-		occurrence := ix.ID + "\x00" + ix.CreatedAt.UTC().Format(time.RFC3339Nano)
-		if ix.QuestionSourceUnavailable {
-			occurrence += ":unavailable"
-		}
-		if ix.TerminalOnly {
-			occurrence += ":terminal"
-		}
-		if skippable[ix.ID] {
-			skipIDs = append(skipIDs, proto.CodexQuestionID(ix.ID))
-			occurrence += ":skippable"
-		}
-		occurrences = append(occurrences, occurrence)
-		if strings.HasPrefix(ix.ID, outsideAskPrefix) {
-			if outsideAsks == nil {
-				outsideAsks = map[string]string{}
-			}
-			outsideAsks[ix.SessionID] = ix.ID
-		}
-	}
-	sort.Strings(ids)
-	sort.Strings(occurrences)
-	key := strings.Join(occurrences, ",") + ":" + shortHash(string(factWire))
+	list, skipIDs, sent, key, outsideAsks := codexask.Publishable(cards, skippable, factWire, now, n.cx.dismissed, &n.cx.holds, outsideAskPrefix)
 	changed := key != n.cx.sentOccurrences || (len(facts) > 0 || slices.ContainsFunc(list, proto.Interaction.IsNativeCodexQuestion)) && time.Since(n.cx.lastNativePublish) > time.Minute
-	n.cx.sent = strings.Join(ids, ",")
-	outsideAskAdded := false
-	for sid := range outsideAsks {
-		if n.cx.outsideAsks[sid] == "" {
-			outsideAskAdded = true
-			break
-		}
-	}
-	outsideAskRemoved := false
-	for sid := range n.cx.outsideAsks {
-		if outsideAsks[sid] == "" {
-			outsideAskRemoved = true
-			break
-		}
-	}
-	outsideAskChanged := !maps.Equal(n.cx.outsideAsks, outsideAsks)
-	if outsideAskAdded && outsideAskRemoved {
-		// Keep removed sessions approvable until codex.interactions withdraws their cards below.
-		merged := maps.Clone(n.cx.outsideAsks)
-		maps.Copy(merged, outsideAsks)
-		n.cx.outsideAsks = merged
-	} else if !outsideAskRemoved {
-		n.cx.outsideAsks = outsideAsks
-	}
+	n.cx.sent = sent
+	during, outsideAskAdded, outsideAskRemoved, outsideAskChanged := codexask.OutsideTransition(n.cx.outsideAsks, outsideAsks)
+	n.cx.outsideAsks = during
 	n.cx.mu.Unlock()
 	if outsideAskAdded {
 		// Flush sessions.changed (Approve = true) onto the wire before codex.interactions so clients never see a new
@@ -258,10 +202,19 @@ func (n *Node) codexCardsNow(ctx context.Context, only string) []codexCard {
 			agents[id] = codexAgent{kind: a.Agent, pane: a.PaneID, cwd: a.Cwd, pid: a.ForegroundPID, readDialog: codexDialogDue(a)}
 		}
 	}
+	// A main chat owns a private app-server. Its async messages are in
+	// the rollout even when item/completed only carries the display text.
+	n.mu.Lock()
+	for id, p := range n.processes.Active() {
+		if (only == "" || only == id) && p.mainCodexQuestions() != nil {
+			agents[id] = codexAgent{kind: "codex", cwd: p.cwd, main: p.cx}
+		}
+	}
+	n.mu.Unlock()
 	for id, a := range agents {
 		// A joined thread's app-server hands Persona its approvals and overlay questions itself (codex_remote_asks.go):
 		// only its async questions, which are messages rather than requests, are read here.
-		a.joined = n.codexJoined(id)
+		a.joined = a.main != nil || n.codexJoined(id)
 		agents[id] = a
 	}
 	desktop := n.desktopCodexAskSources(only)
@@ -274,6 +227,17 @@ func (n *Node) codexCardsNow(ctx context.Context, only string) []codexCard {
 				continue
 			}
 			a.cwd = row.Cwd
+		}
+		if a.main != nil {
+			open, read := n.cx.readAsks(id, n.ownTranscriptPath(id), true)
+			for _, ask := range open {
+				if ix, ok := nodeassistant.MainCodexQuestion(ask, id, a.cwd, time.Now()); ok {
+					ix.SessionTitle = n.assistantTitle(id, a.cwd)
+					ix.QuestionSourceUnavailable = !read
+					out = append(out, codexCard{ix: ix, ask: &ask, main: a.main})
+				}
+			}
+			continue
 		}
 		path, title := n.codexPath(id), n.codexTitle(id)
 		if a.kind == traexAgent {
@@ -371,6 +335,7 @@ func (n *Node) desktopCodexAskSources(only string) map[string]codexSource {
 }
 
 type codexAgent struct {
+	main            *codexConn
 	kind, pane, cwd string
 	pid             int
 	readDialog      bool
@@ -692,43 +657,60 @@ func (n *Node) codexAnswerAtDelivery(ctx context.Context, session, id string, cr
 	} else {
 		defer n.execution().Writes().Take(session)()
 	}
+	if r.Dismiss && createdAt.IsZero() {
+		n.cx.dismiss(session, id)
+		return nil
+	}
 	var card *codexCard
-	if !createdAt.IsZero() {
-		for _, c := range n.codexCardsNow(ctx, session) {
-			if c.ix.ID == id {
-				if c.ix.CreatedAt.Equal(createdAt) {
-					card = &c
-				}
-				break
+	for _, c := range n.codexCardsNow(ctx, session) {
+		if c.ix.ID == id {
+			if createdAt.IsZero() || c.ix.CreatedAt.Equal(createdAt) {
+				card = &c
 			}
+			break
 		}
-		if card == nil {
-			if waitUntilIdle && strings.HasPrefix(id, "cxq_") && n.nativeQuestionReadUnknown(ctx, session) {
+	}
+	if card == nil {
+		if waitUntilIdle && !createdAt.IsZero() {
+			if strings.HasPrefix(id, "cxq_") && n.nativeQuestionReadUnknown(ctx, session) {
 				return codexAnswerWaiting("The question source is temporarily unavailable.", "transcript_unavailable")
 			}
-			if waitUntilIdle {
-				return refusal(proto.CodexAnswerGone, "The Agent has ended or the question is no longer open.", nil)
-			}
-			return refusal(screen.PromptChanged, "Codex 已经不在等这个回答了（可能在电脑上答过了，或者这一轮被中断了），这次什么都没输入。", nil)
+			return refusal(proto.CodexAnswerGone, "The Agent has ended or the question is no longer open.", nil)
 		}
+		return refusal(screen.PromptChanged, "Codex 已经不在等这个回答了（可能在电脑上答过了，或者这一轮被中断了），这次什么都没输入。", nil)
 	}
 	if r.Dismiss {
 		n.cx.dismiss(session, id)
 		return nil
 	}
-	if card == nil {
-		for _, c := range n.codexCardsNow(ctx, session) {
-			if c.ix.ID == id {
-				card = &c
-				break
-			}
-		}
-	}
-	if card == nil {
-		return refusal(screen.PromptChanged, "Codex 已经不在等这个回答了（可能在电脑上答过了，或者这一轮被中断了），这次什么都没输入。", nil)
-	}
 	if card.ix.QuestionSourceUnavailable {
 		return codexAnswerWaiting("The question source is temporarily unavailable.", "transcript_unavailable")
+	}
+	if c := card.main; c != nil {
+		tail := n.cx.tail(session, n.ownTranscriptPath(session))
+		n.mu.Lock()
+		current := n.processes.Session(session).mainCodexQuestions()
+		n.mu.Unlock()
+		if tail == nil || c != current || n.checkLiveAssistantDir(c.p) != nil {
+			return refusal(proto.CodexAnswerGone, "This conversation is no longer available.", nil)
+		}
+		return nodeassistant.DeliverMainCodexReply(ctx, card.ix, r, codexPoll, func(visit func(*transcript.CodexAsks)) bool {
+			tail.mu.Lock()
+			defer tail.mu.Unlock()
+			if !tail.read() {
+				return false
+			}
+			visit(&tail.asks)
+			return true
+		}, func(ctx context.Context, msg string) error {
+			c.mu.Lock()
+			waiting := len(c.asks) != 0
+			c.mu.Unlock()
+			if waiting || c.p.compactionInProgress() || n.steerBlocked(session) && c.turn() != "" {
+				return codexAnswerWaiting("The conversation is busy.", "native_unavailable")
+			}
+			return c.deliver(ctx, "", msg, nil)
+		})
 	}
 	var err error
 	target := codexask.DispatchRoute(
