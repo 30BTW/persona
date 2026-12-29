@@ -37,7 +37,7 @@ func (h *Hub) changelogDeps() updateprogram.ChangelogDeps {
 		DataDir:     func() string { return h.cfg.dir },
 		History:     func() *update.DeploymentFiles { return &h.changelog.history },
 		Summary: func(path string, count int, start bool, generate func(context.Context) (assistantwire.ChangelogSummaryDraft, error)) (assistantwire.ChangelogSummaryDraft, bool) {
-			return h.changelog.summaries.Lookup(path, count, start, h.deployCtx, generate)
+			return h.changelog.summaries.Lookup(path, count, start, h.deployCtx, generate, h.logf)
 		},
 		Summarize: func(ctx context.Context, input assistantwire.ChangelogSummaryInput) (assistantwire.ChangelogSummaryDraft, error) {
 			return buswire.Call(ctx, h.managerCaller(h.defaultOwner(ctx)), assistantwire.ChangelogSummaryMethod, input)

@@ -4,7 +4,9 @@ package assistant
 
 import (
 	"encoding/json"
+	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/ai"
@@ -12,11 +14,13 @@ import (
 	"github.com/nwverse/persona/server/internal/changelogwire"
 )
 
+const changelogModelReply = `{"highlights":[{"title":"New view","description":"Find your settings faster.","pr_number":12}]}`
+
 func TestChangelogSummaryModelLanguages(t *testing.T) {
 	for _, locale := range []string{"en", "zh-Hans", "ja"} {
 		t.Run(locale, func(t *testing.T) {
 			f := newFakeHub()
-			f.replies = []string{`{"highlights":[{"title":"New view","description":"Find your settings faster.","pr_number":12}]}`}
+			f.replies = []string{"Here are the highlights.\n```json\n" + changelogModelReply + "\n```\nReady to show."}
 			s := newTestService(t, f)
 			if err := s.store().PutSetting(t.Context(), agentCommunicationKey, true); err != nil {
 				t.Fatal(err)
@@ -51,18 +55,61 @@ func TestChangelogSummaryModelLanguages(t *testing.T) {
 	}
 }
 
-func TestChangelogSummaryUnavailableAndInvalidJSON(t *testing.T) {
+func TestChangelogSummaryUnavailableModel(t *testing.T) {
 	f := newFakeHub()
 	f.ownModels = true
 	s := newTestService(t, f)
 	if _, err := s.summarizeChangelog(t.Context(), assistantwire.ChangelogSummaryInput{}); !ai.IsNotConfigured(err) {
 		t.Fatalf("unconfigured model error = %v", err)
 	}
-	f = newFakeHub()
-	f.replies = []string{"not JSON"}
-	s = newTestService(t, f)
-	if _, err := s.summarizeChangelog(t.Context(), assistantwire.ChangelogSummaryInput{}); err == nil {
-		t.Fatal("accepted malformed model output")
+}
+
+func TestChangelogSummaryRejectsInvalidJSON(t *testing.T) {
+	for name, reply := range map[string]string{
+		"no object":      "No highlights available.",
+		"unterminated":   "```json\n" + `{"highlights":[{"title":"View` + "\n```",
+		"invalid syntax": `{"highlights":[,]}`,
+		"wrong type":     `{"highlights":[{"title":"New view","description":false}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeHub()
+			f.replies = []string{reply}
+			s := newTestService(t, f)
+			draft, err := s.summarizeChangelog(t.Context(), assistantwire.ChangelogSummaryInput{})
+			if err == nil || len(draft.Highlights) != 0 || len(f.modelCalls()) != 1 {
+				t.Fatalf("draft = %+v, error = %v, calls = %d", draft, err, len(f.modelCalls()))
+			}
+		})
+	}
+}
+
+func TestChangelogSummaryRetriesTruncatedJSON(t *testing.T) {
+	const partial = `{"highlights":[{"title":"New`
+	for _, tc := range []struct {
+		name, reply, stop string
+	}{
+		{"recovered", changelogModelReply, "end_turn"},
+		{"still truncated", partial, "max_tokens"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeHub()
+			f.replies = []string{partial, tc.reply}
+			f.answers = []fakeAnswer{{stop: "max_tokens"}, {stop: tc.stop}}
+			s := newTestService(t, f)
+			draft, err := s.summarizeChangelog(t.Context(), assistantwire.ChangelogSummaryInput{})
+			if calls := len(f.modelCalls()); calls != 2 {
+				t.Fatalf("calls = %d, want 2, error = %v", calls, err)
+			}
+			if tc.stop == "max_tokens" {
+				if !errors.Is(err, ai.ErrTruncated) || !strings.Contains(err.Error(), "max_tokens 4800") || len(draft.Highlights) != 0 {
+					t.Fatalf("draft = %+v, error = %v, want ErrTruncated after doubled budget", draft, err)
+				}
+				return
+			}
+			if err != nil || len(draft.Highlights) != 1 || draft.Highlights[0].PRNumber != 12 {
+				t.Fatalf("draft after retry = %+v, error = %v", draft, err)
+			}
+		})
 	}
 }
 

@@ -151,7 +151,7 @@ func TestChangelogSummaryCacheLookupNilSummarize(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var cache ChangelogSummaryCache
 
-		draft, pending := cache.Lookup(path, 2, true, context.Background(), nil)
+		draft, pending := cache.Lookup(path, 2, true, context.Background(), nil, nil)
 		if pending || len(draft.Highlights) != 0 {
 			t.Fatalf("Lookup with nil summarize = (%+v, %t), want empty and pending=false", draft, pending)
 		}
@@ -162,14 +162,14 @@ func TestChangelogSummaryCacheLookupNilSummarize(t *testing.T) {
 			return assistantwire.ChangelogSummaryDraft{
 				Highlights: []assistantwire.ChangelogHighlightDraft{{Title: "Faster startup", Description: "Reduced initial work."}},
 			}, nil
-		})
+		}, nil)
 		if !pending {
 			t.Fatal("expected subsequent Lookup with valid summarize to start work")
 		}
 		<-called
 		synctest.Wait()
 
-		got, stillPending := cache.Lookup(path, 2, false, context.Background(), nil)
+		got, stillPending := cache.Lookup(path, 2, false, context.Background(), nil, nil)
 		if stillPending || len(got.Highlights) != 1 {
 			t.Fatalf("post-generate Lookup = (%+v, %t), want 1 cached highlight and pending=false", got, stillPending)
 		}
@@ -192,7 +192,7 @@ func TestChangelogSummaryCacheRetryCapEviction(t *testing.T) {
 
 		cache.generate(context.Background(), target, 1, func(context.Context) (assistantwire.ChangelogSummaryDraft, error) {
 			return assistantwire.ChangelogSummaryDraft{}, errors.New("boom")
-		})
+		}, nil)
 
 		cache.mu.Lock()
 		defer cache.mu.Unlock()
@@ -217,7 +217,7 @@ func TestChangelogSummaryCacheRetryCapEviction(t *testing.T) {
 
 		cache.generate(context.Background(), fresh, 1, func(context.Context) (assistantwire.ChangelogSummaryDraft, error) {
 			return assistantwire.ChangelogSummaryDraft{}, errors.New("boom")
-		})
+		}, nil)
 
 		cache.mu.Lock()
 		defer cache.mu.Unlock()
@@ -250,7 +250,7 @@ func TestChangelogSummaryCacheRetryCapEviction(t *testing.T) {
 
 		cache.generate(context.Background(), fresh, 1, func(context.Context) (assistantwire.ChangelogSummaryDraft, error) {
 			return assistantwire.ChangelogSummaryDraft{}, errors.New("boom")
-		})
+		}, nil)
 
 		cache.mu.Lock()
 		defer cache.mu.Unlock()
@@ -264,4 +264,66 @@ func TestChangelogSummaryCacheRetryCapEviction(t *testing.T) {
 			t.Fatalf("fresh key %q was not recorded in retry map", fresh)
 		}
 	})
+}
+
+func TestChangelogSummaryCacheNormalizesMinorFormatting(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "summary.json")
+	var draft assistantwire.ChangelogSummaryDraft
+	for i := range 9 {
+		draft.Highlights = append(draft.Highlights, assistantwire.ChangelogHighlightDraft{
+			Title: fmt.Sprintf("Highlight %d", i+1), Description: "Easier access to your settings.",
+		})
+	}
+	draft.Highlights[0].Description = "Easier access\nto your settings."
+	draft.Highlights[1].Description = "Easier access\r\nto your settings."
+	synctest.Test(t, func(t *testing.T) {
+		var cache ChangelogSummaryCache
+		_, pending := cache.Lookup(path, 10, true, t.Context(), func(context.Context) (assistantwire.ChangelogSummaryDraft, error) {
+			return draft, nil
+		}, nil)
+		if !pending {
+			t.Fatal("cold cache did not start generation")
+		}
+		synctest.Wait()
+		var restarted ChangelogSummaryCache
+		got, pending := restarted.Lookup(path, 10, false, t.Context(), nil, nil)
+		if pending || len(got.Highlights) != 8 {
+			t.Fatalf("normalized disk cache = %+v, pending = %t", got, pending)
+		}
+		for i, h := range got.Highlights {
+			if h.Title != draft.Highlights[i].Title || h.Description != "Easier access to your settings." {
+				t.Errorf("highlight %d = %+v", i, h)
+			}
+		}
+	})
+}
+
+func TestChangelogDraftValidationKeepsSafetyLimits(t *testing.T) {
+	for _, tc := range []struct {
+		name, title, description, want string
+	}{
+		{"blank title", "  ", "New controls.", "empty_title"},
+		{"blank description", "Controls", " \n ", "empty_description"},
+		{"duplicate", " SEARCH ", "Search again.", "duplicate_title"},
+		{"long title", strings.Repeat("x", 101), "New controls.", "title_too_long"},
+		{"long description", "Controls", strings.Repeat("x", 321), "description_too_long"},
+		{"title line break", "New\ncontrols", "New controls.", "title_control_character"},
+		{"null after line wrap", "Controls", "New\ncontrols\x00.", "description_control_character"},
+		{"extra line breaks", "Controls", "New\ncontrols\nhere.", "description_control_character"},
+		{"tab in description", "Controls", "New\tcontrols.", "description_control_character"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			draft := assistantwire.ChangelogSummaryDraft{Highlights: []assistantwire.ChangelogHighlightDraft{
+				{Title: "Search", Description: "Find changes faster."},
+				{Title: tc.title, Description: tc.description},
+			}}
+			if got := changelogDraftProblem(normalizeChangelogDraft(draft), 4); got != tc.want {
+				t.Errorf("validation reason = %q, want %q", got, tc.want)
+			}
+		})
+	}
+	draft := assistantwire.ChangelogSummaryDraft{Highlights: make([]assistantwire.ChangelogHighlightDraft, 10)}
+	if got := changelogDraftProblem(normalizeChangelogDraft(draft), 10); got != "too_many_highlights" {
+		t.Errorf("validation reason for ten highlights = %q", got)
+	}
 }

@@ -29,18 +29,13 @@ func (s *Service) summarizeChangelog(ctx context.Context, input assistantwire.Ch
 		return draft, err
 	}
 	lang := i18n.Resolve(input.Locale).Or(i18n.Fallback)
-	reply, err := s.models().PurposeModel(purposeTriage).Chat(ctx, ai.Request{
-		System:    prompts.RenderChangelogSummary(prompts.ChangelogSummary{Language: string(lang), LanguageName: lang.Name()}),
-		Messages:  []ai.Message{{Role: ai.RoleUser, Content: string(data)}},
-		MaxTokens: 2400, BoundOutput: true, DisableThinking: true,
-	})
-	if err != nil {
-		return draft, err
-	}
-	if reply.Truncated {
-		return draft, ai.ErrTruncated
-	}
-	if err := json.Unmarshal([]byte(reply.Text), &draft); err != nil {
+	if err := s.models().PurposeModel(purposeTriage).JSONRequest(ctx, ai.Request{
+		System:          prompts.RenderChangelogSummary(prompts.ChangelogSummary{Language: string(lang), LanguageName: lang.Name()}),
+		Messages:        []ai.Message{{Role: ai.RoleUser, Content: string(data)}},
+		MaxTokens:       2400,
+		BoundOutput:     true,
+		DisableThinking: true,
+	}, &draft); err != nil {
 		return assistantwire.ChangelogSummaryDraft{}, err
 	}
 	return draft, nil

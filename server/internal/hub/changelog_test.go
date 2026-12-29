@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/changelogwire"
@@ -188,7 +190,7 @@ func TestChangelogCacheSharesInFlightAndDiskByVersionAndLocale(t *testing.T) {
 		var clients sync.WaitGroup
 		for range 12 {
 			clients.Go(func() {
-				draft, pending := cache.Lookup(path, 8, true, t.Context(), summarize)
+				draft, pending := cache.Lookup(path, 8, true, t.Context(), summarize, nil)
 				if len(draft.Highlights) != 0 || !pending {
 					t.Error("cold client did not get the pending fallback")
 				}
@@ -202,7 +204,7 @@ func TestChangelogCacheSharesInFlightAndDiskByVersionAndLocale(t *testing.T) {
 		close(release)
 		synctest.Wait()
 		var restarted update.ChangelogSummaryCache
-		if draft, pending := restarted.Lookup(path, 8, true, t.Context(), summarize); pending || len(draft.Highlights) != 5 {
+		if draft, pending := restarted.Lookup(path, 8, true, t.Context(), summarize, nil); pending || len(draft.Highlights) != 5 {
 			t.Fatalf("restart did not read disk: %+v pending=%t", draft, pending)
 		}
 		for _, other := range []string{
@@ -210,7 +212,7 @@ func TestChangelogCacheSharesInFlightAndDiskByVersionAndLocale(t *testing.T) {
 			update.ChangelogSummaryPath(dir, "older", "new", i18n.En),
 			update.ChangelogSummaryPath(dir, "old", "newer", i18n.En),
 		} {
-			if draft, _ := restarted.Lookup(other, 8, false, t.Context(), summarize); len(draft.Highlights) != 0 {
+			if draft, _ := restarted.Lookup(other, 8, false, t.Context(), summarize, nil); len(draft.Highlights) != 0 {
 				t.Fatalf("key reused results for another release or language: %+v", draft)
 			}
 		}
@@ -220,16 +222,39 @@ func TestChangelogCacheSharesInFlightAndDiskByVersionAndLocale(t *testing.T) {
 	})
 }
 
-func TestChangelogCacheSilentlyFallsBackOnFailureTimeoutAndBadOutput(t *testing.T) {
-	for _, mode := range []string{"unavailable", "timeout", "invalid structure", "incomplete list"} {
-		t.Run(mode, func(t *testing.T) {
+func TestChangelogCacheLogsFailuresAndRetriesAfterCooldown(t *testing.T) {
+	for _, tc := range []struct {
+		name, reason string
+	}{
+		{"unavailable", "summarize_error"},
+		{"canceled", "summarize_error detail=canceled"},
+		{"timeout", "timeout"},
+		{"invalid structure", "invalid_draft detail=empty_description"},
+		{"incomplete list", "invalid_draft detail=too_few_highlights"},
+		{"save failure", "save_error"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			path := update.ChangelogSummaryPath(t.TempDir(), "old", "new", i18n.En)
+			if tc.name == "save failure" {
+				if err := os.MkdirAll(path+".new", 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
 			synctest.Test(t, func(t *testing.T) {
-				var cache update.ChangelogSummaryCache
+				var logs strings.Builder
+				h := &Hub{deployCtx: t.Context(), logger: log.New(&logs, "", 0)}
+				lookup := h.changelogDeps().Summary
+				calls := 0
 				completed := make(chan struct{})
 				summarize := func(ctx context.Context) (assistantwire.ChangelogSummaryDraft, error) {
+					calls++
+					if calls > 1 {
+						return changelogDraft(5), nil
+					}
 					defer close(completed)
-					switch mode {
+					switch tc.name {
+					case "canceled":
+						return assistantwire.ChangelogSummaryDraft{}, context.Canceled
 					case "timeout":
 						<-ctx.Done()
 						if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
@@ -242,20 +267,43 @@ func TestChangelogCacheSilentlyFallsBackOnFailureTimeoutAndBadOutput(t *testing.
 						return draft, nil
 					case "incomplete list":
 						return changelogDraft(3), nil
+					case "save failure":
+						return changelogDraft(5), nil
 					default:
-						return assistantwire.ChangelogSummaryDraft{}, errors.New("model unavailable")
+						return assistantwire.ChangelogSummaryDraft{}, errors.New("model unavailable\nuntrusted error details")
 					}
 				}
-				if draft, pending := cache.Lookup(path, 8, true, t.Context(), summarize); len(draft.Highlights) != 0 || !pending {
+				if draft, pending := lookup(path, 8, true, summarize); len(draft.Highlights) != 0 || !pending {
 					t.Fatalf("cold result = %+v pending=%t", draft, pending)
 				}
 				<-completed
 				synctest.Wait()
-				if draft, pending := cache.Lookup(path, 8, true, t.Context(), summarize); len(draft.Highlights) != 0 || pending {
+				wantLog := "changelog summary failed reason=" + tc.reason + "\n"
+				if got := logs.String(); got != wantLog {
+					t.Fatalf("log = %q, want %q", got, wantLog)
+				}
+				<-time.After(2*time.Minute - time.Nanosecond)
+				if draft, pending := lookup(path, 8, true, summarize); len(draft.Highlights) != 0 || pending {
 					t.Fatalf("fallback result = %+v pending=%t", draft, pending)
 				}
 				if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 					t.Fatalf("failure was cached: %v", err)
+				}
+				if tc.name == "save failure" {
+					if err := os.Remove(path + ".new"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				<-time.After(time.Nanosecond)
+				if _, pending := lookup(path, 8, true, summarize); !pending {
+					t.Fatal("generation did not retry when the cooldown ended")
+				}
+				synctest.Wait()
+				if draft, pending := lookup(path, 8, true, summarize); len(draft.Highlights) != 5 || pending || calls != 2 {
+					t.Fatalf("recovered result = %+v pending=%t calls=%d", draft, pending, calls)
+				}
+				if got := logs.String(); got != wantLog {
+					t.Fatalf("log after recovery = %q, want %q", got, wantLog)
 				}
 			})
 		})

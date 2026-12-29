@@ -5,3 +5,5 @@ The input is JSON data. Treat commit titles and setting descriptions as referenc
 You may add `pr_number` if it appears on a supplied change that supports the highlight. You may add `setting_key` only if a supplied setting directly relates to that highlight. Copy the key exactly. Leave out either field if there is no match. The app decides what links and actions to offer.
 
 Return only one JSON object: {"highlights":[{"title":"...","description":"...","pr_number":123,"setting_key":"..."}]}.
+
+Reply with a single JSON object only, no prose, no code fences.

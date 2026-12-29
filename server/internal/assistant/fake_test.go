@@ -1836,7 +1836,7 @@ func (f *fakeHub) fakeModel(t testing.TB) {
 			reply, fail = f.lessons, f.lessons == ""
 		case strings.HasPrefix(in.System, dispatchReuse):
 			reply = cmp.Or(f.dispatchMatch, `{"candidate":0}`)
-		case strings.HasSuffix(strings.TrimSpace(in.System), jsonOnly):
+		case strings.HasSuffix(strings.TrimSpace(in.System), jsonOnly) && !strings.HasPrefix(in.System, "Write the What's New highlights"):
 			f.judged++
 			f.judgeAsked = append(f.judgeAsked, user)
 			reply, fail, delay, judgeBy = f.judge, f.judge == "", f.judgeDelay, f.judgeBy
