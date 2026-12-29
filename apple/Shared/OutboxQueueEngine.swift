@@ -342,27 +342,67 @@ nonisolated enum OutboxQueueEngine {
         }
     }
 
-    /// Off-main actor that loads and saves a `StateCache` snapshot with monotonic revision protection,
+    /// Off-main actor that loads and saves a snapshot with monotonic revision protection,
     /// guaranteeing an older encode never overwrites a newer snapshot on disk.
+    ///
+    /// Pass `durable: true` (or explicit `folder` + `legacyFolder`) to store in `LocalStateStore`
+    /// (`Application Support/persona-local-state/`) and migrate any existing file from `Caches/state/` once on load.
     actor RevisionFile<Value: Codable & Sendable> {
         private let stateName: String
         private let folder: URL?
+        private let legacyFolder: URL?
         private var written = 0
 
-        init(stateName: String, folder: URL? = nil) {
+        init(stateName: String, folder: URL? = nil, durable: Bool = false, legacyFolder: URL? = nil) {
             self.stateName = stateName
-            self.folder = folder
+            if let folder {
+                self.folder = folder
+                self.legacyFolder = legacyFolder
+            } else if durable {
+                self.folder = LocalStateStore.defaultDirectory()
+                self.legacyFolder = legacyFolder ?? StateCache.defaultDirectory()
+            } else {
+                self.folder = nil
+                self.legacyFolder = legacyFolder
+            }
+        }
+
+        private var hasDistinctLegacyFolder: Bool {
+            guard let legacyFolder else { return false }
+            let targetPath = (folder ?? StateCache.defaultDirectory())?.standardizedFileURL.path
+            return targetPath != legacyFolder.standardizedFileURL.path
         }
 
         func load(default fallback: Value) -> Value {
-            StateCache.load(stateName, as: Value.self, in: folder) ?? fallback
+            if let existing = StateCache.load(stateName, as: Value.self, in: folder) {
+                removeLegacyFileIfDistinct()
+                return existing
+            }
+            if hasDistinctLegacyFolder, let legacyFolder,
+               let legacy = StateCache.load(stateName, as: Value.self, in: legacyFolder) {
+                if let data = try? JSON.encoder.encode(legacy),
+                   StateCache.saveEncodedNow(stateName, data: data, in: folder) {
+                    removeLegacyFileIfDistinct()
+                }
+                return legacy
+            }
+            return fallback
         }
 
         /// Writes `value` only if `revision` is strictly greater than the last written revision.
         func save(_ value: Value, revision: Int) {
             guard revision > written else { return }
             written = revision
-            StateCache.saveNow(stateName, value, in: folder)
+            guard let data = try? JSON.encoder.encode(value) else { return }
+            if StateCache.saveEncodedNow(stateName, data: data, in: folder) {
+                removeLegacyFileIfDistinct()
+            }
+        }
+
+        private func removeLegacyFileIfDistinct() {
+            guard hasDistinctLegacyFolder, let legacyFolder,
+                  let legacyURL = StateCache.fileURL(stateName, in: legacyFolder) else { return }
+            try? FileManager.default.removeItem(at: legacyURL)
         }
     }
 

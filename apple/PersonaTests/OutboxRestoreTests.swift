@@ -1,4 +1,5 @@
 import Foundation
+import PersonaWire
 import Testing
 @testable import Persona
 
@@ -129,6 +130,25 @@ struct OutboxRestoreTests {
     /// Longer ago than a sent message ever waits for its copy: it had its copy or gave up then.
     @Test func aSentMessageFromLongAgoDoesNotComeBack() async throws {
         #expect(try await relaunched(with: [message(.sent, age: AppModel.sentWait + 60)]).isEmpty)
+    }
+
+    @Test func defaultDurableOutboxSurvivesClearingPageStateCache() async throws {
+        let p = message(.waiting)
+        let before = AppModel()
+        before.chat(key).pending = [p]
+        before.writeOutbox()
+        await CacheWrites.drain()
+
+        // Clearing Settings > Storage > Page State must preserve unsent outbox entries in LocalStateStore
+        await StorageUsage.clear(.pageState)
+        await CacheWrites.drain()
+
+        let after = AppModel()
+        after.restoreOutbox()
+        #expect(after.chat(key).pending.contains(where: { $0.id == p.id && $0.text == p.text && $0.state == .waiting }))
+
+        LocalStateStore.remove("outbox")
+        await CacheWrites.drain()
     }
 }
 

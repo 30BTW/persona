@@ -27,7 +27,7 @@ nonisolated struct ExportMessage: Identifiable, Equatable, Sendable {
     static let limit = ForwardMessage.limit
 }
 
-/// Client-local preferences for Export Image (#26837), stored in `UserDefaults` without adding Settings rows.
+/// Client-local preferences for Export Image (#26837), stored in `LocalStateStore` (durable Application Support) without adding Settings rows.
 nonisolated struct ExportPreferences: Codable, Equatable, Hashable, Sendable {
     static let storageKey = "chatExport.preferences.v1"
     static let maxCustomTerms = 50
@@ -155,33 +155,49 @@ nonisolated struct ExportPreferences: Codable, Equatable, Hashable, Sendable {
 
     static let cacheName = "chat-export-preferences"
 
-    static func load(from defaults: UserDefaults = .standard, folder: URL? = nil) -> ExportPreferences {
-        StateCacheMigration.loadOrMigrate(
-            cacheName: cacheName,
+    static func load(
+        from defaults: UserDefaults = .standard,
+        folder: URL? = nil,
+        legacyCacheFolder: URL? = nil
+    ) -> ExportPreferences {
+        LocalStateStore.loadOrMigrate(
+            name: cacheName,
             as: ExportPreferences.self,
             legacyKeys: [storageKey],
             defaults: defaults,
             folder: folder,
+            legacyCacheFolder: legacyCacheFolder,
             legacyDecoder: JSON.plainDecoder
         ) ?? .default
     }
 
-    static func save(_ preferences: ExportPreferences, to defaults: UserDefaults = .standard, folder: URL? = nil) {
-        StateCacheMigration.save(
+    static func save(
+        _ preferences: ExportPreferences,
+        to defaults: UserDefaults = .standard,
+        folder: URL? = nil,
+        legacyCacheFolder: URL? = nil
+    ) {
+        LocalStateStore.save(
             preferences,
-            cacheName: cacheName,
+            name: cacheName,
             legacyKeys: [storageKey],
             defaults: defaults,
-            folder: folder
+            folder: folder,
+            legacyCacheFolder: legacyCacheFolder
         )
     }
 
-    static func reset(in defaults: UserDefaults = .standard, folder: URL? = nil) {
-        StateCacheMigration.remove(
-            cacheName: cacheName,
+    static func reset(
+        in defaults: UserDefaults = .standard,
+        folder: URL? = nil,
+        legacyCacheFolder: URL? = nil
+    ) {
+        LocalStateStore.remove(
+            name: cacheName,
             legacyKeys: [storageKey],
             defaults: defaults,
-            folder: folder
+            folder: folder,
+            legacyCacheFolder: legacyCacheFolder
         )
     }
 }

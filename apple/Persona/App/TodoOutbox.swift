@@ -462,9 +462,8 @@ final class TodoOutbox {
         sendOne(entries[i])
     }
 
-    /// New To-Do reopened with what a refused one said (the toast's Edit); the sheet takes it (`tookDraft`).
+    /// New To-Do reopened with what a refused one said (the toast's Edit).
     func edit(_ draft: Draft) { self.draft = draft }
-    func tookDraft() { draft = nil }
 
     /// The hub answered read `read` of the list, which has landed: the writes it shows are let go, a new to-do nobody
     /// knew it made is found in it, and the writes whose window ended go, those that could not reach it again.
@@ -889,13 +888,18 @@ final class TodoOutbox {
     }
 }
 
-/// The outbox's file (StateCache `todo-outbox`), backed by `OutboxQueueEngine.RevisionFile`.
+/// The outbox's file (`LocalStateStore` `todo-outbox`), backed by `OutboxQueueEngine.RevisionFile`.
 nonisolated struct TodoOutboxFile: Sendable {
     static let shared = TodoOutboxFile()
     private let file: OutboxQueueEngine.RevisionFile<[TodoOutbox.Entry]>
 
-    init(folder: URL? = nil) {
-        file = OutboxQueueEngine.RevisionFile(stateName: TodoOutbox.stateName, folder: folder)
+    init(folder: URL? = nil, legacyFolder: URL? = nil) {
+        file = OutboxQueueEngine.RevisionFile(
+            stateName: TodoOutbox.stateName,
+            folder: folder,
+            durable: folder == nil,
+            legacyFolder: legacyFolder
+        )
     }
 
     func load() async -> [TodoOutbox.Entry] { await file.load(default: []) }

@@ -40,23 +40,48 @@ nonisolated struct HeldRetryOffer: Hashable, Codable, Sendable {
 
     static let name = "held-retry-receipts"
 
-    static func read(in folder: URL?, defaults: UserDefaults = .standard) -> Set<Self> {
-        StateCacheMigration.loadOrMigrate(
-            cacheName: name,
+    static func read(
+        in folder: URL?,
+        defaults: UserDefaults = .standard,
+        legacyCacheFolder: URL? = nil
+    ) -> Set<Self> {
+        LocalStateStore.loadOrMigrate(
+            name: name,
             as: Set<Self>.self,
             legacyKeys: folder == nil ? [name] : [],
             defaults: defaults,
             folder: folder,
+            legacyCacheFolder: legacyCacheFolder,
             legacyDecoder: JSON.plainDecoder
         ) ?? []
     }
 
-    static func save(_ receipts: Set<Self>, in folder: URL?, defaults: UserDefaults = .standard) {
+    static func save(
+        _ receipts: Set<Self>,
+        in folder: URL?,
+        defaults: UserDefaults = .standard,
+        legacyCacheFolder: URL? = nil
+    ) {
         let legacy = folder == nil ? [name] : []
         if receipts.isEmpty {
-            StateCacheMigration.remove(cacheName: name, legacyKeys: legacy, defaults: defaults, folder: folder, synchronous: folder != nil)
+            LocalStateStore.remove(
+                name: name,
+                legacyKeys: legacy,
+                defaults: defaults,
+                folder: folder,
+                legacyCacheFolder: legacyCacheFolder,
+                synchronous: folder != nil
+            )
         } else {
-            StateCacheMigration.save(receipts, cacheName: name, legacyKeys: legacy, defaults: defaults, folder: folder, synchronous: folder != nil)
+            LocalStateStore.save(
+                receipts,
+                name: name,
+                legacyKeys: legacy,
+                defaults: defaults,
+                folder: folder,
+                legacyCacheFolder: legacyCacheFolder,
+                synchronous: folder != nil
+            )
         }
     }
 }

@@ -44,8 +44,8 @@ struct InboxHandOffMemory {
     /// A damaged memory cannot authorize a one-tap send to the default target.
     func readEntries() throws -> [Entry] {
         do {
-            return try StateCacheMigration.loadOrMigrateThrowing(
-                cacheName: name,
+            return try LocalStateStore.loadOrMigrateThrowing(
+                name: name,
                 as: [Entry].self,
                 legacyKeys: [name],
                 defaults: defaults,
@@ -59,8 +59,8 @@ struct InboxHandOffMemory {
 
     /// Latest first, one per source.
     var entries: [Entry] {
-        StateCacheMigration.loadOrMigrate(
-            cacheName: name,
+        LocalStateStore.loadOrMigrate(
+            name: name,
             as: [Entry].self,
             legacyKeys: [name],
             defaults: defaults,
@@ -73,7 +73,7 @@ struct InboxHandOffMemory {
     func remember(_ key: String, target: InboxHandOffModel.Target) {
         var list = entries.filter { $0.source != key }
         list.insert(Entry(source: key, target: target.stored), at: 0)
-        StateCacheMigration.save(Array(list.prefix(Self.limit)), cacheName: name, legacyKeys: [name], defaults: defaults)
+        LocalStateStore.save(Array(list.prefix(Self.limit)), name: name, legacyKeys: [name], defaults: defaults)
     }
 
     /// The remembered target while it is still there. A remembered Agent no longer listed resolves to the main chat
@@ -103,6 +103,6 @@ struct InboxHandOffMemory {
     /// A group that is gone forgets where its items went.
     static func forget(group: String, defaults: UserDefaults = .standard) {
         let key = PinsStore.name(base, group)
-        StateCacheMigration.remove(cacheName: key, legacyKeys: [key], defaults: defaults)
+        LocalStateStore.remove(name: key, legacyKeys: [key], defaults: defaults)
     }
 }

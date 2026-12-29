@@ -250,6 +250,47 @@ struct OutboxQueueEngineTests {
         #expect(await file.load(default: []) == ["saved-1"])
     }
 
+    @Test func revisionFileMigratesLegacyStateCacheFileIntoDurableFolderAndSurvivesPageStateClear() async throws {
+        let durableFolder = FileManager.default.temporaryDirectory.appending(path: "outbox-rev-durable-\(UUID().uuidString)")
+        let legacyFolder = FileManager.default.temporaryDirectory.appending(path: "outbox-rev-legacy-\(UUID().uuidString)")
+        defer {
+            try? FileManager.default.removeItem(at: durableFolder)
+            try? FileManager.default.removeItem(at: legacyFolder)
+        }
+
+        // Seed legacy Caches/state JSON in the existing format
+        StateCache.saveNow("engine-migrate", ["pending-1", "pending-2"], in: legacyFolder)
+
+        // RevisionFile loads from legacy folder, writes durable copy, and removes legacy file
+        let file = OutboxQueueEngine.RevisionFile<[String]>(
+            stateName: "engine-migrate",
+            folder: durableFolder,
+            legacyFolder: legacyFolder
+        )
+        #expect(await file.load(default: []) == ["pending-1", "pending-2"])
+        #expect(StateCache.load("engine-migrate", as: [String].self, in: durableFolder) == ["pending-1", "pending-2"])
+        #expect(StateCache.load("engine-migrate", as: [String].self, in: legacyFolder) == nil)
+
+        // TodoOutboxFile default durable instance survives StorageUsage.clear(.pageState)
+        let durableTodoFile = TodoOutboxFile()
+        let savedExisting = await durableTodoFile.load()
+        let entry = TodoOutbox.Entry(
+            id: UUID(),
+            hub: "g",
+            todo: "todo-durable-\(UUID().uuidString)",
+            manager: nil,
+            write: .done(true),
+            made: Date(timeIntervalSince1970: 1_800_000_000),
+            due: Date(timeIntervalSince1970: 1_800_000_000),
+            base: nil
+        )
+        await durableTodoFile.save([entry], number: 1)
+        await StorageUsage.clear(.pageState)
+        let reloaded = await TodoOutboxFile().load()
+        #expect(reloaded.map(\.id) == [entry.id])
+        await durableTodoFile.save(savedExisting, number: 2)
+    }
+
     // MARK: - Wake timer
 
     @Test func wakeTimerFiresOnceAndSkipsDuplicateTarget() async throws {

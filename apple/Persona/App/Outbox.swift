@@ -421,7 +421,7 @@ extension AppModel {
     /// The first dispatch and debounced saves must reach disk in order, even for a large outbox.
     func writeOutbox() {
         let list = Set(chats.keys).union(echoed.keys).flatMap { key in outboxMessages(key).map { OutboxEntry(key: key, message: $0) } }
-        StateCache.saveIfChanged(Self.outboxName, list, in: stateFolder)
+        LocalStateStore.saveIfChanged(Self.outboxName, list, in: stateFolder)
     }
 
     /// At launch: what was still going out comes back as waiting (a resend carries the same id, so one that did
@@ -430,7 +430,7 @@ extension AppModel {
     /// (#1455). One whose copy is already in the chat's cache does not come back: copies are looked for only among
     /// the items that arrive from now on, and it showed twice until its wait ran out.
     func restoreOutbox() {
-        for e in StateCache.load(Self.outboxName, as: [OutboxEntry].self, in: stateFolder) ?? [] {
+        for e in LocalStateStore.loadMigratingFromStateCache(Self.outboxName, as: [OutboxEntry].self, in: stateFolder) ?? [] {
             guard !isDeletedConversation(e.key) else { continue }
             var msg = e.message
             switch msg.state {

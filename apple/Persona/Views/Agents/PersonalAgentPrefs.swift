@@ -224,8 +224,8 @@ final class PersonalAgentPrefsStore {
         lastConfirmed = cached
         cachedOwner = defaults.pref(Self.cachedOwnerPref)
         hasUnownedCache = saved != nil && cachedOwner == nil
-        if let decoded = StateCacheMigration.loadOrMigrate(
-            cacheName: Self.legacyMigrationCacheName,
+        if let decoded = LocalStateStore.loadOrMigrate(
+            name: Self.legacyMigrationCacheName,
             as: PersonalAgentPrefs.self,
             legacyKeys: [Self.legacyMigrationKey],
             defaults: defaults,
@@ -234,15 +234,15 @@ final class PersonalAgentPrefsStore {
             legacyMigrationCache = decoded
         } else if hasUnownedCache, let saved {
             legacyMigrationCache = saved
-            StateCacheMigration.save(
+            LocalStateStore.save(
                 saved,
-                cacheName: Self.legacyMigrationCacheName,
+                name: Self.legacyMigrationCacheName,
                 legacyKeys: [Self.legacyMigrationKey],
                 defaults: defaults
             )
         }
-        if let decoded = StateCacheMigration.loadOrMigrate(
-            cacheName: Self.localPrefsByOwnerCacheName,
+        if let decoded = LocalStateStore.loadOrMigrate(
+            name: Self.localPrefsByOwnerCacheName,
             as: [String: PersonalAgentPrefs].self,
             legacyKeys: [Self.localPrefsByOwnerKey],
             defaults: defaults,
@@ -265,9 +265,9 @@ final class PersonalAgentPrefsStore {
 
     private func persistLocalPrefs(_ p: PersonalAgentPrefs, for hub: HubKey) {
         localPrefsByOwner[hub.ownerKey] = p
-        StateCacheMigration.save(
+        LocalStateStore.save(
             localPrefsByOwner,
-            cacheName: Self.localPrefsByOwnerCacheName,
+            name: Self.localPrefsByOwnerCacheName,
             legacyKeys: [Self.localPrefsByOwnerKey],
             defaults: defaults
         )
@@ -345,7 +345,11 @@ final class PersonalAgentPrefsStore {
                 cache(local, owner: hub)
             } else if let migrated = legacyMigrationCache {
                 legacyMigrationCache = nil
-                defaults.removeObject(forKey: Self.legacyMigrationKey)
+                LocalStateStore.remove(
+                    name: Self.legacyMigrationCacheName,
+                    legacyKeys: [Self.legacyMigrationKey],
+                    defaults: defaults
+                )
                 persistLocalPrefs(migrated, for: hub)
                 lastConfirmed = migrated
                 cache(migrated, owner: hub)

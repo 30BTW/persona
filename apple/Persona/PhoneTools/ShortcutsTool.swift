@@ -87,24 +87,35 @@ enum ShortcutsTool {
         static let key = "phoneShortcuts.allowed"
         static let cacheName = "phone-shortcuts-allowed"
 
-        static func load(defaults: UserDefaults = .standard, folder: URL? = nil) -> [Allowed] {
-            StateCacheMigration.loadOrMigrate(
-                cacheName: cacheName,
+        static func load(
+            defaults: UserDefaults = .standard,
+            folder: URL? = nil,
+            legacyCacheFolder: URL? = nil
+        ) -> [Allowed] {
+            LocalStateStore.loadOrMigrate(
+                name: cacheName,
                 as: [Allowed].self,
                 legacyKeys: [key],
                 defaults: defaults,
                 folder: folder,
+                legacyCacheFolder: legacyCacheFolder,
                 legacyDecoder: JSON.plainDecoder
             ) ?? []
         }
 
-        static func save(_ list: [Allowed], defaults: UserDefaults = .standard, folder: URL? = nil) {
-            StateCacheMigration.save(
+        static func save(
+            _ list: [Allowed],
+            defaults: UserDefaults = .standard,
+            folder: URL? = nil,
+            legacyCacheFolder: URL? = nil
+        ) {
+            LocalStateStore.save(
                 list,
-                cacheName: cacheName,
+                name: cacheName,
                 legacyKeys: [key],
                 defaults: defaults,
-                folder: folder
+                folder: folder,
+                legacyCacheFolder: legacyCacheFolder
             )
         }
 
