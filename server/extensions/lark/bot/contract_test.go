@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -92,7 +93,7 @@ func TestPressChatVerification(t *testing.T) {
 	}
 }
 
-func TestOverRemovesCardButtons(t *testing.T) {
+func TestOverAnswersToastWithoutReplacingCard(t *testing.T) {
 	feishu := newFeishuFake(t)
 	host := &pressHost{result: wire.ChannelPressResult{Status: wire.ChannelPressStatusOver, Text: "answered elsewhere"}}
 	s := buildService(t, feishu, newFakeRecords(), host)
@@ -106,21 +107,43 @@ func TestOverRemovesCardButtons(t *testing.T) {
 	}
 	var ack struct {
 		Toast map[string]string `json:"toast"`
-		Card  struct {
-			Data json.RawMessage `json:"data"`
-		} `json:"card"`
+		Card  json.RawMessage   `json:"card"`
 	}
 	if err := json.Unmarshal(data, &ack); err != nil {
 		t.Fatal(err)
 	}
-	if len(ack.Card.Data) == 0 {
-		t.Fatalf("ack must carry the replacement card: %s", data)
+	if ack.Toast["content"] != "answered elsewhere" {
+		t.Fatalf("toast must carry the host's ending text: %s", data)
 	}
-	if strings.Contains(string(ack.Card.Data), `"tag":"button"`) {
-		t.Fatalf("replacement card still has buttons: %s", ack.Card.Data)
+	// The callback has no card body and the send receipt stores no text. Replacing the card with the
+	// short ending phrase would discard the question and race the hub's authoritative channel.edit.
+	if len(ack.Card) != 0 {
+		t.Fatalf("over must not replace the card without its body, got %s", data)
 	}
-	if !strings.Contains(string(ack.Card.Data), "answered elsewhere") {
-		t.Fatalf("card text not updated: %s", ack.Card.Data)
+}
+
+// The hub ends the question through channel.edit with the ending plus the original question body
+// (channelpace.takeDown). The edit keeps that body and removes the buttons.
+func TestEditKeepsQuestionBodyAndRemovesButtons(t *testing.T) {
+	feishu := newFeishuFake(t)
+	s := buildService(t, feishu, newFakeRecords(), &fakeHost{})
+	res, err := s.send(context.Background(), askParams("ref-edit-keeps-body"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended := "The question ended.\n\nquestion"
+	if err := s.edit(context.Background(), wire.ChannelEditParams{MessageID: res.MessageID, Text: ended}); err != nil {
+		t.Fatal(err)
+	}
+	ups := feishu.updates()
+	if len(ups) != 1 || ups[0].method != http.MethodPatch {
+		t.Fatalf("want one card PATCH, got %+v", ups)
+	}
+	if !strings.Contains(ups[0].content, "question") {
+		t.Fatalf("ended card must keep the original question body: %s", ups[0].content)
+	}
+	if strings.Contains(ups[0].content, `"tag":"button"`) {
+		t.Fatalf("ended card must not keep buttons: %s", ups[0].content)
 	}
 }
 
@@ -243,29 +266,30 @@ func TestEditWithoutIndexFailsClosed(t *testing.T) {
 	}
 }
 
-func TestTopicReplyStaysInThread(t *testing.T) {
+// TestReplyDoesNotNeedMessageReadPermission covers an app granted send scopes only. Replying to a
+// normal message and to a topic message must both succeed without GET /im/v1/messages/:id, and the
+// reply body must not carry reply_in_thread: Feishu keeps a reply in an existing topic by default
+// (documented behavior, not verified against the real platform).
+func TestReplyDoesNotNeedMessageReadPermission(t *testing.T) {
 	feishu := newFeishuFake(t)
-	feishu.threads["om_topic"] = "ot_1"
 	s := buildService(t, feishu, newFakeRecords(), &fakeHost{})
-	p := sendParams("ref-topic", "answer", "om_topic")
-	if _, err := s.send(context.Background(), p); err != nil {
-		t.Fatal(err)
-	}
-	if len(feishu.replyCalls) != 1 {
-		t.Fatalf("replies = %d", len(feishu.replyCalls))
-	}
-	if got, _ := feishu.replyCalls[0].body["reply_in_thread"].(bool); !got {
-		t.Fatalf("topic reply must set reply_in_thread=true: %+v", feishu.replyCalls[0].body)
+
+	for _, anchor := range []string{"om_plain", "om_topic"} {
+		if _, err := s.send(context.Background(), sendParams("ref-reply-"+anchor, "answer", anchor)); err != nil {
+			t.Fatalf("reply to %s must not depend on message-read permission: %v", anchor, err)
+		}
 	}
 
-	// A normal anchor keeps the prior behavior.
-	feishu2 := newFeishuFake(t)
-	s2 := buildService(t, feishu2, newFakeRecords(), &fakeHost{})
-	if _, err := s2.send(context.Background(), sendParams("ref-normal", "answer", "om_plain")); err != nil {
-		t.Fatal(err)
+	if len(feishu.replyCalls) != 2 {
+		t.Fatalf("reply calls = %d, want 2 (normal and topic anchor)", len(feishu.replyCalls))
 	}
-	if got, _ := feishu2.replyCalls[0].body["reply_in_thread"].(bool); got {
-		t.Fatalf("normal reply must not enter a thread: %+v", feishu2.replyCalls[0].body)
+	for i, call := range feishu.replyCalls {
+		if _, sent := call.body["reply_in_thread"]; sent {
+			t.Fatalf("reply %d must omit reply_in_thread so the platform default applies: %+v", i, call.body)
+		}
+	}
+	if reads := feishu.messageReadCalls(); reads != 0 {
+		t.Fatalf("message-read calls = %d, want 0 during every reply", reads)
 	}
 }
 
@@ -282,7 +306,6 @@ func TestCompletedRefReplayMakesNoPlatformRequest(t *testing.T) {
 	feishu := newFeishuFake(t)
 	s := buildService(t, feishu, newFakeRecords(), &fakeHost{})
 	p := sendParams("ref-replay-done", "body", "om_topic")
-	feishu.threads["om_topic"] = "ot_1"
 	if _, err := s.send(context.Background(), p); err != nil {
 		t.Fatal(err)
 	}
@@ -297,7 +320,7 @@ func TestCompletedRefReplayMakesNoPlatformRequest(t *testing.T) {
 	if sends2 != 0 || replies2 != 1 {
 		t.Fatalf("replay made new requests send=%d reply=%d", sends2, replies2)
 	}
-	if got := feishu.threadLookups(); got != 1 {
-		t.Fatalf("thread lookup calls = %d, want 1 (none on replay)", got)
+	if reads := feishu.messageReadCalls(); reads != 0 {
+		t.Fatalf("message-read calls = %d, want 0 on both first send and replay", reads)
 	}
 }

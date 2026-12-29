@@ -146,8 +146,8 @@ type feishuFake struct {
 	failImageSend bool
 	failCardSend  bool
 	uploadFail    bool
-	threads       map[string]string
-	threadGets    int
+	// messageReads counts GET /im/v1/messages/:id. The default app has send scopes only, so reads are denied.
+	messageReads int
 }
 
 type sendCallRecord struct {
@@ -164,7 +164,7 @@ type updateCallRecord struct {
 
 func newFeishuFake(t *testing.T) *feishuFake {
 	t.Helper()
-	f := &feishuFake{t: t, sendMode: "ok", uuidSeen: map[string]string{}, threads: map[string]string{}}
+	f := &feishuFake{t: t, sendMode: "ok", uuidSeen: map[string]string{}}
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("/open-apis/auth/v3/tenant_access_token/internal", func(w http.ResponseWriter, r *http.Request) {
@@ -234,13 +234,14 @@ func newFeishuFake(t *testing.T) *feishuFake {
 	mux.HandleFunc("/open-apis/im/v1/messages", handleSend)
 	mux.HandleFunc("/open-apis/im/v1/messages/", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
-			id := strings.TrimPrefix(r.URL.Path, "/open-apis/im/v1/messages/")
 			f.mu.Lock()
-			f.threadGets++
-			threadID := f.threads[id]
+			f.messageReads++
 			f.mu.Unlock()
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = io.WriteString(w, `{"code":0,"data":{"items":[{"thread_id":"`+threadID+`"}]}}`)
+			// The paired app is granted send scopes only (im:message:send_as_bot); reading a message
+			// needs im:message:readonly and must never be required to reply.
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = io.WriteString(w, `{"code":99991672,"msg":"no permission to read message"}`)
 			return
 		}
 		if r.Method == http.MethodPatch || r.Method == http.MethodPut {
@@ -321,10 +322,10 @@ func (f *feishuFake) distinctUUIDs() int {
 	return len(f.uuidSeen)
 }
 
-func (f *feishuFake) threadLookups() int {
+func (f *feishuFake) messageReadCalls() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.threadGets
+	return f.messageReads
 }
 
 func (f *feishuFake) dedupCount() int {

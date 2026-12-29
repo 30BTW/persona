@@ -140,13 +140,11 @@ func (s *Service) handleCardAction(ctx context.Context, payload []byte) ([]byte,
 		if strings.TrimSpace(res.Text) == "" {
 			text = s.message("card_ended")
 		}
-		// Answer the card callback with the button-free card in the same response: Feishu's window is
-		// about 3s and a follow-up PATCH can exceed it after the host's wait.
-		card, err := renderCard(text, nil)
-		if err != nil {
-			return toast("info", text), nil
-		}
-		return toastWithCard("info", text, card), nil
+		// The callback carries no card body and the send receipt stores no text, so the plugin cannot
+		// rebuild the question. Return the hint as a toast only; the hub's channel.edit replaces the
+		// card authoritatively with the ending plus the original question and removes the buttons.
+		// This mirrors the built-in botcard's toast-only answer when it has no card occurrence.
+		return toast("info", text), nil
 	case wire.ChannelPressStatusRefused:
 		// Keep the armed confirmation and the buttons; the host says this press did not count.
 		return toast("warning", text), nil
@@ -227,16 +225,5 @@ func toast(kind, content string) []byte {
 	raw, _ := json.Marshal(map[string]any{
 		"toast": map[string]string{"type": kind, "content": content},
 	})
-	return raw
-}
-
-// toastWithCard answers a card callback with both a toast and the replacement card (CardPayload "raw"),
-// mirroring the built-in botcard.CardResponse encoding.
-func toastWithCard(kind, content, cardJSON string) []byte {
-	resp := map[string]any{"toast": map[string]string{"type": kind, "content": content}}
-	if cardJSON != "" {
-		resp["card"] = map[string]any{"type": "raw", "data": json.RawMessage(cardJSON)}
-	}
-	raw, _ := json.Marshal(resp)
 	return raw
 }
