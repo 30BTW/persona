@@ -99,8 +99,8 @@ func TestCheckGitRangeDiffFlags(t *testing.T) {
 		{"origin/main..old", "origin/main..new"},
 		{"--dual-color", "--creation-factor=60", "A...B"},
 		{"--creation-factor", "60", "--left-only", "A..B", "C..D"},
-		{"--no-dual-color", "--diff-merges", "remerge", "--remerge-diff", "A...B"},
-		{"--diff-merges=remerge", "A...B", "--", "src"},
+		{"--no-dual-color", "--diff-merges", "first-parent", "A...B"},
+		{"--diff-merges=combined", "A...B", "--", "src"},
 	}
 	for _, args := range allowed {
 		if !CheckGitLogShowDiff("range-diff", args, allowSafe, allowSafe) {
@@ -118,6 +118,11 @@ func TestCheckGitRangeDiffFlags(t *testing.T) {
 		{"range-diff", []string{"--creation-factor"}},
 		{"range-diff", []string{"--diff-merges"}},
 		{"range-diff", []string{"--diff-merges=", "A...B"}},
+		{"range-diff", []string{"--remerge-diff", "A...B"}},
+		{"range-diff", []string{"--diff-merges=remerge", "A...B"}},
+		{"range-diff", []string{"--diff-merges", "remerge", "A...B"}},
+		{"range-diff", []string{"--diff-merges=r", "A...B"}},
+		{"range-diff", []string{"--diff-merges", "r", "A...B"}},
 		{"range-diff", []string{"A...B", "--", ".env"}},
 		{"diff", []string{"--dual-color", "HEAD"}},
 		{"diff", []string{"--creation-factor=60", "HEAD"}},
