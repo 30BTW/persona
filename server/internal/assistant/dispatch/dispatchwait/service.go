@@ -119,7 +119,7 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (*RegisterR
 				Code: CodeWaiting, Record: stored}, nil
 		}
 		obs.ReadAt = s.nowOr(obs.ReadAt)
-		res, err := s.applyObservation(ctx, stored, obs, "", now, true)
+		res, err := s.applyObservation(ctx, stored, obs, "", now)
 		if err != nil {
 			return nil, err
 		}
@@ -201,7 +201,7 @@ func (s *Service) Resume(ctx context.Context, ev Event) (*ResumeResult, error) {
 		}
 	}
 	eventID := firstNonEmpty(string(ev.SourceEventID), wakeEventID(rec, obs))
-	res, err := s.applyObservation(ctx, rec, obs, eventID, now, false)
+	res, err := s.applyObservation(ctx, rec, obs, eventID, now)
 	if err != nil {
 		return nil, err
 	}
@@ -223,8 +223,8 @@ func mapWakeEventID(r *RegisterResult) EventID {
 
 // applyObservation evaluates and commits the transition atomically against the live store record so concurrent
 // non-terminal updates (cursor advances, baseline establishment, read faults) cannot drop a satisfied wake.
-// isRegisterRead permits the first read to establish the baseline without treating that baseline as a change.
-func (s *Service) applyObservation(ctx context.Context, rec *Record, obs Observation, eventID string, now time.Time, isRegisterRead bool) (*RegisterResult, error) {
+// The first observation carrying a value establishes an unset baseline without treating that baseline as a change.
+func (s *Service) applyObservation(ctx context.Context, rec *Record, obs Observation, eventID string, now time.Time) (*RegisterResult, error) {
 	obs.ReadAt = s.nowOr(obs.ReadAt)
 	var hit bool
 	updated, changed, err := s.store.UpdateCAS(ctx, rec.Key, time.Time{}, func(cur *Record) (bool, error) {
@@ -233,8 +233,9 @@ func (s *Service) applyObservation(ctx context.Context, rec *Record, obs Observa
 			return false, nil
 		}
 		baseline := cur.BaselineValue
-		// The first register read establishes the baseline when the request supplied none.
-		establishBaseline := isRegisterRead && baseline == ""
+		// The first observation with a value establishes the baseline when none was supplied at
+		// registration (including after a transient register read fault or reader-less registration).
+		establishBaseline := baseline == "" && obs.Value != ""
 		satisfied := Evaluate(cur.Condition, baseline, obs)
 		if establishBaseline && cur.Condition.Trigger == TriggerChanged && !obs.Changed {
 			satisfied = false
@@ -372,7 +373,7 @@ func (s *Service) Recover(ctx context.Context) ([]*Wake, error) {
 			continue
 		}
 		obs.ReadAt = s.nowOr(obs.ReadAt)
-		res, err := s.applyObservation(ctx, rec, obs, wakeEventID(rec, obs), now, false)
+		res, err := s.applyObservation(ctx, rec, obs, wakeEventID(rec, obs), now)
 		if err != nil {
 			return wakes, err
 		}
