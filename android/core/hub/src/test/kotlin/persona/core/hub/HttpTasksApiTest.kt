@@ -586,7 +586,7 @@ class HttpTasksApiTest {
             val tasksApi = api(server)
             server.enqueue(taskDetail("t1"))
             server.enqueue(MockResponse().setBody("""{"task":{"id":"t1","title":"Book the flight","due_at":"2026-11-19T10:00:00Z"}}"""))
-            val at = tasksApi.setTodoDue("t1", persona.core.contracts.TodoDue.At(java.time.Instant.parse("2026-11-19T10:00:00Z")))
+            val at = tasksApi.setTodoDue("t1", persona.core.contracts.TodoDue.At(java.time.Instant.parse("2026-11-19T10:00:00Z")), java.time.ZoneOffset.UTC)
             val resolve = server.takeRequest()
             assertEquals("GET", resolve.method)
             assertEquals("/api/v1/tasks/t1", resolve.path)
@@ -596,11 +596,15 @@ class HttpTasksApiTest {
             assertEquals("""{"due_at":"2026-11-19T10:00:00Z"}""", atReq.body.readUtf8())
             assertEquals("2026-11-19T10:00:00Z", at.dueAt)
             // The preceding write established the domain, so the second patch needs no detail probe.
-            server.enqueue(MockResponse().setBody("""{"task":{"id":"t1","title":"Book the flight","due_date":"2026-11-19"}}"""))
-            val day = tasksApi.setTodoDue("t1", persona.core.contracts.TodoDue.Day(java.time.LocalDate.parse("2026-11-19")))
-            assertEquals("""{"due_date":"2026-11-19"}""", server.takeRequest().body.readUtf8())
-            assertEquals("2026-11-19", day.dueDate)
-            assertNull(day.dueAt)
+            server.enqueue(MockResponse().setBody("""{"task":{"id":"t1","title":"Book the flight","due_at":"2026-11-19T23:59:59Z"}}"""))
+            val day = tasksApi.setTodoDue(
+                "t1",
+                persona.core.contracts.TodoDue.Day(java.time.LocalDate.parse("2026-11-19")),
+                java.time.ZoneOffset.UTC,
+            )
+            assertEquals("""{"due_at":"2026-11-19T23:59:59Z"}""", server.takeRequest().body.readUtf8())
+            assertEquals("2026-11-19T23:59:59Z", day.dueAt)
+            assertNull(day.dueDate)
             assertEquals(3, server.requestCount)
         }
     }

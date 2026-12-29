@@ -463,6 +463,13 @@ sealed interface TodoDue {
 }
 
 /**
+ * The last instant of [day] in [zone]: one second before the next calendar day starts there. Subtracting from next
+ * midnight (rather than adding 24 hours) keeps the correct wall-clock end across a DST transition.
+ */
+fun LocalDate.endOfDayInstant(zone: ZoneId): Instant =
+    plusDays(1).atStartOfDay(zone).toInstant().minusSeconds(1)
+
+/**
  * A to-do's due date, reminder and priority as the detail page sets them together (#4636, iOS `TodoPlanChange`,
  * docs/assistant/todos.md PATCH): [due] null clears it, [remindAt] null clears it, [priority] "" normal, "high" or "low".
  */

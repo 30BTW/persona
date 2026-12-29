@@ -19,8 +19,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import persona.core.contracts.JsonCodec
 import persona.core.contracts.TodoDecisionBatchItem
+import persona.core.contracts.TodoDue
 import persona.core.contracts.generated.TodoDecisionCauseKind
 import persona.core.hub.ProtocolCompatibilityMockServer as MockWebServer
+import java.time.LocalDate
+import java.time.ZoneOffset
 
 class HttpTasksApiTodoBulkAndDecisionBatchTest {
     private fun taskDetail(id: String) = MockResponse().setBody(
@@ -36,6 +39,153 @@ class HttpTasksApiTodoBulkAndDecisionBatchTest {
             }.build()
             http.newCall(req).execute()
         }, MutableStateFlow(emptySet()))
+    }
+
+    @Test
+    fun taskDayDueSendsLastSecondOfDayInZoneWithoutDueDate() = runBlocking {
+        MockWebServer().use { server ->
+            val api = apiFor(server)
+            server.enqueue(taskDetail("t1"))
+            server.enqueue(
+                MockResponse().setBody("""{"task":{"id":"t1","title":"Ship build","due_at":"2026-12-22T23:59:59Z"}}"""),
+            )
+            val updated = api.setTodoDueChecked(
+                "t1",
+                TodoDue.Day(LocalDate.of(2026, 12, 22)),
+                ZoneOffset.UTC,
+            ).todo
+            assertEquals("2026-12-22T23:59:59Z", updated.dueAt)
+            assertNull(updated.dueDate)
+
+            val resolve = server.takeRequest()
+            assertEquals("GET", resolve.method)
+            assertEquals("/api/v1/tasks/t1", resolve.path)
+            val recorded = server.takeRequest()
+            assertEquals("PATCH", recorded.method)
+            assertEquals("/api/v1/tasks/t1", recorded.path)
+            val body = JsonCodec.parseToJsonElement(recorded.body.readUtf8()).jsonObject
+            assertEquals("2026-12-22T23:59:59Z", body["due_at"]?.jsonPrimitive?.content)
+            assertTrue(body.containsKey("due_at"))
+            assertFalse(body.containsKey("due_date"))
+        }
+    }
+
+    @Test
+    fun taskDayDueUsesLastWallSecondAcrossDst() = runBlocking {
+        MockWebServer().use { server ->
+            val api = apiFor(server)
+            server.enqueue(taskDetail("t1"))
+            server.enqueue(
+                MockResponse().setBody("""{"task":{"id":"t1","title":"Ship build","due_at":"2026-03-09T03:59:59Z"}}"""),
+            )
+            // 2026-03-08 is the US spring-forward day (02:00 -> 03:00); adding 24h would give 00:59:59 -04:00.
+            val zone = java.time.ZoneId.of("America/New_York")
+            val updated = api.setTodoDueChecked(
+                "t1",
+                TodoDue.Day(LocalDate.of(2026, 3, 8)),
+                zone,
+            ).todo
+            assertEquals("2026-03-09T03:59:59Z", updated.dueAt)
+            val resolve = server.takeRequest()
+            assertEquals("GET", resolve.method)
+            assertEquals("/api/v1/tasks/t1", resolve.path)
+            val recorded = server.takeRequest()
+            assertEquals("PATCH", recorded.method)
+            assertEquals("/api/v1/tasks/t1", recorded.path)
+            val body = JsonCodec.parseToJsonElement(recorded.body.readUtf8()).jsonObject
+            assertEquals("2026-03-09T03:59:59Z", body["due_at"]?.jsonPrimitive?.content)
+            assertFalse(body.containsKey("due_date"))
+        }
+    }
+
+    @Test
+    fun taskClearDueSendsOnlyDueAtNullAndClearsLegacyAllDayDate() = runBlocking {
+        MockWebServer().use { server ->
+            val api = apiFor(server)
+            // The detail read can still carry the legacy all-day date written through /todos. The narrow task
+            // receipt omits both due fields; the server nevertheless cleared the stored due_date with due_at=null.
+            server.enqueue(
+                MockResponse().setBody(
+                    """{"task":{"id":"t1","title":"Ship build","item_type":"task","due_date":"2026-12-20"}}""",
+                ),
+            )
+            server.enqueue(
+                MockResponse().setBody("""{"task":{"id":"t1","title":"Ship build"}}"""),
+            )
+            val updated = api.clearTodoDueChecked("t1").todo
+            assertNull(updated.dueDate)
+            assertNull(updated.dueAt)
+
+            val resolve = server.takeRequest()
+            assertEquals("GET", resolve.method)
+            assertEquals("/api/v1/tasks/t1", resolve.path)
+            val recorded = server.takeRequest()
+            assertEquals("PATCH", recorded.method)
+            assertEquals("/api/v1/tasks/t1", recorded.path)
+            val body = JsonCodec.parseToJsonElement(recorded.body.readUtf8()).jsonObject
+            assertEquals(JsonNull, body["due_at"])
+            assertFalse(body.containsKey("due_date"))
+        }
+    }
+
+    @Test
+    fun personalModuleDayDueKeepsDueDateBody() = runBlocking {
+        MockWebServer().use { server ->
+            val api = apiFor(server)
+            // Unknown id: resolveWriteDomain probes Core detail first; a business 404 (not the router's standard
+            // "Not Found") is a handler miss, so it continues to the personal module.
+            server.enqueue(
+                MockResponse().setResponseCode(404)
+                    .setBody("""{"error":"not a task","code":"task_not_found"}"""),
+            )
+            server.enqueue(
+                MockResponse().setBody("""{"item":{"id":"p1","title":"Milk","due_date":"2026-12-24"}}"""),
+            )
+            server.enqueue(
+                MockResponse().setBody("""{"item":{"id":"p1","title":"Milk","due_date":"2026-12-24"}}"""),
+            )
+            val updated = api.setTodoDueChecked(
+                "p1",
+                TodoDue.Day(LocalDate.of(2026, 12, 24)),
+                ZoneOffset.UTC,
+            ).todo
+            assertEquals("2026-12-24", updated.dueDate)
+            assertEquals("/api/v1/tasks/p1", server.takeRequest().path)
+            assertEquals("/api/v1/modules/personal-todos/items/p1", server.takeRequest().path)
+            val recorded = server.takeRequest()
+            assertEquals("PATCH", recorded.method)
+            assertEquals("/api/v1/modules/personal-todos/items/p1", recorded.path)
+            val body = JsonCodec.parseToJsonElement(recorded.body.readUtf8()).jsonObject
+            assertEquals("2026-12-24", body["due_date"]?.jsonPrimitive?.content)
+            assertFalse(body.containsKey("due_at"))
+        }
+    }
+
+    @Test
+    fun legacyServerDayDueKeepsDueDateOnTodosRoute() = runBlocking {
+        val features = MutableStateFlow(emptySet<String>())
+        MockWebServer().use { server ->
+            val api = apiFor(server)
+            // No Core task contract: the detail probe is a router miss, so the write resolves to /todos.
+            server.enqueue(MockResponse().setResponseCode(404).setBody("Not Found"))
+            server.enqueue(
+                MockResponse().setBody("""{"todo":{"id":"old1","title":"Old","due_date":"2026-12-24"}}"""),
+            )
+            val updated = api.setTodoDueChecked(
+                "old1",
+                TodoDue.Day(LocalDate.of(2026, 12, 24)),
+                ZoneOffset.UTC,
+            ).todo
+            assertEquals("2026-12-24", updated.dueDate)
+            val resolve = server.takeRequest()
+            assertEquals("/api/v1/tasks/old1", resolve.path)
+            val recorded = server.takeRequest()
+            assertEquals("PATCH", recorded.method)
+            assertEquals("/api/v1/todos/old1", recorded.path)
+            val body = JsonCodec.parseToJsonElement(recorded.body.readUtf8()).jsonObject
+            assertEquals("2026-12-24", body["due_date"]?.jsonPrimitive?.content)
+            assertFalse(body.containsKey("due_at"))
+        }
     }
 
     @Test

@@ -877,7 +877,7 @@ class TasksStore(
         val moved = before.withDue(due)
         _todos.update { list -> list.map { if (it.id == id) moved else it } }
         return try {
-            val updated = api.setTodoDue(id, due)
+            val updated = api.setTodoDue(id, due, clock.zone)
             _todos.update { list -> list.map { if (it.id == updated.id) updated else it } }
             updated
         } catch (t: Throwable) {

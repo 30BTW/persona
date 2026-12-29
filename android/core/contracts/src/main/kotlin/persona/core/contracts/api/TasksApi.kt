@@ -1,6 +1,7 @@
 package persona.core.contracts.api
 
 import java.io.IOException
+import java.time.ZoneId
 import persona.core.contracts.FeedItem
 import persona.core.contracts.LnModeResponse
 import persona.core.contracts.PushInterceptsResponse
@@ -152,9 +153,14 @@ interface TasksApi {
     /** Cache-checked variant of [setTodoSeen] reporting whether the receipt remained current. */
     suspend fun setTodoSeenChecked(id: String, seen: Boolean): TodoWriteOutcome = TodoWriteOutcome(setTodoSeen(id, seen))
     /** Moves a to-do's due date (`PATCH /api/v1/todos/{id}` with `due_at` or `due_date`, the other cleared; #2045). */
-    suspend fun setTodoDue(id: String, due: persona.core.contracts.TodoDue): Todo = error("setTodoDue not implemented")
+    suspend fun setTodoDue(id: String, due: persona.core.contracts.TodoDue, zone: ZoneId): Todo =
+        error("setTodoDue not implemented")
     /** Cache-checked variant of [setTodoDue] reporting whether the receipt remained current. */
-    suspend fun setTodoDueChecked(id: String, due: persona.core.contracts.TodoDue): TodoWriteOutcome = TodoWriteOutcome(setTodoDue(id, due))
+    suspend fun setTodoDueChecked(
+        id: String,
+        due: persona.core.contracts.TodoDue,
+        zone: ZoneId,
+    ): TodoWriteOutcome = TodoWriteOutcome(setTodoDue(id, due, zone))
     /** Clears a to-do's due date (`PATCH /api/v1/todos/{id}` with `{"due_at": null}`), leaving reminder and priority intact. */
     suspend fun clearTodoDue(id: String): Todo = error("clearTodoDue not implemented")
     /** Cache-checked variant of [clearTodoDue] reporting whether the receipt remained current. */

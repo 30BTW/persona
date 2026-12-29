@@ -128,7 +128,7 @@ class SpaceProWave35DeepTodosTest {
         override suspend fun setTodoPriority(id: String, priority: String): Todo = onSetPriority(id, priority)
         override suspend fun setTodoPriorityChecked(id: String, priority: String): persona.core.contracts.api.TodoWriteOutcome =
             onSetPriorityChecked?.invoke(id, priority) ?: super.setTodoPriorityChecked(id, priority)
-        override suspend fun setTodoDue(id: String, due: TodoDue): Todo = onSetDue(id, due)
+        override suspend fun setTodoDue(id: String, due: TodoDue, zone: java.time.ZoneId): Todo = onSetDue(id, due)
         override suspend fun clearTodoDue(id: String): Todo = onClearDue(id)
         override suspend fun setTodoSeen(id: String, seen: Boolean): Todo = onSetSeen(id, seen)
         override suspend fun deleteTodo(id: String) = onDelete(id)

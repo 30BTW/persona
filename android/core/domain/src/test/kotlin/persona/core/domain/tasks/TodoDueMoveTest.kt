@@ -36,7 +36,7 @@ class TodoDueMoveTest {
         val sent = mutableListOf<Pair<String, TodoDue>>()
         var gate: CompletableDeferred<Unit>? = null
         var failure: Throwable? = null
-        override suspend fun setTodoDue(id: String, due: TodoDue): Todo {
+        override suspend fun setTodoDue(id: String, due: TodoDue, zone: java.time.ZoneId): Todo {
             sent += id to due
             gate?.await()
             failure?.let { throw it }

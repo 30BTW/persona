@@ -653,7 +653,7 @@ internal class SpatialTodosCoordinator(
                 existing.withDue(existing.dueForDay(day, zone)).copy(updatedAt = nowProvider().toString())
             },
             liveCall = { api, existing ->
-                api.setTodoDueChecked(cleanId, existing.dueForDay(day, zone))
+                api.setTodoDueChecked(cleanId, existing.dueForDay(day, zone), zone)
             },
         )
     }
