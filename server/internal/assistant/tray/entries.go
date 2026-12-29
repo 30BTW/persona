@@ -484,6 +484,7 @@ func (b *book) splitAnalysis(in *assistantwire.TrayInput, loc *time.Location, an
 		conversationMachine = b.machineBySession[conversation]
 	}
 	isMain := main != "" && main == conversation
+	excludeDirections := isMain && in.ExcludeDirectionTasks
 	indexed := analysis.matches(in.Todos)
 	var todos []*todo
 	var byID map[wireids.TodoID]*todo
@@ -637,6 +638,7 @@ func (b *book) splitAnalysis(in *assistantwire.TrayInput, loc *time.Location, an
 		}
 		hiddenDecision := !deliveryApproval && status != statusNeedsYou && (decision || userCheck) && decisionHidden(t)
 		reviewNow := reviewState(t)
+		excludeDirection := excludeDirections && excludedFromMainTray(t, main)
 		switch parent, isStep := carried[t.ID]; {
 		case isStep:
 			if len(q.asks) > 0 || (!hiddenDecision && (waits || decision || deliveryApproval || userCheck)) {
@@ -648,6 +650,9 @@ func (b *book) splitAnalysis(in *assistantwire.TrayInput, loc *time.Location, an
 			if !hiddenDecision {
 				deciding = append(deciding, item)
 			}
+		case excludeDirection:
+			// Display-only filter: hide tasks owned by resident directions from Main's non-Needs-you trays
+			// while keeping their active Agents folded below so they never leak as standalone dock Agents.
 		case userCheck && t.DecisionLater == nil:
 			verify = append(verify, item)
 		case t.ResultReport != nil && t.ResultReport.State != "delivered":

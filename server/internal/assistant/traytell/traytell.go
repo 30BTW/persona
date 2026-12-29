@@ -13,11 +13,25 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/featurechannel"
+	"github.com/nwverse/persona/server/internal/assistant/featurechannel/featurechanneladapt"
 	"github.com/nwverse/persona/server/internal/assistant/tray"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
+
+// BuildInput constructs a TrayInput for one live round, resolving the display-only
+// main-tray direction filter from the manager's active feature channel and Labs settings.
+func BuildInput(main, backgroundSupervisor string, channel featurechannel.Channel, labs assistantwire.UILabs, record featurechanneladapt.Record, interactions []proto.Interaction, now time.Time) assistantwire.TrayInput {
+	return assistantwire.TrayInput{
+		Main:                  wireids.ConversationID(main),
+		BackgroundSupervisor:  wireids.SessionID(backgroundSupervisor),
+		ExcludeDirectionTasks: featurechanneladapt.FromSettings(channel, labs, record).On(featurechannel.FeatureMainTrayExcludeDirections()),
+		Interactions:          interactions,
+		Now:                   now,
+	}
+}
 
 // kept is a conversation's last tray and whether it was empty. A conversation stays kept for the run, so its rev only
 // goes up.

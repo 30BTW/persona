@@ -22,10 +22,13 @@ type TrayInput struct {
 	// Now is when the tray is sorted: the 48-hour shelving line and the 24-hour Finished window read it.
 	Now time.Time `json:"now"`
 	// SideFold says the hub folds side sessions into their parent (the sessions_side_fold feature).
-	SideFold     bool                `json:"side_fold,omitempty"`
-	Todos        []TrayTodo          `json:"todos"`
-	Sessions     []proto.Session     `json:"sessions"`
-	Interactions []proto.Interaction `json:"interactions"`
+	SideFold bool `json:"side_fold,omitempty"`
+	// ExcludeDirectionTasks hides tasks attributed to other directions from the main conversation's non-Needs-you
+	// task trays (verify, running, shelved, parked, review, finished) while preserving escalated owner requests.
+	ExcludeDirectionTasks bool                `json:"exclude_direction_tasks,omitempty"`
+	Todos                 []TrayTodo          `json:"todos"`
+	Sessions              []proto.Session     `json:"sessions"`
+	Interactions          []proto.Interaction `json:"interactions"`
 	// Plans are the task plans by id.
 	Plans map[string]TrayPlan `json:"plans"`
 	// Feed is the conversation's feed; Cards its task card slots (the feed route's task_cards).

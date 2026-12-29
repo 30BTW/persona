@@ -48,6 +48,12 @@ func FeatureMainContextMenu() Feature {
 	return Feature{feature: "main_context_menu"}
 }
 
+// FeatureMainTrayExcludeDirections is main_tray_exclude_directions: Hide tasks owned by resident directions from the
+// main conversation's task tray while keeping owner escalations visible.
+func FeatureMainTrayExcludeDirections() Feature {
+	return Feature{feature: "main_tray_exclude_directions"}
+}
+
 // FeatureHideLeaderViewBar is hide_leader_view_bar: The direction timeline bar hide switch, retired with the bar.
 func FeatureHideLeaderViewBar() Feature {
 	return Feature{feature: "hide_leader_view_bar"}
@@ -250,6 +256,7 @@ func RegistryAll() Registry {
 		NewEntry(FeatureTaskDetailTabs(), StageBeta()),
 		NewEntry(FeatureRPGRoleIcons(), StageBeta()),
 		NewEntry(FeatureMainContextMenu(), StageBeta()),
+		NewEntry(FeatureMainTrayExcludeDirections(), StageDev()),
 		NewEntry(FeatureHideLeaderViewBar(), StageRemoved(ToggleOn())),
 		NewEntry(FeatureHealthMainChat(), StageBeta()).NeedingModule(ModuleHealth()),
 		NewEntry(FeatureTimelineHighlights(), StageBeta()),

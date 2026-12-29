@@ -1863,6 +1863,8 @@ export interface AssistantInfo extends TodoReadMetadata {
   selection_menu?: UILabChoice;
   /** Hide the pinned Focused/Full log switch bar in direction conversations (#33228); null until a choice is saved. */
   hide_leader_view_bar?: UILabChoice;
+  /** Hide tasks owned by resident directions from the main conversation's non-Needs-you task trays; null until chosen. */
+  main_tray_exclude_directions?: UILabChoice;
   /** Derived-sidebar chat rows open the derived work popover on plain click; null means the historical default (on). */
   sidebar_derived_click_popover?: UILabChoice;
   /** The feature channel and what it decides; omitted by managers without `feature_channels`. */

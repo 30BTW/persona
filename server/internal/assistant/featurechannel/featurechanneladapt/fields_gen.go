@@ -17,6 +17,7 @@ func managerFields() []managerField {
 		{name: "task_detail_tabs", feature: featurechannel.FeatureTaskDetailTabs()},
 		{name: "rpg_role_icons", feature: featurechannel.FeatureRPGRoleIcons()},
 		{name: "main_context_menu", feature: featurechannel.FeatureMainContextMenu()},
+		{name: "main_tray_exclude_directions", feature: featurechannel.FeatureMainTrayExcludeDirections()},
 		{name: "health_main_chat", feature: featurechannel.FeatureHealthMainChat()},
 		{name: "timeline_highlights", feature: featurechannel.FeatureTimelineHighlights()},
 		{name: "agents_highlights", feature: featurechannel.FeatureAgentsHighlights()},

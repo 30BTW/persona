@@ -42,6 +42,9 @@ type UILabs struct {
 	// derived work popover. Unset and explicit true keep the historical click-to-popover behavior; explicit false
 	// navigates only and leaves the count entry as the popover's keyboard-accessible opener.
 	SidebarDerivedClickPopover LabChoice `json:"sidebar_derived_click_popover"`
+	// MainTrayExcludeDirections hides tasks owned by resident directions from the main conversation's non-Needs-you
+	// task trays (display-only; escalated Needs-you owner decisions and each direction's own tray stay intact).
+	MainTrayExcludeDirections LabChoice `json:"main_tray_exclude_directions"`
 }
 
 // LabExpectations contains the optional compare-and-swap values for a partial assistant settings update.

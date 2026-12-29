@@ -119,6 +119,17 @@ features:
     stored: {field: main_context_menu}
     beta_since: 2026-12-17
     refs: [30067]
+  - id: main_tray_exclude_directions
+    summary: Hide tasks owned by resident directions from the main conversation's task tray while keeping owner escalations visible.
+    stage: dev
+    audience: assistant
+    scope: manager
+    clients: [server, web]
+    kind: replaces
+    cost: none
+    data_when_off: no_data
+    stored: {field: main_tray_exclude_directions}
+    refs: [25810]
   # Graduated in #35466 (Phase 3B of #28869): the permanent direction timeline bar is gone and its
   # background rounds fold into the stream by default; the old hide-bar switch has no surface left.
   - id: hide_leader_view_bar

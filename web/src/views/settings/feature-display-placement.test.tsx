@@ -447,6 +447,7 @@ describe("Labs discovery window display placement on Web (#35437)", () => {
       task_detail_tabs: null,
       rpg_role_icons: null,
       main_context_menu: null,
+      main_tray_exclude_directions: null,
       hide_leader_view_bar: null,
     };
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {

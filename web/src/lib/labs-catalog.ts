@@ -4,6 +4,7 @@ export const COLLABORATION_WORKSPACE_LABS_ID = "collaboration_workspace";
 export const ASSISTANT_LABS = ["timeline_highlights", "switch_reference_handoff", "agents_highlights", COLLABORATION_WORKSPACE_LABS_ID] as const;
 export const UI_LABS = [
   "focused_directions", "task_detail_tabs", "rpg_role_icons", "main_context_menu",
+  "main_tray_exclude_directions",
   "verify_drawer", "review_report", "sidebar_keep_place", "code_projects",
   "sidebar_derived_click_popover",
   "kb_topic_tree", "side_workspace", "session_insights", "selection_menu",

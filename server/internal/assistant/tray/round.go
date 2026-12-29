@@ -181,6 +181,7 @@ func (r *Round) nextDeadline(loc *time.Location) int64 {
 func roundDigest(dst []byte, in assistantwire.TrayInput, sessions []*proto.Session, updatedAtSensitive map[agentKey]bool) ([32]byte, []byte) {
 	buf := dst[:0]
 	buf = appendBool(buf, in.SideFold)
+	buf = appendBool(buf, in.ExcludeDirectionTasks)
 	buf = appendString(buf, string(in.Main))
 	buf = appendString(buf, string(in.BackgroundSupervisor))
 	buf = appendString(buf, string(in.ConversationMachine))

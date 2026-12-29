@@ -232,6 +232,7 @@
   "main_background_to_notifications": true,
   "main_compact_window": 7,
   "main_context_menu": true,
+  "main_tray_exclude_directions": true,
   "main_handoff_skips_background": true,
   "main_machine_id": "x",
   "main_rotated_from": {

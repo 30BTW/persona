@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { taskCardSlots, taskInConversation, taskMeter, taskSubtaskMeter, upsertTaskCards, type TaskCardMetadata } from "./task-cards";
+import { taskCardSlots, taskInConversation, taskMeter, taskSubtaskMeter, todoBelongsToOtherDirection, upsertTaskCards, type TaskCardMetadata } from "./task-cards";
 import type { TaskPlan, FeedItem } from "./feed";
 import type { Todo } from "./todos";
 import type { Session } from "./types";
@@ -204,5 +204,14 @@ describe("taskInConversation direction membership (#40070)", () => {
     expect(slots.map((s) => s.todo_id)).toEqual(["t-needs-dir", "t-verify-dir"]);
     expect(taskCardSlots("dir-2", [], [], {}, [needsUserInDir, userCheckInDir, explicitDir]).map((s) => s.todo_id))
       .toEqual(["t-explicit-dir"]);
+  });
+
+  it("identifies tasks belonging to another direction via effective_direction_id or direction_id", () => {
+    expect(todoBelongsToOtherDirection({ effective_direction_id: "dir-1" }, "main")).toBe(true);
+    expect(todoBelongsToOtherDirection({ direction_id: "dir-2" }, "main")).toBe(true);
+    expect(todoBelongsToOtherDirection({ effective_direction_id: "main" }, "main")).toBe(false);
+    expect(todoBelongsToOtherDirection({ direction_id: "main" }, "main")).toBe(false);
+    expect(todoBelongsToOtherDirection({ effective_direction_id: "  ", direction_id: "" }, "main")).toBe(false);
+    expect(todoBelongsToOtherDirection({}, "main")).toBe(false);
   });
 });

@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -80,6 +81,21 @@ func HasTodoConversation(t *assistantwire.TrayTodo) bool {
 		(t.Supervision != nil && t.Supervision.Supervisor != "") ||
 		t.EffectiveDirectionID != "" ||
 		t.DirectionID != ""
+}
+
+// todoDirection returns t's owning direction conversation ID: effective_direction_id first, then explicit direction_id.
+func todoDirection(t *todo) wireids.ConversationID {
+	if id := wireids.ConversationID(strings.TrimSpace(string(t.EffectiveDirectionID))); id != "" {
+		return id
+	}
+	return wireids.ConversationID(strings.TrimSpace(string(t.DirectionID)))
+}
+
+// excludedFromMainTray reports whether t belongs to another (non-main) direction and should be omitted from
+// the main conversation's non-Needs-you task trays when ExcludeDirectionTasks is enabled.
+func excludedFromMainTray(t *todo, main string) bool {
+	dir := todoDirection(t)
+	return dir != "" && string(dir) != main
 }
 
 // inConversation says a task belongs in this conversation's tray: its origin, a task it currently supervises in

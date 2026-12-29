@@ -16,7 +16,6 @@ import (
 	"github.com/nwverse/persona/server/internal/domainkit/opt"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
-	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // The counts view (docs/protocol/counts.md, step 7a of docs/plans/plan-derived-counts.md): the counts people see, as
@@ -110,7 +109,7 @@ func (s *Service) tellTrays(agents, quiet []fleetlive.Input, ixs []proto.Interac
 	ctx := context.Background()
 	gen, rows := s.fleet.live.counts.todos.tracker.Snapshot()
 	cfg := s.settings(ctx)
-	in := assistantwire.TrayInput{Main: wireids.ConversationID(cfg.Main), BackgroundSupervisor: wireids.SessionID(cfg.BackgroundSupervisor), Interactions: ixs, Now: time.Now()}
+	in := traytell.BuildInput(cfg.Main, cfg.BackgroundSupervisor, cfg.Channel(), cfg.UILabs, cfg.Record, ixs, time.Now())
 	plans := func(ids []string) map[string]assistantwire.TrayPlan {
 		if st := s.store(); st != nil { // a plan is decoded again only once its row changed (#34657)
 			return traytell.PlanMap(ctx, &s.fleet.live.trays, ids, st.TaskPlansByID)

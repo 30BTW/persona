@@ -40,7 +40,7 @@ func TestProfileKeepsEveryStoredMember(t *testing.T) {
 	}
 	always := []string{"cache_keepalive_cloud_code", "code_projects", "conversation_groups", "conversation_tag_filters",
 		"focused_directions", "health_main_chat", "hide_leader_view_bar", "kb_topic_tree", "launcher", "machine_id",
-		"main_context_menu", "owner_reply_approval_phrases", "review_report", "rpg_role_icons", "selection_menu",
+		"main_context_menu", "main_tray_exclude_directions", "owner_reply_approval_phrases", "review_report", "rpg_role_icons", "selection_menu",
 		"session_insights", "side_workspace", "sidebar_derived_click_popover", "sidebar_keep_place", "task_detail_tabs",
 		"todo_detail_layout", "verify_drawer", "workspace_rules"}
 	if got := slices.Sorted(maps.Keys(members(t, empty))); !slices.Equal(got, always) {

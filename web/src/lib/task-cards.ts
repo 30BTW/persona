@@ -61,6 +61,15 @@ export function taskInConversation(todo: Todo, conversation: string, everyTodo =
   return todoBelongsToConversation(todo, conversation, everyTodo);
 }
 
+/** Whether a to-do is attributed to another (non-main) direction (`effective_direction_id` / `direction_id`). */
+export function todoBelongsToOtherDirection(
+  todo: Pick<ConversationMembership, "effective_direction_id" | "direction_id">,
+  main: string,
+): boolean {
+  const dir = todo.effective_direction_id?.trim() || todo.direction_id?.trim() || "";
+  return Boolean(dir && dir !== main);
+}
+
 /** Legacy hubs keep their audit events. Fold those events into the same plan-slot identities. `everyTodo`: the main
  *  conversation watches every task (docs/assistant/unified-entry.md), so each to-do gets a slot there, whatever its origin. */
 export function taskCardSlots(conversation: string, metadata: TaskCardMetadata[], feed: FeedItem[], plans: Record<string, TaskPlan>, todos: Todo[], everyTodo = false): TaskCardMetadata[] {

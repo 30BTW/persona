@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/featurechannel"
+	"github.com/nwverse/persona/server/internal/assistant/featurechannel/featurechanneladapt"
 	"github.com/nwverse/persona/server/internal/assistant/tray"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -85,6 +87,82 @@ func TestNothingIsToldBeforeTheToDosWereRead(t *testing.T) {
 	}
 	if _, ok := tl.Of("main-chat"); ok {
 		t.Fatal("a tray before the list was read")
+	}
+}
+
+func TestRoundStampInvalidatesOnExcludeDirectionTasksToggle(t *testing.T) {
+	now := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	rows := []assistantwire.TrayTodo{
+		{
+			ID: "t-main", Title: "Main task", Origin: "main-chat",
+			CreatedAt: now.Add(-10 * time.Minute), UpdatedAt: now.Add(-1 * time.Minute),
+			Agents: []assistantwire.TrayAgent{{MachineID: "m1", SessionID: "s-main"}},
+		},
+		{
+			ID: "t-dir", Title: "Direction task", Origin: "dir-alpha",
+			DirectionID: "dir-alpha", EffectiveDirectionID: "dir-alpha",
+			CreatedAt: now.Add(-10 * time.Minute), UpdatedAt: now.Add(-1 * time.Minute),
+			Agents: []assistantwire.TrayAgent{{MachineID: "m1", SessionID: "s-dir"}},
+		},
+	}
+	sessions := []*proto.Session{
+		{MachineID: "m1", SessionID: "s-main", State: "working", Status: "running", StateSince: now.Add(-2 * time.Minute)},
+		{MachineID: "m1", SessionID: "s-dir", State: "working", Status: "running", StateSince: now.Add(-2 * time.Minute)},
+	}
+	var tl Teller
+	base := round{
+		gen: 1, rows: trayRowsSlice(rows), sessions: sessions,
+		in: assistantwire.TrayInput{Main: "main-chat", Now: now},
+	}
+	ev0 := tl.run(base)
+	if len(ev0) != 2 {
+		t.Fatalf("initial round events = %d, want 2 (main + dir)", len(ev0))
+	}
+	mainOff, _ := tl.Of("main-chat")
+	dirBefore, _ := tl.Of("dir-alpha")
+	if mainOff.Entries.Running.N != 2 || dirBefore.Entries.Running.N != 1 {
+		t.Fatalf("initial counts: main=%d dir=%d, want 2 and 1", mainOff.Entries.Running.N, dirBefore.Entries.Running.N)
+	}
+
+	// Flip ExcludeDirectionTasks ON with identical gen/todos/sessions/now: only Main's tray updates.
+	onRound := base
+	onRound.in.ExcludeDirectionTasks = true
+	ev1 := tl.run(onRound)
+	if len(ev1) != 1 || ev1[0].Conversation != "main-chat" {
+		t.Fatalf("toggle on events = %+v, want single update for main-chat", ev1)
+	}
+	mainOn, _ := tl.Of("main-chat")
+	dirAfter, _ := tl.Of("dir-alpha")
+	if mainOn.Entries.Running.N != 1 || dirAfter.Rev != dirBefore.Rev || dirAfter.Entries.Running.N != 1 {
+		t.Fatalf("after toggle on: main=%d dir=(rev=%d n=%d), want main=1 dir=(rev=%d n=1)",
+			mainOn.Entries.Running.N, dirAfter.Rev, dirAfter.Entries.Running.N, dirBefore.Rev)
+	}
+
+	// Unchanged second round hits the stamp cache and emits nothing.
+	if ev2 := tl.run(onRound); len(ev2) != 0 {
+		t.Fatalf("steady round emitted %+v, want none", ev2)
+	}
+
+	// Flip ExcludeDirectionTasks back OFF: Main restores both tasks immediately.
+	ev3 := tl.run(base)
+	if len(ev3) != 1 || ev3[0].Conversation != "main-chat" || ev3[0].Tray.Entries.Running.N != 2 {
+		t.Fatalf("toggle off events = %+v, want main-chat restored to n=2", ev3)
+	}
+}
+
+func TestBuildInputResolvesExcludeDirectionTasks(t *testing.T) {
+	now := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	off := BuildInput("main-chat", "bg-sup", featurechannel.ChannelStable(), assistantwire.UILabs{}, featurechanneladapt.Record{}, nil, now)
+	if off.Main != "main-chat" || off.BackgroundSupervisor != "bg-sup" || off.ExcludeDirectionTasks {
+		t.Fatalf("stable default BuildInput = %+v, want ExcludeDirectionTasks=false", off)
+	}
+	on := BuildInput("main-chat", "bg-sup", featurechannel.ChannelStable(), assistantwire.UILabs{MainTrayExcludeDirections: assistantwire.LabOn}, featurechanneladapt.Record{}, nil, now)
+	if !on.ExcludeDirectionTasks {
+		t.Fatalf("explicit LabOn BuildInput = %+v, want ExcludeDirectionTasks=true", on)
+	}
+	devOff := BuildInput("main-chat", "bg-sup", featurechannel.ChannelDev(), assistantwire.UILabs{MainTrayExcludeDirections: assistantwire.LabOff}, featurechanneladapt.Record{}, nil, now)
+	if devOff.ExcludeDirectionTasks {
+		t.Fatalf("explicit LabOff on dev channel = %+v, want ExcludeDirectionTasks=false", devOff)
 	}
 }
 
