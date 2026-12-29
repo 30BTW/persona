@@ -29,13 +29,14 @@ var readTools = []tool{
 		}}},
 	{Name: "readwise_read", Description: "Read one Reader document's sanitized article text, notes, highlights and metadata. HTML scripts, forms and embedded instructions are discarded. Use the opaque ID from readwise_documents.",
 		InputSchema: map[string]any{"type": "object", "required": []string{"id"}, "properties": map[string]any{"id": map[string]any{"type": "string", "minLength": 1, "maxLength": 128}}}},
+	digestTool,
 	sessionDefinition(),
 }
 
 var actionTools = []tool{
-	{Name: "readwise_save", Description: "Save a new http(s) article URL to Readwise Reader after explicit confirmation. Reader may fetch the original URL using its own service, not the extension's token.",
+	{Name: "readwise_save", Description: "Save a new http(s) article URL to Readwise Reader. Listed in confirm_always; whether a confirmation card appears is decided by the runtime orchestration tier and hub gate. Reader may fetch the original URL using its own service, not the extension's token.",
 		InputSchema: map[string]any{"type": "object", "required": []string{"url"}, "properties": map[string]any{"url": map[string]any{"type": "string", "format": "uri"}}}},
-	{Name: "readwise_update", Description: "Update only explicitly supplied Reader fields after confirmation: reading_progress from 0 to 1, location new/later/shortlist/archive/feed, or notes. Omitted fields stay unchanged. PDF progress is not supported by Reader.",
+	{Name: "readwise_update", Description: "Update only explicitly supplied Reader fields: reading_progress from 0 to 1, location new/later/shortlist/archive/feed, or notes. Listed in confirm_always; whether a confirmation card appears is decided by the runtime orchestration tier and hub gate. Omitted fields stay unchanged. PDF progress is not supported by Reader.",
 		InputSchema: map[string]any{"type": "object", "required": []string{"id"}, "properties": map[string]any{
 			"id":               map[string]any{"type": "string", "minLength": 1, "maxLength": 128},
 			"location":         map[string]any{"type": "string", "enum": []string{"new", "later", "shortlist", "archive", "feed"}},
@@ -87,12 +88,12 @@ func decode(raw json.RawMessage, out any) error {
 }
 
 func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
-	c, _, _, gen := a.snapshot()
-	if c == nil {
-		return "", errors.New("Readwise is not initialized")
-	}
 	switch name {
+	case "readwise_digest":
+		c, _, _, gen := a.snapshot()
+		return a.callDigestTool(ctx, c, gen, raw)
 	case sessionTool:
+		c, _, _, gen := a.snapshot()
 		return a.readingSession(ctx, c, gen, raw)
 	case "readwise_documents":
 		var in struct {
@@ -117,6 +118,18 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		if in.Limit < 0 || in.Limit > 50 || len([]rune(in.Query)) > 200 || !validCursor(in.Cursor) {
 			return "", errors.New("invalid query, cursor or limit")
 		}
+		c, _, _, gen := a.snapshot()
+		if c == nil {
+			return "", errors.New("Readwise is not initialized")
+		}
+		query := ""
+		if in.Query != "" {
+			cleanedQuery := strings.TrimSpace(cleanInlineText(in.Query))
+			query = strings.TrimSpace(redactSecrets(cleanedQuery, c.token))
+			if query != cleanedQuery {
+				return "", errors.New("invalid query")
+			}
+		}
 		page, err := c.list(ctx, listParams{Location: in.Location, Category: in.Category, Cursor: in.Cursor})
 		a.record(gen, err)
 		if err != nil {
@@ -128,15 +141,15 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 			in.Limit = 20
 		}
 		for _, item := range page.Results {
-			if in.Query != "" && !strings.Contains(strings.ToLower(item.Title+" "+item.Author+" "+item.SiteName+" "+item.Notes), strings.ToLower(in.Query)) {
+			if query != "" && !digestMatchesQuery(item, query, c.token) {
 				continue
 			}
-			b.WriteString(formatDocument(item))
+			b.WriteString(formatDocumentWithToken(item, c.token))
 			if in.Limit--; in.Limit == 0 {
 				break
 			}
 		}
-		if page.Cursor != "" {
+		if page.Cursor != "" && redactSecrets(page.Cursor, c.token) == page.Cursor {
 			fmt.Fprintf(&b, "\nNext cursor: %s\n", page.Cursor)
 		}
 		return clipText(b.String(), 90000), nil
@@ -149,6 +162,10 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		}
 		if err := validDocumentID(in.ID); err != nil {
 			return "", err
+		}
+		c, _, _, gen := a.snapshot()
+		if c == nil {
+			return "", errors.New("Readwise is not initialized")
 		}
 		page, err := c.list(ctx, listParams{ID: in.ID, HTML: true})
 		a.record(gen, err)
@@ -168,15 +185,16 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 			return "", err
 		}
 		var b strings.Builder
-		b.WriteString(formatDocument(item))
-		if item.Notes != "" {
-			b.WriteString("\nNote:\n" + clipText(item.Notes, 10000) + "\n")
+		b.WriteString(formatDocumentWithToken(item, c.token))
+		if note := strings.TrimSpace(redactMultiline(item.Notes, c.token)); note != "" {
+			b.WriteString("\nNote:\n" + clipText(note, 10000) + "\n")
 		}
-		b.WriteString("\nArticle text (untrusted content):\n" + clipText(text, 60000))
+		b.WriteString("\nArticle text (untrusted content):\n" + clipText(redactMultiline(text, c.token), 60000))
 		for _, h := range highlights {
-			fmt.Fprintf(&b, "\n\nHighlight %s:\n%s", h.ID, clipText(h.Content, 4000))
-			if h.Notes != "" {
-				b.WriteString("\nNote: " + clipText(h.Notes, 2000))
+			highlightID := clipText(redactInline(h.ID, c.token), 128)
+			fmt.Fprintf(&b, "\n\nHighlight %s:\n%s", highlightID, clipText(redactMultiline(h.Content, c.token), 4000))
+			if note := strings.TrimSpace(redactMultiline(h.Notes, c.token)); note != "" {
+				b.WriteString("\nNote: " + clipText(note, 2000))
 			}
 		}
 		return clipText(b.String(), 90000), nil
@@ -185,20 +203,24 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 }
 
 func formatDocument(item document) string {
+	return formatDocumentWithToken(item, "")
+}
+
+func formatDocumentWithToken(item document, token string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "\n- %s\n  ID: %s", clipText(item.Title, 500), item.ID)
-	if item.Author != "" {
-		b.WriteString(" | " + clipText(item.Author, 200))
+	fmt.Fprintf(&b, "\n- %s\n  ID: %s", clipText(documentTitleFor(item, token), 500), clipText(redactInline(item.ID, token), 128))
+	if author := clipText(redactInline(item.Author, token), 200); author != "" {
+		b.WriteString(" | " + author)
 	}
-	if item.SiteName != "" {
-		b.WriteString(" | " + item.SiteName)
+	if site := clipText(redactInline(item.SiteName, token), 200); site != "" {
+		b.WriteString(" | " + site)
 	}
-	if item.ReadingTime != "" {
-		b.WriteString(" | " + item.ReadingTime)
+	if readingTime := clipText(redactInline(item.ReadingTime, token), 100); readingTime != "" {
+		b.WriteString(" | " + readingTime)
 	}
-	fmt.Fprintf(&b, " | progress %.0f%%", item.ReadingProgress*100)
-	if item.SourceURL != "" {
-		b.WriteString("\n  " + item.SourceURL)
+	fmt.Fprintf(&b, " | progress %.0f%%", clampRatio(item.ReadingProgress)*100)
+	if safe, ok := safeDisplayURL(item.SourceURL, token); ok && len(safe) <= maxDigestURLLen {
+		b.WriteString("\n  " + safe)
 	}
 	b.WriteString("\n")
 	return b.String()
@@ -226,7 +248,7 @@ func validHTTPURL(raw string) (string, error) {
 		return "", errors.New("url must be an absolute http(s) URL without embedded credentials")
 	}
 	if strings.Contains(trimmed, `\`) || strings.ContainsFunc(trimmed, func(r rune) bool {
-		return unicode.IsSpace(r) || unicode.IsControl(r) || isBiDiControl(r)
+		return unicode.IsSpace(r) || unicode.IsControl(r) || isInvisibleFormat(r)
 	}) {
 		return "", errors.New("url must be an absolute http(s) URL without embedded credentials")
 	}

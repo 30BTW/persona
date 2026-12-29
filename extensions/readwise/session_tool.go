@@ -169,12 +169,12 @@ func (a *app) readSessionQueue(ctx context.Context, c *client, gen uint64, q ses
 		if page == 0 {
 			snapshot.total = batch.count
 		}
-		if batch.count != snapshot.total || batch.cursor != "" && cursors[batch.cursor] {
+		if batch.count != snapshot.total || batch.cursor != "" && (cursors[batch.cursor] || redactSecrets(batch.cursor, c.token) != batch.cursor) {
 			return queueSnapshot{}, errSessionQueue
 		}
 		for _, item := range batch.documents {
 			if validDocumentID(item.ID) != nil || seen[item.ID] || item.Location != q.Location ||
-				q.Category != "" && item.Category != q.Category || strings.Contains(item.ID, c.token) {
+				q.Category != "" && item.Category != q.Category || redactSecrets(item.ID, c.token) != item.ID {
 				return queueSnapshot{}, errSessionQueue
 			}
 			seen[item.ID] = true
@@ -216,7 +216,7 @@ func (a *app) readingSession(ctx context.Context, c *client, gen uint64, raw jso
 	if err != nil {
 		return "", err
 	}
-	if c.token == "" {
+	if c == nil || c.token == "" {
 		return "", errors.New("Readwise access token is not configured")
 	}
 	queue, err := a.readSessionQueue(ctx, c, gen, q)

@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 	"unicode"
@@ -25,6 +24,33 @@ var (
 	errRateLimited = errors.New("Readwise rate limit reached; try again later")
 )
 
+// redactedError keeps the unavailable sentinel and the underlying transport
+// cause in the error chain while exposing only a redacted message.
+type redactedError struct {
+	kind  error
+	cause error
+	msg   string
+}
+
+func (e *redactedError) Error() string {
+	return e.kind.Error() + ": " + e.msg
+}
+
+func (e *redactedError) Unwrap() []error {
+	if e.cause != nil {
+		return []error{e.kind, e.cause}
+	}
+	return []error{e.kind}
+}
+
+func wrapRedacted(cause error, token string) error {
+	msg := ""
+	if cause != nil {
+		msg = redactSecrets(cause.Error(), token)
+	}
+	return &redactedError{kind: errUnavailable, cause: cause, msg: msg}
+}
+
 type client struct {
 	base, token string
 	http        *http.Client
@@ -38,145 +64,6 @@ func validToken(token string) error {
 		return errors.New("Readwise access token is invalid; enter it again in extension settings")
 	}
 	return nil
-}
-
-func isBiDiControl(r rune) bool {
-	switch {
-	case r == 0x061C || r == 0x200E || r == 0x200F:
-		return true
-	case r >= 0x202A && r <= 0x202E:
-		return true
-	case r >= 0x2066 && r <= 0x2069:
-		return true
-	default:
-		return false
-	}
-}
-
-func asciiWordAt(s string, i int, word string) bool {
-	if i+len(word) > len(s) {
-		return false
-	}
-	for j := range word {
-		a, b := s[i+j], word[j]
-		if a >= 'A' && a <= 'Z' {
-			a += 'a' - 'A'
-		}
-		if a != b {
-			return false
-		}
-	}
-	return true
-}
-
-func isSecretStop(b byte) bool {
-	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '"' || b == '\'' || b == ')' || b == ']'
-}
-
-// redactHeaderValue scans the original error bytes for an authorization
-// keyword and replaces only the credential span. It never lowercases the
-// whole string and reuses original byte offsets, which keeps multibyte runs
-// whose lowercase form changes length from shifting slices.
-func redactHeaderValue(text, keyword string) string {
-	var b strings.Builder
-	for i := 0; i < len(text); {
-		prevWord := i > 0 && (isWordByte(text[i-1]))
-		if !prevWord && asciiWordAt(text, i, keyword) {
-			j := i + len(keyword)
-			k := j
-			for k < len(text) && (text[k] == ' ' || text[k] == '\t') {
-				k++
-			}
-			if k < len(text) && text[k] == ':' {
-				k++
-				for k < len(text) && (text[k] == ' ' || text[k] == '\t') {
-					k++
-				}
-			}
-			if k > j {
-				end := k
-				for end < len(text) && !isSecretStop(text[end]) {
-					end++
-				}
-				if end > k {
-					b.WriteString(text[i:k])
-					b.WriteString("[REDACTED]")
-					i = end
-					continue
-				}
-			}
-		}
-		b.WriteByte(text[i])
-		i++
-	}
-	return b.String()
-}
-
-func isWordByte(b byte) bool {
-	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_'
-}
-
-func isURLAuthorityEnd(b byte) bool {
-	switch b {
-	case '/', '?', '#', '\\', ' ', '\t', '\r', '\n', '"', '\'', ')', ']':
-		return true
-	default:
-		return false
-	}
-}
-
-func redactURLUserInfo(text string) string {
-	var b strings.Builder
-	for i := 0; i < len(text); {
-		if asciiWordAt(text, i, "://") {
-			start := i + 3
-			stop := start
-			for stop < len(text) && !isURLAuthorityEnd(text[stop]) {
-				stop++
-			}
-			if at := strings.LastIndexByte(text[start:stop], '@'); at >= 0 {
-				b.WriteString(text[i : i+3])
-				b.WriteString("[REDACTED]@")
-				i = start + at + 1
-				continue
-			}
-		}
-		b.WriteByte(text[i])
-		i++
-	}
-	return b.String()
-}
-
-func redactSecrets(message, token string) string {
-	message = redactURLUserInfo(message)
-	if token != "" {
-		message = strings.ReplaceAll(message, token, "[REDACTED]")
-		if escaped := url.QueryEscape(token); escaped != token {
-			message = strings.ReplaceAll(message, escaped, "[REDACTED]")
-		}
-	}
-	for _, envKey := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"} {
-		raw := strings.TrimSpace(os.Getenv(envKey))
-		if raw == "" {
-			continue
-		}
-		if u, err := url.Parse(raw); err == nil && u != nil && u.User != nil {
-			pass, hasPass := u.User.Password()
-			if userInfo := u.User.String(); userInfo != "" && (hasPass || len(userInfo) >= 4) {
-				message = strings.ReplaceAll(message, userInfo, "[REDACTED]")
-			}
-			if hasPass && pass != "" {
-				message = strings.ReplaceAll(message, pass, "[REDACTED]")
-				if escaped := url.QueryEscape(pass); escaped != pass {
-					message = strings.ReplaceAll(message, escaped, "[REDACTED]")
-				}
-			}
-		}
-	}
-	for _, keyword := range []string{"token", "authorization", "proxy-authorization", "x-api-key", "bearer", "basic"} {
-		message = redactHeaderValue(message, keyword)
-	}
-	return message
 }
 
 func newClient(base, token string) *client {
@@ -199,7 +86,7 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.base+path, body)
 	if err != nil {
-		return fmt.Errorf("%w: %s", errUnavailable, redactSecrets(err.Error(), c.token))
+		return wrapRedacted(err, c.token)
 	}
 	req.Header.Set("Authorization", "Token "+c.token)
 	req.Header.Set("Accept", "application/json")
@@ -220,7 +107,7 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return fmt.Errorf("%w: %w", errUnavailable, context.DeadlineExceeded)
 		}
-		return fmt.Errorf("%w: %s", errUnavailable, redactSecrets(err.Error(), c.token))
+		return wrapRedacted(err, c.token)
 	}
 	defer res.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(res.Body, 8<<20+1))
@@ -231,7 +118,7 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return fmt.Errorf("%w: %w", errUnavailable, context.DeadlineExceeded)
 		}
-		return errUnavailable
+		return wrapRedacted(err, c.token)
 	}
 	if len(data) > 8<<20 {
 		return errors.New("Readwise returned an oversized response")

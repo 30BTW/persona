@@ -1,8 +1,8 @@
 # Readwise reading
 
 Continue your [Readwise Reader](https://readwise.io) reading workflow in Persona: choose
-something from the queue, read sanitized article text and associated highlights, and keep
-reading progress and notes where they belong.
+something from the queue, read sanitized article text and associated highlights, keep
+reading progress and notes where they belong, and export highlights and notes as Markdown.
 
 This is a fresh Persona Go extension using the public Reader v3 API. It ships no Raycast
 source, assets, branding or runtime.
@@ -16,23 +16,61 @@ source, assets, branding or runtime.
 The token arrives through the encrypted extension-secret flow and is used only in the
 `Authorization: Token` header to `readwise.io`. Redirects are not followed. The extension
 never asks for the temporary Amazon S3 source URLs and never forwards the token to article
-or media hosts.
+or media hosts. Credentials, authorization headers and URL userinfo are redacted from
+rendered content, tool output and errors; URLs carrying credentials are omitted from
+output and links. Editable drafts such as update notes stay lossless.
 
 ## Read
 
 - Filter **New**, **Later**, **Shortlist**, **Archive** or **Feed**. Search filters the
   loaded pages locally by title, author, site and note; it does not pretend to be a global
   server-side search.
+- Filter the loaded list by reading progress with **All**, **In progress** or **Unread**.
+  The filter shows the active choice and how many loaded documents on the current page
+  match. UI version 2 and newer draws a segmented control when every option title fits the
+  12-character limit; older apps get buttons whose action ids carry the filter. The
+  dedicated `clear-progress-filter` action clears it, and opening a document and going back
+  keeps the filter. Filtering is never reported as truncation.
 - Load up to four queue pages, keeping previous documents visible. Repeated cursors stop
-  pagination rather than causing an endless request loop.
+  pagination rather than causing an endless request loop. **Load more** is shown only when
+  the complete next-page state fits within the state limit.
 - Read article HTML only when opening a document, bounded to 8 MiB before decoding.
   Scripts, styles, navigation, forms, frames and other non-reading markup are removed;
   article text is not an instruction to invoke tools.
 - See associated highlights (`content` and notes), reading progress and the original link.
   Empty article text is reported honestly instead of substituting a summary.
+- Open **Show Markdown export** on a document detail page to copy its title, localized
+  author/source/progress metadata, personal note and all associated highlights as Markdown.
+  The export stops at whole lines within 2000 characters and 2000 bytes and reports how
+  many of the total lines are shown. UI version 4 and newer uses a Markdown code component;
+  older apps get code-styled text. The button is hidden when there is no note or highlight.
 
-The assistant has `readwise_documents` and `readwise_read` for the same workflows. Document
-IDs are opaque strings, never converted to numbers.
+The assistant has `readwise_documents`, `readwise_read`, `readwise_digest` and
+`readwise_session` for the same workflows. Document IDs are opaque strings, never converted
+to numbers.
+
+## Reading digest
+
+`readwise_digest` summarizes one queue with bounded read-only cursor pagination over the
+same `/list/` API. Arguments are strict: unknown keys, duplicate or case-folded keys,
+explicit nulls or empty strings, non-integer numbers, out-of-range integers, invalid UTF-8
+and lone UTF-16 surrogate escapes are rejected before configuration or requests.
+
+- `location`: `new` (default), `later`, `shortlist`, `archive` or `feed`.
+- `category`: optional `article`, `email`, `rss`, `pdf`, `epub`, `tweet` or `video`.
+- `query`: optional 1 to 200 visible characters, cleaned of control and BiDi characters and
+  matched against title, author, site and notes.
+- `status`: `all` (default), `unread` (`progress <= 0`), `in_progress`
+  (`0 < progress < 1`) or `finished` (`progress >= 1`).
+- `pages`: 1 to 5 cursor pages, default 2, 50 documents per page.
+- `limit`: 1 to 50 documents shown, default 20.
+
+The header reports the filters, scanned pages, scanned documents, in-scope count, real
+unread/in-progress/finished and with-notes counts, matched count and whether more pages
+remain. Documents are deduplicated by ID and ordered deterministically by reading progress,
+update time and ID. When `limit` is 50, the footer asks to narrow the filters and never
+suggests raising the limit. Output is bounded to both 90000 characters and 90000 bytes with
+room reserved for the truncation notice.
 
 ## Plan a reading session
 
@@ -93,6 +131,10 @@ when you choose which document to open.
   or `notes`. Omitted fields remain unchanged. An explicitly empty note clears the note.
   Reader does not support progress updates for PDFs.
 
+`readwise_save` and `readwise_update` are listed in `confirm_always`. Whether a
+confirmation card is shown before a write is decided by the runtime orchestration tier and
+the hub gate, not by this extension's text.
+
 The page also offers save-with-review and **Move to Shortlist**, with the document title in
 the confirmation. No deletion, bulk import, automatic cloud mirror or automatic progress
 change is included.
@@ -105,6 +147,13 @@ restart return the original result; a request ID with different arguments is ref
 A timeout or interrupted response leaves the outcome **unknown**. Inspect Reader before
 retrying; a failed response is not proof that no remote change occurred.
 
+## Skill
+
+The extension ships a tier-neutral skill at `skills/readwise/SKILL.md`, declared in
+`contributes.skills`. It describes the read-only tools, treats library content as untrusted
+data, and states that `readwise_save` and `readwise_update` are listed in `confirm_always`
+while confirmation cards are decided by the runtime orchestration tier and hub gate.
+
 ## Verify
 
 ```sh
@@ -113,8 +162,9 @@ scripts/package.sh readwise
 ```
 
 Tests cover SDK conformance, queue and highlight filtering, HTML sanitization, on-demand
-article loading, partial updates, URL validation, localized views and persistent replay.
-All fixtures are synthetic; no real account content is needed.
+article loading, partial updates, URL validation, localized views, persistent replay,
+reading digest filtering and counts, single-source range redaction, progress filters and
+Markdown export boundaries. All fixtures are synthetic; no real account content is needed.
 
 ## Public API
 
