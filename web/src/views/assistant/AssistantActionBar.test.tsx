@@ -13,8 +13,10 @@ import { writeReviewReportLab } from "../../lib/labs";
 import { closePanel, getPanel } from "../../lib/panel";
 import { loadPages } from "../../lib/lazy-page";
 import { getSession, getState, putTodo, refresh, refreshTodos, reset, upsertSession } from "../../lib/store";
-import { interactionID } from "../../lib/ids-wire";
+import { conversationID, interactionID } from "../../lib/ids-wire";
+import { taskID, taskManagerID } from "../../lib/task-core-wire";
 import type { Todo, TodoDecisionLaterReceipt } from "../../lib/todos";
+import { taskSummaryToTodo } from "../../lib/todo-domain-wire";
 import { stateName } from "../../lib/state-labels";
 import { ago } from "../../lib/format";
 import { usageLimitLabel } from "../../lib/usage-limit";
@@ -1013,6 +1015,87 @@ describe("Assistant Needs you / In progress trays", () => {
     expect(row.querySelector("[data-task-status]")!.textContent).toBe(stateName("not_started"));
     expect(row.querySelector("[data-shape='arc']")).toBeNull();
     expect(dockTitles()).not.toContain(title);
+  });
+
+  it("keeps a direction's Progress popover to its 1 working task when 4 completed user_check tasks exist on restart (#41663)", async () => {
+    mainChat = "main-chat";
+    const checkIds = ["dir-check-1", "dir-check-2", "dir-check-3", "dir-check-4"];
+    const dirPlan: TaskPlan = {
+      id: "dir-plan-41663",
+      conversation,
+      state: "started",
+      created_at: at,
+      tasks: [
+        { title: todo.title, prompt: "Run work", cwd: "/demo", machine: "demo", todo_id: todo.id },
+        ...checkIds.map((id, i) => ({ title: `Completed check ${i + 1}`, prompt: "Check", cwd: "/demo", machine: "demo", todo_id: id })),
+      ],
+    };
+    getFeedState().plans[dirPlan.id] = dirPlan;
+    getFeedState().taskCards[conversation] = dirPlan.tasks.map((task, index) => ({
+      id: `plan:${dirPlan.id}:${index}`,
+      plan_id: dirPlan.id,
+      index,
+      todo_id: task.todo_id,
+      at,
+      updated_at: at,
+      state: "working",
+    }));
+
+    const dirId = conversationID(conversation);
+    const narrowChecks = checkIds.map((id, i) => ({
+      ...taskSummaryToTodo({
+        id: taskID(id),
+        title: `Completed check ${i + 1}`,
+        manager: taskManagerID(""),
+        phase: "pending_review",
+        ask_pending: true,
+        effective_direction_id: dirId,
+        supervisor: dirId,
+        origin: dirId,
+        created_at: at,
+        updated_at: at,
+      }),
+      plan_id: dirPlan.id,
+    }));
+    const enrichedChecks = narrowChecks.map((row, i) => ({
+      ...row,
+      agents: [{ machine_id: "demo", session_id: `stopped-worker-${i + 1}`, linked_at: at, released_at: at }],
+      supervision: { supervisor: conversation, state: "user_check" as const, reviews: [{ at, verdict: "accepted" as const, note: "Completed verification" }] },
+      ask: { verdict: "Completed verification", asked_at: at, outcome: "done" as const },
+    }));
+
+    try {
+      for (const checks of [narrowChecks, enrichedChecks]) {
+        moreTodos = checks;
+        await act(async () => {
+          await refresh();
+          await refreshTodos();
+        });
+        expect(entry("running").textContent).toBe(`${label.running}1`);
+        expect(entry("verify").textContent).toBe(`${t("assistant-tasks.tray_verify")}4`);
+
+        act(() => entry("running").click());
+        const panel = host.querySelector<HTMLElement>('[data-assistant-tray="running"]')!;
+        expect(panel.querySelector("[data-tray-count]")?.textContent).toContain("1");
+        const slots = [...panel.querySelectorAll<HTMLElement>("[data-task-slot]")];
+        expect(slots).toHaveLength(1);
+        expect(slots[0].textContent).toContain(todo.title);
+        expect(slots[0].querySelector("[data-task-status]")?.textContent).toBe(stateName("working"));
+        expect(slots[0].querySelector("[data-task-status]")?.textContent).not.toBe(t("assistant-tasks.status_starting"));
+        expect(panel.querySelector("[data-running-not-started]")).toBeNull();
+        expect(panel.querySelector("[data-progress-shelved]")).toBeNull();
+        expect(panel.querySelector("[data-details-queued]")).toBeNull();
+        for (const check of checks) expect(panel.textContent).not.toContain(check.title);
+
+        act(() => entry("verify").click());
+        const verifyPanel = host.querySelector<HTMLElement>('[data-assistant-tray="verify"]')!;
+        expect(verifyPanel.querySelectorAll("[data-needs-row]")).toHaveLength(4);
+        for (const check of checks) expect(verifyPanel.textContent).toContain(check.title);
+        act(() => entry("verify").click());
+      }
+    } finally {
+      delete getFeedState().plans[dirPlan.id];
+    }
   });
 
   it("says Starting while a plan that took over a to-do starts its Agent, and moves it to Needs you once that start failed (#7552)", async () => {

@@ -10,6 +10,7 @@ import { computeConversationSubtaskStatuses } from "./conversation-subtask-statu
 import { withTrayRunning } from "./conversation-tray";
 import type { ConversationTray } from "./conversation-tray-wire";
 import type { FeedItem, TaskPlan } from "./feed";
+import { conversationID } from "./ids-wire";
 import { beingStarted } from "./start-retry";
 import { stateName, waitName } from "./state-labels";
 import { agentRowKey } from "./task-row-status";
@@ -289,6 +290,85 @@ describe("narrow rows whose old plans are still on the page (#40216)", () => {
       expect(drawn.entries.running.map((item) => item.key)).toEqual(["task:t_retried"]);
       expect(drawn.entries.verify.map((item) => item.todo.id).sort()).toEqual(checks.map((row) => row.id));
       for (const row of rows) expect(agentRowKey({ live: false, status: todoStatus(row), todo: true, starting: beingStarted(row, old) }), row.id).not.toBe("starting");
+    }
+  });
+
+  it("keeps a direction's Progress popover at 1 working row and files 4 completed user_check tasks to To verify without Starting (#41663)", () => {
+    const dirId = conversationID(DIR);
+    const working = narrow("t_dir_work", { phase: "working", working: { reason: "running" }, effective_direction_id: dirId, supervisor: dirId, origin: dirId });
+    const checks = [1, 2, 3, 4].map((n) => narrow(`t_dir_check_${n}`, {
+      phase: "pending_review", ask_pending: true, effective_direction_id: dirId, supervisor: dirId, origin: dirId,
+    }));
+    const summaries = [working, ...checks];
+    const oldPlan: Record<string, TaskPlan> = {
+      plan_dir: {
+        id: "plan_dir", conversation: DIR, state: "started", created_at: at(90),
+        tasks: summaries.map((row) => ({ title: row.id, prompt: "", machine: "mac", cwd: "/work", todo_id: row.id })),
+      },
+    };
+    const cards = summaries.map((row, index) => ({
+      id: `plan:plan_dir:${index}`, plan_id: "plan_dir", index, todo_id: row.id, at: at(90), updated_at: at(10), state: "working",
+    }));
+    const enrichedDetails = new Map<string, Todo>(checks.map((row) => [row.id, {
+      ...taskSummaryToTodo(row),
+      plan_id: "plan_dir",
+      agents: [{ machine_id: "mac", session_id: `s_${row.id}`, linked_at: at(80), released_at: at(20) }],
+      supervision: { supervisor: DIR, state: "user_check", reviews: [{ at: at(20), verdict: "accepted", note: "Completed verification" }] },
+      ask: { verdict: "Completed verification", asked_at: at(20), outcome: "done" },
+    }]));
+    const activeSession = [session("s_dir_work", "t_dir_work", { state: "working", status: "working" })];
+    const hubTray = { epoch: "e", rev: 1, as_of: 0, entries: { running: { n: 1, rows: [{ key: "task:t_dir_work" }] } } } as unknown as ConversationTray;
+    const staleHubTray = {
+      epoch: "e", rev: 2, as_of: 0,
+      entries: { running: { n: 1, rows: [{ key: "task:t_dir_work" }, { key: "task:t_dir_check_1" }], shelved: [{ key: "task:t_dir_check_2" }] } },
+    } as unknown as ConversationTray;
+
+    const scenarios: [string, Todo[], Session[], ConversationTray][] = [
+      ["narrow summaries on restart before sessions load", summaries.map(taskSummaryToTodo), [], hubTray],
+      ["narrow summaries with only the 1 active Agent linked", withLinkedAgents(enrichDomainTaskRows(summaries, new Map()), activeSession), activeSession, hubTray],
+      ["enriched user_check details with released Agents", withLinkedAgents(enrichDomainTaskRows(summaries, enrichedDetails), activeSession), activeSession, hubTray],
+      ["stale hub tray still listing user_check rows", withLinkedAgents(enrichDomainTaskRows(summaries, new Map()), activeSession), activeSession, staleHubTray],
+    ];
+
+    for (const [label, rows, liveSessions, tray] of scenarios) {
+      const rowsWithPlan = rows.map((row) => ({ ...row, plan_id: row.plan_id ?? "plan_dir" }));
+      const liveLookup = makeSessionLookup(liveSessions);
+      const own = assistantEntries({
+        conversation: DIR, main: MAIN, todos: rowsWithPlan, sessions: liveSessions,
+        interactions: [], plans: oldPlan, feed: [], cards, lookup: liveLookup, now: NOW,
+      });
+      const drawn = withTrayRunning(own, tray);
+      expect(drawn.running, label).toBe(1);
+      expect(drawn.entries.running.map((item) => item.key), label).toEqual(["task:t_dir_work"]);
+      expect(drawn.entries.shelved, label).toEqual([]);
+      expect(drawn.entries.verify.map((item) => item.todo.id).sort(), label).toEqual(checks.map((row) => row.id));
+
+      const parts = partitionRunningDetails({
+        running: drawn.entries.running, shelved: drawn.entries.shelved, roots: drawn.entries.runningRoots,
+        todos: rowsWithPlan, sessions: liveSessions, lookup: liveLookup, plans: oldPlan, now: NOW,
+      });
+      expect(parts.working.map((item) => item.key), label).toEqual(["task:t_dir_work"]);
+      expect(parts.queued, label).toEqual([]);
+      expect(parts.notStarted, label).toEqual([]);
+      expect(parts.shelved, label).toEqual([]);
+
+      const sidebar = computeConversationSubtaskStatuses({
+        todos: rowsWithPlan, sessions: liveSessions, plans: oldPlan,
+        knownConversationIds: new Set([DIR]), mainId: MAIN, lookup: liveLookup, now: NOW,
+      }).get(DIR);
+      expect(sidebar?.starting ?? 0, label).toBe(0);
+      expect(sidebar?.userCheck, label).toBe(4);
+      if (liveSessions.length) expect(sidebar?.running, label).toBe(1);
+
+      for (const row of rowsWithPlan) {
+        const status = todoStatus(row, liveLookup);
+        const lead = row.id === "t_dir_work" ? liveSessions[0] : undefined;
+        expect(beingStarted(row, oldPlan), `${label}:${row.id}`).toBe(false);
+        const key = agentRowKey({ live: false, status, lead, todo: true, starting: beingStarted(row, oldPlan) });
+        expect(key, `${label}:${row.id}`).not.toBe("starting");
+        if (row.id === "t_dir_work") expect(key, `${label}:${row.id}`).toBe("working");
+        else expect(key, `${label}:${row.id}`).toBe("stopped");
+      }
     }
   });
 });
