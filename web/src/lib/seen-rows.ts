@@ -27,9 +27,16 @@ function emitVisit(next: SeenVisitSnapshot) {
   visitListeners.forEach((f) => f());
 }
 
+let beforeVisitAccess: (() => void) | undefined;
+
+/** Registers a store flush callback invoked before direct reads/writes of seen-visit state. */
+export function onSeenVisitAccess(fn: (() => void) | undefined): void {
+  beforeVisitAccess = fn;
+}
+
 const subscribeVisit = (l: () => void) => { visitListeners.add(l); return () => { visitListeners.delete(l); }; };
-export const getSeenVisit = (): SeenVisitSnapshot => visit;
-export const getShownThisVisitForTest = (): ReadonlyMap<string, HeldPlace> => shownThisVisit;
+export const getSeenVisit = (): SeenVisitSnapshot => { beforeVisitAccess?.(); return visit; };
+export const getShownThisVisitForTest = (): ReadonlyMap<string, HeldPlace> => { beforeVisitAccess?.(); return shownThisVisit; };
 export const useSeenVisit = (): SeenVisitSnapshot => useSyncExternalStore(subscribeVisit, getSeenVisit, getSeenVisit);
 
 export function heldOrderFor(state: SeenVisitSnapshot): HeldOrderOptions {
@@ -45,6 +52,7 @@ export function useHeldSeenOrder(): HeldOrderOptions {
 }
 
 export function noteShownUnseen(rows: Readonly<Record<string, HeldPlace>>, currentSessions?: readonly Session[]): void {
+  beforeVisitAccess?.();
   const keys = Object.keys(rows);
   if (!keys.length) return;
   for (const key of keys) shownThisVisit.set(key, rows[key]!);
@@ -82,6 +90,7 @@ export function holdNotedSeen(sessions: Iterable<Session>, onlyKeys?: Iterable<s
 }
 
 export function recordMarkedSeen(s: Session, place: HeldPlace, isViewed: boolean): void {
+  beforeVisitAccess?.();
   const key = agentKey(s);
   const copy = seenCopy(s);
   const open = isViewed && visit.open[key] !== place ? { ...visit.open, [key]: place } : visit.open;
@@ -93,6 +102,7 @@ export function recordMarkedSeen(s: Session, place: HeldPlace, isViewed: boolean
 }
 
 export function releaseOpenSeen(key: string): void {
+  beforeVisitAccess?.();
   if (!(key in visit.open)) return;
   const open = { ...visit.open };
   delete open[key];
@@ -106,6 +116,7 @@ export function releaseOpenSeen(key: string): void {
 }
 
 export function releaseSeen(keys: Iterable<string>): void {
+  beforeVisitAccess?.();
   const seen: Record<string, HeldPlace> = { ...visit.seen };
   const open: Record<string, HeldPlace> = { ...visit.open };
   const snapshots: Record<string, Session> = { ...visit.snapshots };
@@ -120,6 +131,7 @@ export function releaseSeen(keys: Iterable<string>): void {
 }
 
 export function releaseAllSeen(keeping?: Readonly<Record<string, HeldPlace>>): void {
+  beforeVisitAccess?.();
   shownThisVisit = new Map(keeping ? Object.entries(keeping) : []);
   if (Object.keys(visit.seen).length || Object.keys(visit.open).length || Object.keys(visit.snapshots).length) {
     emitVisit({ generation: visit.generation, seen: {}, open: {}, snapshots: {} });
@@ -144,6 +156,7 @@ export function resetSeenVisitOnNavigation(): void {
 
 /** The sidebar can keep showing the same unread rows across pages. A different assistant starts with no candidates. */
 export function resetSeenVisit(keepUnread = false): void {
+  beforeVisitAccess?.();
   if (!keepUnread) shownThisVisit.clear();
   emitVisit({ generation: visit.generation + 1, seen: {}, open: {}, snapshots: {} });
 }
