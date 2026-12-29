@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 	"testing"
@@ -30,7 +31,10 @@ type memory struct {
 	reads               int
 }
 
-func (m *memory) Setting(_ context.Context, key string, out any) (bool, error) {
+func (m *memory) Setting(ctx context.Context, key string, out any) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.reads++
@@ -48,9 +52,14 @@ func (m *memory) PutSetting(ctx context.Context, key string, v any) error {
 	return m.PutSettings(ctx, map[string]any{key: v})
 }
 
-func (m *memory) PutSettings(_ context.Context, values map[string]any) error {
+// PutSettings writes every row or, as a transaction does, none.
+func (m *memory) PutSettings(ctx context.Context, values map[string]any) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	rows := map[string]json.RawMessage{}
 	for key, v := range values {
 		if m.failWrite == "*" || m.failWrite == key {
 			return errStore
@@ -59,11 +68,12 @@ func (m *memory) PutSettings(_ context.Context, values map[string]any) error {
 		if err != nil {
 			return err
 		}
-		if m.rows == nil {
-			m.rows = map[string]json.RawMessage{}
-		}
-		m.rows[key] = raw
+		rows[key] = raw
 	}
+	if m.rows == nil {
+		m.rows = map[string]json.RawMessage{}
+	}
+	maps.Copy(m.rows, rows)
 	m.writes++
 	return nil
 }

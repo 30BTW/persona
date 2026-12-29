@@ -100,16 +100,17 @@ func (o *Owner) SaveProgress(ctx context.Context, id, machine string, p assistan
 	if created {
 		d = &Direction{MachineID: machine, By: ByAssistant, At: p.At, ConversationOnly: ordinary}
 		o.m[id] = d
-	} else if d.Outside == nil && d.MachineID == "" && machine != "" {
+	}
+	previous := *d
+	if d.Outside == nil && d.MachineID == "" && machine != "" {
 		d.MachineID = machine
 	}
-	previous := d.Progress
 	d.Progress = dup(&p)
 	if err := o.save(ctx); err != nil {
 		if created {
 			delete(o.m, id)
 		} else {
-			d.Progress = previous
+			*d = previous
 		}
 		return err
 	}
@@ -267,6 +268,15 @@ func (o *Owner) Replace(ctx context.Context, w settings.ProfileEdit, profile any
 	if !o.load(ctx) {
 		return "", "", convpins.ErrUnavailable
 	}
+	// A receiver that has a record left its row in the supplement behind: the new record, which names no role yet, must
+	// not take it up. A new conversation's row is the role it was started on, which RolesMoved moves.
+	var outdated []string
+	if o.m[to] != nil {
+		key := supervisionRoleKey(toMachine, to)
+		if held, _ := o.heldRole(ctx, key); held != "" {
+			outdated = append(outdated, key)
+		}
+	}
 	err = convpins.CommitHandoffSwap(ctx, w, profile, settings.DirectionsKey, filed, swap, to, func(next map[string]*Direction) error {
 		for id, d := range next {
 			if d != nil && o.m[id] != nil {
@@ -300,6 +310,7 @@ func (o *Owner) Replace(ctx context.Context, w settings.ProfileEdit, profile any
 	}
 	// What was committed is one row of several: the next look reads the records whole.
 	o.unload()
+	o.dropRoles(ctx, outdated)
 	return name, project, nil
 }
 

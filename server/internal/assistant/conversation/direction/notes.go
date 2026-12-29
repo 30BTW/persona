@@ -383,10 +383,18 @@ func (o *Owner) settleNotes(ctx context.Context, carry *NotesCarry, taken bool) 
 		if i < len(f.moved) {
 			f.moved[i].prev = m.prev
 			f.moved[i].prevRole = m.prevRole
-		} else if d := o.m[id]; o.loaded && d != nil && d.NotesInEffect != nil && *d.NotesInEffect == m.block && d.RoleInEffect == m.role {
-			d.NotesInEffect = m.prev
-			d.RoleInEffect = m.prevRole
-			o.saveLogged(ctx)
+		} else {
+			// Read again after a settings batch, whatever became of the request: what was refused may be in what it wrote.
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
+			defer cancel()
+			if !o.load(ctx) {
+				break
+			}
+			if d := o.m[id]; d != nil && d.NotesInEffect != nil && *d.NotesInEffect == m.block && d.RoleInEffect == m.role {
+				d.NotesInEffect = m.prev
+				d.RoleInEffect = m.prevRole
+				o.saveLogged(ctx)
+			}
 		}
 	}
 	o.tidyFlight(id)

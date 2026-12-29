@@ -86,6 +86,9 @@ func TestAnOwnersMessageWithoutANoticeIsSettled(t *testing.T) {
 		if held := o.roles.m[supervisionRoleKey("a", "side")]; held != "side" {
 			t.Fatalf("an outcome never learned took the role back: %q", held)
 		}
+		if d := o.Of("side"); d.RoleInEffect != "" {
+			t.Fatalf("an outcome never learned gave the direction a role: %q", d.RoleInEffect)
+		}
 	}
 }
 

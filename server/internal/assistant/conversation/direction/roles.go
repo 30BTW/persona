@@ -90,13 +90,15 @@ func (o *Owner) saveRoles(ctx context.Context) error {
 }
 
 // WorkingRole returns the role already in effect. A direction record is authoritative once one exists;
-// conversations without one use the supplement. A read failure or absent legacy baseline retains the complete policy.
+// conversations without one use the supplement. The records stay locked for both looks, or a role on its way from one to
+// the other would be seen in neither. A read failure or absent legacy baseline retains the complete policy.
 func (o *Owner) WorkingRole(ctx context.Context, machine, id string) (role supervisionrole.Role, ok bool) {
-	d, recorded, loaded := o.Snapshot(ctx, id)
-	if !loaded {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if !o.load(ctx) {
 		return role, false
 	}
-	if recorded {
+	if d := o.m[id]; d != nil {
 		return validSupervisionRole(d.RoleInEffect)
 	}
 	b := &o.roles
@@ -252,8 +254,10 @@ func (o *Owner) settleRole(ctx context.Context, carry *NotesCarry, taken bool) {
 
 var errRolesUnread = errors.New("the assistant's supervision roles could not be read or no send can settle a new role")
 
-// RolesMoved moves a proven supplement baseline onto a direction record after leader membership commits. machines are
-// where the conversations that joined or left the leaders are.
+// RolesMoved moves a proven supplement baseline, whichever role it is, onto a direction record after leader membership
+// commits. machines are where the conversations that joined or left the leaders are. A role a send still out only
+// proposes proves nothing, so it leaves the direction's role unknown until the direction's own next idle send. Once the
+// record is saved, the supplement holds nothing for its conversation.
 // A pre-upgrade process with no recorded baseline stays unknown: assuming its old side/leader role would invent a
 // compact fingerprint it never received, so its working sends correctly retain the complete legacy policy instead.
 func (o *Owner) RolesMoved(ctx context.Context, before, after []string, machines map[string]string) {
@@ -262,8 +266,8 @@ func (o *Owner) RolesMoved(ctx context.Context, before, after []string, machines
 	if !o.load(ctx) {
 		return
 	}
-	changed := false
-	move := func(ids, other []string, role supervisionrole.Role, ended bool) {
+	changed, moved := false, []string(nil)
+	move := func(ids, other []string, ended bool) {
 		for _, id := range ids {
 			if slices.Contains(other, id) {
 				continue
@@ -279,36 +283,55 @@ func (o *Owner) RolesMoved(ctx context.Context, before, after []string, machines
 			} else if d.Outside == nil && d.MachineID == "" && machine != "" {
 				d.MachineID, changed = machine, true
 			}
-			if d.RoleInEffect == "" && o.takeRole(ctx, machine, id, role) {
-				d.RoleInEffect = supervisionRoleWord(role)
-				o.m[id], changed = d, true
+			key := supervisionRoleKey(machine, id)
+			held, proposed := o.heldRole(ctx, key)
+			if held == "" {
+				continue
 			}
+			if d.RoleInEffect == "" && !proposed {
+				d.RoleInEffect = held
+			}
+			o.m[id], moved, changed = d, append(moved, key), true
 		}
 	}
-	move(before, after, supervisionrole.RoleLeader(), true)
-	move(after, before, supervisionrole.RoleSide(), false)
-	if changed {
-		o.saveLogged(ctx)
+	move(before, after, true)
+	move(after, before, false)
+	if !changed {
+		return
 	}
+	if err := o.save(ctx); err != nil {
+		o.core.Logf("save assistant directions: %v", err)
+		return
+	}
+	o.dropRoles(ctx, moved)
 }
 
-// takeRole takes role out of the supplement when it is the one held for a conversation; o.mu is held.
-func (o *Owner) takeRole(ctx context.Context, machine, id string, role supervisionrole.Role) bool {
+// heldRole is the role the supplement holds for a conversation ("" none), and whether a send still out proposes it.
+func (o *Owner) heldRole(ctx context.Context, key string) (role string, proposed bool) {
 	b := &o.roles
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if !o.loadRoles(ctx) {
-		return false
+		return "", false
 	}
-	key := supervisionRoleKey(machine, id)
-	if held, ok := validSupervisionRole(b.m[key]); !ok || held != role {
-		return false
+	return b.m[key], b.inflight[key] != nil
+}
+
+// dropRoles takes conversations whose directions are saved out of the supplement, with what their sends proposed.
+func (o *Owner) dropRoles(ctx context.Context, keys []string) {
+	if len(keys) == 0 {
+		return
 	}
-	delete(b.m, key)
+	b := &o.roles
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, key := range keys {
+		delete(b.m, key)
+		delete(b.inflight, key)
+	}
 	err := o.saveRoles(ctx)
 	b.dirty = err != nil
 	if err != nil {
 		o.core.Logf("move assistant supervision role onto its direction: %v", err)
 	}
-	return true
 }
