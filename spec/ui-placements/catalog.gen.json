@@ -153,7 +153,9 @@
               "core/conversation.files",
               "core/conversation.rename",
               "core/conversation.terminal",
-              "core/conversation.knowledge"
+              "core/conversation.knowledge",
+              "core/conversation.find",
+              "core/conversation.context-details"
             ]
           },
           "recommended": {
@@ -164,6 +166,8 @@
               "core/conversation.files",
               "core/conversation.new-chat",
               "core/conversation.share",
+              "core/conversation.find",
+              "core/conversation.context-details",
               "core/conversation.knowledge",
               "core/conversation.rename",
               "core/conversation.terminal"
@@ -685,6 +689,19 @@
                 "visibility": "more"
               }
             },
+            "ios:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
             "ios:regular": {
               "released": {
                 "visibility": "hidden",
@@ -719,6 +736,19 @@
         {
           "id": "core/conversation.context-details",
           "scopes": {
+            "ios:compact": {
+              "released": {
+                "visibility": "hidden",
+                "mounts": {
+                  "pre_adoption": {
+                    "visibility": "more"
+                  }
+                }
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
             "ios:regular": {
               "released": {
                 "visibility": "hidden",

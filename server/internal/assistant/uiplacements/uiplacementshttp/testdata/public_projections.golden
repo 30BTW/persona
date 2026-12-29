@@ -1,4 +1,4 @@
-recommendation 681577cd978b99330ddde1b47e389ee62f2abad14a07ac03b24f655d5394abbc
+recommendation f17bdc7fba23746115cd96486d1b39a33066c8c8df8577797b470450e293a966
 global 0fcb48c97de1150923a62ba5b94fae23b67017f63e4a24f1c5b0cc4b7eb84f31
 compact 0b76347b36413758e38b3155dec8cb1b91bf03264440ba0b1a5992643c3525a1
 regular 2ea08e9ee0a7debd943348f63beba15388cc7e922eddd06cc4c199288d7d3dd6
@@ -130,8 +130,8 @@ web:regular core/knowledge.toolbar core/knowledge.search=hidden core/knowledge.f
 web:regular core/execution.pool-studio-actions core/execution.pool-usage=hidden core/execution.pool-definitions=hidden core/execution.topology-zones=hidden
 web:regular core/devices.screen-sharing-toolbar core/devices.screen-share-mode=hidden
 web:regular core/shell.desktop-and-spatial-chrome core/shell.desktop-search=hidden core/shell.split-stage-presets=hidden
-ios:compact 45b66d151034d78084f8376cc0a947832caad9e00de6463637ede92f99cd793c
-ios:compact core/conversation.header core/conversation.session-overview=pinned core/conversation.files=more core/conversation.new-chat=pinned core/conversation.share=more core/conversation.knowledge=more core/conversation.rename=more core/conversation.terminal=more
+ios:compact 84b16122415f34432721724d78d1aed707cfaf21982b6da1a783494e19673d26
+ios:compact core/conversation.header core/conversation.session-overview=pinned core/conversation.files=more core/conversation.new-chat=pinned core/conversation.share=more core/conversation.find=hidden core/conversation.knowledge=more core/conversation.rename=more core/conversation.terminal=more core/conversation.context-details=hidden
 ios:compact core/model.agy-accounts core/model.agy-manage-accounts=hidden
 ios:compact core/message.footer core/message.copy=more core/message.fork=more core/message.quote=more core/message.translate=pinned core/message.turn-usage=pinned core/message.forward=more core/message.share-image=more core/message.star=more core/message.edit=more core/message.select-text=more core/message.rewind-conversation=more core/message.rewind-code=more core/message.react=hidden core/message.delete=more core/message.select-messages=hidden
 ios:compact core/message.process-blocks core/message.background-activity=hidden core/message.thinking-block=pinned core/message.work-steps=pinned core/message.answer-body=pinned core/message.turn-changes=pinned

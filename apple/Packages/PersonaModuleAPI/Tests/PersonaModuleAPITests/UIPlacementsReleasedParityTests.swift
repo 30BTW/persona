@@ -266,6 +266,10 @@ struct UIPlacementsReleasedParityTests {
                     expectedVis = Dictionary(uniqueKeysWithValues: ConversationMenuPlacement.allCases.map {
                         ($0.id.rawValue, $0.nativeVisibility)
                     })
+                case TaskBoardPlacement.region.id.rawValue:
+                    expectedVis = Dictionary(uniqueKeysWithValues: TaskBoardPlacement.allCases.map {
+                        ($0.id.rawValue, $0.nativeVisibility)
+                    })
                 case TaskListPlacement.region.id.rawValue:
                     expectedVis = Dictionary(uniqueKeysWithValues: TaskListPlacement.allCases.map {
                         ($0.id.rawValue, $0.nativeVisibility)

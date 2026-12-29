@@ -201,7 +201,45 @@ struct SecondaryPagePlacementsTests {
             recommendation: .init(baseline: [adoptedHidden]), scope: .iPad, region: region)
         #expect(ConversationHeaderPlacement.find.visibility(in: edited, on: .iPad) == .hidden)
         #expect(ConversationHeaderPlacement.contextDetails.visibility(in: edited, on: .iPad) == .more)
-        #expect(ConversationHeaderPlacement.find.isHosted(on: .iPhone) == false)
-        #expect(ConversationHeaderPlacement.contextDetails.isHosted(on: .iPhone) == false)
+        // Hosted on iPhone for the unfolded Duo window; settings rows themselves are width-gated.
+        #expect(ConversationHeaderPlacement.find.isHosted(on: .iPhone) == true)
+        #expect(ConversationHeaderPlacement.contextDetails.isHosted(on: .iPhone) == true)
+    }
+
+    @Test func iPhoneHeaderExtrasKeepNativeMoreUntilExplicitChoiceAndOldHubStaysVisible() {
+        let region = ConversationHeaderPlacement.region
+        // Old hub: no placement entries at all; the shipped More position remains.
+        #expect(ConversationHeaderPlacement.find.visibility(in: nil, on: .iPhone) == .more)
+        #expect(ConversationHeaderPlacement.contextDetails.visibility(in: nil, on: .iPhone) == .more)
+        #expect(ConversationHeaderPlacement.find.defaultVisibility(on: .iPhone) == .hidden)
+
+        let adoptedHidden = UIPlacementBucket(
+            scope: UIPlacementScope("ios:compact"), regionId: region.id,
+            entries: [
+                UIPlacementEntry(id: ConversationHeaderPlacement.find.id,
+                                 binding: .init(hosts: ["ios"]), visibility: .hidden),
+                UIPlacementEntry(id: ConversationHeaderPlacement.contextDetails.id,
+                                 binding: .init(hosts: ["ios"]), visibility: .hidden),
+            ])
+        let adopted = UIPlacementProjection(
+            layout: .init(baseline: [adoptedHidden], overrides: []),
+            recommendation: .init(baseline: [adoptedHidden]), scope: .iPhone, region: region)
+        #expect(ConversationHeaderPlacement.find.visibility(in: adopted, on: .iPhone) == .more)
+        #expect(ConversationHeaderPlacement.contextDetails.visibility(in: adopted, on: .iPhone) == .more)
+
+        let findHidden = UIPlacementBucket(
+            scope: UIPlacementScope("ios:compact"), regionId: region.id,
+            entries: [UIPlacementEntry(id: ConversationHeaderPlacement.find.id,
+                                        binding: .init(hosts: ["ios"]), visibility: .hidden)])
+        let edited = UIPlacementProjection(
+            layout: .init(baseline: [adoptedHidden], overrides: [findHidden]),
+            recommendation: .init(baseline: [adoptedHidden]), scope: .iPhone, region: region)
+        #expect(ConversationHeaderPlacement.find.visibility(in: edited, on: .iPhone) == .hidden)
+        #expect(ConversationHeaderPlacement.contextDetails.visibility(in: edited, on: .iPhone) == .more)
+
+        let restored = UIPlacementProjection(
+            layout: .init(baseline: [adoptedHidden], overrides: []),
+            recommendation: .init(baseline: [adoptedHidden]), scope: .iPhone, region: region)
+        #expect(ConversationHeaderPlacement.find.visibility(in: restored, on: .iPhone) == .more)
     }
 }

@@ -153,6 +153,35 @@ def row_regions(settings_text: str) -> dict[str, bool]:
         out[region] = expr.strip() != "[]"
     return out
 
+def check_quick_actions_and_window_width() -> list[str]:
+    """Second-entry guards for the iPhone quick bar and window-width settings filtering."""
+    failures: list[str] = []
+    detail = ROOT / "apple/Persona/Features/TasksKernel/CoreTaskDetailView.swift"
+    text = read(detail)
+    start = text.find("private func quickActionsBar")
+    helper_start = text.find("private func editQuickAction", start)
+    end = helper_start if helper_start != -1 else text.find("private func actionLabel", start)
+    bar = text[start:end]
+    if "editButton(detail)" in bar:
+        failures.append("quickActionsBar still draws editButton unconditionally in a layout arrangement")
+    if bar.count("editQuickAction(detail)") != 3:
+        failures.append("quickActionsBar must gate Edit in all three arrangements via editQuickAction")
+    helper = text[text.find("private func editQuickAction"):text.find("private func actionLabel")]
+    if "if layout.isVisible(.edit)" not in helper or "editButton(detail)" not in helper:
+        failures.append("editQuickAction must wrap editButton in layout.isVisible(.edit)")
+
+    secondary = read(ROOT / "apple/Persona/Views/Settings/SecondaryLayoutSettings.swift")
+    if "ApplePlacementWindowGate.shows(" not in secondary:
+        failures.append("SecondaryLayoutSettings must filter regular-only rows by window width gate")
+    if "scope != .iPhone || !Self.regularOnlyRowIDs" in secondary:
+        failures.append("SecondaryLayoutSettings must not filter rows by device idiom/scope")
+
+    header_page = read(ROOT / "apple/Persona/Views/Settings/ConversationLayoutSettingsPage.swift")
+    if "ApplePlacementWindowGate.shows(" not in header_page or "regularWidthOnlyIDs" not in header_page:
+        failures.append("Conversation Layout header rows must be window-width gated for Duo")
+    return failures
+
+
 def main() -> int:
     settings_text = read(SETTINGS)
     module_text = read(MODULE)
@@ -196,6 +225,13 @@ def main() -> int:
     if missing:
         print("Apple settings reachability failures:")
         for item in missing:
+            print(f"  - {item}")
+        return 1
+
+    quick_action_failures = check_quick_actions_and_window_width()
+    if quick_action_failures:
+        print("Apple quick-action/window-width failures:")
+        for item in quick_action_failures:
             print(f"  - {item}")
         return 1
 

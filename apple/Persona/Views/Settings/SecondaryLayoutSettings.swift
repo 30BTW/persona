@@ -81,6 +81,8 @@ struct SecondaryLayoutRegionView: View {
     ]
 
     @Environment(AppModel.self) private var model
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.duoRegularWindow) private var duoRegularWindow
     let region: SecondaryPlacementRegion
 
     var body: some View {
@@ -92,7 +94,11 @@ struct SecondaryLayoutRegionView: View {
             Section("Visibility [Interface Layout]") {
                 LayoutPlacementStatus(editor: editor, id: "interface-layout-status")
                 ForEach(region.rows.filter { row in
-                    scope != .iPhone || !Self.regularOnlyRowIDs.contains(row.id.rawValue)
+                    ApplePlacementWindowGate.shows(
+                        id: row.id.rawValue,
+                        regularOnlyIDs: Self.regularOnlyRowIDs,
+                        localHorizontalSizeClassRegular: horizontalSizeClass == .regular,
+                        duoRegularWindow: duoRegularWindow)
                 }, id: \.id) { row in
                     let isDirectionBadge = row.id == SidebarConversationPlacement.directionBadge.id
                     let prerequisiteReason = isDirectionBadge

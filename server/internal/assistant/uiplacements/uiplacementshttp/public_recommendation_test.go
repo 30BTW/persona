@@ -326,7 +326,9 @@ func TestPublicRecommendationPreservesNativeHeaderDefaults(t *testing.T) {
 			core/conversation.developer-share=hidden`},
 		{"ios:compact", `
 			core/conversation.session-overview=pinned core/conversation.files=more core/conversation.new-chat=pinned
-			core/conversation.share=more core/conversation.knowledge=more core/conversation.rename=more core/conversation.terminal=more`},
+			core/conversation.share=more core/conversation.find=hidden core/conversation.knowledge=more
+			core/conversation.rename=more core/conversation.terminal=more
+			core/conversation.context-details=hidden`},
 		{"ios:regular", `
 			core/conversation.session-overview=pinned core/conversation.files=more core/conversation.share=more
 			core/conversation.find=hidden core/conversation.knowledge=more core/conversation.rename=more
