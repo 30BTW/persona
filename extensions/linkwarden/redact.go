@@ -72,13 +72,19 @@ func redactURLUserinfo(s string) string {
 }
 
 func redactURLUserinfoWith(s, marker string) string {
-	var b strings.Builder
-	b.Grow(len(s))
-	i := 0
-	for i < len(s) {
+	return replaceRedactRanges(s, urlUserinfoRanges(s), marker)
+}
+
+type redactRange struct {
+	start, end int
+}
+
+// urlUserinfoRanges returns the byte ranges of URL userinfo components.
+func urlUserinfoRanges(s string) []redactRange {
+	var out []redactRange
+	for i := 0; i < len(s); {
 		rel := strings.Index(s[i:], "://")
 		if rel < 0 {
-			b.WriteString(s[i:])
 			break
 		}
 		authStart := i + rel + 3
@@ -87,16 +93,58 @@ func redactURLUserinfoWith(s, marker string) string {
 			authEnd++
 		}
 		authority := s[authStart:authEnd]
-		if at := strings.LastIndexByte(authority, '@'); at >= 0 {
-			b.WriteString(s[i:authStart])
-			b.WriteString(marker)
-			b.WriteString(authority[at:])
-			i = authEnd
-			continue
+		if at := strings.LastIndexByte(authority, '@'); at > 0 {
+			out = append(out, redactRange{authStart, authStart + at})
 		}
-		b.WriteString(s[i:authEnd])
 		i = authEnd
 	}
+	return out
+}
+
+// mergeRedactRanges sorts ranges and merges overlapping or touching ones.
+func mergeRedactRanges(ranges []redactRange) []redactRange {
+	if len(ranges) == 0 {
+		return nil
+	}
+	sort.Slice(ranges, func(i, j int) bool {
+		if ranges[i].start != ranges[j].start {
+			return ranges[i].start < ranges[j].start
+		}
+		return ranges[i].end < ranges[j].end
+	})
+	out := ranges[:1]
+	for _, r := range ranges[1:] {
+		last := &out[len(out)-1]
+		if r.start <= last.end {
+			if r.end > last.end {
+				last.end = r.end
+			}
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// replaceRedactRanges replaces each merged byte range in text with marker in
+// one pass, preserving everything outside the ranges.
+func replaceRedactRanges(text string, ranges []redactRange, marker string) string {
+	ranges = mergeRedactRanges(ranges)
+	if len(ranges) == 0 {
+		return text
+	}
+	var b strings.Builder
+	b.Grow(len(text))
+	last := 0
+	for _, r := range ranges {
+		if r.start < last || r.start >= r.end || r.end > len(text) {
+			continue
+		}
+		b.WriteString(text[last:r.start])
+		b.WriteString(marker)
+		last = r.end
+	}
+	b.WriteString(text[last:])
 	return b.String()
 }
 
@@ -110,44 +158,39 @@ func skipHeaderValueEnd(s string, start int) int {
 	return len(s)
 }
 
-// redactNetworkError removes the API secret and proxy userinfo from transport
-// errors. Prefix matching is byte-wise and ASCII-folded, so Unicode case
-// expansion cannot shift offsets into the original message.
+// redactNetworkError removes the API secret, auth header values, Bearer/Basic
+// credentials and URL userinfo from transport errors. Like redactSecrets it
+// collects ranges against the original message, merges overlaps and replaces
+// once, so short or keyword secrets cannot break syntax detection.
 func redactNetworkError(message, secret string) string {
-	if secret != "" {
-		message = replaceSecretPercentInsensitive(message, secret, "[REDACTED]")
-		if escaped := url.QueryEscape(secret); escaped != "" && escaped != secret {
-			message = replaceSecretPercentInsensitive(message, escaped, "[REDACTED]")
+	secrets := []string{}
+	add := func(v string) {
+		if v == "" {
+			return
 		}
-		if escaped := url.PathEscape(secret); escaped != "" && escaped != secret {
-			message = replaceSecretPercentInsensitive(message, escaped, "[REDACTED]")
-		}
-	}
-	message = redactURLUserinfo(message)
-
-	headers := []string{"proxy-authorization:", "authorization:"}
-	var b strings.Builder
-	b.Grow(len(message))
-	for i := 0; i < len(message); {
-		wordBoundary := i == 0 || !isASCIIWordByte(message[i-1])
-		matched := false
-		if wordBoundary {
-			for _, prefix := range headers {
-				if hasASCIIFoldPrefixAt(message, i, prefix) {
-					b.WriteString(message[i : i+len(prefix)])
-					b.WriteString(" [REDACTED]")
-					i = skipHeaderValueEnd(message, i+len(prefix))
-					matched = true
-					break
-				}
+		for _, existing := range secrets {
+			if existing == v {
+				return
 			}
 		}
-		if !matched {
-			b.WriteByte(message[i])
-			i++
-		}
+		secrets = append(secrets, v)
 	}
-	return b.String()
+	add(secret)
+	if secret != "" {
+		add(url.QueryEscape(secret))
+		add(url.PathEscape(secret))
+	}
+	marker := chooseRedactionMarker(secrets)
+	var ranges []redactRange
+	for _, v := range secrets {
+		ranges = append(ranges, secretMatchRanges(message, v)...)
+	}
+	ranges = append(ranges, authHeaderRanges(message)...)
+	ranges = append(ranges, bearerNextLineRanges(message)...)
+	ranges = append(ranges, bearerSecretRanges(message)...)
+	ranges = append(ranges, basicSecretRanges(message)...)
+	ranges = append(ranges, urlUserinfoRanges(message)...)
+	return replaceRedactRanges(message, ranges, marker)
 }
 
 // addSecretVariants registers a secret and its URL-escaped spellings so
@@ -198,40 +241,44 @@ func asciiUpperHex(b byte) byte {
 	return b
 }
 
-// replaceSecretPercentInsensitive replaces secret in text with marker while
-// matching percent-encoded spellings case-insensitively. Positions stay aligned
-// because normalization preserves byte length.
-func replaceSecretPercentInsensitive(text, secret, marker string) string {
+// secretMatchRanges finds every byte range of secret in text, matching
+// percent-encoded spellings case-insensitively while keeping byte offsets
+// aligned.
+func secretMatchRanges(text, secret string) []redactRange {
 	if text == "" || secret == "" {
-		return text
+		return nil
+	}
+	var out []redactRange
+	scan := func(haystack, needle string) {
+		for pos := 0; pos <= len(haystack)-len(needle); {
+			rel := strings.Index(haystack[pos:], needle)
+			if rel < 0 {
+				break
+			}
+			start := pos + rel
+			end := start + len(needle)
+			out = append(out, redactRange{start, end})
+			pos = end
+		}
 	}
 	if !strings.Contains(secret, "%") {
-		return strings.ReplaceAll(text, secret, marker)
+		scan(text, secret)
+		return out
 	}
 	normSecret := normalizePercentHex(secret)
 	normText := normalizePercentHex(text)
 	if len(normSecret) != len(secret) || len(normText) != len(text) {
-		return strings.ReplaceAll(text, secret, marker)
+		scan(text, secret)
+		return out
 	}
-	var b strings.Builder
-	last := 0
-	for pos := 0; pos <= len(normText)-len(normSecret); {
-		rel := strings.Index(normText[pos:], normSecret)
-		if rel < 0 {
-			break
-		}
-		start := pos + rel
-		end := start + len(normSecret)
-		b.WriteString(text[last:start])
-		b.WriteString(marker)
-		last = end
-		pos = end
-	}
-	if last == 0 {
-		return text
-	}
-	b.WriteString(text[last:])
-	return b.String()
+	scan(normText, normSecret)
+	return out
+}
+
+// replaceSecretPercentInsensitive replaces secret in text with marker while
+// matching percent-encoded spellings case-insensitively.
+func replaceSecretPercentInsensitive(text, secret, marker string) string {
+	return replaceRedactRanges(text, secretMatchRanges(text, secret), marker)
 }
 
 // collectProxyURLSecrets records the credentials embedded in a proxy URL,
@@ -290,65 +337,81 @@ func collectProxyURLSecrets(dst map[string]struct{}, raw string) {
 	}
 }
 
-// replaceAuthHeader replaces auth header values with marker, covering any
-// scheme and digest parameters while preserving line breaks.
+// addRegexGroupRanges appends the byte ranges of group in every match of re.
+func addRegexGroupRanges(text string, re *regexp.Regexp, group int) []redactRange {
+	var out []redactRange
+	for _, idx := range re.FindAllStringSubmatchIndex(text, -1) {
+		if 2*group+1 >= len(idx) {
+			continue
+		}
+		start, end := idx[2*group], idx[2*group+1]
+		if start >= 0 && end > start {
+			out = append(out, redactRange{start, end})
+		}
+	}
+	return out
+}
+
+func authHeaderRanges(text string) []redactRange {
+	out := addRegexGroupRanges(text, authHeaderNextLineRe, 4)
+	out = append(out, addRegexGroupRanges(text, authHeaderRe, 2)...)
+	return out
+}
+
+func bearerNextLineRanges(text string) []redactRange {
+	return addRegexGroupRanges(text, bearerNextLineRe, 3)
+}
+
+func bearerSecretRanges(text string) []redactRange {
+	var out []redactRange
+	for _, idx := range bearerSecretRe.FindAllStringIndex(text, -1) {
+		start, end := idx[0], idx[1]
+		if end-start <= len("Bearer") {
+			continue
+		}
+		i := start + len("Bearer")
+		for i < end && (text[i] == ' ' || text[i] == '\t') {
+			i++
+		}
+		if i < end {
+			out = append(out, redactRange{i, end})
+		}
+	}
+	return out
+}
+
+func basicSecretRanges(text string) []redactRange {
+	var out []redactRange
+	for _, idx := range basicSecretRe.FindAllStringIndex(text, -1) {
+		start, end := idx[0], idx[1]
+		if end-start <= len("Basic") {
+			continue
+		}
+		i := start + len("Basic")
+		for i < end && (text[i] == ' ' || text[i] == '\t') {
+			i++
+		}
+		if i < end {
+			out = append(out, redactRange{i, end})
+		}
+	}
+	return out
+}
+
+// replaceAuthHeader replaces auth header value ranges with marker.
 func replaceAuthHeader(text, marker string) string {
-	text = authHeaderNextLineRe.ReplaceAllStringFunc(text, func(m string) string {
-		sub := authHeaderNextLineRe.FindStringSubmatch(m)
-		if len(sub) < 5 {
-			return m
-		}
-		value := sub[4]
-		return m[:len(m)-len(value)] + marker
-	})
-	return authHeaderRe.ReplaceAllStringFunc(text, func(m string) string {
-		sub := authHeaderRe.FindStringSubmatch(m)
-		if len(sub) < 3 {
-			return m
-		}
-		return sub[1] + ": " + marker
-	})
+	return replaceRedactRanges(text, authHeaderRanges(text), marker)
 }
 
-// replaceBearer replaces Bearer/Basic credentials with marker, preserving the
-// separator and any line break before the credential.
+// replaceBearer replaces Bearer/Basic credential ranges with marker.
 func replaceBearer(text, marker string) string {
-	text = bearerNextLineRe.ReplaceAllStringFunc(text, func(m string) string {
-		sub := bearerNextLineRe.FindStringSubmatch(m)
-		if len(sub) < 4 {
-			return m
-		}
-		value := sub[3]
-		return m[:len(m)-len(value)] + marker
-	})
-	return bearerSecretRe.ReplaceAllStringFunc(text, func(m string) string {
-		const scheme = "Bearer"
-		if len(m) <= len(scheme) {
-			return m
-		}
-		rest := m[len(scheme):]
-		i := 0
-		for i < len(rest) && (rest[i] == ' ' || rest[i] == '\t') {
-			i++
-		}
-		return m[:len(scheme)+i] + marker
-	})
+	ranges := append(bearerNextLineRanges(text), bearerSecretRanges(text)...)
+	return replaceRedactRanges(text, ranges, marker)
 }
 
-// replaceBasic replaces same-line Basic credentials with marker.
+// replaceBasic replaces same-line Basic credential ranges with marker.
 func replaceBasic(text, marker string) string {
-	return basicSecretRe.ReplaceAllStringFunc(text, func(m string) string {
-		const scheme = "Basic"
-		if len(m) <= len(scheme) {
-			return m
-		}
-		rest := m[len(scheme):]
-		i := 0
-		for i < len(rest) && (rest[i] == ' ' || rest[i] == '\t') {
-			i++
-		}
-		return m[:len(scheme)+i] + marker
-	})
+	return replaceRedactRanges(text, basicSecretRanges(text), marker)
 }
 
 // chooseRedactionMarker picks a marker that contains none of the secrets, so
@@ -394,17 +457,20 @@ func redactSecrets(text, token string) string {
 		return secrets[i] < secrets[j]
 	})
 	marker := chooseRedactionMarker(secrets)
-	// Replace configured tokens and proxy credentials first so a secret that
-	// contains commas, semicolons, quotes or parentheses is removed whole
-	// before the generic Bearer/Basic rules can match a prefix of it.
+	// Collect every redaction range against the original text, then merge
+	// overlaps and replace once. This keeps syntax detection intact for short
+	// or keyword secrets and lets a secret containing , ; " or ) cover the
+	// whole credential instead of leaving a suffix behind.
+	var ranges []redactRange
 	for _, s := range secrets {
-		text = replaceSecretPercentInsensitive(text, s, marker)
+		ranges = append(ranges, secretMatchRanges(text, s)...)
 	}
-	text = replaceAuthHeader(text, marker)
-	text = replaceBearer(text, marker)
-	text = replaceBasic(text, marker)
-	text = redactURLUserinfoWith(text, marker)
-	return text
+	ranges = append(ranges, authHeaderRanges(text)...)
+	ranges = append(ranges, bearerNextLineRanges(text)...)
+	ranges = append(ranges, bearerSecretRanges(text)...)
+	ranges = append(ranges, basicSecretRanges(text)...)
+	ranges = append(ranges, urlUserinfoRanges(text)...)
+	return replaceRedactRanges(text, ranges, marker)
 }
 
 // isInvisibleFormat reports BiDi overrides and characters that render as
