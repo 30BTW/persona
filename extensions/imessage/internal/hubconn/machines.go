@@ -30,11 +30,12 @@ const (
 	machinesDrainLimit  = 4096
 )
 
-// SanitizeDisplayName removes control characters, line breaks, and Unicode bidirectional override/isolate
-// format characters from an external display name, trimming surrounding whitespace.
+// SanitizeDisplayName removes control characters, line breaks (including U+2028 LINE SEPARATOR and U+2029
+// PARAGRAPH SEPARATOR, which are not control characters), and Unicode bidirectional override/isolate format
+// characters from an external display name, trimming surrounding whitespace.
 func SanitizeDisplayName(s string) string {
 	cleaned := strings.Map(func(r rune) rune {
-		if r == '\r' || r == '\n' || r == '\t' {
+		if r == '\r' || r == '\n' || r == '\t' || r == 0x2028 || r == 0x2029 {
 			return ' '
 		}
 		if unicode.IsControl(r) || isBidiFormat(r) {
