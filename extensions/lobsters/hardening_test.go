@@ -814,6 +814,132 @@ func TestRedactNetworkErrorCompositeAndEscapedJSON(t *testing.T) {
 			forbid:   []string{"secret_tok_99"},
 			mustKeep: []string{`http://Authorization: [REDACTED]`},
 		},
+		{
+			name:     "URL with at-sign in password before inline Authorization and later at-sign fails closed",
+			in:       `http://user:p@secret-fragment,Authorization:credential@proxy.example/`,
+			forbid:   []string{"user", "secret-fragment", "credential"},
+			mustKeep: []string{`http://[REDACTED],Authorization: [REDACTED]`},
+		},
+		{
+			name:     "URL with multiple at-signs before inline Proxy-Authorization and later at-sign fails closed",
+			in:       `http://user:p@frag1@frag2,Proxy-Authorization:cred_tok@proxy.example/`,
+			forbid:   []string{"user", "frag1", "frag2", "cred_tok"},
+			mustKeep: []string{`http://[REDACTED],Proxy-Authorization: [REDACTED]`},
+		},
+		{
+			name:     "spaceless JSON with URL at-sign and Digest at-sign fails closed without leaking authority",
+			in:       `{"url":"http://user:p@secret-fragment","Authorization":"Digest_u=a@b,response=secret_tok_99"}`,
+			forbid:   []string{"user", "secret-fragment", "a@b", "secret_tok_99"},
+			mustKeep: []string{`"url":"http://[REDACTED]"`, `"Authorization": [REDACTED]`},
+		},
+		{
+			name:     "malformed unclosed multiline quoted Digest auth redacts continuation and preserves independent header",
+			in:       "Authorization: Digest username=\"alice\nresponse=\"secret_tok_99\"\nX-Keep: ok",
+			forbid:   []string{"alice", "secret_tok_99"},
+			mustKeep: []string{"Authorization: [REDACTED]\nX-Keep: ok"},
+		},
+		{
+			name:     "malformed unclosed multiline quoted Digest auth preserves following plain diagnostic line",
+			in:       "Authorization: Digest username=\"alice\nresponse=\"secret_tok_99\"\nnext_line",
+			forbid:   []string{"alice", "secret_tok_99"},
+			mustKeep: []string{"Authorization: [REDACTED]\nnext_line"},
+		},
+		{
+			name:     "malformed unclosed multiline CRLF quoted Digest auth with unquoted continuation preserves independent header",
+			in:       "Proxy-Authorization: Digest username=\"alice\r\nresponse=secret_tok_99\r\nX-Keep: ok",
+			forbid:   []string{"alice", "secret_tok_99"},
+			mustKeep: []string{"Proxy-Authorization: [REDACTED]\r\nX-Keep: ok"},
+		},
+		{
+			name:     "valid multiline quoted Bearer value with closing quote at line start preserves independent header",
+			in:       "Authorization: Bearer \"part1_secret\n\"\nX-Keep: ok",
+			forbid:   []string{"part1_secret"},
+			mustKeep: []string{"Authorization: [REDACTED]\nX-Keep: ok"},
+		},
+		{
+			name:     "unclosed quoted auth immediately followed by independent HTTP header preserves independent header",
+			in:       "Authorization: Digest username=\"alice\nX-Keep: ok",
+			forbid:   []string{"alice"},
+			mustKeep: []string{"Authorization: [REDACTED]\nX-Keep: ok"},
+		},
+		{
+			name:     "unclosed quoted auth immediately followed by blank line preserves body",
+			in:       "Authorization: Digest username=\"alice\n\nBody: ok",
+			forbid:   []string{"alice"},
+			mustKeep: []string{"Authorization: [REDACTED]\n\nBody: ok"},
+		},
+		{
+			name:     "apostrophe inside unquoted Bearer token does not swallow following diagnostic line",
+			in:       "Authorization: Bearer don't_leak_tok_99\nnext_line",
+			forbid:   []string{"don't_leak_tok_99"},
+			mustKeep: []string{"Authorization: [REDACTED]\nnext_line"},
+		},
+		{
+			name:     "unclosed quoted auth followed by compact HTTP header without space after colon preserves header",
+			in:       "Authorization: Bearer \"unfinished\r\nHost:example.com\r\nX-Keep: ok",
+			forbid:   []string{"unfinished"},
+			mustKeep: []string{"Authorization: [REDACTED]\r\nHost:example.com\r\nX-Keep: ok"},
+		},
+		{
+			name:     "unclosed quoted auth followed by spaced quoted ETag header preserves header",
+			in:       "Authorization: Bearer \"unfinished\r\nETag: \"v1\"\r\nX-Keep:ok",
+			forbid:   []string{"unfinished"},
+			mustKeep: []string{"Authorization: [REDACTED]\r\nETag: \"v1\"\r\nX-Keep:ok"},
+		},
+		{
+			name:     "malformed unclosed multiline Basic auth with compact quoted credential continuation stays redacted",
+			in:       "Authorization: Basic \"alice\nuser:\"secret_tok_99\"\r\nX-Keep: ok",
+			forbid:   []string{"alice", "secret_tok_99"},
+			mustKeep: []string{"Authorization: [REDACTED]\r\nX-Keep: ok"},
+		},
+		{
+			name:     "unclosed quoted auth followed by compact Host and later compact quoted ETag preserves Host",
+			in:       "Authorization: Bearer \"unfinished\r\nHost:example.com\r\nETag:\"v1\"\r\nX-Keep: ok",
+			forbid:   []string{"unfinished"},
+			mustKeep: []string{"Authorization: [REDACTED]\r\nHost:example.com\r\nETag:\"v1\"\r\nX-Keep: ok"},
+		},
+		{
+			name:     "multiline quoted auth containing colon-delimited secret closing quote stays redacted",
+			in:       "Authorization: Basic \"alice\nuser:secret_tok_99\"\r\nHost:example.com",
+			forbid:   []string{"alice", "secret_tok_99"},
+			mustKeep: []string{"Authorization: [REDACTED]\r\nHost:example.com"},
+		},
+		{
+			name:     "multiline quoted auth containing colon-delimited secret with standalone closing quote on next line stays redacted",
+			in:       "Authorization: Basic \"alice\nuser:secret_tok_99\n\"\r\nHost:example.com",
+			forbid:   []string{"alice", "secret_tok_99"},
+			mustKeep: []string{"Authorization: [REDACTED]\r\nHost:example.com"},
+		},
+		{
+			name:     "multiline quoted auth with standalone closing quote followed by compact quoted ETag preserves headers",
+			in:       "Authorization: Basic \"alice\nuser:secret_tok_99\n\"\r\nETag:\"v1\"\r\nHost:example.com",
+			forbid:   []string{"alice", "secret_tok_99"},
+			mustKeep: []string{"Authorization: [REDACTED]\r\nETag:\"v1\"\r\nHost:example.com"},
+		},
+		{
+			name:     "unclosed quoted auth followed by compact Host and later spaced header with unclosed quote preserves Host",
+			in:       "Authorization: Bearer \"unfinished\r\nHost:example.com\r\nX-Note: \"later",
+			forbid:   []string{"unfinished"},
+			mustKeep: []string{"Authorization: [REDACTED]\r\nHost:example.com\r\nX-Note: \"later"},
+		},
+		{
+			name:     "unclosed single-quoted auth followed by compact headers containing apostrophe preserves headers",
+			in:       "Authorization: Bearer 'unfinished\r\nHost:example.com\r\nX-Note:don't retry\r\nX-Keep: ok",
+			forbid:   []string{"unfinished"},
+			mustKeep: []string{"Authorization: [REDACTED]\r\nHost:example.com\r\nX-Note:don't retry\r\nX-Keep: ok"},
+		},
+		{
+			name:     "unclosed quoted auth followed by underscore HTTP field name preserves header",
+			in:       "Authorization: Bearer \"unfinished\r\nX_Request_ID: abc123\r\nX_Trace_ID:trace-9",
+			forbid:   []string{"unfinished"},
+			mustKeep: []string{"Authorization: [REDACTED]\r\nX_Request_ID: abc123\r\nX_Trace_ID:trace-9"},
+		},
+		{
+			name:     "multiline quoted auth containing URL scheme on continuation line stays redacted",
+			in:       "Authorization: Bearer \"prefix_tok\nhttps://internal.secret/path\"\r\nHost:example.com",
+			forbid:   []string{"prefix_tok", "internal.secret"},
+			mustKeep: []string{"Authorization: [REDACTED]\r\nHost:example.com"},
+		},
 	}
 
 	for _, tc := range cases {
@@ -860,9 +986,9 @@ func TestRedactNetworkErrorRapid(t *testing.T) {
 			`\"Proxy-Authorization\":`,
 			`\\\"Authorization\\\":`,
 		}).Draw(rt, "hdr")
-		hdrFormat := rapid.IntRange(0, 5).Draw(rt, "hdrFormat")
+		hdrFormat := rapid.IntRange(0, 8).Draw(rt, "hdrFormat")
 		withURL := rapid.Bool().Draw(rt, "withURL")
-		urlFormat := rapid.IntRange(0, 4).Draw(rt, "urlFormat")
+		urlFormat := rapid.IntRange(0, 5).Draw(rt, "urlFormat")
 		withHdr := rapid.Bool().Draw(rt, "withHdr")
 
 		var parts []string
@@ -882,6 +1008,9 @@ func TestRedactNetworkErrorRapid(t *testing.T) {
 			case 4:
 				// Single-quoted URL with punctuated password (including "' " and interior apostrophe).
 				parts = append(parts, fmt.Sprintf(`Get 'http://%s:%s@%s/hottest.json'`, secretUser, secretPass, host))
+			case 5:
+				// Glued URL with '@' before inline Authorization header and later '@' after it.
+				parts = append(parts, fmt.Sprintf(`http://%s:%s@%s,Authorization:%s@%s/`, secretUser, secretHead, secretSuffix, secretTok, host))
 			}
 		}
 		if withHdr {
@@ -899,6 +1028,15 @@ func TestRedactNetworkErrorRapid(t *testing.T) {
 			case 5:
 				// Digest header carrying an '@' inside username (exercises ambiguous URL lookahead boundary).
 				parts = append(parts, fmt.Sprintf(`%s Digest username=%s@corp.example, response=%s`, hdrName, secretUser, secretTok))
+			case 6:
+				// Malformed unclosed multiline quoted Digest continuation before an independent header.
+				parts = append(parts, fmt.Sprintf("Authorization: Digest username=\"%s\nresponse=\"%s\"\r\nX-Keep: ok", secretUser, secretTok))
+			case 7:
+				// Multiline quoted Basic value with colon-delimited secret and standalone closing quote before compact header.
+				parts = append(parts, fmt.Sprintf("Authorization: Basic \"%s\nuser:%s\n\"\r\nHost:example.com\r\nX-Keep: ok", secretUser, secretTok))
+			case 8:
+				// Malformed unclosed multiline Basic value with compact quoted credential continuation (user:"secret").
+				parts = append(parts, fmt.Sprintf("Authorization: Basic \"%s\nuser:\"%s\"\r\nX-Keep: ok", secretUser, secretTok))
 			}
 		}
 		msg := strings.Join(parts, " ")
@@ -914,6 +1052,11 @@ func TestRedactNetworkErrorRapid(t *testing.T) {
 			if strings.Contains(got, secretUser) || strings.Contains(got, secretHead) {
 				rt.Fatalf("URL userinfo leaked: in=%q out=%q", msg, got)
 			}
+			if urlFormat == 5 {
+				if strings.Contains(got, secretSuffix) || strings.Contains(got, secretTok) {
+					rt.Fatalf("glued atAfterHdr URL secret leaked: in=%q out=%q", msg, got)
+				}
+			}
 			if urlFormat == 0 || urlFormat == 1 || urlFormat == 4 {
 				if strings.Contains(got, secretPass) || strings.Contains(got, secretSuffix) {
 					rt.Fatalf("URL full password/suffix leaked: in=%q out=%q", msg, got)
@@ -924,11 +1067,14 @@ func TestRedactNetworkErrorRapid(t *testing.T) {
 			}
 		}
 		if withHdr {
-			if strings.Contains(got, secretTok) || ((hdrFormat == 2 || hdrFormat == 3 || hdrFormat == 5) && strings.Contains(got, secretUser)) {
+			if strings.Contains(got, secretTok) || ((hdrFormat == 2 || hdrFormat == 3 || hdrFormat == 5 || hdrFormat == 6 || hdrFormat == 7 || hdrFormat == 8) && strings.Contains(got, secretUser)) {
 				rt.Fatalf("auth header secret leaked: in=%q out=%q", msg, got)
 			}
-			if (hdrFormat == 3 || hdrFormat == 4) && !strings.Contains(got, "\r\nX-Keep: ok") {
+			if (hdrFormat == 3 || hdrFormat == 4 || hdrFormat == 6 || hdrFormat == 7 || hdrFormat == 8) && !strings.Contains(got, "\r\nX-Keep: ok") {
 				rt.Fatalf("following header line lost: in=%q out=%q", msg, got)
+			}
+			if hdrFormat == 7 && !strings.Contains(got, "\r\nHost:example.com") {
+				rt.Fatalf("compact Host header lost after multiline closing quote: in=%q out=%q", msg, got)
 			}
 		}
 		if twice := redactNetworkError(got); twice != got {
