@@ -348,6 +348,17 @@ func (e *BackupEngine) Start(
 		return nil, preErr
 	}
 
+	launched := false
+	defer func() {
+		if !launched {
+			unlockFile(pre.lockFile)
+			_ = pre.lockFile.Close()
+			e.mu.Lock()
+			e.snap = RunSnapshot{Phase: PhaseIdle}
+			e.mu.Unlock()
+		}
+	}()
+
 	if onChange != nil {
 		onChange(PhasePreflight, nil)
 	}
@@ -357,6 +368,8 @@ func (e *BackupEngine) Start(
 		lifeCtx = context.Background()
 	}
 
+	runWallStart := time.Now()
+	launched = true
 	go func() {
 		release := sync.OnceFunc(func() {
 			unlockFile(pre.lockFile)
@@ -371,13 +384,15 @@ func (e *BackupEngine) Start(
 		func() {
 			defer func() {
 				if r := recover(); r != nil {
-					detail := RedactSensitive(fmt.Sprintf("backup panic: %v", r))
-					if pre.pg.Password != "" {
-						detail = strings.ReplaceAll(detail, pre.pg.Password, "[REDACTED]")
-					}
+					detail := scrubPGPassword(fmt.Sprintf("backup panic: %v", r), pre.pg.Password)
+					duration := roundTenth(time.Since(runWallStart).Seconds())
+					tsTag := started.Format(snapshotTimeLayout)
+					e.recordRunFailure(cfg.Builtin, started, duration, "backup panicked", detail)
 					outcome = EngineOutcome{
-						Code:   EngineOutcomeFailed,
-						Detail: detail,
+						Code:        EngineOutcomeFailed,
+						Detail:      detail,
+						SnapshotID:  tsTag,
+						DurationSec: duration,
 					}
 				}
 			}()
@@ -405,7 +420,7 @@ func (e *BackupEngine) Start(
 }
 
 func (e *BackupEngine) preflight(b BuiltinConfig) (preflightResult, *EngineOutcome) {
-	if err := os.MkdirAll(b.BackupDir, 0o700); err != nil {
+	if err := ensureRealDir(b.BackupDir, 0o700); err != nil {
 		sandbox := errors.Is(err, os.ErrPermission)
 		code := EngineOutcomePreflightFailed
 		if sandbox {
@@ -420,7 +435,26 @@ func (e *BackupEngine) preflight(b BuiltinConfig) (preflightResult, *EngineOutco
 	_ = os.Chmod(b.BackupDir, 0o700)
 
 	lockPath := filepath.Join(b.BackupDir, ".backup.lock")
-	lf, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	if info, err := os.Lstat(lockPath); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return preflightResult{}, &EngineOutcome{
+				Code:   EngineOutcomePreflightFailed,
+				Detail: "open backup lock: lock path must be a regular file",
+			}
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		sandbox := errors.Is(err, os.ErrPermission)
+		code := EngineOutcomePreflightFailed
+		if sandbox {
+			code = EngineOutcomeSandboxBlocked
+		}
+		return preflightResult{}, &EngineOutcome{
+			Code:        code,
+			Detail:      fmt.Sprintf("stat backup lock: %s", RedactSensitive(err.Error())),
+			SandboxHint: sandbox,
+		}
+	}
+	lf, err := openFileNoFollow(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		sandbox := errors.Is(err, os.ErrPermission)
 		code := EngineOutcomePreflightFailed
@@ -483,27 +517,29 @@ func (e *BackupEngine) preflight(b BuiltinConfig) (preflightResult, *EngineOutco
 }
 
 func (e *BackupEngine) recordPreflightFailure(b BuiltinConfig, detail string) {
-	now := e.now()
-	tsTag := now.Format(snapshotTimeLayout)
-	isoYear, isoWeek := now.ISOWeek()
+	e.recordRunFailure(b, e.now(), 0, "backup preflight failed", detail)
+}
+
+func (e *BackupEngine) recordRunFailure(b BuiltinConfig, started time.Time, durationSec float64, reason, detail string) {
+	tsTag := started.Format(snapshotTimeLayout)
+	isoYear, isoWeek := started.ISOWeek()
 	weekTag := fmt.Sprintf("%04d-W%02d", isoYear, isoWeek)
 	statusPath := filepath.Join(b.BackupDir, "status.json")
 	logPath := filepath.Join(b.BackupDir, "backup.log")
 	prevSuccess := readPriorLastSuccess(statusPath)
 
 	msg := RedactSensitive(detail)
-	if f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
-		_, _ = fmt.Fprintf(f, "[%s] ERROR backup preflight failed: %s\n", now.Format("2006-01-02 15:04:05-0700"), msg)
-		_ = f.Close()
-	}
+	line := fmt.Sprintf("[%s] ERROR %s: %s\n", e.now().Format("2006-01-02 15:04:05-0700"), reason, msg)
+	appendLogLine(logPath, line)
 
 	payload := snapshotStatusPayload{
 		Snapshot:      tsTag,
 		Week:          weekTag,
-		StartedAt:     now.Format(time.RFC3339),
+		StartedAt:     started.Format(time.RFC3339),
 		LastSuccessAt: prevSuccess,
 		LocalOK:       false,
 		Error:         &msg,
+		DurationSec:   durationSec,
 	}
 	_ = e.writeStatus(context.Background(), statusPath, payload, BuiltinConfig{}, resolvedTools{})
 }
@@ -686,12 +722,7 @@ func (e *BackupEngine) execute(
 	logLine := func(format string, args ...any) {
 		msg := RedactSensitive(fmt.Sprintf(format, args...))
 		line := fmt.Sprintf("[%s] %s\n", e.now().Format("2006-01-02 15:04:05-0700"), msg)
-		f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-		if err != nil {
-			return
-		}
-		_, _ = f.WriteString(line)
-		_ = f.Close()
+		appendLogLine(logPath, line)
 	}
 
 	payload := snapshotStatusPayload{
@@ -857,12 +888,12 @@ func (e *BackupEngine) backupPostgres(
 	tsTag, weekTag string,
 	logLine func(string, ...any),
 ) (string, []dbDumpRecord, bool, error) {
-	dailyDir := filepath.Join(b.BackupDir, "db", "daily")
-	weeklyDir := filepath.Join(b.BackupDir, "db", "weekly")
-	if err := os.MkdirAll(dailyDir, 0o700); err != nil {
+	dailyDir, err := ensureRealSubdir(b.BackupDir, "db/daily")
+	if err != nil {
 		return "", nil, false, err
 	}
-	if err := os.MkdirAll(weeklyDir, 0o700); err != nil {
+	weeklyDir, err := ensureRealSubdir(b.BackupDir, "db/weekly")
+	if err != nil {
 		return "", nil, false, err
 	}
 	cleanupStaging(dailyDir)
@@ -901,7 +932,7 @@ func (e *BackupEngine) backupPostgres(
 			Env: env,
 		})
 		if res.Err != nil {
-			return "", nil, false, fmt.Errorf("pg_dump failed for %s (rc=%d): %s", dbName, res.ExitCode, truncateRunes(strings.TrimSpace(RedactSensitive(res.Stderr)), 260))
+			return "", nil, false, fmt.Errorf("pg_dump failed for %s (rc=%d): %s", dbName, res.ExitCode, truncateRunes(strings.TrimSpace(scrubPGPassword(res.Stderr, pg.Password)), 260))
 		}
 		_ = os.Chmod(outFile, 0o600)
 
@@ -910,7 +941,7 @@ func (e *BackupEngine) backupPostgres(
 			Args: []string{"--list", outFile},
 		})
 		if chk.Err != nil {
-			return "", nil, false, fmt.Errorf("pg_restore --list failed for %s: %s", dbName, truncateRunes(strings.TrimSpace(RedactSensitive(chk.Stderr)), 260))
+			return "", nil, false, fmt.Errorf("pg_restore --list failed for %s: %s", dbName, truncateRunes(strings.TrimSpace(scrubPGPassword(chk.Stderr, pg.Password)), 260))
 		}
 		tocEntries := countTOCEntries(chk.Stdout)
 		if tocEntries < minVerifiedTOCItems {
@@ -943,7 +974,7 @@ func (e *BackupEngine) backupPostgres(
 		Env: env,
 	})
 	if gres.Err != nil || strings.TrimSpace(gres.Stdout) == "" {
-		return "", nil, false, fmt.Errorf("pg_dumpall --globals-only failed (rc=%d): %s", gres.ExitCode, truncateRunes(strings.TrimSpace(RedactSensitive(gres.Stderr)), 260))
+		return "", nil, false, fmt.Errorf("pg_dumpall --globals-only failed (rc=%d): %s", gres.ExitCode, truncateRunes(strings.TrimSpace(scrubPGPassword(gres.Stderr, pg.Password)), 260))
 	}
 	globalsPath := filepath.Join(staging, "globals.sql")
 	if err := os.WriteFile(globalsPath, []byte(gres.Stdout), 0o600); err != nil {
@@ -970,15 +1001,22 @@ func (e *BackupEngine) backupPostgres(
 	createdWeekly := false
 	if b.KeepWeeklyDB > 0 {
 		weeklyTarget := filepath.Join(weeklyDir, weekTag)
-		if _, err := os.Stat(weeklyTarget); errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Lstat(weeklyTarget); errors.Is(err, os.ErrNotExist) {
 			wStaging := filepath.Join(weeklyDir, ".staging-"+weekTag)
 			if err := os.Mkdir(wStaging, 0o700); err == nil {
 				linked := true
 				if entries, err := os.ReadDir(finalDir); err == nil {
 					for _, ent := range entries {
-						if err := os.Link(filepath.Join(finalDir, ent.Name()), filepath.Join(wStaging, ent.Name())); err != nil {
-							linked = false
-							break
+						if !ent.Type().IsRegular() {
+							continue
+						}
+						src := filepath.Join(finalDir, ent.Name())
+						dst := filepath.Join(wStaging, ent.Name())
+						if err := os.Link(src, dst); err != nil {
+							if cerr := copyRegularFile(src, dst, 0o600); cerr != nil {
+								linked = false
+								break
+							}
 						}
 					}
 				} else {
@@ -1004,8 +1042,8 @@ func (e *BackupEngine) backupFiles(
 	tsTag string,
 	logLine func(string, ...any),
 ) (string, int64, bool, error) {
-	dailyDir := filepath.Join(b.BackupDir, "files", "daily")
-	if err := os.MkdirAll(dailyDir, 0o700); err != nil {
+	dailyDir, err := ensureRealSubdir(b.BackupDir, "files/daily")
+	if err != nil {
 		return "", 0, false, err
 	}
 	cleanupStaging(dailyDir)
@@ -1074,13 +1112,65 @@ func (e *BackupEngine) backupFiles(
 
 // Static remote scripts invoked via `bash -se -- <validated positional args>`.
 // Dynamic values are never interpolated into shell source.
+const remoteSortSnapsUTC = `
+sort_snaps_utc() {
+  awk '
+  /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{6}[+-][0-9]{4}$/ {
+    y = substr($0, 1, 4) + 0
+    m = substr($0, 6, 2) + 0
+    d = substr($0, 9, 2) + 0
+    H = substr($0, 12, 2) + 0
+    M = substr($0, 14, 2) + 0
+    S = substr($0, 16, 2) + 0
+    sign = substr($0, 18, 1)
+    oh = substr($0, 19, 2) + 0
+    om = substr($0, 21, 2) + 0
+    if (y < 1970 || m < 1 || m > 12 || d < 1 || H > 23 || M > 59 || S > 59 || oh > 23 || om > 59) next
+    leap = ((y % 4 == 0 && y % 100 != 0) || (y % 400 == 0)) ? 1 : 0
+    dim = 31
+    if (m == 4 || m == 6 || m == 9 || m == 11) dim = 30
+    else if (m == 2) dim = 28 + leap
+    if (d > dim) next
+    yy = y
+    if (m <= 2) yy -= 1
+    era = int(yy / 400)
+    yoe = yy - era * 400
+    mp = m + (m > 2 ? -3 : 9)
+    doy = int((153 * mp + 2) / 5) + d - 1
+    doe = yoe * 365 + int(yoe / 4) - int(yoe / 100) + doy
+    days = era * 146097 + doe - 719468
+    off = (oh * 3600 + om * 60) * (sign == "-" ? -1 : 1)
+    utc = days * 86400 + H * 3600 + M * 60 + S - off
+    printf "%020.0f %s\n", utc + 100000000000, $0
+  }' | LC_ALL=C sort | awk '{print $2}'
+}
+`
+
 const remotePrepScript = `
 umask 077
+cur="$HOME"
+IFS=/
+for seg in $1; do
+  [ -z "$seg" ] && continue
+  cur="$cur/$seg"
+  if [ -L "$cur" ]; then
+    echo "remote_dir must not traverse a symlink" >&2
+    exit 1
+  fi
+done
+unset IFS
 root="$HOME/$1"
 mkdir -p "$root/db/daily" "$root/db/weekly" "$root/files/daily"
+for d in "$root/db" "$root/db/daily" "$root/db/weekly" "$root/files" "$root/files/daily"; do
+  if [ -L "$d" ] || [ ! -d "$d" ]; then
+    echo "remote backup subdirectory must be a real directory" >&2
+    exit 1
+  fi
+done
 chmod 700 "$root" "$root/db" "$root/files"
 rm -rf "$root/db/daily"/.staging-* "$root/db/weekly"/.staging-* "$root/files/daily"/.staging-*
-prev=$(ls -1 "$root/files/daily" 2>/dev/null | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{6}[+-][0-9]{4}$' | sort | tail -1 || true)
+` + remoteSortSnapsUTC + `
+prev=$(ls -1 "$root/files/daily" 2>/dev/null | sort_snaps_utc | tail -1 || true)
 printf 'PREV_REMOTE_FILES=%s\n' "$prev"
 `
 
@@ -1100,10 +1190,14 @@ else
   exit 1
 fi
 cd "$root/db"
+if [ -e "daily/$ts" ]; then
+  echo "remote db snapshot target already exists" >&2
+  exit 1
+fi
 mv "daily/.staging-$ts" "daily/$ts"
 ln -sfn "daily/$ts" latest.tmp
 if mv -Tf latest.tmp latest 2>/dev/null; then :; else rm -f latest && mv -f latest.tmp latest; fi
-if [ "$keep_weekly" -gt 0 ] && [ ! -e "weekly/$week" ]; then
+if [ "$keep_weekly" -gt 0 ] && [ ! -e "weekly/$week" ] && [ ! -L "weekly/$week" ]; then
   mkdir -p "weekly/.staging-$week"
   if cp -al "daily/$ts"/* "weekly/.staging-$week/" 2>/dev/null; then
     :
@@ -1125,14 +1219,22 @@ keep_files_daily="$6"
 
 cd "$root/files"
 test -f "daily/.staging-$ts/hub.json"
+if [ -e "daily/$ts" ]; then
+  echo "remote files snapshot target already exists" >&2
+  exit 1
+fi
 mv "daily/.staging-$ts" "daily/$ts"
 ln -sfn "daily/$ts" latest.tmp
 if mv -Tf latest.tmp latest 2>/dev/null; then :; else rm -f latest && mv -f latest.tmp latest; fi
-
+` + remoteSortSnapsUTC + `
 prune_keep() {
-  local dir="$1" pat="$2" keep="$3" prot="$4"
+  local dir="$1" mode="$2" keep="$3" prot="$4"
   local items count drop
-  items=$(ls -1 "$dir" 2>/dev/null | grep -E "$pat" | sort || true)
+  if [ "$mode" = "ts" ]; then
+    items=$(ls -1 "$dir" 2>/dev/null | sort_snaps_utc || true)
+  else
+    items=$(ls -1 "$dir" 2>/dev/null | grep -E '^[0-9]{4}-W(0[1-9]|[1-4][0-9]|5[0-3])$' | LC_ALL=C sort || true)
+  fi
   count=$(printf '%s\n' "$items" | sed '/^$/d' | wc -l | tr -d ' ')
   if [ "$count" -gt "$keep" ]; then
     drop=$((count - keep))
@@ -1148,17 +1250,17 @@ prune_keep() {
   fi
 }
 
-prune_keep "$root/db/daily" '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{6}[+-][0-9]{4}$' "$keep_db_daily" "$ts"
+prune_keep "$root/db/daily" ts "$keep_db_daily" "$ts"
 if [ "$keep_db_weekly" -eq 0 ]; then
-  prune_keep "$root/db/weekly" '^[0-9]{4}-W[0-9]{2}$' 0 ""
+  prune_keep "$root/db/weekly" week 0 ""
 else
-  prune_keep "$root/db/weekly" '^[0-9]{4}-W[0-9]{2}$' "$keep_db_weekly" "$week"
+  prune_keep "$root/db/weekly" week "$keep_db_weekly" "$week"
 fi
-prune_keep "$root/files/daily" '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{6}[+-][0-9]{4}$' "$keep_files_daily" "$ts"
+prune_keep "$root/files/daily" ts "$keep_files_daily" "$ts"
 
-printf 'REMOTE_DB_DAILY=%s\n' "$(ls -1 "$root/db/daily" | grep -Ec '^[0-9]{4}-' || true)"
-printf 'REMOTE_DB_WEEKLY=%s\n' "$(ls -1 "$root/db/weekly" | grep -Ec '^[0-9]{4}-W' || true)"
-printf 'REMOTE_FILES_DAILY=%s\n' "$(ls -1 "$root/files/daily" | grep -Ec '^[0-9]{4}-' || true)"
+printf 'REMOTE_DB_DAILY=%s\n' "$(ls -1 "$root/db/daily" 2>/dev/null | sort_snaps_utc | sed '/^$/d' | wc -l | tr -d ' ')"
+printf 'REMOTE_DB_WEEKLY=%s\n' "$(ls -1 "$root/db/weekly" 2>/dev/null | grep -Ec '^[0-9]{4}-W(0[1-9]|[1-4][0-9]|5[0-3])$' || true)"
+printf 'REMOTE_FILES_DAILY=%s\n' "$(ls -1 "$root/files/daily" 2>/dev/null | sort_snaps_utc | sed '/^$/d' | wc -l | tr -d ' ')"
 printf 'REMOTE_TOTAL_DU=%s\n' "$(du -sh "$root" 2>/dev/null | awk '{print $1}' || true)"
 `
 
@@ -1296,12 +1398,7 @@ func (e *BackupEngine) writeStatus(
 		return err
 	}
 	data = append(data, '\n')
-	tmp := statusPath + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, statusPath); err != nil {
-		_ = os.Remove(tmp)
+	if err := writeFileAtomic(statusPath, data, 0o600); err != nil {
 		return err
 	}
 
@@ -1437,6 +1534,34 @@ func listValidDirs(parent string, pat *regexp.Regexp) []string {
 		}
 		return out
 	}
+	if pat == weekDirPattern {
+		type weekEntry struct {
+			name string
+			at   time.Time
+		}
+		var weeks []weekEntry
+		for _, ent := range entries {
+			if !ent.IsDir() || !pat.MatchString(ent.Name()) {
+				continue
+			}
+			at, ok := parseISOWeekStart(ent.Name())
+			if !ok {
+				continue
+			}
+			weeks = append(weeks, weekEntry{name: ent.Name(), at: at})
+		}
+		slices.SortFunc(weeks, func(a, b weekEntry) int {
+			if order := a.at.Compare(b.at); order != 0 {
+				return order
+			}
+			return strings.Compare(a.name, b.name)
+		})
+		out := make([]string, 0, len(weeks))
+		for _, w := range weeks {
+			out = append(out, filepath.Join(parent, w.name))
+		}
+		return out
+	}
 	var names []string
 	for _, ent := range entries {
 		if ent.IsDir() && pat.MatchString(ent.Name()) {
@@ -1491,11 +1616,11 @@ func dirLogicalBytes(root string) int64 {
 }
 
 func trimLogIfOversized(logPath string) {
-	info, err := os.Stat(logPath)
-	if err != nil || info.Size() <= maxBackupLogBytes {
+	info, err := os.Lstat(logPath)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() <= maxBackupLogBytes {
 		return
 	}
-	f, err := os.Open(logPath)
+	f, err := openFileNoFollow(logPath, os.O_RDONLY, 0)
 	if err != nil {
 		return
 	}
@@ -1512,15 +1637,160 @@ func trimLogIfOversized(logPath string) {
 	if idx := bytes.IndexByte(tail, '\n'); idx >= 0 && idx+1 < len(tail) {
 		tail = tail[idx+1:]
 	}
-	tmp := logPath + ".tmp"
-	if err := os.WriteFile(tmp, tail, 0o600); err == nil {
-		_ = os.Rename(tmp, logPath)
+	_ = writeFileAtomic(logPath, tail, 0o600)
+}
+
+func scrubPGPassword(s, password string) string {
+	out := RedactSensitive(s)
+	if password != "" {
+		out = strings.ReplaceAll(out, password, "[REDACTED]")
 	}
+	return out
+}
+
+func ensureRealDir(path string, perm os.FileMode) error {
+	info, err := os.Lstat(path)
+	if err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return errors.New("path must not be a symlink")
+		}
+		if !info.IsDir() {
+			return errors.New("path must be a directory")
+		}
+		return nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := os.MkdirAll(path, perm); err != nil {
+		return err
+	}
+	info, err = os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return errors.New("path must be a real directory")
+	}
+	return nil
+}
+
+func ensureRealSubdir(root, rel string) (string, error) {
+	cur := root
+	for _, seg := range strings.Split(rel, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return "", fmt.Errorf("invalid backup subdirectory segment %q", seg)
+		}
+		cur = filepath.Join(cur, seg)
+		info, err := os.Lstat(cur)
+		if errors.Is(err, os.ErrNotExist) {
+			if mkErr := os.Mkdir(cur, 0o700); mkErr != nil {
+				return "", mkErr
+			}
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return "", fmt.Errorf("backup subdirectory must be a real directory: %s", seg)
+		}
+	}
+	return cur, nil
+}
+
+func appendLogLine(logPath, line string) {
+	if info, err := os.Lstat(logPath); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	f, err := openFileNoFollow(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return
+	}
+	_, _ = f.WriteString(line)
+	_ = f.Close()
+}
+
+func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := f.Name()
+	committed := false
+	defer func() {
+		if !committed {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Chmod(perm); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	committed = true
+	return nil
+}
+
+func copyRegularFile(src, dst string, perm os.FileMode) error {
+	info, err := os.Lstat(src)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return errors.New("refusing to copy non-regular file")
+	}
+	in, err := openFileNoFollow(src, os.O_RDONLY, 0)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := openFileNoFollow(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, perm)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		_ = os.Remove(dst)
+		return err
+	}
+	if err := out.Chmod(perm); err != nil {
+		_ = out.Close()
+		_ = os.Remove(dst)
+		return err
+	}
+	if err := out.Close(); err != nil {
+		_ = os.Remove(dst)
+		return err
+	}
+	return nil
 }
 
 func ensureRestoreDoc(path string) error {
-	if _, err := os.Stat(path); err == nil {
+	if info, err := os.Lstat(path); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return errors.New("RESTORE.md must be a regular file")
+		}
 		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 	const doc = `# Persona Hub Backup Restore Guide
 
@@ -1552,7 +1822,7 @@ This backup directory is managed by the Persona ` + "`hub-backup`" + ` extension
    Repeat ` + "`pg_restore`" + ` for any companion database dumps (such as ` + "`persona_manager.dump`" + `).
 5. Start ` + "`personad`" + ` and verify hub health via ` + "`personad hub doctor`" + `.
 `
-	return os.WriteFile(path, []byte(doc), 0o600)
+	return writeFileAtomic(path, []byte(doc), 0o600)
 }
 
 func buildSSHTransport(sshBin string) string {

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/wire"
+	"pgregory.net/rapid"
 )
 
 func TestRedactToolTextScrubsHostPathsSSHTargetsAndSecrets(t *testing.T) {
@@ -1258,4 +1260,242 @@ func TestRedactToolTextIPv6DoubleColonTerminatedWithPort(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestConnectorInboxStatusScheduleAndToastRedactSensitiveDetails(t *testing.T) {
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	root := t.TempDir()
+	backupDir := filepath.Join(root, "secret-backup-dir")
+	personaHome := filepath.Join(root, "secret-persona-home")
+	remote, err := ParseRemoteTarget("alice@backup-box.internal", "backups/hub-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{
+		Mode:            ModeBuiltin,
+		StatusFile:      filepath.Join(backupDir, "status.json"),
+		LogFile:         filepath.Join(backupDir, "backup.log"),
+		StaleAfterHours: 36,
+		AlertOnDegraded: true,
+		Builtin: BuiltinConfig{
+			PersonaHome: personaHome,
+			BackupDir:   backupDir,
+			Remote:      remote,
+		},
+	}
+
+	raw := []byte(fmt.Sprintf(`{
+		"snapshot":"2026-12-29T033000+0000",
+		"started_at":"2026-12-29T03:30:00Z",
+		"local_ok":false,
+		"remote_ok":false,
+		"error":"open %s/hub.json failed; ssh alice@[fe80::1%%eth0]:22; FATAL: password authentication failed for user \"pgalice\" on 2001:db8::1:5432; connect to host backup-box.internal port 2222; backups/hub-secret"
+	}`, personaHome))
+
+	leaks := []string{
+		personaHome, backupDir, "secret-backup-dir", "secret-persona-home",
+		"alice", "pgalice", "backup-box.internal", "hub-secret",
+		"fe80::1", "eth0", "2001:db8::1", "5432", "2222",
+	}
+
+	svc := newService(deps{
+		now:       func() time.Time { return now },
+		homeDir:   func() (string, error) { return root, nil },
+		readFile:  func(string, int64) ([]byte, error) { return raw, nil },
+		readTail:  readTailLines,
+		triggerer: &fakeRunner{result: TriggerResult{Outcome: TriggerFailed, Detail: "systemctl failed for /home/alice/unit on 198.51.100.10:22"}},
+		cmdExec:   &fakeCmdExec{},
+	})
+	svc.config.Store(&cfg)
+
+	st, err := svc.connStatus(context.Background(), wire.ConnectorParams{Contribution: ConnectorID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, leak := range leaks {
+		if strings.Contains(st.Account, leak) {
+			t.Errorf("connStatus.Account leaked %q in %q", leak, st.Account)
+		}
+	}
+
+	collected, err := svc.connInboxCollect(context.Background(), wire.ConnectorParams{Contribution: ConnectorID})
+	if err != nil || len(collected.Things) != 1 {
+		t.Fatalf("connInboxCollect got %d things err=%v", len(collected.Things), err)
+	}
+	thing := collected.Things[0]
+	for name, val := range map[string]string{
+		"Preview": thing.Preview,
+		"Context": thing.Context,
+		"Why":     thing.Why,
+	} {
+		for _, leak := range leaks {
+			if strings.Contains(val, leak) {
+				t.Errorf("connInboxCollect.%s leaked %q in %q", name, leak, val)
+			}
+		}
+	}
+
+	actionRes, err := svc.handleAction(context.Background(), &ext.UIRequest{
+		UIParams: wire.UIParams{Contribution: PageID, Action: ActionRunBackup, Locale: "en"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, leak := range []string{personaHome, backupDir, "secret-persona-home", "secret-backup-dir"} {
+		if strings.Contains(actionRes.Toast, leak) {
+			t.Errorf("handleAction builtin toast leaked %q in %q", leak, actionRes.Toast)
+		}
+	}
+
+	extCfg, err := ParseConfig(json.RawMessage(`{"execution_mode":"external","systemd_unit":"persona-backup.service"}`), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.config.Store(&extCfg)
+	extAct, err := svc.handleAction(context.Background(), &ext.UIRequest{
+		UIParams: wire.UIParams{Contribution: PageID, Action: ActionRunBackup, Locale: "en"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, leak := range []string{"/home/alice", "198.51.100.10"} {
+		if strings.Contains(extAct.Toast, leak) {
+			t.Errorf("handleAction external toast leaked %q in %q", leak, extAct.Toast)
+		}
+	}
+	_, schedErr := svc.handleSchedule(context.Background(), nil, wire.ScheduleRunParams{Contribution: ScheduleIDDaily})
+	if schedErr == nil {
+		t.Fatal("expected external schedule error")
+	}
+	for _, leak := range []string{"/home/alice", "198.51.100.10"} {
+		if strings.Contains(schedErr.Error(), leak) {
+			t.Errorf("handleSchedule external error leaked %q in %q", leak, schedErr.Error())
+		}
+	}
+}
+
+func TestRedactToolTextSSHIPv6ZonesMappedAndBracketedPaths(t *testing.T) {
+	cases := []struct {
+		name     string
+		input    string
+		want     string
+		leaks    []string
+		preserve []string
+	}{
+		{
+			name:     "ssh_user_at_bracketed_ipv6_zone_port",
+			input:    `ssh alice@[fe80::1%eth0]:22 failed`,
+			want:     `ssh [REDACTED_SSH] failed`,
+			leaks:    []string{"alice", "fe80", "eth0", "22"},
+			preserve: []string{"ssh ", " failed"},
+		},
+		{
+			name:     "ssh_user_at_bracketed_ipv4_mapped_ipv6",
+			input:    `ssh alice@[::ffff:192.0.2.1]:2222 failed`,
+			want:     `ssh [REDACTED_SSH] failed`,
+			leaks:    []string{"alice", "ffff", "192.0.2.1", "2222"},
+			preserve: []string{"ssh ", " failed"},
+		},
+		{
+			name:     "ssh_user_at_bare_loopback_ipv6",
+			input:    `ssh alice@::1 failed`,
+			want:     `ssh [REDACTED_SSH] failed`,
+			leaks:    []string{"alice", "::1"},
+			preserve: []string{"ssh ", " failed"},
+		},
+		{
+			name:     "rsync_bracketed_ipv6_relative_path",
+			input:    `rsync [2001:db8::1]:backups/hub-data/: failed`,
+			want:     `rsync [REDACTED_SSH]: failed`,
+			leaks:    []string{"2001", "db8", "backups/hub-data"},
+			preserve: []string{"rsync ", ": failed"},
+		},
+		{
+			name:     "rsync_bracketed_ipv6_zone_home_path",
+			input:    `rsync [fe80::1%eth0]:~/backups/hub-data/: failed`,
+			want:     `rsync [REDACTED_SSH]: failed`,
+			leaks:    []string{"fe80", "eth0", "backups/hub-data"},
+			preserve: []string{"rsync ", ": failed"},
+		},
+		{
+			name:     "non_ipv6_bracket_not_false_matched",
+			input:    `item [42]:ok/done`,
+			want:     `item [42]:ok/done`,
+			preserve: []string{`[42]:ok/done`},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := RedactToolText(tc.input)
+			if got != tc.want {
+				t.Fatalf("RedactToolText(%q) = %q, want %q", tc.input, got, tc.want)
+			}
+			for _, leak := range tc.leaks {
+				if strings.Contains(got, leak) {
+					t.Errorf("leaked %q in %q", leak, got)
+				}
+			}
+			for _, keep := range tc.preserve {
+				if !strings.Contains(got, keep) {
+					t.Errorf("dropped %q in %q", keep, got)
+				}
+			}
+			if again := RedactToolText(got); again != got {
+				t.Fatalf("not idempotent: once=%q twice=%q", got, again)
+			}
+		})
+	}
+
+	remote, err := ParseRemoteTarget("backup", "mirror/hub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{Mode: ModeBuiltin, Builtin: BuiltinConfig{Remote: remote}}
+	msg := `hub-backup kept 3 backups; target backup:22 and backup,backup failed`
+	got := RedactToolTextForConfig(msg, cfg)
+	for _, keep := range []string{"hub-backup", "3 backups"} {
+		if !strings.Contains(got, keep) {
+			t.Errorf("pure-word remote_host mangled %q in %q", keep, got)
+		}
+	}
+	if strings.Contains(got, "backup:22") || strings.Contains(got, "backup,backup") {
+		t.Errorf("pure-word remote_host leaked in %q", got)
+	}
+	if again := RedactToolTextForConfig(got, cfg); again != got {
+		t.Fatalf("RedactToolTextForConfig not idempotent: once=%q twice=%q", got, again)
+	}
+}
+
+func TestPropertyRedactSSHIPv6TargetsNeverLeakAndStayIdempotent(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		user := rapid.StringMatching(`[a-z][a-z0-9]{3,7}`).Draw(rt, "user")
+		zone := rapid.StringMatching(`[a-z]{2,4}[0-9]`).Draw(rt, "zone")
+		segA := rapid.StringMatching(`[a-z]{4,7}`).Draw(rt, "segA")
+		segB := rapid.StringMatching(`[a-z]{4,7}`).Draw(rt, "segB")
+		port := rapid.IntRange(1, 65535).Draw(rt, "port")
+		h1 := rapid.IntRange(0x1000, 0x9999).Draw(rt, "h1")
+		addr := fmt.Sprintf("fe80::%x%%%s", h1, zone)
+
+		s1 := fmt.Sprintf("ssh %s@[%s]:%d failed", user, addr, port)
+		got1 := RedactToolText(s1)
+		for _, leak := range []string{user, zone, fmt.Sprintf("%x", h1)} {
+			if strings.Contains(got1, leak) {
+				rt.Fatalf("leaked %q from %q -> %q", leak, s1, got1)
+			}
+		}
+		if RedactToolText(got1) != got1 {
+			rt.Fatalf("not idempotent: %q", got1)
+		}
+
+		s2 := fmt.Sprintf("rsync [%s]:%s/%s/ failed", addr, segA, segB)
+		got2 := RedactToolText(s2)
+		for _, leak := range []string{zone, segA, segB, fmt.Sprintf("%x", h1)} {
+			if strings.Contains(got2, leak) {
+				rt.Fatalf("leaked %q from %q -> %q", leak, s2, got2)
+			}
+		}
+		if RedactToolText(got2) != got2 {
+			rt.Fatalf("not idempotent: %q", got2)
+		}
+	})
 }

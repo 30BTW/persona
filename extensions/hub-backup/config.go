@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -389,6 +390,20 @@ func ensureDisjointDirs(personaHome, backupDir string) error {
 	if err != nil {
 		return fmt.Errorf("resolve backup_dir: %w", err)
 	}
+	if err := checkDisjointPair(pClean, bClean); err != nil {
+		return err
+	}
+	pCanon := canonicalizeDirPath(pClean)
+	bCanon := canonicalizeDirPath(bClean)
+	if pCanon != pClean || bCanon != bClean {
+		if err := checkDisjointPair(pCanon, bCanon); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkDisjointPair(pClean, bClean string) error {
 	if pClean == bClean {
 		return errors.New("backup_dir must not equal persona_home")
 	}
@@ -399,6 +414,58 @@ func ensureDisjointDirs(personaHome, backupDir string) error {
 		return errors.New("persona_home must not be inside backup_dir")
 	}
 	return nil
+}
+
+// canonicalizeDirPath resolves symlinks along the deepest existing ancestor (including
+// dangling symlinks up to a bounded hop count) and reattaches non-existent suffix segments.
+func canonicalizeDirPath(absPath string) string {
+	const maxSymlinkHops = 16
+	cur := filepath.Clean(absPath)
+	for hop := 0; hop < maxSymlinkHops; hop++ {
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			return filepath.Clean(resolved)
+		}
+		var suffix []string
+		walk := cur
+		advanced := false
+		for {
+			info, err := os.Lstat(walk)
+			if err == nil {
+				if info.Mode()&os.ModeSymlink != 0 {
+					target, rerr := os.Readlink(walk)
+					if rerr != nil {
+						return cur
+					}
+					if !filepath.IsAbs(target) {
+						target = filepath.Join(filepath.Dir(walk), target)
+					}
+					parts := append([]string{filepath.Clean(target)}, suffix...)
+					cur = filepath.Clean(filepath.Join(parts...))
+					advanced = true
+					break
+				}
+				resolved, rerr := filepath.EvalSymlinks(walk)
+				if rerr != nil {
+					return cur
+				}
+				parts := append([]string{resolved}, suffix...)
+				return filepath.Clean(filepath.Join(parts...))
+			}
+			if !errors.Is(err, os.ErrNotExist) {
+				return cur
+			}
+			parent := filepath.Dir(walk)
+			if parent == walk {
+				return cur
+			}
+			suffix = append([]string{filepath.Base(walk)}, suffix...)
+			walk = parent
+		}
+		if !advanced {
+			return cur
+		}
+	}
+	return cur
 }
 
 func isSubPath(parent, child string) bool {

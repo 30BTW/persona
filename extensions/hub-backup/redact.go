@@ -168,8 +168,9 @@ func readTailLines(path string, maxLines int) ([]string, error) {
 }
 
 const (
-	pathFirst = `[^ \t\r\n"'<>|;,:,\(\)\[\]]`
-	pathRest  = `[^\t\r\n"'<>|;,:,\(\)\[\]]`
+	pathFirst      = `[^ \t\r\n"'<>|;,:,\(\)\[\]]`
+	pathRest       = `[^\t\r\n"'<>|;,:,\(\)\[\]]`
+	sshBracketHost = `\[[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*(?:%[A-Za-z0-9._-]+)?\]`
 )
 
 var (
@@ -183,13 +184,15 @@ var (
 	// and C:\Program Files\Persona\status.json, including spaces in path segments.
 	reWinDrivePath = regexp.MustCompile(`\b[A-Za-z]:(?:\\{1,2}|/)` + pathFirst + pathRest + `*`)
 	// reSSHUserAtHost matches user@host[:port|:path] SSH targets (including bracketed IPv6
-	// hosts) and login-style account names.
-	reSSHUserAtHost = regexp.MustCompile(`(^|[\s"'=(,:;{\[])[A-Za-z0-9][A-Za-z0-9._-]*@(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0-9][A-Za-z0-9._-]*)(?::[0-9]{1,5}|:[^\s"'<>]+)?`)
-	// reSSHHostAbsPath matches host:~/dir and host:/abs/dir SSH/rsync targets, including an
-	// already-redacted user@host marker followed by a path.
-	reSSHHostAbsPath = regexp.MustCompile(`(?:\b[A-Za-z0-9][A-Za-z0-9._-]*|\[REDACTED_SSH\]):~?/` + pathFirst + pathRest + `*`)
-	// reSSHHostRelPath matches scp/rsync relative targets such as host:backups/hub.
-	reSSHHostRelPath = regexp.MustCompile(`(?:\b[A-Za-z0-9][A-Za-z0-9._-]*|\[REDACTED_SSH\]):[A-Za-z0-9._-]+/` + pathFirst + pathRest + `*`)
+	// hosts with optional zone IDs or IPv4-mapped tails, and bare :: IPv6 literals) and
+	// login-style account names.
+	reSSHUserAtHost = regexp.MustCompile(`(^|[\s"'=(,:;{\[])[A-Za-z0-9][A-Za-z0-9._-]*@(?:` + sshBracketHost + `|::[0-9A-Fa-f:.]*(?:%[A-Za-z0-9._-]+)?|[A-Za-z0-9][A-Za-z0-9._-]*)(?::[0-9]{1,5}|:[^\s"'<>]+)?`)
+	// reSSHHostAbsPath matches host:~/dir and host:/abs/dir SSH/rsync targets, including
+	// bracketed IPv6 hosts and already-redacted user@host markers followed by a path.
+	reSSHHostAbsPath = regexp.MustCompile(`(?:\b[A-Za-z0-9][A-Za-z0-9._-]*|` + sshBracketHost + `|\[REDACTED_SSH\]):~?/` + pathFirst + pathRest + `*`)
+	// reSSHHostRelPath matches scp/rsync relative targets such as host:backups/hub or
+	// [2001:db8::1]:backups/hub.
+	reSSHHostRelPath = regexp.MustCompile(`(?:\b[A-Za-z0-9][A-Za-z0-9._-]*|` + sshBracketHost + `|\[REDACTED_SSH\]):[A-Za-z0-9._-]+/` + pathFirst + pathRest + `*`)
 	// reHostContext matches host-like tokens after common connection phrases (hostnames with
 	// a dot, hyphen, digit or localhost), preserving the leading phrase.
 	reHostContext = regexp.MustCompile(`(?i)(\b(?:connect(?:ing)? to|dial(?:ing)?(?:\s+(?:tcp|udp))?|to host|hostname|host|ssh|scp|rsync)\s+)(?:[A-Za-z0-9][A-Za-z0-9._-]*[.-][A-Za-z0-9._-]*|[A-Za-z0-9][A-Za-z0-9._-]*[0-9][A-Za-z0-9._-]*|localhost)\b`)
@@ -589,8 +592,14 @@ func RedactToolTextForConfig(s string, cfg Config) string {
 		if len(host) < 2 {
 			return
 		}
-		re := regexp.MustCompile(regexp.QuoteMeta(host) + `(?::[0-9]{1,5})?`)
-		out = re.ReplaceAllString(out, token)
+		re := regexp.MustCompile(`(^|[^A-Za-z0-9._-])` + regexp.QuoteMeta(host) + `(?::[0-9]{1,5})?($|[^A-Za-z0-9._-])`)
+		for {
+			next := re.ReplaceAllString(out, "${1}"+token+"${2}")
+			if next == out {
+				break
+			}
+			out = next
+		}
 	}
 	replaceWord := func(word, token string) {
 		word = strings.TrimSpace(word)

@@ -47,6 +47,9 @@ type service struct {
 	lifeMu  sync.RWMutex
 	lifeCtx context.Context
 	hub     *ext.Hub
+
+	notifyMu  sync.Mutex
+	busyCount int
 }
 
 func newService(d deps) *service {
@@ -153,19 +156,31 @@ func (s *service) notifyStateChange(hub *ext.Hub, phase BackupPhase, done *Engin
 	if hub == nil {
 		_, hub = s.runtimeContextAndHub()
 	}
-	if hub == nil {
-		return
-	}
+	s.notifyMu.Lock()
+	defer s.notifyMu.Unlock()
 	if done != nil {
-		_ = hub.Busy(0)
+		if s.busyCount > 0 {
+			s.busyCount--
+		}
+		if hub == nil {
+			return
+		}
+		if s.busyCount == 0 {
+			_ = hub.Busy(0)
+		}
 		_ = hub.Invalidate("")
 		_ = hub.ConnectorChanged(ConnectorID, wire.ConnectorScopeInbox)
 		return
 	}
 	if phase == PhasePreflight {
-		_ = hub.Busy(1)
+		s.busyCount++
+		if hub != nil {
+			_ = hub.Busy(1)
+		}
 	}
-	_ = hub.Invalidate("")
+	if hub != nil {
+		_ = hub.Invalidate("")
+	}
 }
 
 func (s *service) renderUI(ctx context.Context, req *ext.UIRequest) (*wire.View, error) {
@@ -225,13 +240,13 @@ func (s *service) handleAction(ctx context.Context, req *ext.UIRequest) (*wire.A
 			_, imm := s.engine.Start(lifeCtx, cfg, TriggerKindManual, func(phase BackupPhase, done *EngineOutcome) {
 				s.notifyStateChange(notifyHub, phase, done)
 			})
-			toast = formatBuiltinStartToast(words, imm)
+			toast = formatBuiltinStartToast(words, imm, cfg)
 			if imm != nil && imm.Code != EngineOutcomeAlreadyRunning && notifyHub != nil {
 				_ = notifyHub.ConnectorChanged(ConnectorID, wire.ConnectorScopeInbox)
 			}
 		case ModeExternal:
 			res := s.deps.triggerer.Start(ctx, cfg.SystemdUnit)
-			toast = formatTriggerToast(words, cfg.SystemdUnit, res)
+			toast = formatTriggerToast(words, cfg.SystemdUnit, res, cfg)
 		}
 	default:
 		return nil, &ext.Error{Code: "invalid", Message: "unknown action: " + req.Action}
@@ -271,7 +286,7 @@ func (s *service) handleSchedule(ctx context.Context, hub *ext.Hub, p wire.Sched
 		}
 		return wire.ScheduleRunResult{}, &ext.Error{
 			Code:    string(res.Outcome),
-			Message: RedactSensitive(res.Detail),
+			Message: RedactToolTextForConfig(res.Detail, cfg),
 		}
 
 	case ModeBuiltin:
@@ -293,7 +308,7 @@ func (s *service) handleSchedule(ctx context.Context, hub *ext.Hub, p wire.Sched
 			}
 			return wire.ScheduleRunResult{}, &ext.Error{
 				Code:    string(imm.Code),
-				Message: RedactSensitive(imm.Detail),
+				Message: RedactToolTextForConfig(imm.Detail, cfg),
 			}
 		}
 
@@ -323,7 +338,7 @@ func (s *service) handleSchedule(ctx context.Context, hub *ext.Hub, p wire.Sched
 			default:
 				return wire.ScheduleRunResult{}, &ext.Error{
 					Code:    string(outcome.Code),
-					Message: RedactSensitive(outcome.Detail),
+					Message: RedactToolTextForConfig(outcome.Detail, cfg),
 				}
 			}
 		case <-timer.C:
@@ -337,7 +352,7 @@ func (s *service) handleSchedule(ctx context.Context, hub *ext.Hub, p wire.Sched
 	}
 }
 
-func formatBuiltinStartToast(words copyTable, imm *EngineOutcome) string {
+func formatBuiltinStartToast(words copyTable, imm *EngineOutcome, cfg Config) string {
 	if imm == nil {
 		return words.text("toast_builtin_started")
 	}
@@ -347,11 +362,12 @@ func formatBuiltinStartToast(words copyTable, imm *EngineOutcome) string {
 	case EngineOutcomeSandboxBlocked:
 		return words.text("toast_sandbox_blocked")
 	default:
-		return words.format("toast_builtin_failed", "{detail}", truncateRunes(imm.Detail, 160))
+		detail := truncateRunes(RedactToolTextForConfig(imm.Detail, cfg), 160)
+		return words.format("toast_builtin_failed", "{detail}", detail)
 	}
 }
 
-func formatTriggerToast(words copyTable, unit SystemdUnit, res TriggerResult) string {
+func formatTriggerToast(words copyTable, unit SystemdUnit, res TriggerResult, cfg Config) string {
 	switch res.Outcome {
 	case TriggerStarted:
 		return words.format("toast_started", "{unit}", unit.String())
@@ -362,7 +378,7 @@ func formatTriggerToast(words copyTable, unit SystemdUnit, res TriggerResult) st
 	case TriggerBinaryMissing:
 		return words.text("toast_missing_bin")
 	default:
-		detail := truncateRunes(res.Detail, 160)
+		detail := truncateRunes(RedactToolTextForConfig(res.Detail, cfg), 160)
 		return words.format("toast_failed", "{unit}", unit.String(), "{detail}", detail)
 	}
 }
