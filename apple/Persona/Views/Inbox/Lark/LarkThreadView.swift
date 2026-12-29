@@ -357,7 +357,7 @@ struct LarkThreadView: View {
         let batch = picked.map { LarkOutgoing(text: "", replyTo: LarkReply.quote(root), thread: true, threadRoot: root.id, attachment: $0) }
         withAnimation(Theme.Motion.standard) { attachments = [] }
         Task {
-            do { try await queue.enqueue(batch) } catch {
+            do { try await queue.enqueue(batch, clearsDraft: false) } catch {
                 attachments = picked + attachments
                 model.toast = Toast(String(localized: "Attachment not sent: couldn't save it on this device. Check storage."), style: .error); return
             }

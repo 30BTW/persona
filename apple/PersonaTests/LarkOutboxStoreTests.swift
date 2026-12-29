@@ -500,4 +500,250 @@ import PersonaWire
         #expect(old.sent("POST", path).isEmpty && next.sent("POST", path).count == 1)
         await LarkChatOutbox.forget(base: root).value
     }
+
+    private func fileAttachment(in root: URL, name: String, contents: String) async throws -> LarkAttachment {
+        let file = root.appending(path: name)
+        try Data(contents.utf8).write(to: file)
+        return try await .stageFile(file)
+    }
+
+    private func photoAttachment() async throws -> LarkAttachment {
+        let gif = Data(base64Encoded: "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==")!
+        return try await .stagePhoto(gif)
+    }
+
+    @Test func threadImageEnqueuePreservesParentDraftAndAttachmentsAcrossRestart() async throws {
+        let root = try folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LarkOutboxStore(identity: identity(), feed: "123", base: root)
+        let queue = LarkChatOutbox(store: store)
+        try await queue.prepare()
+
+        let parentFile = try await fileAttachment(in: root, name: "parent-draft.txt", contents: "parent bytes")
+        let parentQuote = LarkReplyTo(id: "m-parent", senderName: "Sender", text: "Parent question")
+        let parentMention = LarkMention(userID: "user-1", name: "Alex")
+        let parentDraft = LarkDraft(text: "@Alex unsent parent text", replyTo: parentQuote, mentions: [parentMention])
+        try await queue.saveDraft(parentDraft, attachments: [parentFile])
+
+        let threadPhoto = try await photoAttachment()
+        let threadQuote = LarkReplyTo(id: "root-1", senderName: "Host", text: "Topic root")
+        let threadItem = LarkOutgoing(text: "", replyTo: threadQuote, thread: true, threadRoot: "root-1", attachment: threadPhoto)
+        try await queue.enqueue([threadItem])
+
+        #expect(queue.snapshot.draft == parentDraft)
+        #expect(queue.composer.draft == parentDraft)
+        #expect(queue.snapshot.attachments.map(\.id) == [parentFile.id])
+        #expect(queue.composer.attachments.map(\.id) == [parentFile.id])
+        #expect(queue.items.map(\.id) == [threadItem.id])
+        #expect(queue.items.first?.thread == true && queue.items.first?.threadRoot == "root-1")
+
+        let restarted = LarkChatOutbox(store: LarkOutboxStore(identity: identity(), feed: "123", base: root))
+        try await restarted.prepare()
+        #expect(restarted.snapshot.draft == parentDraft)
+        let restoredParentFile = try #require(restarted.snapshot.attachments.first)
+        #expect(restoredParentFile.id == parentFile.id)
+        #expect(try String(contentsOf: restoredParentFile.file, encoding: .utf8) == "parent bytes")
+        let restoredThreadItem = try #require(restarted.items.first)
+        #expect(restoredThreadItem.id == threadItem.id && restoredThreadItem.thread && restoredThreadItem.threadRoot == "root-1")
+        let restoredThreadPhoto = try #require(restoredThreadItem.attachment)
+        #expect(FileManager.default.fileExists(atPath: restoredThreadPhoto.file.path))
+    }
+
+    @Test func threadFileEnqueuePreservesUnflushedDebouncedParentDraftAcrossRestart() async throws {
+        let root = try folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LarkOutboxStore(identity: identity(), feed: "123", base: root)
+        let queue = LarkChatOutbox(store: store)
+        try await queue.prepare()
+
+        let parentFile = try await fileAttachment(in: root, name: "debounced-parent.txt", contents: "pending draft bytes")
+        let parentDraft = LarkDraft(text: "Typing in main chat before opening thread")
+        queue.scheduleDraft(parentDraft, attachments: [parentFile])
+        #expect(try await store.load()?.draft.isEmpty == true)
+
+        let threadFile = try await fileAttachment(in: root, name: "thread-doc.txt", contents: "thread doc bytes")
+        let threadQuote = LarkReplyTo(id: "root-2", senderName: "Host", text: "Topic two")
+        let threadItem = LarkOutgoing(text: "", replyTo: threadQuote, thread: true, threadRoot: "root-2", attachment: threadFile)
+        try await queue.enqueue([threadItem])
+
+        #expect(queue.composer.draft == parentDraft)
+        #expect(queue.composer.attachments.map(\.id) == [parentFile.id])
+        #expect(queue.snapshot.draft == parentDraft)
+        #expect(queue.snapshot.attachments.map(\.id) == [parentFile.id])
+        #expect(queue.items.map(\.id) == [threadItem.id])
+
+        let restarted = LarkChatOutbox(store: LarkOutboxStore(identity: identity(), feed: "123", base: root))
+        try await restarted.prepare()
+        #expect(restarted.snapshot.draft == parentDraft)
+        let restoredParent = try #require(restarted.snapshot.attachments.first)
+        #expect(try String(contentsOf: restoredParent.file, encoding: .utf8) == "pending draft bytes")
+        let restoredThread = try #require(restarted.items.first?.attachment)
+        #expect(try String(contentsOf: restoredThread.file, encoding: .utf8) == "thread doc bytes")
+    }
+
+    @Test func threadTextRootScopedAndEmptyEnqueuesPreserveParentDraft() async throws {
+        let root = try folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LarkOutboxStore(identity: identity(), feed: "123", base: root)
+        let queue = LarkChatOutbox(store: store)
+        try await queue.prepare()
+
+        let parentFile = try await fileAttachment(in: root, name: "keep-parent.txt", contents: "keep me")
+        let parentDraft = LarkDraft(text: "Keep parent draft")
+        try await queue.saveDraft(parentDraft, attachments: [parentFile])
+
+        let threadText = LarkOutgoing(text: "Thread text reply", replyTo: LarkReplyTo(id: "root-3", senderName: "Host", text: "Root"), thread: true)
+        try await queue.enqueue([threadText])
+        #expect(queue.snapshot.draft == parentDraft)
+        #expect(queue.snapshot.attachments.map(\.id) == [parentFile.id])
+
+        let rootOnlyFile = try await fileAttachment(in: root, name: "root-only.txt", contents: "root only")
+        let rootOnlyItem = LarkOutgoing(text: "", thread: false, threadRoot: "root-3", attachment: rootOnlyFile)
+        try await queue.enqueue([rootOnlyItem])
+        #expect(queue.snapshot.draft == parentDraft)
+        #expect(queue.snapshot.attachments.map(\.id) == [parentFile.id])
+
+        try await queue.enqueue([])
+        #expect(queue.snapshot.draft == parentDraft)
+        #expect(queue.snapshot.attachments.map(\.id) == [parentFile.id])
+        #expect(queue.items.map(\.id) == [threadText.id, rootOnlyItem.id])
+    }
+
+    @Test func mainChatSendClearsParentDraftWhileKeepingQueuedThreadAttachments() async throws {
+        let root = try folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LarkOutboxStore(identity: identity(), feed: "123", base: root)
+        let queue = LarkChatOutbox(store: store)
+        try await queue.prepare()
+
+        let parentFile = try await fileAttachment(in: root, name: "main-photo.txt", contents: "main attachment")
+        let mainQuote = LarkReplyTo(id: "m-quote", senderName: "Peer", text: "Quote in main")
+        try await queue.saveDraft(LarkDraft(text: "Main reply", replyTo: mainQuote), attachments: [parentFile])
+
+        let threadFile = try await fileAttachment(in: root, name: "thread-keep.txt", contents: "thread attachment")
+        let threadItem = LarkOutgoing(text: "", replyTo: LarkReplyTo(id: "root-4", senderName: "Host", text: "Root"), thread: true, threadRoot: "root-4", attachment: threadFile)
+        try await queue.enqueue([threadItem])
+        #expect(queue.snapshot.draft.text == "Main reply")
+
+        queue.scheduleDraft(LarkDraft(text: "Main reply edited", replyTo: mainQuote), attachments: [parentFile])
+        let mainText = LarkOutgoing(text: "Main reply edited", replyTo: mainQuote)
+        let mainAttach = LarkOutgoing(text: "", replyTo: mainQuote, attachment: parentFile)
+        try await queue.enqueue([mainText, mainAttach])
+        await queue.flushDraft()
+
+        #expect(queue.snapshot.draft.isEmpty)
+        #expect(queue.snapshot.attachments.isEmpty)
+        #expect(queue.composer.draft.isEmpty && queue.composer.attachments.isEmpty)
+        #expect(queue.items.map(\.id) == [threadItem.id, mainText.id, mainAttach.id])
+
+        let restarted = LarkChatOutbox(store: LarkOutboxStore(identity: identity(), feed: "123", base: root))
+        try await restarted.prepare()
+        #expect(restarted.snapshot.draft.isEmpty && restarted.snapshot.attachments.isEmpty)
+        #expect(restarted.items.map(\.id) == [threadItem.id, mainText.id, mainAttach.id])
+    }
+
+    @Test func multipleThreadsRetryAndSettleDoNotPolluteParentDraftOrOtherThreads() async throws {
+        let root = try folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LarkOutboxStore(identity: identity(), feed: "123", base: root)
+        let queue = LarkChatOutbox(store: store)
+        try await queue.prepare()
+
+        let parentFile = try await fileAttachment(in: root, name: "parent-safe.txt", contents: "parent intact")
+        let parentDraft = LarkDraft(text: "Main chat draft stays safe")
+        try await queue.saveDraft(parentDraft, attachments: [parentFile])
+
+        let fileA = try await fileAttachment(in: root, name: "thread-a.txt", contents: "alpha")
+        let itemA = LarkOutgoing(text: "", state: .failed("offline"),
+                                 replyTo: LarkReplyTo(id: "root-a", senderName: "Host", text: "Topic A"),
+                                 thread: true, threadRoot: "root-a", attachment: fileA)
+        try await queue.enqueue([itemA])
+
+        let photoB = try await photoAttachment()
+        let itemB = LarkOutgoing(text: "", replyTo: LarkReplyTo(id: "root-b", senderName: "Host", text: "Topic B"),
+                                 thread: true, threadRoot: "root-b", attachment: photoB)
+        try await queue.enqueue([itemB])
+
+        let hub = hub(), path = "/api/v1/lark/conversations/123/files"
+        hub.on("POST", path, json: #"{"message_id":"thread-a-sent"}"#)
+        try await queue.retry(itemA.id)
+        queue.deliver(itemA.id, using: hub.client, feed: "123") {}
+        for _ in 0..<200 where queue.items.first(where: { $0.id == itemA.id })?.state == .sending {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(queue.items.first(where: { $0.id == itemA.id })?.state == .sent)
+        let echoA = LarkMessage(id: "thread-a-sent", position: "10", senderName: "Me", isMine: true,
+                                type: "FILE", text: "", recalled: false, replyCount: 0,
+                                clientID: itemA.clientID, localState: "synced")
+        try await queue.settle([echoA])
+
+        #expect(queue.items.map(\.id) == [itemB.id])
+        #expect(queue.snapshot.draft == parentDraft)
+        let retainedParent = try #require(queue.snapshot.attachments.first)
+        #expect(retainedParent.id == parentFile.id)
+        #expect(try String(contentsOf: retainedParent.file, encoding: .utf8) == "parent intact")
+
+        var threadStore: [String: LarkDraft] = [:]
+        let threadDrafts = LarkDrafts(load: { threadStore }, store: { threadStore = $0 }, delay: .seconds(60))
+        threadDrafts.set(LarkDraft(text: "Draft in topic A"), for: .thread("root-a"))
+        threadDrafts.set(LarkDraft(text: "Draft in topic B"), for: .thread("root-b"))
+        threadDrafts.set(LarkDraft(), for: .thread("root-a"))
+        threadDrafts.flush()
+        #expect(threadDrafts[.thread("root-a")].isEmpty)
+        #expect(threadDrafts[.thread("root-b")].text == "Draft in topic B")
+
+        let restarted = LarkChatOutbox(store: LarkOutboxStore(identity: identity(), feed: "123", base: root))
+        try await restarted.prepare()
+        #expect(restarted.snapshot.draft == parentDraft)
+        let restartedParent = try #require(restarted.snapshot.attachments.first)
+        #expect(try String(contentsOf: restartedParent.file, encoding: .utf8) == "parent intact")
+        #expect(restarted.items.map(\.id) == [itemB.id])
+        #expect(restarted.items.first?.threadRoot == "root-b")
+    }
+
+    @Test func explicitClearsDraftOverrideWhitespaceRootAndFailureBoundaries() async throws {
+        let root = try folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LarkOutboxStore(identity: identity(), feed: "123", base: root)
+        let queue = LarkChatOutbox(store: store)
+        try await queue.prepare()
+
+        // Explicit clearsDraft: false keeps parent draft even for non-thread items.
+        try await queue.saveDraft(LarkDraft(text: "Keep via override"), attachments: [])
+        let mainItem = LarkOutgoing(text: "Independent send")
+        try await queue.enqueue([mainItem], clearsDraft: false)
+        #expect(queue.snapshot.draft.text == "Keep via override")
+
+        // Explicit clearsDraft: true clears parent draft even for thread items.
+        let threadItem = LarkOutgoing(text: "Thread forced clear", thread: true, threadRoot: "root-override")
+        try await queue.enqueue([threadItem], clearsDraft: true)
+        #expect(queue.snapshot.draft.isEmpty)
+
+        // Whitespace-only threadRoot with thread == false is treated as main-chat scoped.
+        try await queue.saveDraft(LarkDraft(text: "Should clear on whitespace root"), attachments: [])
+        let whitespaceRootItem = LarkOutgoing(text: "Main item", thread: false, threadRoot: "   ")
+        try await queue.enqueue([whitespaceRootItem])
+        #expect(queue.snapshot.draft.isEmpty)
+
+        // Disk failure during thread enqueue preserves pending debounced parent draft in memory.
+        queue.scheduleDraft(LarkDraft(text: "Unsaved pending text"), attachments: [])
+        let dir = await store.directory
+        let backup = dir.deletingLastPathComponent().appending(path: "backup-thread-fail")
+        try FileManager.default.moveItem(at: dir, to: backup)
+        try Data().write(to: dir)
+        let failingThread = LarkOutgoing(text: "Thread while disk fails", thread: true, threadRoot: "root-fail")
+        await #expect(throws: (any Error).self) { try await queue.enqueue([failingThread], clearsDraft: false) }
+        #expect(queue.composer.draft.text == "Unsaved pending text")
+        try FileManager.default.removeItem(at: dir)
+        try FileManager.default.moveItem(at: backup, to: dir)
+
+        // Unprepared queue rejects thread enqueue without mutating storageProblem.
+        let unprepared = LarkChatOutbox(store: LarkOutboxStore(identity: identity(), feed: "999", base: root))
+        unprepared.scheduleDraft(LarkDraft(text: "Not ready yet"), attachments: [])
+        await #expect(throws: LarkOutboxStore.Failure.notReady) {
+            try await unprepared.enqueue([LarkOutgoing(text: "Blocked", thread: true, threadRoot: "root-nr")], clearsDraft: false)
+        }
+        #expect(unprepared.composer.draft.text == "Not ready yet")
+        #expect(unprepared.storageProblem == nil)
+    }
 }

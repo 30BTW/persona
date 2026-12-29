@@ -125,14 +125,31 @@ final class LarkChatOutbox {
         }
     }
 
+    /// True when every outgoing item targets a thread rather than the parent chat's composer.
+    static func preservesParentDraft(for batch: [LarkOutgoing]) -> Bool {
+        batch.isEmpty || batch.allSatisfy(isThreadScoped)
+    }
+
+    private static func isThreadScoped(_ item: LarkOutgoing) -> Bool {
+        item.thread || !(item.threadRoot?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+    }
+
     /// Acknowledged on disk before clearing the input or performing the first network write.
-    func enqueue(_ batch: [LarkOutgoing]) async throws {
-        draftDebouncer.cancel()
-        pendingDraft = nil
+    /// Thread-scoped batches preserve the parent chat's unsent draft unless `clearsDraft` is explicitly true.
+    func enqueue(_ batch: [LarkOutgoing], clearsDraft: Bool? = nil) async throws {
+        let shouldClearDraft = clearsDraft ?? !Self.preservesParentDraft(for: batch)
+        if shouldClearDraft {
+            draftDebouncer.cancel()
+            pendingDraft = nil
+        } else if ready, !invalidated, pendingDraft != nil {
+            await flushDraft()
+        }
         try await change {
             $0.items += batch
-            $0.draft = LarkDraft()
-            $0.attachments = []
+            if shouldClearDraft {
+                $0.draft = LarkDraft()
+                $0.attachments = []
+            }
         }
     }
 
