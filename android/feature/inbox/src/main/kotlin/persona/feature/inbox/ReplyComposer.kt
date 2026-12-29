@@ -90,24 +90,41 @@ class ReplyComposer(
 
     init {
         scope.launch {
-            try {
-                val saved = repository.readDraft(target)
-                if (saved != null) pristine = false
-                val draft = saved ?: ReplyDraft(initialText, ai = initialAi && initialText.isNotBlank())
-                val delivery = repository.replyStatus(target, draft.clientId)
-                mutableState.value = ReplyComposerState(
-                    draft = if (delivery == ReplyDelivery.Sent) ReplyDraft("") else draft,
-                    loading = false, sent = delivery == ReplyDelivery.Sent,
-                    delivery = if (delivery == ReplyDelivery.Sent) ReplyDelivery.Ready else delivery,
-                    error = if (delivery == ReplyDelivery.Unknown) ReplyError.Unconfirmed else null,
-                )
-                applyOffer()
+            val saved = try {
+                repository.readDraft(target)
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
                 pristine = false
                 mutableState.update { it.copy(loading = false, error = ReplyError.DraftRead) }
+                return@launch
             }
+            if (saved != null) pristine = false
+            val draft = saved ?: ReplyDraft(initialText, ai = initialAi && initialText.isNotBlank())
+            val delivery = try {
+                repository.replyStatus(target, draft.clientId)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                pristine = false
+                mutableState.update {
+                    it.copy(
+                        draft = draft,
+                        loading = false,
+                        sent = false,
+                        delivery = ReplyDelivery.Ready,
+                        error = ReplyError.CheckFailed,
+                    )
+                }
+                return@launch
+            }
+            mutableState.value = ReplyComposerState(
+                draft = if (delivery == ReplyDelivery.Sent) ReplyDraft("") else draft,
+                loading = false, sent = delivery == ReplyDelivery.Sent,
+                delivery = if (delivery == ReplyDelivery.Sent) ReplyDelivery.Ready else delivery,
+                error = if (delivery == ReplyDelivery.Unknown) ReplyError.Unconfirmed else null,
+            )
+            applyOffer()
         }
     }
 
