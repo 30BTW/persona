@@ -23,8 +23,6 @@ import { ONLINE_MEETINGS, ONLINE_MEETINGS_REGION } from "../meetings/online-meet
 import { MEETING_AUTO_JOIN, MEETING_AUTO_JOIN_REGION } from "./integrations/meeting-auto-join-placements";
 import { SEARCH_INDEX, searchSettings } from "./search";
 import { LabsDialog, LabsSettings, type LabsModule } from "./Labs";
-import { readCompactionDraft, resetCompactionDraftsForTest, writeCompactionDraft } from "../../lib/settings/compaction-drafts";
-import { compactionSingleEditorLab } from "../../lib/settings/compaction-single-editor-lab";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -47,7 +45,6 @@ afterEach(() => {
   resetManagerChoice();
   resetModulesForTest();
   forgetModuleSwitches();
-  resetCompactionDraftsForTest();
   sessionStorage.clear();
   localStorage.clear();
 });
@@ -87,9 +84,9 @@ describe("Settings › Labs", () => {
     expect(cards).toEqual([
       ["rpg_role_icons", "assistant-visual-answers", "assistant-readable-work-rows", "graph-narrow"],
       ["focused_directions", "sidebar-keep-place", "code-projects", "side-workspace", "task_detail_tabs", "verify-drawer"],
-      ["assistant-timeline-highlights", "assistant-switch-reference-handoff", "assistant-main-context-menu", "session-insights", "selection-menu", "selection-autofocus", "direction-outline"],
+      ["assistant-timeline-highlights", "assistant-switch-reference-handoff", "assistant-main-context-menu", "main-tray-exclude-directions", "session-insights", "selection-menu", "selection-autofocus", "direction-outline"],
       ["project-workspace", "kb-topic-tree"],
-      ["assistant-collaboration-workspace", "assistant-covered-by-task", "review-report", "compaction-single-editor"],
+      ["assistant-collaboration-workspace", "assistant-covered-by-task", "review-report"],
       ["assistant-agents-highlights", "terminal-local-output", "workflow-phase-bars"],
       ["meeting-auto-join", "online-meetings", "health-main-chat"],
     ]);
@@ -111,8 +108,9 @@ describe("Settings › Labs", () => {
     // #41320 graduated sidebar_derived_nav and removed its Labs card, one more;
     // #41609 retired health_workspace and health_dashboard after built-in Web Health retirement, two more;
     // #30401 added workflow-phase-bars, one more;
-    // single auto-compaction editor trial added compaction-single-editor, one more;
-    // #47663 graduated health_strength_atlas and removed its Labs card, one fewer.
+    // #47663 graduated health_strength_atlas and removed its Labs card, one fewer;
+    // #48805 added main-tray-exclude-directions, one more;
+    // #49193 graduated compaction-single-editor onto Automation and removed its Labs card, one fewer.
     expect(disclosures).toHaveLength(33);
     expect(host.querySelector('[data-settings-group="staged-new-agent-lab"]')).toBeNull();
     expect(host.querySelector('[data-configuration="staged-new-agent"]')).toBeNull();
@@ -930,55 +928,6 @@ describe("Settings › Labs", () => {
     await settle();
     expect(toggle().disabled).toBe(true);
     expect(lab.textContent).toContain(t("settings-labs.online_meetings_unsupported"));
-  });
-
-  it("toggles the single auto-compaction editor trial without dropping unsaved drafts, isolates by assistant, and routes continue/discard", async () => {
-    setRosterDefault("assistant");
-    const puts: string[] = [];
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-      if (init?.method === "PUT") puts.push(String(input));
-      return Response.json({ manager: "assistant" });
-    });
-    const onNavigate = vi.fn();
-
-    // A draft belonging to another assistant must not surface under "assistant".
-    writeCompactionDraft("example", { main_compact_window: "250000" }, "models");
-    act(() => root.render(<LabsSettings onNavigate={onNavigate} />));
-    await settle();
-    const lab = () => host.querySelector<HTMLElement>('[data-settings-group="compaction-single-editor-lab"]')!;
-    expect(lab().querySelector("[data-compaction-draft-notice]")).toBeNull();
-
-    writeCompactionDraft("assistant", { main_compact_window: "250000" }, "models");
-    await settle();
-    const toggle = () => lab().querySelector<HTMLButtonElement>('[role="switch"]')!;
-    expect(toggle().getAttribute("aria-checked")).toBe("false");
-    expect(compactionSingleEditorLab()).toBe(false);
-    expect(lab().querySelector("[data-compaction-draft-notice]")).not.toBeNull();
-
-    // Continue editing while trial OFF routes back to the draft's origin ("models").
-    await click(lab().querySelector<HTMLButtonElement>("[data-compaction-draft-continue]")!);
-    expect(onNavigate).toHaveBeenLastCalledWith("models", { anchor: "auto-compaction" });
-
-    // Toggling trial ON preserves the draft without issuing any PUT and routes Continue editing to Automation.
-    await click(toggle());
-    expect(toggle().getAttribute("aria-checked")).toBe("true");
-    expect(compactionSingleEditorLab()).toBe(true);
-    expect(readCompactionDraft("assistant")?.draft).toEqual({ main_compact_window: "250000" });
-    await click(lab().querySelector<HTMLButtonElement>("[data-compaction-draft-continue]")!);
-    expect(onNavigate).toHaveBeenLastCalledWith("automation", { anchor: "auto-compaction" });
-
-    // Toggling trial OFF also preserves the draft.
-    await click(toggle());
-    expect(toggle().getAttribute("aria-checked")).toBe("false");
-    expect(compactionSingleEditorLab()).toBe(false);
-    expect(readCompactionDraft("assistant")?.draft).toEqual({ main_compact_window: "250000" });
-    expect(puts).toEqual([]);
-
-    // Explicit Discard clears only the active assistant's draft and keeps the other assistant's draft intact.
-    await click(lab().querySelector<HTMLButtonElement>("[data-compaction-draft-discard]")!);
-    expect(readCompactionDraft("assistant")).toBeNull();
-    expect(readCompactionDraft("example")?.draft).toEqual({ main_compact_window: "250000" });
-    expect(lab().querySelector("[data-compaction-draft-notice]")).toBeNull();
   });
 });
 

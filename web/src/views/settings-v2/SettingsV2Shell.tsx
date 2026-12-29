@@ -34,7 +34,6 @@ import { useScrollMemory } from "../../lib/scroll-memory";
 import { composing } from "../../lib/send-history";
 import { isShortcutsHeld } from "../../lib/shortcuts";
 import { resolveSettingsV2Route } from "../../lib/settings/compat-routes";
-import { useCompactionSingleEditorLab } from "../../lib/settings/compaction-single-editor-lab";
 import {
   readSettingsFocusMode,
   subscribeSettingsFocusMode,
@@ -157,7 +156,6 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
   const taskWorkspace = taskContracts && moduleOn("task-workspace");
   const scrollMode = useSyncExternalStore(subscribeSettingsScrollMode, readSettingsScrollMode, () => false);
   const focusMode = useSyncExternalStore(subscribeSettingsFocusMode, readSettingsFocusMode, () => false);
-  const compactionSingleEditor = useCompactionSingleEditorLab();
 
   const [loc, setLoc] = useState(() => readLoc(restoredSettingsPage(location, picked)));
   useLayoutEffect(() => {
@@ -181,9 +179,8 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
   const resolvedRoute = useMemo(() => {
     return resolveSettingsV2Route(new URL(loc.path + loc.search + loc.hash, "https://example.invalid"), {
       taskWorkspace,
-      compactionSingleEditor,
     });
-  }, [loc.path, loc.search, loc.hash, taskWorkspace, compactionSingleEditor]);
+  }, [loc.path, loc.search, loc.hash, taskWorkspace]);
   const integrationAddress = useMemo(
     () => readIntegrationsAddress(loc.search, loc.path, loc.hash),
     [loc.search, loc.path, loc.hash],
@@ -196,8 +193,8 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
   const namedManager = integration && integrationManager(integration.scope);
   const hasWebShells = useWebShells(integrationUnavailable).length > 0;
   const searchResults = useMemo(
-    () => searchV2Settings(query, hasInboxSources, hasWebShells, taskWorkspace, assistantStore?.features, compactionSingleEditor),
-    [query, hasInboxSources, hasWebShells, taskWorkspace, moduleStates, assistantStore?.features, compactionSingleEditor],
+    () => searchV2Settings(query, hasInboxSources, hasWebShells, taskWorkspace, assistantStore?.features),
+    [query, hasInboxSources, hasWebShells, taskWorkspace, moduleStates, assistantStore?.features],
   );
   const scroller = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -476,7 +473,7 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
       if (target.sub && subParam) targetQuery.set(subParam, target.sub);
       const parsed = resolveSettingsV2Route(
         new URL(`/settings?${targetQuery.toString()}${target.anchor ? `#${encodeURIComponent(target.anchor)}` : ""}`, "https://example.invalid"),
-        { taskWorkspace, compactionSingleEditor },
+        { taskWorkspace },
       );
       if (parsed) {
         const scoped = categoryMeta(parsed.category).assistantScoped;
@@ -571,9 +568,9 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
   );
   const modifiedSet = useMemo(
     () => (modifiedOnly
-      ? detectModifiedCategories(modifiedAssistant, hasHiddenModules, compactionSingleEditor)
+      ? detectModifiedCategories(modifiedAssistant, hasHiddenModules)
       : null),
-    [modifiedOnly, modifiedAssistant, hasHiddenModules, sidebarKeepPlaceLocal, loc.search, scrollMode, compactionSingleEditor],
+    [modifiedOnly, modifiedAssistant, hasHiddenModules, sidebarKeepPlaceLocal, loc.search, scrollMode],
   );
   const inSidebarNav = (id: V2CategoryId) =>
     (!modifiedOnly || (modifiedSet?.has(id) ?? false)) &&

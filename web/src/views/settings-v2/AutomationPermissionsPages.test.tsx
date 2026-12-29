@@ -44,7 +44,6 @@ import {
   resetCompactionDraftsForTest,
   writeCompactionDraft,
 } from "../../lib/settings/compaction-drafts";
-import { writeCompactionSingleEditorLab } from "../../lib/settings/compaction-single-editor-lab";
 import { writeSettingsScrollMode } from "../../lib/settings/scroll-mode";
 import { getState, reset as resetStore, subscribe } from "../../lib/store";
 import { productionWriteFencePolicy, useWriteFence, WriteFencePolicyProvider, type WriteFencePolicy } from "../settings/inbox-twin";
@@ -183,9 +182,6 @@ const fullAssistantProfile = {
   idle_auto_compact: true,
   idle_auto_compact_minutes: 30,
   idle_auto_compact_tokens: 300_000,
-  agy_idle_auto_compact: true,
-  agy_idle_auto_compact_minutes: 10,
-  agy_idle_auto_compact_tokens: 200_000,
   idle_release_minutes: 20,
   default_permission_mode: "default",
   readonly_mode: "sandbox",
@@ -463,10 +459,12 @@ describe("Settings v2 prerequisites", () => {
     expect(writes).toEqual([{ inbox_signals: false }]);
   });
 
-  it.each(["idle-auto-compact", "agy-idle-auto-compact"])("softens the two fields below %s while keeping release available", async (anchor) => {
+  it("softens the two fields below idle-auto-compact while keeping release available and omits separate Antigravity controls", async () => {
     installApiMock();
     await open();
     await expandAutomationGroup("auto-compaction");
+    const anchor = "idle-auto-compact";
+    expect(host.querySelector('[data-settings-row="agy-idle-auto-compact"]')).toBeNull();
     const minutes = row(anchor).nextElementSibling!;
     const threshold = minutes.nextElementSibling!;
     const release = row("idle-release").querySelector("input")!;
@@ -2203,10 +2201,7 @@ describe("Settings v2 Automation compaction robustness, permissions, and draft r
     expect(host.querySelector("[data-compaction-draft-recovered]")).toBeNull();
     expect(inputOf("main-compact-window").valueAsNumber).toBe(600_000);
 
-    // 3. Toggling the Labs trial + real reload (wipe in-memory cache so sessionStorage MUST back recovery).
-    await act(async () => {
-      writeCompactionSingleEditorLab(true);
-    });
+    // 3. Real reload (wipe in-memory cache so sessionStorage MUST back recovery).
     expect(sessionStorage.length).toBeGreaterThan(0);
     act(() => root.unmount());
     resetCompactionDraftMemoryForTest();
@@ -2253,44 +2248,28 @@ describe("Settings v2 Automation compaction robustness, permissions, and draft r
     expect(puts).toHaveLength(0);
   });
 
-  it("updates SettingsV2Shell search results and Modified-only live when toggling the single-editor trial", async () => {
+  it("routes SettingsV2Shell compaction search results and Modified-only to Automation", async () => {
     await initI18n("zh-Hans");
     installApiMock();
     Object.assign(getState(), { assistant: { ...fullAssistantProfile, main_compact_window: 250_000 } });
-    writeCompactionSingleEditorLab(false);
     await renderAutomation("/settings?tab=general");
 
-    // Modified-only while trial is OFF marks Models, not Automation.
+    // Modified-only marks Automation, not Models.
     await act(async () => host.querySelector<HTMLButtonElement>("[data-settings-modified-filter]")!.click());
-    await flush();
-    expect(host.querySelector('[data-settings-v2-tab="models"]')).not.toBeNull();
-    expect(host.querySelector('[data-settings-v2-tab="automation"]')).toBeNull();
-
-    // Live toggle ON updates Modified-only immediately without remounting.
-    await act(async () => {
-      writeCompactionSingleEditorLab(true);
-    });
     await flush();
     expect(host.querySelector('[data-settings-v2-tab="automation"]')).not.toBeNull();
     expect(host.querySelector('[data-settings-v2-tab="models"]')).toBeNull();
 
-    // Live search points to Automation while ON, and switches back to Models when toggled OFF.
+    // Live search points to Automation.
     const search = host.querySelector<HTMLInputElement>("[data-settings-search-input]")!;
     await typeValue(search, t("settings-autocompact.release_title"));
     const findHit = () => [...host.querySelectorAll<HTMLButtonElement>(".sv2-search-result")].find(
       (b) => b.textContent?.includes(t("settings-autocompact.release_title")),
     );
     expect(findHit()?.textContent).toContain(t("settings-v2.cat_automation"));
-
-    await act(async () => {
-      writeCompactionSingleEditorLab(false);
-    });
-    await flush();
-    expect(findHit()?.textContent).toContain(t("settings-v2.cat_models"));
   });
 
   it("evaluates Modified only against the verified ?manager= assistant when it differs from the global selected assistant", async () => {
-    writeCompactionSingleEditorLab(true);
     const profiles: Record<string, Record<string, unknown>> = {
       assistant: { ...fullAssistantProfile, manager: "assistant", main_compact_window: 250_000 },
       work: { ...fullAssistantProfile, manager: "work", main_compact_window: 400_000, idle_release_minutes: 20 },
@@ -2322,38 +2301,6 @@ describe("Settings v2 Automation compaction robustness, permissions, and draft r
     // Modified-only on General lazily fetches & verifies "work", marking Automation modified.
     expect(host.querySelector('[data-settings-v2-tab="automation"]')).not.toBeNull();
     expect(host.querySelector('[data-settings-v2-tab="models"]')).toBeNull();
-  });
-
-  it("carries an unsaved Models compaction draft over to Automation when enabling the single-editor trial", async () => {
-    const puts: Record<string, unknown>[] = [];
-    installApiMock((_url, body) => {
-      puts.push(body);
-      return { ...fullAssistantProfile, ...body };
-    });
-
-    // Trial OFF: edit in Models without saving.
-    writeCompactionSingleEditorLab(false);
-    await renderAutomation("/settings?tab=models&manager=assistant");
-    const modelsGroup = host.querySelector<HTMLElement>('[data-settings-group="auto-compaction"]')!;
-    const modelsToggle = modelsGroup.querySelector<HTMLButtonElement>('[data-group-title] button[aria-expanded]')!;
-    await act(async () => modelsToggle.click());
-    await flush();
-    const modelsReleaseInput = modelsGroup.querySelector<HTMLInputElement>('[data-settings-group="idle-release"] input')!;
-    await typeValue(modelsReleaseInput, "37");
-
-    // Flip trial ON: Models removes duplicate form, and Automation recovers the exact draft without auto-saving.
-    await act(async () => {
-      writeCompactionSingleEditorLab(true);
-    });
-    await flush();
-    expect(host.querySelector("[data-sv2-models-compaction]")).toBeNull();
-
-    await act(async () => navigate("/settings?tab=automation&manager=assistant"));
-    await flush();
-    expectAutomationGroupOpen("auto-compaction", true);
-    expect(inputOf("idle-release").value).toBe("37");
-    expect(host.querySelector("[data-compaction-draft-recovered]")).not.toBeNull();
-    expect(puts).toHaveLength(0);
   });
 });
 

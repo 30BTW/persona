@@ -9,9 +9,12 @@ import (
 )
 
 type idleCompactView struct {
-	Enabled bool `json:"idle_auto_compact"`
-	Minutes int  `json:"idle_auto_compact_minutes"`
-	Tokens  int  `json:"idle_auto_compact_tokens"`
+	Enabled    bool `json:"idle_auto_compact"`
+	Minutes    int  `json:"idle_auto_compact_minutes"`
+	Tokens     int  `json:"idle_auto_compact_tokens"`
+	AgyEnabled bool `json:"agy_idle_auto_compact"`
+	AgyMinutes int  `json:"agy_idle_auto_compact_minutes"`
+	AgyTokens  int  `json:"agy_idle_auto_compact_tokens"`
 }
 
 func TestIdleCompactSettingsDefaultsAndView(t *testing.T) {
@@ -22,7 +25,8 @@ func TestIdleCompactSettingsDefaultsAndView(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil {
 		t.Fatal(err)
 	}
-	if rec.Code != http.StatusOK || !view.Enabled || view.Minutes != 30 || view.Tokens != 300000 {
+	if rec.Code != http.StatusOK || !view.Enabled || view.Minutes != 30 || view.Tokens != 300000 ||
+		!view.AgyEnabled || view.AgyMinutes != 30 || view.AgyTokens != 300000 {
 		t.Fatalf("effective defaults in API view: %d %+v", rec.Code, view)
 	}
 }
@@ -60,14 +64,30 @@ func TestIdleCompactSettingsPutValidationAndPersistence(t *testing.T) {
 		}
 		return view
 	}
-	if got := get(); got.Enabled || got.Minutes != 45 || got.Tokens != 450000 {
-		t.Fatalf("PUT did not persist all three settings: %+v", got)
+	if got := get(); got.Enabled || got.Minutes != 45 || got.Tokens != 450000 ||
+		got.AgyEnabled || got.AgyMinutes != 45 || got.AgyTokens != 450000 {
+		t.Fatalf("PUT did not persist all unified settings (and align legacy agy view): %+v", got)
 	}
 	if code := put(`{"notes":"unrelated setting"}`); code != http.StatusOK {
 		t.Fatalf("partial PUT failed: %d", code)
 	}
-	if got := get(); got.Enabled || got.Minutes != 45 || got.Tokens != 450000 {
+	if got := get(); got.Enabled || got.Minutes != 45 || got.Tokens != 450000 ||
+		got.AgyEnabled || got.AgyMinutes != 45 || got.AgyTokens != 450000 {
 		t.Fatalf("partial PUT reset idle compaction settings: %+v", got)
+	}
+	// Legacy agy override written by an older client stays honored until unified fields are updated again.
+	if code := put(`{"agy_idle_auto_compact":true,"agy_idle_auto_compact_minutes":12,"agy_idle_auto_compact_tokens":180000}`); code != http.StatusOK {
+		t.Fatalf("legacy agy PUT failed: %d", code)
+	}
+	if got := get(); !got.AgyEnabled || got.AgyMinutes != 12 || got.AgyTokens != 180000 {
+		t.Fatalf("legacy agy PUT did not take effect: %+v", got)
+	}
+	if code := put(`{"idle_auto_compact":true,"idle_auto_compact_minutes":50,"idle_auto_compact_tokens":500000}`); code != http.StatusOK {
+		t.Fatalf("unified PUT after legacy override failed: %d", code)
+	}
+	if got := get(); !got.Enabled || got.Minutes != 50 || got.Tokens != 500000 ||
+		!got.AgyEnabled || got.AgyMinutes != 50 || got.AgyTokens != 500000 {
+		t.Fatalf("unified PUT did not clear stale legacy agy override: %+v", got)
 	}
 }
 

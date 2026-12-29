@@ -2,13 +2,10 @@
   "title": "自动压缩与空闲释放",
   "main_title": "主对话压缩",
   "main_window": "上下文上限（token）",
-  "main_hint": "较低的上限会在主对话和各方向的负责人对话下次启动或收到消息时生效。Antigravity 也会在保存时收到新设置。填 0 则沿用对话平时的上限，例如「模型」里为单个供应商设置的上限。",
-  "idle_title": "助手对话空闲压缩",
-  "idle_enabled": "自动压缩空闲助手对话",
-  "idle_hint": "开启后，对话空闲时长和 token 数都达到设定值时，Persona 可在处理下一条后台消息前总结旧记录。关闭时，跳过这一步。释放内存前仍可能压缩。",
-  "agy_title": "Antigravity 空闲压缩",
-  "agy_enabled": "自动压缩空闲 Antigravity 对话",
-  "agy_hint": "开启后，Persona 按本项的时长和阈值压缩 Antigravity 任务对话。Antigravity 助手对话沿用助手的时长和阈值，需要两个开关都开启。关闭时，Antigravity 跳过空闲压缩。保存后立即同步到在线电脑。",
+  "main_hint": "较低的上限会在主对话和各方向的负责人对话下次启动或收到消息时生效。填 0 则沿用对话平时的上限，例如「模型」里为单个供应商设置的上限。",
+  "idle_title": "空闲自动压缩",
+  "idle_enabled": "自动压缩空闲对话",
+  "idle_hint": "开启后，对话空闲时长和 token 数都达到设定值时，Persona 会自动总结旧记录（适用于助手对话及后台会话）。关闭时，跳过空闲自动压缩。释放内存前仍可能压缩。",
   "idle_minutes": "空闲时长（分钟）",
   "context_tokens": "Token 阈值",
   "release_title": "空闲会话释放",
@@ -28,6 +25,5 @@
   "read_only": "当前会话为只读状态，需要完整写入权限才能修改这些设置。",
   "draft_recovered": "已为当前助手恢复未保存的自动压缩修改，尚未提交保存。",
   "draft_continue": "继续编辑",
-  "draft_discard": "放弃草稿",
-  "draft_labs_notice": "当前助手有未保存的自动压缩修改。切换此选项会保留草稿，不会自动保存。"
+  "draft_discard": "放弃草稿"
 }

@@ -58,7 +58,6 @@
   "supervision_mode_off": "关闭",
   "bool_auto_supervision_messages_label": "自动督办消息",
   "bool_supervision_digest_enabled_label": "督办摘要",
-  "bool_agy_idle_auto_compact_label": "AGY 闲置压缩",
   "bool_owner_words_triage_enabled_label": "主人话语分诊",
   "bool_inbox_translate_enabled_label": "自动翻译新邮件",
   "needs_master": "需先开启「{title}」",

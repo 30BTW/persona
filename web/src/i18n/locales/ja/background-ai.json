@@ -58,7 +58,6 @@
   "supervision_mode_off": "オフ",
   "bool_auto_supervision_messages_label": "自動監督メッセージ",
   "bool_supervision_digest_enabled_label": "監督ダイジェスト",
-  "bool_agy_idle_auto_compact_label": "AGY アイドル圧縮",
   "bool_owner_words_triage_enabled_label": "オーナー発話のトリアージ",
   "bool_inbox_translate_enabled_label": "新着メールを自動で翻訳",
   "needs_master": "先に「{title}」をオンにしてください",

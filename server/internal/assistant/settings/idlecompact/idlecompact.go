@@ -55,23 +55,28 @@ func releaseMinutes(v *int) int {
 	return *v
 }
 
-// agyEnabled reports assistant.agy_idle_auto_compact: unset means on.
-func agyEnabled(enabled *bool) bool { return enabled == nil || *enabled }
-
-// agyMinutes resolves the task-Agent Antigravity idle minutes via the wire bounds.
-func agyMinutes(v *int) int {
-	if v == nil || !assistantwire.AgyIdleMinutesValid(*v) {
-		return assistantwire.DefaultAgyIdleAutoCompactMinutes
+// agyEnabled reports assistant.agy_idle_auto_compact: when unset, it follows the unified assistant.idle_auto_compact.
+func agyEnabled(override, unified *bool) bool {
+	if override != nil {
+		return *override
 	}
-	return *v
+	return autoEnabled(unified)
 }
 
-// agyTokens resolves the task-Agent Antigravity idle tokens via the wire bounds.
-func agyTokens(v *int) int {
-	if v == nil || !assistantwire.AgyIdleTokensValid(*v) {
-		return assistantwire.DefaultAgyIdleAutoCompactTokens
+// agyMinutes resolves Antigravity idle minutes: when unset or invalid, it follows the unified idle_auto_compact_minutes.
+func agyMinutes(override, unified *int) int {
+	if override != nil && assistantwire.AgyIdleMinutesValid(*override) {
+		return *override
 	}
-	return *v
+	return minutes(unified)
+}
+
+// agyTokens resolves Antigravity idle tokens: when unset or invalid, it follows the unified idle_auto_compact_tokens.
+func agyTokens(override, unified *int) int {
+	if override != nil && assistantwire.AgyIdleTokensValid(*override) {
+		return *override
+	}
+	return tokens(unified)
 }
 
 // releaseTokens reports whether a saved token threshold is a valid pre-release compaction size.

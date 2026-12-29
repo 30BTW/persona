@@ -77,7 +77,6 @@
   "section_list_display": "List Display",
   "section_cli_engines": "CLI Engines",
   "section_named_sessions": "Named Sessions",
-  "section_context_compaction": "Context Compaction",
   "section_conversation_flow": "Conversation & Follow-ups",
   "section_supervision": "Supervision & Orchestration",
   "section_protection_routing": "Read-only protection & approval display",

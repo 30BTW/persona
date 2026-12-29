@@ -77,7 +77,6 @@
   "section_list_display": "列表显示",
   "section_cli_engines": "CLI 引擎",
   "section_named_sessions": "命名会话",
-  "section_context_compaction": "上下文压缩",
   "section_conversation_flow": "对话与后台跟进",
   "section_supervision": "督办与编排策略",
   "section_protection_routing": "只读保护与审批显示",

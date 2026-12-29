@@ -15,8 +15,6 @@ export const COMPACT_NUMBERS = {
   main_compact_window: { defaultValue: 400_000, min: 100_000, max: 10_000_000, range: "range_main" },
   idle_auto_compact_minutes: { defaultValue: 30, ...IDLE_MINUTES, range: "range_minutes" },
   idle_auto_compact_tokens: { defaultValue: 300_000, ...IDLE_TOKENS, range: "range_tokens" },
-  agy_idle_auto_compact_minutes: { defaultValue: 10, ...IDLE_MINUTES, range: "range_minutes" },
-  agy_idle_auto_compact_tokens: { defaultValue: 200_000, ...IDLE_TOKENS, range: "range_tokens" },
   idle_release_minutes: { defaultValue: 20, min: 5, max: 55, range: "range_minutes" },
 } as const;
 
@@ -25,7 +23,6 @@ export const COMPACT_NUMBER_FIELDS = Object.keys(COMPACT_NUMBERS) as CompactNumb
 
 export const COMPACT_IDLE_FIELDS = {
   idle_auto_compact: { minutes: "idle_auto_compact_minutes", tokens: "idle_auto_compact_tokens" },
-  agy_idle_auto_compact: { minutes: "agy_idle_auto_compact_minutes", tokens: "agy_idle_auto_compact_tokens" },
 } as const;
 
 export type CompactToggleField = keyof typeof COMPACT_IDLE_FIELDS;

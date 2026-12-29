@@ -11,7 +11,7 @@ func init() {
 	describe.Setting("title_idle_auto_compact", modapi.Setting{Key: "assistant.idle_auto_compact", Meta: &modapi.SettingMeta{
 		Title: "Compact idle conversations",
 		About: "on (the default): compact an idle conversation when the idle time and context size thresholds are both reached. " +
-			"Antigravity assistant chats (the main chat and leader chats among them) follow it and the two settings below too",
+			"Applies uniformly across runtimes (including Antigravity sessions unless explicitly overridden via legacy keys)",
 		Value: "true or false",
 		Scope: assistantwire.SettingScopeAccount, Exposure: assistantwire.SettingExposureAdvanced,
 		Risk: assistantwire.SettingRiskMedium, Default: "bool:true",
@@ -45,28 +45,27 @@ func init() {
 	}})
 	describe.Setting("title_agy_idle_auto_compact", modapi.Setting{Key: "assistant.agy_idle_auto_compact", Meta: &modapi.SettingMeta{
 		Title: "Compact idle Antigravity sessions",
-		About: "on (the default): proactively compact Persona-managed Antigravity sessions once both their idle time and context size thresholds are reached. " +
-			"Task agents use assistant.agy_idle_auto_compact_minutes and _tokens. Antigravity assistant chats (including the main chat and leader chats) " +
-			"use assistant.idle_auto_compact, assistant.idle_auto_compact_minutes and _tokens, like other main chats. Off stops both",
+		About: "Legacy compatibility override for Antigravity idle compaction. When unset (or after updating assistant.idle_auto_compact), " +
+			"it follows assistant.idle_auto_compact (on by default)",
 		Value: "true or false",
 		Scope: assistantwire.SettingScopeAccount, Exposure: assistantwire.SettingExposureAdvanced,
 		Risk: assistantwire.SettingRiskMedium, Default: "bool:true",
 	}})
 	describe.Setting("title_agy_idle_auto_compact_minutes", modapi.Setting{Key: "assistant.agy_idle_auto_compact_minutes", Meta: &modapi.SettingMeta{
 		Title: "Antigravity task agent idle time before compaction",
-		About: "An Antigravity task agent must be idle for at least this long before automatic compaction. The default is 10 minutes. " +
-			"Antigravity assistant chats use assistant.idle_auto_compact_minutes instead",
+		About: "Legacy compatibility override for Antigravity task agent idle minutes. When unset (or after updating assistant.idle_auto_compact_minutes), " +
+			"it follows assistant.idle_auto_compact_minutes (30 minutes by default)",
 		Value: "a whole number from 1 to 1440",
 		Scope: assistantwire.SettingScopeAccount, Exposure: assistantwire.SettingExposureAdvanced,
-		Risk: assistantwire.SettingRiskMedium, Default: "int:10",
+		Risk: assistantwire.SettingRiskMedium, Default: "int:30",
 	}})
 	describe.Setting("title_agy_idle_auto_compact_tokens", modapi.Setting{Key: "assistant.agy_idle_auto_compact_tokens", Meta: &modapi.SettingMeta{
 		Title: "Antigravity task agent context size before compaction",
-		About: "An Antigravity task agent needs at least this much context before automatic compaction. The default is 200,000 tokens. " +
-			"Antigravity assistant chats use assistant.idle_auto_compact_tokens instead",
+		About: "Legacy compatibility override for Antigravity task agent context size threshold. When unset (or after updating assistant.idle_auto_compact_tokens), " +
+			"it follows assistant.idle_auto_compact_tokens (300,000 tokens by default)",
 		Value: "a whole number from 10000 to 10000000",
 		Scope: assistantwire.SettingScopeAccount, Exposure: assistantwire.SettingExposureAdvanced,
-		Risk: assistantwire.SettingRiskMedium, Default: "int:200000",
+		Risk: assistantwire.SettingRiskMedium, Default: "int:300000",
 	}})
 	describe.Setting("title_idle_release_minutes", modapi.Setting{Key: "assistant.idle_release_minutes", Meta: &modapi.SettingMeta{
 		Title: "Main chat stays loaded when idle",

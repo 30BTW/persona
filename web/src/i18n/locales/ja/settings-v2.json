@@ -77,7 +77,6 @@
   "section_list_display": "一覧表示",
   "section_cli_engines": "CLI エンジン",
   "section_named_sessions": "名前付きセッション",
-  "section_context_compaction": "コンテキスト圧縮",
   "section_conversation_flow": "会話とバックグラウンド処理",
   "section_supervision": "監督とオーケストレーション",
   "section_protection_routing": "読み取り専用の保護と承認の表示",

@@ -28,15 +28,11 @@ const defaults = {
   idle_auto_compact: true,
   idle_auto_compact_minutes: 30,
   idle_auto_compact_tokens: 300_000,
-  agy_idle_auto_compact: true,
-  agy_idle_auto_compact_minutes: 10,
-  agy_idle_auto_compact_tokens: 200_000,
   idle_release_minutes: 20,
 };
 const groups = {
   main: "main-compact-window",
   idle: "idle-auto-compact",
-  agy: "agy-idle-auto-compact",
   release: "idle-release",
 };
 
@@ -49,7 +45,7 @@ const json = (data: unknown, status = 200) => new Response(JSON.stringify(data),
 const panel = () => host.querySelector<HTMLElement>('[data-settings-chapter="auto-compaction"]')!;
 const group = (name: keyof typeof groups) => panel().querySelector<HTMLElement>(`[data-settings-group="${groups[name]}"]`)!;
 const input = (name: keyof typeof groups, index = 0) => group(name).querySelectorAll<HTMLInputElement>("input")[index]!;
-const toggle = (name: "idle" | "agy") => group(name).querySelector<HTMLButtonElement>('[role="switch"]')!;
+const toggle = (name: "idle") => group(name).querySelector<HTMLButtonElement>('[role="switch"]')!;
 const save = () => panel().querySelector<HTMLButtonElement>('button[type="submit"]')!;
 const status = () => panel().querySelector('[role="status"]')?.textContent;
 const error = () => panel().querySelector('[role="alert"]')?.textContent;
@@ -103,33 +99,30 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("shows the Hub values, including zero and false, with the same scope and timing", async () => {
+it("shows the Hub values, including zero and false, with unified idle compaction controls", async () => {
   Object.assign(stored, {
     main_compact_window: 0, idle_auto_compact: false, idle_auto_compact_minutes: 45,
-    idle_auto_compact_tokens: 420_000, agy_idle_auto_compact: false, agy_idle_auto_compact_minutes: 16,
-    agy_idle_auto_compact_tokens: 260_000, idle_release_minutes: 47,
+    idle_auto_compact_tokens: 420_000, idle_release_minutes: 47,
   });
   await render();
-  expect([input("main"), input("idle"), input("idle", 1), input("agy"), input("agy", 1), input("release")].map((el) => el.valueAsNumber))
-    .toEqual([0, 45, 420_000, 16, 260_000, 47]);
+  expect([input("main"), input("idle"), input("idle", 1), input("release")].map((el) => el.valueAsNumber))
+    .toEqual([0, 45, 420_000, 47]);
   expect(toggle("idle").getAttribute("aria-checked")).toBe("false");
-  expect(toggle("agy").getAttribute("aria-checked")).toBe("false");
   expect(input("idle").disabled && input("idle", 1).disabled).toBe(true);
-  expect(input("agy").disabled && input("agy", 1).disabled).toBe(true);
-  expect(panel().textContent).toContain("online computers immediately");
+  expect(panel().querySelector('[data-settings-group="agy-idle-auto-compact"]')).toBeNull();
+  expect(panel().textContent).not.toContain("Antigravity");
   expect(save().disabled).toBe(true);
 });
 
 it("uses Hub defaults when unset and leaves omitted legacy controls read-only", async () => {
-  delete stored.agy_idle_auto_compact;
-  delete stored.agy_idle_auto_compact_minutes;
-  delete stored.agy_idle_auto_compact_tokens;
+  delete stored.idle_auto_compact;
+  delete stored.idle_auto_compact_minutes;
+  delete stored.idle_auto_compact_tokens;
   await render();
-  expect([input("main"), input("idle"), input("idle", 1), input("agy"), input("agy", 1), input("release")].map((el) => el.valueAsNumber))
-    .toEqual([400_000, 30, 300_000, 10, 200_000, 20]);
+  expect([input("main"), input("idle"), input("idle", 1), input("release")].map((el) => el.valueAsNumber))
+    .toEqual([400_000, 30, 300_000, 20]);
   expect(toggle("idle").getAttribute("aria-checked")).toBe("true");
-  expect(toggle("agy").getAttribute("aria-checked")).toBe("true");
-  expect(toggle("agy").disabled && input("agy").disabled && input("agy", 1).disabled).toBe(true);
+  expect(toggle("idle").disabled && input("idle").disabled && input("idle", 1).disabled).toBe(true);
   expect(input("main").disabled).toBe(false);
   expect(panel().textContent).toContain("Update your Persona server");
   expect(writes).toEqual([]);
@@ -141,40 +134,34 @@ it("saves only edited fields for the selected assistant and leaves other setting
   expect(save().disabled).toBe(true);
   await click(toggle("idle"));
   expect(input("idle").disabled && input("idle", 1).disabled).toBe(true);
-  expect(input("agy").disabled).toBe(false);
-  await click(toggle("agy"));
-  expect(input("agy").disabled && input("agy", 1).disabled).toBe(true);
   await edit(input("main"), "0");
   await edit(input("release"), "55");
   await click(save());
   expect(writes).toEqual([{ manager: "assistant", patch: {
-    main_compact_window: 0, idle_auto_compact: false, agy_idle_auto_compact: false, idle_release_minutes: 55,
+    main_compact_window: 0, idle_auto_compact: false, idle_release_minutes: 55,
   } }]);
   expect(stored).toMatchObject({ notes: "Keep my notes", launcher: "claude", idle_auto_compact_tokens: 300_000 });
   expect(input("idle", 1).valueAsNumber).toBe(300_000);
   expect(status()).toBe("Saved");
 });
 
-it("saves both pairs of idle limits and keeps the controls busy until the Hub confirms", async () => {
+it("saves unified idle limits and keeps the controls busy until the Hub confirms", async () => {
   let reply!: (response: Response) => void;
   const pending = new Promise<Response>((resolve) => { reply = resolve; });
   answer = () => pending;
   await render();
   await edit(input("idle"), "1");
   await edit(input("idle", 1), "10000");
-  await edit(input("agy"), "1440");
-  await edit(input("agy", 1), "10000000");
   await click(save());
   expect(status()).toBe("Saving…");
-  expect(save().disabled && toggle("agy").disabled && input("idle").disabled).toBe(true);
+  expect(save().disabled && toggle("idle").disabled && input("idle").disabled).toBe(true);
   const patch = {
     idle_auto_compact_minutes: 1, idle_auto_compact_tokens: 10_000,
-    agy_idle_auto_compact_minutes: 1_440, agy_idle_auto_compact_tokens: 10_000_000,
   };
   expect(writes).toEqual([{ manager: "assistant", patch }]);
   await act(async () => reply(json({ ...stored, ...patch })));
   expect(status()).toBe("Saved");
-  expect(input("agy", 1).valueAsNumber).toBe(10_000_000);
+  expect(input("idle", 1).valueAsNumber).toBe(10_000);
 });
 
 describe("numeric bounds", () => {
@@ -182,11 +169,10 @@ describe("numeric bounds", () => {
     ["main", 0, "99999", "100000"],
     ["main", 0, "10000001", "10000000"],
     ["idle", 0, "0", "1"],
+    ["idle", 0, "1.5", "1"],
     ["idle", 0, "1441", "1440"],
     ["idle", 1, "9999", "10000"],
-    ["agy", 0, "1.5", "1"],
-    ["agy", 0, "1441", "1440"],
-    ["agy", 1, "10000001", "10000000"],
+    ["idle", 1, "10000001", "10000000"],
     ["release", 0, "4", "5"],
     ["release", 0, "", "55"],
     ["release", 0, "56", "55"],

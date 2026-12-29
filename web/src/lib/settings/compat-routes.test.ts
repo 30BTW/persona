@@ -184,28 +184,15 @@ describe("Settings v2 destinations", () => {
     expect(resolve("/machines#settings-providers")).toBeNull();
   });
 
-  describe("compaction single-editor trial", () => {
+  describe("compaction anchors routing", () => {
     const anchors = [
       "auto-compaction",
       "main-compact-window",
       "idle-auto-compact",
-      "agy-idle-auto-compact",
       "idle-release",
     ] as const;
 
-    it("keeps existing compaction routes unchanged while the trial is off", () => {
-      const off = (path: string) =>
-        resolveSettingsV2Route(new URL(path, "https://example.invalid"), { compactionSingleEditor: false });
-      expect(off("/settings#auto-compaction")).toEqual({ category: "general", anchor: "auto-compaction" });
-      expect(off("/settings?tab=models#auto-compaction")).toEqual({ category: "models", anchor: "auto-compaction" });
-      for (const anchor of ["main-compact-window", "idle-auto-compact", "agy-idle-auto-compact", "idle-release"]) {
-        expect(off(`/settings#${anchor}`)).toEqual({ category: "models", anchor });
-        expect(off(`/settings?tab=persona#${anchor}`)).toEqual({ category: "models", anchor });
-        expect(off(`/settings?tab=models#${anchor}`)).toEqual({ category: "models", anchor });
-      }
-    });
-
-    it.each(anchors)("routes #%s to Automation across bare, legacy persona/assistant, models, and model-config links when enabled", (anchor) => {
+    it.each(anchors)("routes #%s to Automation across bare, legacy persona/assistant, models, and model-config links", (anchor) => {
       for (const path of [
         `/settings#${anchor}`,
         `/settings/#${anchor}`,
@@ -222,7 +209,7 @@ describe("Settings v2 destinations", () => {
         `/settings?tab=automation&manager=work#${anchor}`,
       ]) {
         const url = new URL(path, "https://example.invalid");
-        expect(resolveSettingsV2Route(url, { compactionSingleEditor: true }), path).toEqual({
+        expect(resolveSettingsV2Route(url), path).toEqual({
           category: "automation",
           anchor,
         });
@@ -231,14 +218,13 @@ describe("Settings v2 destinations", () => {
       expect(
         resolveSettingsV2Route(new URL(`/settings#${anchor}`, "https://example.invalid"), {
           fallbackToGeneral: false,
-          compactionSingleEditor: true,
         }),
       ).toEqual({ category: "automation", anchor });
     });
 
-    it("never redirects unrelated model detail links or non-compaction fragments when enabled", () => {
+    it("never redirects unrelated model detail links or non-compaction fragments", () => {
       const on = (path: string) =>
-        resolveSettingsV2Route(new URL(path, "https://example.invalid"), { compactionSingleEditor: true });
+        resolveSettingsV2Route(new URL(path, "https://example.invalid"));
       expect(on("/settings?tab=models&purpose=assistant.supervise")).toEqual({ category: "models" });
       expect(on("/settings?tab=models&purpose=assistant.supervise#settings-model-config")).toEqual({
         category: "models",
@@ -268,7 +254,7 @@ describe("Settings v2 destinations", () => {
         category: "models",
         anchor: "auto-compaction",
       });
-      // Legacy persona/assistant links whose pre-trial destination is Models with explicit model details must stay on Models.
+      // Legacy persona/assistant links with explicit model details must stay on Models.
       expect(on("/settings?tab=persona&purpose=assistant.supervise#main-compact-window")).toEqual({
         category: "models",
         anchor: "main-compact-window",
@@ -281,11 +267,7 @@ describe("Settings v2 destinations", () => {
         category: "models",
         anchor: "idle-auto-compact",
       });
-      expect(on("/settings?tab=assistant&purpose=assistant.supervise#agy-idle-auto-compact")).toEqual({
-        category: "models",
-        anchor: "agy-idle-auto-compact",
-      });
-      // Omitted-tab links whose pre-trial destination is Models with explicit model details must also stay on Models.
+      // Omitted-tab links with explicit model details must also stay on Models.
       expect(on("/settings?purpose=assistant.supervise#main-compact-window")).toEqual({
         category: "models",
         anchor: "main-compact-window",

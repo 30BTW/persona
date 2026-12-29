@@ -1979,38 +1979,6 @@ function SessionCompactionGroup({
           muted={!toggleOn("idle_auto_compact")}
           onChange={(v) => edit({ idle_auto_compact_tokens: v })}
         />
-        <Row
-          anchor="agy-idle-auto-compact"
-          label={t("settings-autocompact.agy_enabled")}
-          hint={t("settings-autocompact.agy_hint")}
-          wrapHint
-          wrapLabel
-        >
-          <Switch
-            on={toggleOn("agy_idle_auto_compact")}
-            onChange={(on) => edit({ agy_idle_auto_compact: on })}
-            label={t("settings-autocompact.agy_enabled")}
-            disabled={effectiveReadOnly || !hasToggle("agy_idle_auto_compact") || localSaving}
-          />
-        </Row>
-        <CompactNumberRow
-          field="agy_idle_auto_compact_minutes"
-          label={t("settings-autocompact.idle_minutes")}
-          value={displayedNumber("agy_idle_auto_compact_minutes")}
-          invalid={invalid.has("agy_idle_auto_compact_minutes")}
-          disabled={!canEditNumber("agy_idle_auto_compact_minutes") || localSaving}
-          muted={!toggleOn("agy_idle_auto_compact")}
-          onChange={(v) => edit({ agy_idle_auto_compact_minutes: v })}
-        />
-        <CompactNumberRow
-          field="agy_idle_auto_compact_tokens"
-          label={t("settings-autocompact.context_tokens")}
-          value={displayedNumber("agy_idle_auto_compact_tokens")}
-          invalid={invalid.has("agy_idle_auto_compact_tokens")}
-          disabled={!canEditNumber("agy_idle_auto_compact_tokens") || localSaving}
-          muted={!toggleOn("agy_idle_auto_compact")}
-          onChange={(v) => edit({ agy_idle_auto_compact_tokens: v })}
-        />
         <CompactNumberRow
           anchor="idle-release"
           field="idle_release_minutes"

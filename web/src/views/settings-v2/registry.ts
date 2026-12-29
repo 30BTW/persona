@@ -4,7 +4,6 @@
 import { readModuleSwitches } from "../../core/module-switch";
 import { t } from "../../i18n";
 import { localUILabChoice } from "../../lib/labs-catalog";
-import { compactionSingleEditorLab } from "../../lib/settings/compaction-single-editor-lab";
 import { resolveFeaturePlacement, type NamedFeatureSettingsTargetId } from "../../lib/settings/feature-targets";
 import { hasModifiedAppearancePreferences, hasModifiedGeneralPreferences, hasModifiedShortcuts } from "../../lib/settings/modified-preferences";
 import { chosen, getSidebarPrefs } from "../../lib/sidebar-pages";
@@ -133,7 +132,6 @@ export function searchV2Settings(
   hasWebShells?: boolean,
   taskWorkspace?: boolean,
   features?: readonly FeatureDecision[] | null,
-  compactionSingleEditor = compactionSingleEditorLab(),
 ): { categories: V2CategoryMeta[]; items: V2SearchResult[] } {
   const q = rawQuery.trim().toLocaleLowerCase();
   const compact = norm(rawQuery);
@@ -169,7 +167,7 @@ export function searchV2Settings(
   const shared = searchSettings(rawQuery, hasInboxSources, hasWebShells, features);
   for (const g of shared.groups) {
     const url = new URL(`/settings?tab=${encodeURIComponent(g.tab)}${g.anchor ? `#${encodeURIComponent(g.anchor)}` : ""}`, "https://example.invalid");
-    const route = resolveSettingsV2Route(url, { taskWorkspace, compactionSingleEditor });
+    const route = resolveSettingsV2Route(url, { taskWorkspace });
     const category: V2CategoryId = route?.category ?? "general";
     const integrationSub = category === "integrations" ? g.sub ?? route?.integrationSub : undefined;
     const anchor = route?.anchor ?? g.anchor;
@@ -190,7 +188,6 @@ export function searchV2Settings(
 export function detectModifiedCategories(
   assistant?: Record<string, unknown> | null,
   hasHiddenModules = readModuleSwitches().some(Boolean),
-  compactionSingleEditor = compactionSingleEditorLab(),
 ): Set<V2CategoryId> {
   const modified = new Set<V2CategoryId>();
   if (hasHiddenModules) modified.add("integrations");
@@ -242,21 +239,14 @@ export function detectModifiedCategories(
       || assistant.meeting_private_ask_enabled === false
       || (typeof assistant.meeting_private_ask_mode === "string" && assistant.meeting_private_ask_mode !== "direct")
     ) modified.add("integrations");
-    if (compactionSingleEditor) {
-      if (
-        (typeof assistant.main_compact_window === "number" && assistant.main_compact_window !== 400_000)
-        || assistant.idle_auto_compact === false
-        || (typeof assistant.idle_auto_compact_minutes === "number" && assistant.idle_auto_compact_minutes !== 30)
-        || (typeof assistant.idle_auto_compact_tokens === "number" && assistant.idle_auto_compact_tokens !== 300_000)
-        || assistant.agy_idle_auto_compact === false
-        || (typeof assistant.agy_idle_auto_compact_minutes === "number" && assistant.agy_idle_auto_compact_minutes !== 10)
-        || (typeof assistant.agy_idle_auto_compact_tokens === "number" && assistant.agy_idle_auto_compact_tokens !== 200_000)
-        || (typeof assistant.idle_release_minutes === "number" && assistant.idle_release_minutes !== 20)
-      ) {
-        modified.add("automation");
-      }
-    } else if (typeof assistant.main_compact_window === "number" && assistant.main_compact_window !== 400_000) {
-      modified.add("models");
+    if (
+      (typeof assistant.main_compact_window === "number" && assistant.main_compact_window !== 400_000)
+      || assistant.idle_auto_compact === false
+      || (typeof assistant.idle_auto_compact_minutes === "number" && assistant.idle_auto_compact_minutes !== 30)
+      || (typeof assistant.idle_auto_compact_tokens === "number" && assistant.idle_auto_compact_tokens !== 300_000)
+      || (typeof assistant.idle_release_minutes === "number" && assistant.idle_release_minutes !== 20)
+    ) {
+      modified.add("automation");
     }
   }
   const decisions = Array.isArray(assistant?.features)

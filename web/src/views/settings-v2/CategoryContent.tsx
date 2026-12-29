@@ -163,7 +163,6 @@ function CategoryPage({
           purpose={sub}
           onNavigate={navigateForAssistant}
           onOpenIntegration={onOpenIntegration}
-          onAssistantProfile={onAssistantProfile}
         />
       );
     case "agents":
@@ -203,7 +202,7 @@ function CategoryPage({
         />
       );
     case "labs":
-      return <LabsPage onNavigate={onNavigate} />;
+      return <LabsPage />;
     default:
       return null;
   }

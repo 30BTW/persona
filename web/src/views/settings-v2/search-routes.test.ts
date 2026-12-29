@@ -40,8 +40,8 @@ const owners: readonly [tab: Tab, route: SettingsV2Route, anchors: readonly stri
     // where upstream keeps appending anchors, so those appends merge without touching this block.
     "accept-goal-landing-check", "accept-unlanded-followup", "handoff-requires-structure",
     "stale-todo-enabled", "stale-todo-after-minutes", "stale-todo-brief-after-minutes", "stale-todo-owner-after-minutes",
+    "main-compact-window", "idle-auto-compact", "idle-release",
   ]],
-  ["persona", { category: "models" }, ["main-compact-window", "idle-auto-compact", "agy-idle-auto-compact", "idle-release"]],
   ["persona", { category: "safety" }, [
     "coding-agent-permission", "coding-agent-role-permissions", "agent-approval-routing", "default-permissions", "readonly-mode", "approval-mirror-main", "rule-suggestions", "owner-reply-approval", "standing-authorizations",
   ]],
@@ -79,7 +79,6 @@ const owners: readonly [tab: Tab, route: SettingsV2Route, anchors: readonly stri
     "main-tray-exclude-directions-lab",
     "meeting-auto-join-lab",
     "online-meetings-lab",
-    "compaction-single-editor-lab",
     "task-detail-tabs-lab",
     "collaboration-workspace-lab",
     "configuration-assistant-main-context-menu-main_context_menu",
@@ -194,43 +193,28 @@ describe("Settings v2 search destinations", () => {
     }
   });
 
-  it("keeps legacy compaction search on persona while routing Settings v2 search and Modified-only to Automation when single-editor trial is on", () => {
+  it("keeps legacy compaction search on persona while routing Settings v2 search and Modified-only to Automation", () => {
     const compactionAnchors = [
       "main-compact-window",
       "idle-auto-compact",
-      "agy-idle-auto-compact",
       "idle-release",
     ] as const;
 
-    // Trial OFF: V2 search and Modified-only stay on Models.
     for (const anchor of compactionAnchors) {
       const entry = SEARCH_INDEX.find((item) => item.anchor === anchor)!;
       expect(searchSettings(entry.group).groups, anchor).toContainEqual(expect.objectContaining({ tab: "persona", anchor }));
-      expect(searchV2Settings(entry.group, false, true, false, null, false).items, anchor).toContainEqual(
-        expect.objectContaining({ category: "models", anchor }),
-      );
-    }
-    const offModified = detectModifiedCategories({ main_compact_window: 250_000 }, false, false);
-    expect(offModified.has("models")).toBe(true);
-    expect(offModified.has("automation")).toBe(false);
-    expect(detectModifiedCategories({ main_compact_window: 0 }, false, false).has("models")).toBe(true);
-
-    // Trial ON: legacy search stays on persona, V2 search and Modified-only move to Automation.
-    for (const anchor of compactionAnchors) {
-      const entry = SEARCH_INDEX.find((item) => item.anchor === anchor)!;
-      expect(searchSettings(entry.group).groups, anchor).toContainEqual(expect.objectContaining({ tab: "persona", anchor }));
-      expect(searchV2Settings(entry.group, false, true, false, null, true).items, anchor).toContainEqual(
+      expect(searchV2Settings(entry.group, false, true, false, null).items, anchor).toContainEqual(
         expect.objectContaining({ category: "automation", anchor }),
       );
       expect(
-        searchV2Settings(entry.group, false, true, false, null, true).items.some(
+        searchV2Settings(entry.group, false, true, false, null).items.some(
           (item) => item.category === "models" && item.anchor === anchor,
         ),
         anchor,
       ).toBe(false);
     }
 
-    const onModified = detectModifiedCategories({ main_compact_window: 250_000 }, false, true);
+    const onModified = detectModifiedCategories({ main_compact_window: 250_000 }, false);
     expect(onModified.has("automation")).toBe(true);
     expect(onModified.has("models")).toBe(false);
 
@@ -239,12 +223,9 @@ describe("Settings v2 search destinations", () => {
       { idle_auto_compact: false },
       { idle_auto_compact_minutes: 45 },
       { idle_auto_compact_tokens: 450_000 },
-      { agy_idle_auto_compact: false },
-      { agy_idle_auto_compact_minutes: 15 },
-      { agy_idle_auto_compact_tokens: 250_000 },
       { idle_release_minutes: 35 },
     ]) {
-      const set = detectModifiedCategories(customized, false, true);
+      const set = detectModifiedCategories(customized, false);
       expect(set.has("automation"), JSON.stringify(customized)).toBe(true);
       expect(set.has("models"), JSON.stringify(customized)).toBe(false);
     }
@@ -253,10 +234,7 @@ describe("Settings v2 search destinations", () => {
       idle_auto_compact: true,
       idle_auto_compact_minutes: 30,
       idle_auto_compact_tokens: 300_000,
-      agy_idle_auto_compact: true,
-      agy_idle_auto_compact_minutes: 10,
-      agy_idle_auto_compact_tokens: 200_000,
       idle_release_minutes: 20,
-    }, false, true).has("automation")).toBe(false);
+    }, false).has("automation")).toBe(false);
   });
 });

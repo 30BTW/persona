@@ -864,15 +864,7 @@
   color: var(--ink-3);
 }
 
-.sv2-models-compaction {
-  margin-top: 1.5rem;
-}
-
-[data-settings-v2] .sv2-models-compaction [data-settings-chapter="auto-compaction"] > h2 {
-  display: none;
-}
-
-/* Flattened nested <Group> surfaces inside consolidated v2 cards (CLI Engines, Compaction, Named Sessions). */
+/* Flattened nested <Group> surfaces inside consolidated v2 cards (CLI Engines, Named Sessions). */
 [data-settings-v2] .sv2-flat-groups [data-group] {
   margin-bottom: 0;
 }
@@ -909,11 +901,6 @@
   font-size: var(--text-submeta);
   line-height: 1.375;
   color: var(--ink-3);
-}
-
-[data-settings-v2] .sv2-models-compaction .sv2-flat-groups form > div:last-of-type {
-  border-top: 1px solid var(--line);
-  padding: 0.75rem 1rem;
 }
 
 /* CLI Engines tab bar inside AgentsPage. */

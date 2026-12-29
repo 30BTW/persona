@@ -3,15 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
 import { setPairedToken, setTemporaryViewToken, setToken } from "../api";
 import { removeStoredValue, storeValue } from "../compatibility";
-import { ConfigurationError, type ConfigurationDocument } from "../configuration/contract";
-import { compactionSingleEditorLabsSource } from "../labs-compaction-single-editor";
 import { resolveSettingsV2Route } from "./compat-routes";
-import {
-  COMPACTION_SINGLE_EDITOR_LAB_KEY,
-  compactionSingleEditorLab,
-  subscribeCompactionSingleEditorLab,
-  writeCompactionSingleEditorLab,
-} from "./compaction-single-editor-lab";
 import {
   beginCompactionSave,
   clearCompactionDraft,
@@ -52,120 +44,9 @@ afterEach(() => {
   sessionStorage.clear();
 });
 
-describe("compaction single-editor Web Labs switch", () => {
-  it("defaults to off, toggles cleanly, notifies subscribers separately, enforces revisions, and supports reset", async () => {
-    expect(compactionSingleEditorLab()).toBe(false);
-    const source = compactionSingleEditorLabsSource();
-    const sourceChanged = vi.fn();
-    const prefChanged = vi.fn();
-    const unsubSource = source.subscribe!(sourceChanged);
-    const unsubPref = subscribeCompactionSingleEditorLab(prefChanged);
-    try {
-      const doc = (await source.read()) as ConfigurationDocument;
-      expect(doc.id).toBe("compaction-single-editor");
-      expect(doc.title).toBe(t("settings-labs.area_compaction_single_editor"));
-      expect(doc.values.compaction_single_editor).toBe(false);
-      expect(doc.groups[0].fields[0]).toMatchObject({
-        id: "compaction_single_editor",
-        kind: "toggle",
-        default: false,
-        details: [
-          { description: t("settings-labs.scope_browser") },
-          { title: t("settings-labs.activation") },
-          { title: t("settings-labs.rollback") },
-        ],
-      });
-
-      const onDoc = (await source.update({
-        id: doc.id,
-        schema_version: doc.schema_version,
-        revision: doc.revision,
-        changes: { compaction_single_editor: true },
-      })) as ConfigurationDocument;
-      expect(compactionSingleEditorLab()).toBe(true);
-      expect(localStorage.getItem(COMPACTION_SINGLE_EDITOR_LAB_KEY)).toBe("1");
-      expect(onDoc.values.compaction_single_editor).toBe(true);
-      expect(sourceChanged).toHaveBeenCalledTimes(1);
-      expect(prefChanged).toHaveBeenCalledTimes(1);
-
-      // Stale revision must be rejected by checkUpdate.
-      await expect(
-        source.update({
-          id: doc.id,
-          schema_version: doc.schema_version,
-          revision: doc.revision,
-          changes: { compaction_single_editor: false },
-        }),
-      ).rejects.toBeInstanceOf(ConfigurationError);
-
-      await source.update({
-        id: doc.id,
-        schema_version: doc.schema_version,
-        revision: onDoc.revision,
-        reset: ["compaction_single_editor"],
-      });
-      expect(compactionSingleEditorLab()).toBe(false);
-      expect(localStorage.getItem(COMPACTION_SINGLE_EDITOR_LAB_KEY)).toBeNull();
-
-      sourceChanged.mockClear();
-      prefChanged.mockClear();
-
-      // Unrelated storage key must not notify subscribers.
-      window.dispatchEvent(new StorageEvent("storage", { key: "other.key" }));
-      expect(sourceChanged).not.toHaveBeenCalled();
-      expect(prefChanged).not.toHaveBeenCalled();
-
-      // Matching storage key notifies both subscribers once each.
-      window.dispatchEvent(new StorageEvent("storage", { key: COMPACTION_SINGLE_EDITOR_LAB_KEY }));
-      expect(sourceChanged).toHaveBeenCalledTimes(1);
-      expect(prefChanged).toHaveBeenCalledTimes(1);
-    } finally {
-      unsubSource();
-      unsubPref();
-    }
-
-    // Detached listeners must not fire after unsubscribe.
-    sourceChanged.mockClear();
-    prefChanged.mockClear();
-    window.dispatchEvent(new StorageEvent("storage", { key: COMPACTION_SINGLE_EDITOR_LAB_KEY }));
-    expect(sourceChanged).not.toHaveBeenCalled();
-    expect(prefChanged).not.toHaveBeenCalled();
-  });
-
-  it("fails closed when localStorage throws or holds unknown values, and reports storage_failed on update", async () => {
-    localStorage.setItem(COMPACTION_SINGLE_EDITOR_LAB_KEY, "true");
-    expect(compactionSingleEditorLab()).toBe(false);
-    const source = compactionSingleEditorLabsSource();
-    const doc = (await source.read()) as ConfigurationDocument;
-
-    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
-      throw new Error("blocked");
-    });
-    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-      throw new Error("blocked");
-    });
-    expect(compactionSingleEditorLab()).toBe(false);
-    expect(writeCompactionSingleEditorLab(true)).toBe(false);
-    await expect(
-      source.update({
-        id: doc.id,
-        schema_version: doc.schema_version,
-        revision: doc.revision,
-        changes: { compaction_single_editor: true },
-      }),
-    ).rejects.toMatchObject({ code: "storage_failed" });
-  });
-
-  it("wires default localStorage reads into resolveSettingsV2Route, searchV2Settings, and detectModifiedCategories", () => {
+describe("compaction single-editor default routing", () => {
+  it("routes compaction links, search results, and Modified-only to Automation by default", () => {
     const modelsLink = new URL("https://example.invalid/settings?tab=models&manager=work#idle-release");
-    expect(resolveSettingsV2Route(modelsLink)).toEqual({ category: "models", anchor: "idle-release" });
-    expect(searchV2Settings(t("settings-autocompact.release_title")).items).toContainEqual(
-      expect.objectContaining({ category: "models", anchor: "idle-release" }),
-    );
-    expect(detectModifiedCategories({ main_compact_window: 0 }).has("models")).toBe(true);
-    expect(detectModifiedCategories({ main_compact_window: 0 }).has("automation")).toBe(false);
-
-    writeCompactionSingleEditorLab(true);
     expect(resolveSettingsV2Route(modelsLink)).toEqual({ category: "automation", anchor: "idle-release" });
     expect(searchV2Settings(t("settings-autocompact.release_title")).items).toContainEqual(
       expect.objectContaining({ category: "automation", anchor: "idle-release" }),
@@ -181,9 +62,6 @@ describe("compaction draft evaluation and response filtering", () => {
     idle_auto_compact: true,
     idle_auto_compact_minutes: 30,
     idle_auto_compact_tokens: 300_000,
-    agy_idle_auto_compact: true,
-    agy_idle_auto_compact_minutes: 10,
-    agy_idle_auto_compact_tokens: 200_000,
     idle_release_minutes: 20,
   };
 
@@ -303,7 +181,7 @@ describe("compaction draft evaluation and response filtering", () => {
       idle_release_minutes: 25,
       main_compact_window: 999_999, // mismatched
       idle_auto_compact: "false" as unknown as boolean, // wrong type
-      agy_idle_auto_compact: false, // unsubmitted
+      idle_auto_compact_tokens: 400_000, // unsubmitted
       idle_auto_compact_minutes: Number.NaN, // non-finite
     };
     expect(extractConfirmedCompactionFields(patch, saved)).toEqual({ idle_release_minutes: 25 });
@@ -316,9 +194,6 @@ describe("compaction draft isolation and persistence", () => {
     idle_auto_compact: true,
     idle_auto_compact_minutes: 30,
     idle_auto_compact_tokens: 300_000,
-    agy_idle_auto_compact: true,
-    agy_idle_auto_compact_minutes: 10,
-    agy_idle_auto_compact_tokens: 200_000,
     idle_release_minutes: 20,
   };
 

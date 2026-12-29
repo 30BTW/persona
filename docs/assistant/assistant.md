@@ -1534,14 +1534,23 @@ The node checks Persona-managed Antigravity sessions (`server/internal/node/agy_
 and before delivering a new message. Compaction requires both a large enough context and enough idle time. A turn,
 background work, a queued message, a question, or an attached terminal can keep the session from being idle.
 
-| Session | Switch | Idle time | Context |
-| --- | --- | --- | --- |
-| Task agent | `assistant.agy_idle_auto_compact` | `assistant.agy_idle_auto_compact_minutes`, 10 by default | `assistant.agy_idle_auto_compact_tokens`, 200,000 by default |
-| Assistant conversation (main, leader, scheduled or other chats) | `assistant.agy_idle_auto_compact` and `assistant.idle_auto_compact` | `assistant.idle_auto_compact_minutes`, 30 by default | `assistant.idle_auto_compact_tokens`, 300,000 by default |
+By default, every Persona-managed Antigravity session (both assistant conversations and task agents) follows the single
+unified idle compaction configuration:
 
-The prior defaults could compact the main chat during an ordinary pause after the prompt cache had already expired
-(#17260). Turning off `assistant.agy_idle_auto_compact` stops both groups. The node records which chats it runs as
-assistant conversations so that a restart preserves their policy even when they run from a project directory.
+| Setting | Default | Role |
+| --- | --- | --- |
+| `assistant.idle_auto_compact` | `true` | Switch for idle auto-compaction |
+| `assistant.idle_auto_compact_minutes` | `30` | Minimum idle minutes before compaction |
+| `assistant.idle_auto_compact_tokens` | `300,000` | Minimum context tokens before compaction |
+
+For backward compatibility with older clients and nodes, `GET/PUT /api/v1/assistant` and `persona_settings` still accept
+and return the legacy `assistant.agy_idle_auto_compact`, `assistant.agy_idle_auto_compact_minutes`, and
+`assistant.agy_idle_auto_compact_tokens` fields. When unset, they resolve to the unified `assistant.idle_auto_compact*`
+values; updating a unified field without explicitly sending its legacy `agy_idle_auto_compact*` counterpart clears any
+stale legacy override so the unified setting takes effect immediately. An explicit legacy override still takes effect
+for task agents (and `agy_idle_auto_compact: false` still stops both groups) until cleared by a unified update. The node
+records which chats it runs as assistant conversations so that a restart preserves their policy even when they run from
+a project directory.
 
 Proactive sweeps also enforce a maximum idle age of 24 hours (or `idle_minutes + 1h` when `idle_minutes` is near the
 1440-minute maximum) and skip rows with a missing or future `updated_at`. Lowering a token threshold or restarting the

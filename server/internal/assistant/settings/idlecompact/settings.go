@@ -45,7 +45,7 @@ func (*Settings) SegmentKeys() []string             { return settingshape.Keys[s
 func (s Settings) On(key string) bool {
 	switch key {
 	case AgyOnKey:
-		return agyEnabled(s.v.AgyIdleAutoCompact)
+		return agyEnabled(s.v.AgyIdleAutoCompact, s.v.IdleAutoCompact)
 	case MainLeadsOnlyKey:
 		return mainLeadsOnly(s.v.IdleAutoCompactMainLeadsOnly)
 	case OnKey:
@@ -60,9 +60,9 @@ func (s Settings) Int(key string) int {
 	case TokensKey:
 		return tokens(s.v.IdleAutoCompactTokens)
 	case AgyMinutesKey:
-		return agyMinutes(s.v.AgyIdleAutoCompactMinutes)
+		return agyMinutes(s.v.AgyIdleAutoCompactMinutes, s.v.IdleAutoCompactMinutes)
 	case AgyTokensKey:
-		return agyTokens(s.v.AgyIdleAutoCompactTokens)
+		return agyTokens(s.v.AgyIdleAutoCompactTokens, s.v.IdleAutoCompactTokens)
 	case ReleaseKey:
 		return releaseMinutes(s.v.IdleReleaseMinutes)
 	case MinutesKey:
@@ -98,19 +98,44 @@ func (s Settings) Invalid(keys ...string) string {
 	return ""
 }
 
-// Turn saves the switch key names.
-func (s *Settings) Turn(key string, on bool) { *s.toggle(key) = &on }
+// Turn saves the switch key names. Writing the unified OnKey clears any stale legacy AgyOnKey override so
+// Antigravity follows the unified switch unless explicitly overridden separately.
+func (s *Settings) Turn(key string, on bool) {
+	*s.toggle(key) = &on
+	if key == OnKey {
+		s.v.AgyIdleAutoCompact = nil
+	}
+}
 
-// SetInt saves n, a number Accepts allowed, under key.
-func (s *Settings) SetInt(key string, n int) { *s.number(key) = &n }
+// SetInt saves n, a number Accepts allowed, under key. Writing the unified MinutesKey or TokensKey clears the
+// corresponding stale legacy Agy* override so Antigravity follows the unified thresholds.
+func (s *Settings) SetInt(key string, n int) {
+	*s.number(key) = &n
+	switch key {
+	case MinutesKey:
+		s.v.AgyIdleAutoCompactMinutes = nil
+	case TokensKey:
+		s.v.AgyIdleAutoCompactTokens = nil
+	}
+}
 
-// Apply takes every member patch sets.
+// Apply takes every member patch sets. When patch updates a unified idle_auto_compact* field without explicitly
+// supplying its legacy agy_idle_auto_compact* counterpart, the legacy override is cleared so the unified setting takes effect.
 func (s *Settings) Apply(patch Settings) {
 	for _, key := range []string{OnKey, MainLeadsOnlyKey, AgyOnKey} {
 		settingshape.Take(s.toggle(key), *patch.toggle(key))
 	}
+	if patch.v.IdleAutoCompact != nil && patch.v.AgyIdleAutoCompact == nil {
+		s.v.AgyIdleAutoCompact = nil
+	}
 	for _, key := range []string{MinutesKey, TokensKey, AgyMinutesKey, AgyTokensKey, ReleaseKey} {
 		settingshape.Take(s.number(key), *patch.number(key))
+	}
+	if patch.v.IdleAutoCompactMinutes != nil && patch.v.AgyIdleAutoCompactMinutes == nil {
+		s.v.AgyIdleAutoCompactMinutes = nil
+	}
+	if patch.v.IdleAutoCompactTokens != nil && patch.v.AgyIdleAutoCompactTokens == nil {
+		s.v.AgyIdleAutoCompactTokens = nil
 	}
 }
 
@@ -169,10 +194,10 @@ func (s Settings) MainPolicy() assistantwire.IdleCompaction {
 	return c
 }
 
-// AgyPolicy is what node.configure carries (agy_idle_compaction). The agy_idle_auto_compact_* settings hold the task
-// Agents to their thresholds; Antigravity assistant conversations (the main chat and the leaders' among them) follow the
-// assistant's own idle_auto_compact_* settings, as Claude Code main chats do (#17260), and the agy switch still turns all
-// of it off. The main and lead chats also have a shorter trigger at window, main_compact_window.
+// AgyPolicy is what node.configure carries (agy_idle_compaction). By default Antigravity follows the unified
+// idle_auto_compact_* settings for both assistant conversations and task Agents; explicit legacy agy_idle_auto_compact_*
+// overrides remain honored when set for backward compatibility with older clients. The main and lead chats also have a
+// shorter trigger at window, main_compact_window.
 func (s Settings) AgyPolicy(window int) assistantwire.AgyIdleCompaction {
 	return assistantwire.AgyIdleCompaction{
 		Enabled: s.On(AgyOnKey), IdleMinutes: s.Int(AgyMinutesKey), ContextTokens: s.Int(AgyTokensKey),

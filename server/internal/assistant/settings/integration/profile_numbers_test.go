@@ -18,7 +18,7 @@ func TestIdleAndKeepaliveSettingsThroughTheAPI(t *testing.T) {
 		refusedBodies []string
 	}{
 		{"Antigravity idle compaction",
-			map[string]any{"agy_idle_auto_compact": true, "agy_idle_auto_compact_minutes": 10.0, "agy_idle_auto_compact_tokens": 200000.0},
+			map[string]any{"agy_idle_auto_compact": true, "agy_idle_auto_compact_minutes": 30.0, "agy_idle_auto_compact_tokens": 300000.0},
 			map[string]any{"agy_idle_auto_compact": false, "agy_idle_auto_compact_minutes": 15.0, "agy_idle_auto_compact_tokens": 250000.0},
 			`{"agy_idle_auto_compact":false,"agy_idle_auto_compact_minutes":15,"agy_idle_auto_compact_tokens":250000}`,
 			[]string{`{"agy_idle_auto_compact":"false"}`, `{"agy_idle_auto_compact_minutes":0}`, `{"agy_idle_auto_compact_minutes":1441}`,

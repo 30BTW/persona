@@ -55,7 +55,6 @@ const PROFILE_SWITCH_KEYS = new Set([
   "agent_auto_naming_max",
   "idle_auto_compact_minutes",
   "idle_auto_compact_tokens",
-  "agy_idle_auto_compact",
   "owner_words_triage_enabled",
   "inbox_triage_enabled",
   "inbox_translate_enabled",
@@ -76,7 +75,6 @@ const BOOLEAN_CONTROLS: Record<string, BoolControl[]> = {
     { key: "auto_supervision_messages" },
     { key: "supervision_digest_enabled" },
   ],
-  auto_compact: [{ key: "agy_idle_auto_compact" }],
   inbox_triage: [{ key: "owner_words_triage_enabled" }],
 };
 

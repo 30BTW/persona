@@ -13,15 +13,12 @@ const NUMBERS = {
   main_compact_window: { defaultValue: 400_000, min: 100_000, max: 10_000_000, range: "range_main" },
   idle_auto_compact_minutes: { defaultValue: 30, ...IDLE_MINUTES, range: "range_minutes" },
   idle_auto_compact_tokens: { defaultValue: 300_000, ...IDLE_TOKENS, range: "range_tokens" },
-  agy_idle_auto_compact_minutes: { defaultValue: 10, ...IDLE_MINUTES, range: "range_minutes" },
-  agy_idle_auto_compact_tokens: { defaultValue: 200_000, ...IDLE_TOKENS, range: "range_tokens" },
   idle_release_minutes: { defaultValue: 20, min: 5, max: 55, range: "range_minutes" },
 };
 type NumberField = keyof typeof NUMBERS;
 const NUMBER_FIELDS = Object.keys(NUMBERS) as NumberField[];
 const IDLE_FIELDS = {
   idle_auto_compact: { minutes: "idle_auto_compact_minutes", tokens: "idle_auto_compact_tokens" },
-  agy_idle_auto_compact: { minutes: "agy_idle_auto_compact_minutes", tokens: "agy_idle_auto_compact_tokens" },
 } as const;
 type ToggleField = keyof typeof IDLE_FIELDS;
 const TOGGLE_FIELDS = Object.keys(IDLE_FIELDS) as ToggleField[];
@@ -394,9 +391,6 @@ export function AutoCompactSettings({ profile, readOnly, readOnlySession = false
         </Group>
         <Group anchor="idle-auto-compact" title={t("settings-autocompact.idle_title")} footer={t("settings-autocompact.idle_hint")}>
           {idleRows("idle_auto_compact", t("settings-autocompact.idle_enabled"))}
-        </Group>
-        <Group anchor="agy-idle-auto-compact" title={t("settings-autocompact.agy_title")} footer={t("settings-autocompact.agy_hint")}>
-          {idleRows("agy_idle_auto_compact", t("settings-autocompact.agy_enabled"))}
         </Group>
         <Group anchor="idle-release" title={t("settings-autocompact.release_title")} footer={t("settings-autocompact.release_hint")}>
           {numberRow("idle_release_minutes", t("settings-autocompact.release_minutes"))}

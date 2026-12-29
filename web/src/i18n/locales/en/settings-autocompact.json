@@ -2,13 +2,10 @@
   "title": "Auto-compaction & idle release",
   "main_title": "Main chat compaction",
   "main_window": "Context limit (tokens)",
-  "main_hint": "A lower limit applies to the main chat and direction lead chats from their next start or message. Antigravity also gets it when you save. Enter 0 to follow the chat’s usual limit, such as the setting for its individual provider in Models.",
-  "idle_title": "Idle assistant chat compaction",
-  "idle_enabled": "Summarize idle assistant chats",
-  "idle_hint": "On: After the chat has been idle long enough and reached the token limit, Persona can summarize it before the next background message. Off: Persona skips that step. Compaction can still run before memory is released.",
-  "agy_title": "Antigravity idle compaction",
-  "agy_enabled": "Summarize idle Antigravity chats",
-  "agy_hint": "On: Persona uses these limits to summarize idle Antigravity task chats. Antigravity assistant chats use the assistant limits and need both switches on. Off: Antigravity skips idle compaction. Saved changes sync to online computers immediately.",
+  "main_hint": "A lower limit applies to the main chat and direction lead chats from their next start or message. Enter 0 to follow the chat’s usual limit, such as the setting for its individual provider in Models.",
+  "idle_title": "Idle auto-compaction",
+  "idle_enabled": "Summarize idle chats",
+  "idle_hint": "On: After a chat has been idle long enough and reached the token limit, Persona can automatically summarize older history across assistant and background chats. Off: Persona skips idle auto-compaction. Compaction can still run before memory is released.",
   "idle_minutes": "Idle time (minutes)",
   "context_tokens": "Token threshold",
   "release_title": "Idle session release",
@@ -28,6 +25,5 @@
   "read_only": "This session is read-only. Sign in with full access to change these settings.",
   "draft_recovered": "Unsaved auto-compaction edits were restored for this assistant. Nothing has been saved yet.",
   "draft_continue": "Continue editing",
-  "draft_discard": "Discard draft",
-  "draft_labs_notice": "You have unsaved auto-compaction edits for this assistant. Switching this option keeps them without saving."
+  "draft_discard": "Discard draft"
 }
