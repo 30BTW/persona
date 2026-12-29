@@ -40,6 +40,7 @@ func (d *DB) closeArchiveMember(ctx context.Context, key string, change archiveC
 		if err != nil {
 			return err
 		}
+		d.invalidateSettingsOnCommit(tx, key)
 		return settingmap.ReplaceEntry(ctx, tx, key, id, raw)
 	})
 }

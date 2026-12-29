@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -70,6 +71,11 @@ type Version struct {
 // NewVersion names one cache version snapshot.
 func NewVersion(rows, categories, view uint64, store string) Version {
 	return Version{rows: rows, categories: categories, view: view, store: store}
+}
+
+func (v Version) validatorKey(moves uint64) string {
+	return strconv.FormatUint(v.rows, 10) + "|" + strconv.FormatUint(v.categories, 10) +
+		"|" + strconv.FormatUint(v.view, 10) + "|" + strconv.FormatUint(moves, 10) + "|" + v.store
 }
 
 // CacheSkipReason classifies a request that must build without entering the response cache. Role values are not
@@ -205,6 +211,29 @@ func ObserveInFlight[Row any](ctx context.Context, rows []Row, openID func(Row) 
 		ObserveInput(ctx, got, read)
 	}
 	return got
+}
+
+// ObserveDirectionAliases records the canonical machine names resolved from implicit supervisor directions
+// so cached list responses invalidate when a machine alias changes.
+func ObserveDirectionAliases[Row any](ctx context.Context, rows []Row, machineOf func(Row) (string, bool), canonical func(string) string) {
+	if _, ok := InputsFromContext(ctx); !ok {
+		return
+	}
+	aliases := make(map[string]string)
+	for i := range rows {
+		if machine, ok := machineOf(rows[i]); ok {
+			aliases[machine] = canonical(machine)
+		}
+	}
+	if len(aliases) != 0 {
+		ObserveInput(ctx, aliases, func(context.Context) map[string]string {
+			current := make(map[string]string, len(aliases))
+			for machine := range aliases {
+				current[machine] = canonical(machine)
+			}
+			return current
+		})
+	}
 }
 
 // RejectInput marks the current projection incomplete, so its response is not retained.

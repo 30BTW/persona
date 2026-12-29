@@ -4,6 +4,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -14,8 +15,9 @@ import (
 )
 
 const (
-	defaultStaleAfter     = 72 * time.Hour
-	boardEncodeCacheLimit = 4
+	defaultStaleAfter       = 72 * time.Hour
+	boardEncodeCacheLimit   = 4
+	boardRevisionCacheLimit = 16
 )
 
 type cachedBoardEncoding struct {
@@ -25,8 +27,16 @@ type cachedBoardEncoding struct {
 	tag      string
 }
 
+type cachedBoardRevision struct {
+	queryKey string
+	revision string
+	tag      string
+}
+
 // boardEncodingCache reuses the JSON bytes and weak ETag of *modapi.WorkspaceBoard pointers
-// published by TodoPort.WorkspaceBoard, avoiding repeat marshaling and SHA-256 on 304 polls.
+// published by TodoPort.WorkspaceBoard, avoiding repeat marshaling and SHA-256 on 304 polls,
+// and optionally maps (query, lightweight revision) pairs to their emitted ETag for zero-hydration
+// early 304 responses.
 //
 // Immutability contract: TodoPort.WorkspaceBoard producers publish immutable *WorkspaceBoard
 // snapshots (neither producers nor callers may mutate the struct or its backing slices in place
@@ -34,10 +44,12 @@ type cachedBoardEncoding struct {
 // additionally verifies scalar fields, slice lengths, and slice backing pointers as a cheap O(1)
 // guard against in-place test fixture reuse.
 type boardEncodingCache struct {
-	mu      sync.Mutex
-	entries []cachedBoardEncoding
-	hits    uint64
-	misses  uint64
+	mu        sync.Mutex
+	entries   []cachedBoardEncoding
+	revisions []cachedBoardRevision
+	hits      uint64
+	misses    uint64
+	revHits   uint64
 }
 
 func sameBoardHeader(a, b *modapi.WorkspaceBoard) bool {
@@ -110,6 +122,74 @@ func (c *boardEncodingCache) encode(board *modapi.WorkspaceBoard) ([]byte, strin
 	return raw, tag, nil
 }
 
+func (c *boardEncodingCache) matchRevision(queryKey, revision string, ifNoneMatch []string) (string, bool) {
+	if revision == "" || len(ifNoneMatch) == 0 {
+		return "", false
+	}
+	c.mu.Lock()
+	idx := slices.IndexFunc(c.revisions, func(e cachedBoardRevision) bool {
+		return e.queryKey == queryKey && e.revision == revision
+	})
+	if idx < 0 {
+		c.mu.Unlock()
+		return "", false
+	}
+	entry := c.revisions[idx]
+	if idx > 0 {
+		copy(c.revisions[1:idx+1], c.revisions[0:idx])
+		c.revisions[0] = entry
+	}
+	if !matchesWorkspaceETag(ifNoneMatch, entry.tag) {
+		c.mu.Unlock()
+		return "", false
+	}
+	c.revHits++
+	c.mu.Unlock()
+	return entry.tag, true
+}
+
+func (c *boardEncodingCache) recordRevision(queryKey, revision, tag string) {
+	if revision == "" || tag == "" {
+		return
+	}
+	entry := cachedBoardRevision{queryKey: queryKey, revision: revision, tag: tag}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if idx := slices.IndexFunc(c.revisions, func(e cachedBoardRevision) bool { return e.queryKey == queryKey }); idx >= 0 {
+		copy(c.revisions[1:idx+1], c.revisions[0:idx])
+		c.revisions[0] = entry
+		return
+	}
+	if len(c.revisions) < boardRevisionCacheLimit {
+		c.revisions = append(c.revisions, cachedBoardRevision{})
+	}
+	copy(c.revisions[1:], c.revisions[:len(c.revisions)-1])
+	c.revisions[0] = entry
+}
+
+func boardQueryKey(q modapi.WorkspaceBoardQuery) string {
+	var b strings.Builder
+	b.WriteString(string(q.Direction))
+	b.WriteByte('|')
+	b.WriteString(string(q.Repository))
+	b.WriteByte('|')
+	if len(q.Repositories) > 0 {
+		repos := slices.Clone(q.Repositories)
+		slices.Sort(repos)
+		for i, repo := range repos {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			b.WriteString(string(repo))
+		}
+	}
+	b.WriteByte('|')
+	b.WriteString(strconv.FormatInt(int64(q.StaleAfter), 10))
+	b.WriteByte('|')
+	b.WriteString(strconv.FormatBool(q.IncludeOpenChildren))
+	return b.String()
+}
+
 func boardHandler(todos modapi.TodoPort, logf func(string, ...any)) http.HandlerFunc {
 	return boardHandlerWithCache(todos, logf, &boardEncodingCache{})
 }
@@ -124,6 +204,22 @@ func boardHandlerWithCache(todos modapi.TodoPort, logf func(string, ...any), cac
 		if !ok {
 			http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
 			return
+		}
+		revProvider, hasRev := todos.(modapi.WorkspaceBoardRevisioner)
+		var queryKey, beforeRev string
+		if hasRev {
+			queryKey = boardQueryKey(query)
+			if rev, revErr := revProvider.WorkspaceBoardRevision(r.Context(), query); revErr == nil && rev != "" {
+				beforeRev = rev
+				if inm := r.Header.Values("If-None-Match"); len(inm) > 0 {
+					if tag, hit := cache.matchRevision(queryKey, beforeRev, inm); hit {
+						w.Header().Set("Cache-Control", "private, no-cache")
+						w.Header().Set("ETag", "W/"+tag)
+						w.WriteHeader(http.StatusNotModified)
+						return
+					}
+				}
+			}
 		}
 		board, err := todos.WorkspaceBoard(r.Context(), query)
 		if err != nil {
@@ -142,6 +238,11 @@ func boardHandlerWithCache(todos modapi.TodoPort, logf func(string, ...any), cac
 			http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 			logf("write board: %v", err)
 			return
+		}
+		if hasRev && beforeRev != "" {
+			if afterRev, afterErr := revProvider.WorkspaceBoardRevision(r.Context(), query); afterErr == nil && afterRev == beforeRev {
+				cache.recordRevision(queryKey, beforeRev, tag)
+			}
 		}
 		if err := writeWorkspaceEncoded(w, r, raw, tag); err != nil {
 			logf("write board: %v", err)

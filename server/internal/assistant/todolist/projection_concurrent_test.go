@@ -126,3 +126,102 @@ func TestPageBuildsSeparateScopesAndBoundWork(t *testing.T) {
 		t.Fatal("canceled page still waiting for a slot")
 	}
 }
+
+func TestReadCoalescesSameKeyAndBuildsDistinctKeysConcurrently(t *testing.T) {
+	version := projectionVersion("v1")
+	source := todolist.NewSource(&version, false, time.Now, func() todolist.Version { return todolist.NewVersion(1, 1, 1, "") })
+	var cache todolist.Projection[string]
+	ctx := i18n.With(t.Context(), i18n.En)
+
+	// Pre-warm a cached key so we can prove warm hits bypass build slots.
+	if val, err := cache.Read(ctx, source, "warm", func(context.Context) (string, error) { return "warm-val", nil }); err != nil || val != "warm-val" {
+		t.Fatalf("warm prime = %q, %v", val, err)
+	}
+
+	started := make(chan string, 4)
+	release := make(chan struct{})
+	var keyABuilds atomic.Int32
+	var keyBBuilds atomic.Int32
+
+	readKey := func(key string, counter *atomic.Int32) <-chan string {
+		ch := make(chan string, 1)
+		go func() {
+			val, err := cache.Read(ctx, source, key, func(context.Context) (string, error) {
+				counter.Add(1)
+				started <- key
+				<-release
+				return key + "-built", nil
+			})
+			if err != nil {
+				ch <- "err:" + err.Error()
+				return
+			}
+			ch <- val
+		}()
+		return ch
+	}
+
+	// Start keyA and verify keyB starts concurrently (no global weight=2 serialization).
+	a1 := readKey("keyA", &keyABuilds)
+	select {
+	case got := <-started:
+		if got != "keyA" {
+			t.Fatalf("started %q, want keyA", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("keyA did not start")
+	}
+
+	// Coalesce multiple concurrent callers for identical keyA via singleflight.
+	a2 := readKey("keyA", &keyABuilds)
+	a3 := readKey("keyA", &keyABuilds)
+
+	// Distinct keyB must build concurrently with keyA.
+	b1 := readKey("keyB", &keyBBuilds)
+	select {
+	case got := <-started:
+		if got != "keyB" {
+			t.Fatalf("started %q, want keyB", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("distinct keyB blocked behind keyA build")
+	}
+
+	// Even with both build slots occupied, a warm cache hit completes immediately without waiting.
+	warmDone := make(chan string, 1)
+	go func() {
+		val, err := cache.Read(ctx, source, "warm", func(context.Context) (string, error) {
+			t.Error("warm cache hit unexpectedly invoked build")
+			return "", nil
+		})
+		if err != nil {
+			warmDone <- "err:" + err.Error()
+			return
+		}
+		warmDone <- val
+	}()
+	select {
+	case got := <-warmDone:
+		if got != "warm-val" {
+			t.Fatalf("warm hit = %q, want warm-val", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("warm cache hit blocked behind busy build slots")
+	}
+
+	close(release)
+	for name, ch := range map[string]<-chan string{"a1": a1, "a2": a2, "a3": a3} {
+		if got := <-ch; got != "keyA-built" {
+			t.Fatalf("%s = %q, want keyA-built", name, got)
+		}
+	}
+	if got := <-b1; got != "keyB-built" {
+		t.Fatalf("b1 = %q, want keyB-built", got)
+	}
+	if keyABuilds.Load() != 1 {
+		t.Fatalf("keyA builds = %d, want 1 (singleflight coalescing)", keyABuilds.Load())
+	}
+	if keyBBuilds.Load() != 1 {
+		t.Fatalf("keyB builds = %d, want 1", keyBBuilds.Load())
+	}
+}

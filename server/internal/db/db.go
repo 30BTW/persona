@@ -55,16 +55,17 @@ var setDirs = []struct {
 }{{HubSet, "hub"}, {ManagerSet, "manager"}}
 
 type DB struct {
-	renewals      backgroundRenewals
-	hubSettings   hubSettingCache
-	pool          *guardedPool // the pools and their guards (guardedpool.go)
-	sets          Sets
-	compatibility CompatibilityPolicy
-	stepCatalog   func(MigrationTrack) []ControlledMigration
-	todoStateOnce sync.Once
-	todoState     TodoStateMachine
-	closeOnce     sync.Once
-	closeDone     chan struct{}
+	renewals        backgroundRenewals
+	hubSettings     hubSettingCache
+	managerSettings managerSettingCache
+	pool            *guardedPool // the pools and their guards (guardedpool.go)
+	sets            Sets
+	compatibility   CompatibilityPolicy
+	stepCatalog     func(MigrationTrack) []ControlledMigration
+	todoStateOnce   sync.Once
+	todoState       TodoStateMachine
+	closeOnce       sync.Once
+	closeDone       chan struct{}
 	// pids are the server processes of this pool's connections (OtherManagers tells them from another process's).
 	pids *pidSet
 	// writerLease, when set on a manager pool, fences all setting writes against the active epoch (writer_lease.go).
@@ -182,6 +183,10 @@ func Open(ctx context.Context, url string, sets Sets, opts ...OpenOption) (*DB, 
 	}
 	if sets&ManagerSet != 0 {
 		if err := d.repairDetachedHealthMigrationRuns(ctx); err != nil {
+			pool.Close()
+			return nil, err
+		}
+		if err := d.installTodoListSeqTriggers(WithAcquireWait(ctx, 0)); err != nil {
 			pool.Close()
 			return nil, err
 		}
@@ -802,6 +807,7 @@ func renumberMigration(ctx context.Context, conn migrationConn, relation, from, 
 // TruncateForTest clears business tables in a test database and preserves its migration ledger.
 func (d *DB) TruncateForTest(ctx context.Context) error {
 	defer d.hubSettings.invalidate()
+	defer d.managerSettings.invalidate()
 	tables, err := d.tablesToTruncateForTest(ctx, false)
 	if err != nil {
 		return fmt.Errorf("discover test tables: %w", err)
@@ -873,8 +879,8 @@ END $$`
 	statements := []string{disableHealthTruncateGuards, `TRUNCATE ` + strings.Join(names, ", ") + ` CASCADE`,
 		strings.Replace(disableHealthTruncateGuards, "DISABLE TRIGGER", "ENABLE TRIGGER", 1)}
 	for _, name := range names {
-		if strings.HasSuffix(name, ".health_authority") {
-			// A migration makes this row, and Health is off without it: put back the state of a new database.
+		if strings.HasSuffix(name, ".health_authority") || strings.HasSuffix(name, ".todo_list_seq") {
+			// A migration seeds these singleton rows: put back the state of a new database.
 			statements = append(statements, `INSERT INTO `+name+` DEFAULT VALUES`)
 		}
 	}

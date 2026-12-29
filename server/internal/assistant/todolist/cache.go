@@ -35,6 +35,22 @@ func (s Source) WithTaskChanges(writes, moves uint64) Source {
 	return s
 }
 
+// ValidatorSnapshot returns a deterministic revision key and committed store version for
+// unscoped conditional GET validation. It returns ok=false when the request is extension-scoped.
+func (s Source) ValidatorSnapshot(ctx context.Context) (key, storeVer string, ok bool, err error) {
+	if s.scoped {
+		return "", "", false, nil
+	}
+	v := s.local()
+	if s.store != nil {
+		v.store, err = s.store.TodoListSourceVersion(ctx)
+		if err != nil {
+			return "", "", false, err
+		}
+	}
+	return v.validatorKey(s.moves), v.store, true, nil
+}
+
 func (s Source) version(ctx context.Context) (Version, error) {
 	v := s.local()
 	var err error
@@ -215,16 +231,16 @@ func (s Source) Serve(w http.ResponseWriter, r *http.Request, role string, tag b
 	response = reply
 }
 
-// keptLists is how many lists a Projection keeps, the ones read last. The task list is read in turn as the page and the
-// phones ask for it, as the pages without the owner-only rows do, and for one conversation at a time.
-const keptLists = 4
+// keptLists is how many lists a Projection keeps, the ones read last. Keeping 16 variants lets
+// concurrent tabs, filters, languages, and conversation scopes stay warm without thrashing the LRU.
+const keptLists = 16
 
 // A page flight already coalesces equivalent filters. Allow one unrelated
 // scope or revision to make progress without fanning out unbounded scans.
 const pageSlots = 2
 
 // Projection keeps the lists of one view that were read last, each an immutable result for its query and language and
-// shared by every filter, search and cursor of it. Non-paged reads stay serial within their projection.
+// shared by every filter, search and cursor of it. Concurrent reads coalesce per cache key while distinct keys build concurrently.
 type Projection[T any] struct {
 	flights    InFlight[pageReadKey, T]
 	slots      *semaphore.Weighted
@@ -254,25 +270,17 @@ func (cache *Projection[T]) Read(ctx context.Context, s Source, query string, bu
 
 // ReadMatching is Read with an optional predicate that a cached entry must satisfy to be reused
 // (for example, requiring prebuilt waiting cards only when the caller asked for them).
+// Identical keys coalesce via singleflight while distinct keys build concurrently up to pageSlots.
 func (cache *Projection[T]) ReadMatching(ctx context.Context, s Source, query string, match func(T) bool, build func(context.Context) (T, error)) (T, error) {
-	return cache.readMatching(ctx, s, query, match, build, pageSlots)
+	return cache.readPage(ctx, s, query, match, func(ctx context.Context) (T, error) {
+		return cache.readMatching(ctx, s, query, match, build, 1)
+	})
 }
 
 func (cache *Projection[T]) readMatching(ctx context.Context, s Source, query string, match func(T) bool, build func(context.Context) (T, error), weight int64) (T, error) {
 	if s.scoped || s.store == nil {
 		return build(ctx)
 	}
-	cache.mu.Lock()
-	if cache.slots == nil {
-		cache.slots = semaphore.NewWeighted(pageSlots)
-	}
-	slots := cache.slots
-	cache.mu.Unlock()
-	if err := slots.Acquire(ctx, weight); err != nil {
-		var zero T
-		return zero, err
-	}
-	defer slots.Release(weight)
 	ctx = s.withSharedWork(ctx)
 	lang := i18n.From(ctx)
 	same := func(k keptList[T]) bool { return k.query == query && k.language == lang }
@@ -304,6 +312,17 @@ func (cache *Projection[T]) readMatching(ctx context.Context, s Source, query st
 		keep(list)
 		return list.value, nil
 	}
+	cache.mu.Lock()
+	if cache.slots == nil {
+		cache.slots = semaphore.NewWeighted(pageSlots)
+	}
+	slots := cache.slots
+	cache.mu.Unlock()
+	if err := slots.Acquire(ctx, weight); err != nil {
+		var zero T
+		return zero, err
+	}
+	defer slots.Release(weight)
 	version, err := s.version(ctx)
 	if err != nil {
 		return build(ctx)

@@ -232,6 +232,12 @@ func ServeListPage(w http.ResponseWriter, r *http.Request, page assistantwire.Ta
 // ServeListPageWithPin is ServeListPage that embeds pinnedToken when continuing from a pinned snapshot,
 // or invokes pin when emitting a NextCursor from an unpinned snapshot.
 func ServeListPageWithPin(w http.ResponseWriter, r *http.Request, page assistantwire.TaskPage, snapshot ListSnapshot, pinnedToken string, pin func(ListSnapshot) string) {
+	_ = ServeListPageTagged(w, r, page, snapshot, pinnedToken, pin)
+}
+
+// ServeListPageTagged behaves like ServeListPageWithPin and returns the emitted weak ETag
+// (empty when marshaling fails) so callers can populate a lightweight early-304 validator cache.
+func ServeListPageTagged(w http.ResponseWriter, r *http.Request, page assistantwire.TaskPage, snapshot ListSnapshot, pinnedToken string, pin func(ListSnapshot) string) string {
 	if pinnedToken != "" {
 		snapshot.snapToken = pinnedToken
 	}
@@ -266,18 +272,24 @@ func ServeListPageWithPin(w http.ResponseWriter, r *http.Request, page assistant
 			next = assistantwire.AttachCursorSnapshot(next, token)
 		}
 	}
-	List(w, r, assistantwire.WaitingCardList{TaskList: assistantwire.TaskList{Tasks: tasks, Counts: snapshot.counts, NextCursor: next},
+	return listTagged(w, r, assistantwire.WaitingCardList{TaskList: assistantwire.TaskList{Tasks: tasks, Counts: snapshot.counts, NextCursor: next},
 		Cards: assistantwire.CardsOf(tasks, cards)}, snapshot.revision)
 }
 
 // List writes the generated flat envelope and its page-specific validator.
 func List(w http.ResponseWriter, r *http.Request, result assistantwire.WaitingCardList, revision string) {
+	_ = listTagged(w, r, result, revision)
+}
+
+func listTagged(w http.ResponseWriter, r *http.Request, result assistantwire.WaitingCardList, revision string) string {
 	raw, err := json.Marshal(result)
 	if err != nil {
 		apierr.Write(w, http.StatusInternalServerError, err)
-		return
+		return ""
 	}
-	writeTagged(w, r, raw, assistantwire.TaskListETag(raw), revision)
+	tag := assistantwire.TaskListETag(raw)
+	writeTagged(w, r, raw, tag, revision)
+	return tag
 }
 
 // Revision returns the manager's lightweight validator without reading a page.

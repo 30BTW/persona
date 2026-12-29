@@ -2,6 +2,7 @@ package taskworkspace
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -196,4 +197,131 @@ func TestBoardEncodingCacheZeroReencodeOn304(t *testing.T) {
 	if w2.Code != http.StatusOK || reusedTag2 == "" || reusedTag2 == reusedTag1 {
 		t.Fatalf("same-len slice swap = (%d, tag2=%q, tag1=%q)", w2.Code, reusedTag2, reusedTag1)
 	}
+}
+
+type revisionedTodoPort struct {
+	*testTodoPort
+	revision func(modapi.WorkspaceBoardQuery) (string, error)
+}
+
+func (p *revisionedTodoPort) WorkspaceBoardRevision(_ context.Context, query modapi.WorkspaceBoardQuery) (string, error) {
+	return p.revision(query)
+}
+
+func TestBoardEarlyRevision304ZeroBuild(t *testing.T) {
+	boardV1 := &modapi.WorkspaceBoard{}
+	boardV1.Counts.OpenTotal = 4
+	boardV2 := &modapi.WorkspaceBoard{}
+	boardV2.Counts.OpenTotal = 5
+
+	var currentBoard atomic.Pointer[modapi.WorkspaceBoard]
+	currentBoard.Store(boardV1)
+	var currentRev atomic.Value
+	currentRev.Store("rev-1")
+	var builds atomic.Int32
+
+	port := &revisionedTodoPort{
+		testTodoPort: &testTodoPort{
+			board: func(modapi.WorkspaceBoardQuery) (*modapi.WorkspaceBoard, error) {
+				builds.Add(1)
+				return currentBoard.Load(), nil
+			},
+		},
+		revision: func(q modapi.WorkspaceBoardQuery) (string, error) {
+			if q.StaleAfter != 0 {
+				return "", nil
+			}
+			return currentRev.Load().(string), nil
+		},
+	}
+	cache := &boardEncodingCache{}
+	handler := boardHandlerWithCache(port, func(string, ...any) {}, cache)
+
+	get := func(rawQuery, ifNoneMatch string) *httptest.ResponseRecorder {
+		target := modapi.TaskWorkspacePath + "/board"
+		if rawQuery != "" {
+			target += "?" + rawQuery
+		}
+		r := httptest.NewRequest(http.MethodGet, target, nil)
+		if ifNoneMatch != "" {
+			r.Header.Set("If-None-Match", ifNoneMatch)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w
+	}
+
+	// 1. Cold GET builds once and records the revision -> ETag mapping.
+	first := get("", "")
+	tag1 := first.Header().Get("ETag")
+	if first.Code != http.StatusOK || tag1 == "" || builds.Load() != 1 {
+		t.Fatalf("first = (%d, tag=%q, builds=%d)", first.Code, tag1, builds.Load())
+	}
+
+	// 2. Conditional GET with matching ETag returns 304 without calling WorkspaceBoard at all.
+	for i := range 3 {
+		hit := get("", tag1)
+		if hit.Code != http.StatusNotModified || hit.Header().Get("ETag") != tag1 || hit.Body.Len() != 0 {
+			t.Fatalf("early 304 %d = (%d, tag=%q, body=%d)", i, hit.Code, hit.Header().Get("ETag"), hit.Body.Len())
+		}
+	}
+	if builds.Load() != 1 || cache.revHits != 3 || cache.hits != 0 || cache.misses != 1 {
+		t.Fatalf("after early 304s: builds=%d revHits=%d encodeHits=%d encodeMisses=%d", builds.Load(), cache.revHits, cache.hits, cache.misses)
+	}
+
+	// 3. Different query does not falsely match the unfiltered entry.
+	filtered := get("direction=dir_1", tag1)
+	if filtered.Code != http.StatusOK && filtered.Code != http.StatusNotModified {
+		t.Fatalf("filtered status = %d", filtered.Code)
+	}
+	if builds.Load() != 2 {
+		t.Fatalf("filtered query builds = %d, want 2", builds.Load())
+	}
+
+	// 4. Revision change invalidates early 304 and rebuilds with a new ETag.
+	currentBoard.Store(boardV2)
+	currentRev.Store("rev-2")
+	updated := get("", tag1)
+	tag2 := updated.Header().Get("ETag")
+	if updated.Code != http.StatusOK || tag2 == "" || tag2 == tag1 || builds.Load() != 3 {
+		t.Fatalf("after rev bump = (%d, tag2=%q, builds=%d)", updated.Code, tag2, builds.Load())
+	}
+
+	// 5. Next poll at rev-2 with tag2 hits early 304 again with zero rebuild.
+	hit2 := get("", tag2)
+	if hit2.Code != http.StatusNotModified || hit2.Header().Get("ETag") != tag2 || builds.Load() != 3 {
+		t.Fatalf("rev-2 early 304 = (%d, tag=%q, builds=%d)", hit2.Code, hit2.Header().Get("ETag"), builds.Load())
+	}
+
+	// 6. Empty revision (e.g. stale=true) falls through to WorkspaceBoard.
+	staleResp := get("stale=true", tag2)
+	if staleResp.Code != http.StatusNotModified && staleResp.Code != http.StatusOK {
+		t.Fatalf("stale query = %d", staleResp.Code)
+	}
+	if builds.Load() != 4 {
+		t.Fatalf("stale query builds = %d, want 4", builds.Load())
+	}
+
+	// 7. Concurrent early 304 polls and revision bumps stay race-free.
+	var wg sync.WaitGroup
+	for g := range 12 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for step := range 25 {
+				if (id+step)%2 == 0 {
+					currentBoard.Store(boardV1)
+					currentRev.Store("rev-1")
+				} else {
+					currentBoard.Store(boardV2)
+					currentRev.Store("rev-2")
+				}
+				w := get("", tag2)
+				if w.Code != http.StatusOK && w.Code != http.StatusNotModified {
+					t.Errorf("unexpected status %d", w.Code)
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
 }

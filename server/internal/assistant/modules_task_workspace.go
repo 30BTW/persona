@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
@@ -60,6 +59,19 @@ func applyWorkspaceTerminalSection(row *listedTodo, phase assistantwire.CoreTask
 	}
 }
 
+// WorkspaceBoardRevision computes a lightweight revision key without building the board.
+func (port briefTodoPort) WorkspaceBoardRevision(ctx context.Context, query modapi.WorkspaceBoardQuery) (string, error) {
+	s := port.s
+	views, known := s.viewBook.Views()
+	_, _, stale := s.viewBook.TaskFingerprints(&s.revision, 0)
+	if query.StaleAfter != 0 || !known || stale {
+		return "", nil
+	}
+	cfg := s.todoListSettings(ctx)
+	return workspace.BoardRevisionDigest(ctx, s.todoListSource(ctx).WithTaskChanges(s.revision.Writes(), s.viewBook.Moves()),
+		s.revision.Instance(), s.viewBook.Now(), zoneOf(cfg.Timezone), todoRevisionPrefsOf(cfg), s.todoDirectionLabels(ctx, cfg), views)
+}
+
 func (port briefTodoPort) WorkspaceBoard(ctx context.Context, query modapi.WorkspaceBoardQuery) (*modapi.WorkspaceBoard, error) {
 	key, _ := json.Marshal(query)
 	return port.s.todoListResponses.board.Read(todolist.WithRunDeadline(ctx), port.s.todoListSource(ctx), string(key), func(ctx context.Context) (*modapi.WorkspaceBoard, error) {
@@ -80,20 +92,13 @@ func (port briefTodoPort) buildWorkspaceBoard(ctx context.Context, query modapi.
 			continue
 		}
 		if query.StaleAfter != 0 {
-			if section, _ := classifyBoardSection(row); !workspace.OpenSection(section) {
-				continue
+			var reportedAt time.Time
+			var progressLine, progressText string
+			if sv := row.Supervision; sv != nil && sv.Progress != nil {
+				reportedAt, progressLine, progressText = sv.Progress.At, sv.Progress.Line, sv.Progress.Text
 			}
-			var reported time.Time
-			if sv := row.Supervision; sv != nil && sv.Progress != nil &&
-				cmp.Or(strings.TrimSpace(sv.Progress.Line), strings.TrimSpace(sv.Progress.Text)) != "" {
-				reported = sv.Progress.At
-			}
-			hasResponsibleNotes := row.Responsible != nil && strings.TrimSpace(row.Notes) != ""
-			progress := taskapp.WorkspaceBoardProgressAt(&read.facts[i], reported, hasResponsibleNotes)
-			if !progress.Before(read.now.Add(-query.StaleAfter)) {
-				if inputs, ok := todolist.InputsFromContext(ctx); ok {
-					inputs.Deadline(progress.Add(query.StaleAfter).Add(time.Nanosecond))
-				}
+			if section, _ := classifyBoardSection(row); !workspace.OpenSection(section) ||
+				workspace.StaleBoardExcluded(ctx, &read.facts[i], reportedAt, progressLine, progressText, row.Responsible != nil, row.Notes, read.now, query.StaleAfter) {
 				continue
 			}
 		}

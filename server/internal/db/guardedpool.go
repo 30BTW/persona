@@ -1099,8 +1099,9 @@ func (g *guardedPool) txFunc(ctx context.Context, opts pgx.TxOptions, fn func(co
 
 // guardedTx releases its connection when the transaction ends.
 type guardedTx struct {
-	settings    *hubSettingCache
-	settingKeys []string
+	settings        *hubSettingCache
+	managerSettings *managerSettingCache
+	settingKeys     []string
 	pgx.Tx
 	c    *pgxpool.Conn
 	once sync.Once
@@ -1113,6 +1114,9 @@ func (t *guardedTx) Commit(ctx context.Context) error {
 	defer t.release()
 	if t.settings != nil {
 		defer t.settings.invalidate(t.settingKeys...)
+	}
+	if t.managerSettings != nil {
+		defer t.managerSettings.invalidate(t.settingKeys...)
 	}
 	return t.Tx.Commit(ctx)
 }

@@ -148,6 +148,14 @@ type WorkspaceWriteConfirmer interface {
 	ConfirmWrite(ctx context.Context, call ToolCall, tool string) error
 }
 
+// WorkspaceBoardRevisioner supplies a lightweight revision token for a board query without
+// hydrating or projecting the board. Modules discover it by interface on TodoPort to short-circuit
+// matching conditional GETs with 304 Not Modified before building the board. Returning ("", nil)
+// indicates the query cannot be validated lightly and must fall through to WorkspaceBoard.
+type WorkspaceBoardRevisioner interface {
+	WorkspaceBoardRevision(ctx context.Context, query WorkspaceBoardQuery) (string, error)
+}
+
 type WorkspaceDirectionCreate struct {
 	Name      string             `json:"name"`
 	Project   string             `json:"project"`

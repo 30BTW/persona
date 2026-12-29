@@ -83,6 +83,15 @@ func (s *Service) readTaskList(w http.ResponseWriter, r *http.Request) {
 	ext, wantCards := role == roleExtension, fullRole(r) && page.Cards()
 	var partial bool
 	moves := s.viewBook.Moves() // before the kept list is checked: a build is given the runs that the check has read
+	source := s.todoListSource(ctx).WithTaskChanges(s.revision.Writes(), moves)
+	eligibleEarly304 := (role == "" || role == roleFull) && !page.HasCursor()
+	revFn := func() (string, string, string) {
+		return routes.TaskValidatorRevision(ctx, source, func() string { return s.currentTaskRevision(ctx, s.todoListSettings(ctx), moves) })
+	}
+	earlyQueryKey, beforeStoreVer, early304 := s.todoListResponses.taskValidators.TryEarlyNotModified(w, r, page, eligibleEarly304, i18n.From(ctx), fullRole(r), revFn)
+	if early304 {
+		return
+	}
 	build := func(ctx context.Context) (routes.ListSnapshot, error) {
 		cfg := s.todoListSettings(ctx)
 		gen, writes := s.viewBook.Gen(), s.revision.Writes()
@@ -131,7 +140,7 @@ func (s *Service) readTaskList(w http.ResponseWriter, r *http.Request) {
 	if role != "" && role != roleFull {
 		snapshot, err = build(ctx)
 	} else {
-		snapshot, pinnedToken, pin, err = s.todoListResponses.tasks.ReadOrCursor(ctx, s.todoListSource(ctx).WithTaskChanges(s.revision.Writes(), moves), page.CursorSnapshot(), page.BaseCacheKey(),
+		snapshot, pinnedToken, pin, err = s.todoListResponses.tasks.ReadOrCursor(ctx, source, page.CursorSnapshot(), page.BaseCacheKey(),
 			func(snap routes.ListSnapshot) bool { return !page.NeedsColdDetails() || snap.HasFullNotes() },
 			routes.ListSnapshot.DedupKey, routes.ListSnapshot.SizeBytes, build)
 	}
@@ -143,7 +152,8 @@ func (s *Service) readTaskList(w http.ResponseWriter, r *http.Request) {
 		taskRefusal().Refuse(w, false, true, nil)
 		return
 	}
-	routes.ServeListPageWithPin(w, r, page, snapshot, pinnedToken, pin)
+	s.todoListResponses.taskValidators.ServeListPageAndRecord(w, r, page, snapshot, pinnedToken, pin,
+		eligibleEarly304, earlyQueryKey, beforeStoreVer, revFn)
 }
 
 // currentTaskRevision is the revision of the task list as last worked out. A change of the runs that waits to be looked at
