@@ -74,7 +74,7 @@ test('SidebarConversationGroups retry uses scalable quiet style', () => {
   assert.doesNotMatch(retryMatch[0], /minHeight: Tokens\.touch/);
 });
 
-test('ResourcesPage quota tile and FoldInspectorPanel pulse tiles allow 2-line wrapping', () => {
+test('ResourcesPage quota tile allows 2-line wrapping and FoldInspectorPanel pulse tiles stay single-line aligned', () => {
   const resources = readEts('components/ResourcesPage.ets');
   const quota = resources.slice(resources.indexOf('@Builder summaryTileQuota()'), resources.indexOf(".id('resources.tile.quotas')"));
   assert.match(quota, /resources_tile_tightest_quota[\s\S]{0,260}\.maxLines\(2\)/);
@@ -83,7 +83,7 @@ test('ResourcesPage quota tile and FoldInspectorPanel pulse tiles allow 2-line w
   const inspector = readEts('components/FoldInspectorPanel.ets');
   const pulseStart = inspector.indexOf('@Builder pulseCounterTile(');
   const pulse = inspector.slice(pulseStart, inspector.indexOf('.id(identity)', pulseStart));
-  assert.match(pulse, /Text\(tr\(labelKey\)\)[\s\S]{0,260}\.textAlign\(TextAlign\.Center\)\s+\.maxLines\(2\)/);
+  assert.match(pulse, /Text\(tr\(labelKey\)\)[\s\S]{0,360}\.minFontSize\('9\.5vp'\)[\s\S]{0,200}\.textAlign\(TextAlign\.Center\)\s+\.maxLines\(1\)/);
   assert.match(pulse, /minHeight: 58/);
 });
 

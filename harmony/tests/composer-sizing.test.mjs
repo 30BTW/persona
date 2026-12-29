@@ -179,7 +179,7 @@ test('resized phone viewport leaves a full keyboard and send target at both text
     v.availableHeight = 270;
     v.environment.keyboardHeightPx = 1054;
     assert.equal(v.maxControlsHeight(), 270); // ArkUI has already removed the keyboard.
-    assert.equal(v.verticalActions(), width < 260);
+    assert.equal(v.verticalActions(), width < Tokens.composerNarrowActions);
     const actionRows = v.verticalActions() ? 2 : 1;
     const reserved = actionRows * v.composerActionSize() + Tokens.gap + Tokens.footer + 8;
     const height = v.inlineEditorMaxHeight();
@@ -195,6 +195,36 @@ test('resized phone viewport leaves a full keyboard and send target at both text
     assert.ok(v.inlineEditorMaxHeight() >= height);
     assert.equal(v.model.draft, 'Review PR 42\n'.repeat(20));
   }
+
+  // Mate X7 half-folded Book Mode inner width (~250.2vp): keeps single-row actions at 1.0x without keyboard
+  // (leaving >=48vp for the pinned model picker), and wraps whenever the middle slot shrinks below Tokens.touch
+  // (e.g. live keyboard at 1.0x/1.1x or elevated font scales 1.3x/1.45x/3.2x).
+  const bookRegular = fixture(3, 250.2);
+  bookRegular.fieldFocused = false;
+  bookRegular.model.draft = 'FOLD_CONTINUITY_X7';
+  bookRegular.environment.fontScale = 1;
+  bookRegular.environment.keyboardHeightPx = 0;
+  assert.equal(bookRegular.verticalActions(), false);
+  const bookMiddle = (bookRegular.composerColumns() - bookRegular.leftColumns() - bookRegular.sendColumns()) * 250.2 / bookRegular.composerColumns();
+  assert.ok(bookMiddle >= Tokens.touch, `Book Mode resting draft middle ${bookMiddle} must be >= Tokens.touch (48vp)`);
+
+  for (const [scale, kb] of [[1.0, 1054], [1.1, 1054], [1.3, 0], [1.45, 0], [3.2, 1054]]) {
+    const tight = fixture(3, 250.2);
+    tight.fieldFocused = kb > 0;
+    tight.model.draft = 'FOLD_CONTINUITY_X7';
+    tight.environment.fontScale = scale;
+    tight.environment.keyboardHeightPx = kb;
+    assert.equal(tight.verticalActions(), true, `Book Mode 250.2vp scale=${scale} kb=${kb} must wrap to protect 48vp model picker`);
+  }
+
+  // Without a pinned model picker, the middle slot only needs Tokens.page (16vp).
+  const bookNoPicker = fixture(3, 250.2);
+  bookNoPicker.composerPinned = (id) => id !== 'core/composer.model';
+  bookNoPicker.fieldFocused = true;
+  bookNoPicker.model.draft = 'FOLD_CONTINUITY_X7';
+  bookNoPicker.environment.fontScale = 1.0;
+  bookNoPicker.environment.keyboardHeightPx = 1054;
+  assert.equal(bookNoPicker.verticalActions(), false);
 });
 
 test('three scrollable Agent requests yield room to the active editor', () => {

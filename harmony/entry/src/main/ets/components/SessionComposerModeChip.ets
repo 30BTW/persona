@@ -345,7 +345,7 @@ export struct SessionComposerModeChip {
           } else {
             ComposerModelLabel({ compact: this.compact, name: this.modelLabel(), effort: this.level(this.modes.currentEffort(this.model)), dark: this.env.dark })
               .flexShrink(1)
-            if (this.modes.pendingEffort(this.model)) SymbolGlyph($r('sys.symbol.clock')).fontSize('12vp').fontColor([Colors.secondary])
+            if (this.modes.pendingEffort(this.model)) SymbolGlyph($r('sys.symbol.clock')).fontSize('12vp').fontColor([Colors.secondarySymbol(this.env.dark)])
           }
         }.constraintSize({ maxWidth: '100%' }).justifyContent(FlexAlign.End)
       }.constraintSize({ minHeight: 44, minWidth: this.compact ? Tokens.touch : undefined, maxWidth: '100%' })

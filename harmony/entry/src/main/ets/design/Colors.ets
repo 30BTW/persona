@@ -41,6 +41,10 @@ class NativeColors {
   readonly reference: ResourceColor = $r('app.color.persona_reference');
   readonly activity: ResourceColor = $r('app.color.persona_activity');
   readonly secondary: ResourceColor = $r('app.color.persona_secondary');
+  /** Explicit dark-aware secondary ink for SymbolGlyph, which can retain a stale Light resource tint across runtime Dark switches on HarmonyOS 7. */
+  secondarySymbol(dark: boolean): ResourceColor {
+    return dark ? '#ACACB3' : '#62636C';
+  }
   readonly tertiary: ResourceColor = $r('app.color.project_card_tertiary');
   readonly tertiaryFill: ResourceColor = $r('app.color.machine_session_avatar_fill');
   @Trace action: ResourceColor = $r('sys.color.comp_background_emphasize');

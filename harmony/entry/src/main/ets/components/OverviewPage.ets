@@ -799,7 +799,7 @@ export struct OverviewPage {
                     .layoutWeight(1)
                   SymbolGlyph(Symbols.expand)
                     .fontSize('12vp')
-                    .fontColor([Colors.secondary])
+                    .fontColor([Colors.secondarySymbol(this.env.dark)])
                 }.width('100%')
 
                 if (item.summary && item.summary.trim().toLowerCase() !== 'ungrouped') {
@@ -990,7 +990,7 @@ export struct OverviewPage {
                   }
                   .layoutWeight(1)
                   .alignItems(HorizontalAlign.Start)
-                  SymbolGlyph(Symbols.expand).fontSize('12vp').fontColor([Colors.secondary])
+                  SymbolGlyph(Symbols.expand).fontSize('12vp').fontColor([Colors.secondarySymbol(this.env.dark)])
                 }
                 .width('100%')
                 .alignItems(VerticalAlign.Center)
@@ -1233,7 +1233,7 @@ export struct OverviewPage {
           Row({ space: Tokens.spaceS }) {
             SymbolGlyph($r('sys.symbol.exclamationmark_circle'))
               .fontSize('15vp')
-              .fontColor([Colors.secondary])
+              .fontColor([Colors.secondarySymbol(this.env.dark)])
               .accessibilityLevel('no')
             Text(this.overviewStatusErrorText())
               .fontSize(Tokens.typeSize('secondary', this.isCompact))

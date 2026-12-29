@@ -154,7 +154,7 @@ export class Tokens {
   static readonly composerGutter: number = 2;
   static readonly composerActionDisc: number = 34;
   static readonly composerMinColumns: number = 5;
-  static readonly composerNarrowActions: number = 260;
+  static readonly composerNarrowActions: number = 244;
   static readonly divider: number = 0.5;
   static readonly card: number = 20;
   static readonly header: number = 56;

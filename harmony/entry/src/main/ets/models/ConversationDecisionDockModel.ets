@@ -269,7 +269,10 @@ export class ConversationDecisionDockModel {
     // The tools are icon buttons with vp touch targets. Only wrap when their actual slots cannot fit.
     if (this.composerWidth < Tokens.composerNarrowActions) return true;
     const middle = this.composerColumns() - this.leftColumns() - this.sendColumns();
-    return this.expandedComposer() && middle * this.composerWidth / this.composerColumns() < Tokens.page;
+    const minMiddle = !this.orderedComposerTools.length && this.composerPinned('core/composer.model')
+      ? Tokens.touch
+      : Tokens.page;
+    return this.expandedComposer() && middle * this.composerWidth / this.composerColumns() < minMiddle;
   }
   // The native grid keeps one editor mounted in both layouts. Pixel columns place each
   // control at its measured target even when it is wider than one twelfth of a phone.

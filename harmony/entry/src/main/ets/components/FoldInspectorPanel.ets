@@ -1124,9 +1124,11 @@ export struct FoldInspectorPanel {
         .fontSize(Tokens.typeSize('label', this.isCompactPane))
         .minFontScale(Tokens.typeMinScale('label'))
         .maxFontScale(Tokens.typeMaxScale('label'))
+        .minFontSize('9.5vp')
+        .maxFontSize(Tokens.cappedFontVp('label', this.env.fontScale, this.isCompactPane))
         .fontColor(Colors.secondary)
         .textAlign(TextAlign.Center)
-        .maxLines(2)
+        .maxLines(1)
         .lineHeight(Tokens.typeLineHeightVp('label', this.env.fontScale, this.isCompactPane))
         .textOverflow({ overflow: TextOverflow.Ellipsis })
     }
@@ -1135,7 +1137,7 @@ export struct FoldInspectorPanel {
     .constraintSize(this.env.fontScale >= 1.25 ? { minHeight: 74 } : { minHeight: 58 })
     .justifyContent(FlexAlign.Start)
     .alignItems(HorizontalAlign.Center)
-    .padding({ left: 6, right: 6, top: 10, bottom: 10 })
+    .padding({ left: 4, right: 4, top: 10, bottom: 10 })
     .backgroundColor(count > 0 && tint === Colors.needs ? Colors.needsWash : Colors.control)
     .borderRadius(Tokens.radiusControl)
     .accessibilityGroup(true)
@@ -1269,7 +1271,7 @@ export struct FoldInspectorPanel {
       Button({ type: ButtonType.Capsule }) {
         SymbolGlyph(Symbols.collapse)
           .fontSize('12vp')
-          .fontColor([this.relayHasPending ? Colors.link : Colors.secondary])
+          .fontColor([this.relayHasPending ? Colors.link : Colors.secondarySymbol(this.env.dark)])
       }
       .width(32)
       .height(28)
@@ -1313,7 +1315,7 @@ export struct FoldInspectorPanel {
             .textOverflow({ overflow: TextOverflow.Ellipsis })
           SymbolGlyph(Symbols.expand)
             .fontSize('11vp')
-            .fontColor([this.relayHasPending ? Colors.link : Colors.secondary])
+            .fontColor([this.relayHasPending ? Colors.link : Colors.secondarySymbol(this.env.dark)])
         }
       }
       .constraintSize({ minHeight: 28 })
@@ -1471,7 +1473,7 @@ export struct FoldInspectorPanel {
                       .maxLines(1)
                       .textOverflow({ overflow: TextOverflow.Ellipsis })
                   }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-                  SymbolGlyph(Symbols.expand).fontSize('11vp').fontColor([Colors.secondary])
+                  SymbolGlyph(Symbols.expand).fontSize('11vp').fontColor([Colors.secondarySymbol(this.env.dark)])
                 }.width('100%').padding({ left: 10, right: 10, top: Tokens.spaceS, bottom: Tokens.spaceS })
               }
               .layoutWeight(1)
@@ -1593,7 +1595,7 @@ export struct FoldInspectorPanel {
 
         SymbolGlyph(Symbols.expand)
           .fontSize('12vp')
-          .fontColor([Colors.secondary])
+          .fontColor([Colors.secondarySymbol(this.env.dark)])
       }
       .width('100%')
       .padding(14)
@@ -2406,7 +2408,7 @@ export struct FoldInspectorPanel {
             .id('fold.inspector.shortcuts')
           }
           Button({ type: ButtonType.Circle }) {
-            SymbolGlyph($r('sys.symbol.xmark')).fontSize('14vp').fontColor([Colors.secondary])
+            SymbolGlyph($r('sys.symbol.xmark')).fontSize('14vp').fontColor([Colors.secondarySymbol(this.env.dark)])
           }
           .width(Tokens.controlCompact)
           .height(Tokens.controlCompact)

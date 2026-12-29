@@ -542,7 +542,7 @@ test('R2-6: Live Inspector Dark OLED disabled relay contrast, @Computed fleetCou
   assert.match(pulseTile, /\.align\(Alignment\.Top\)/);
   assert.match(pulseTile, /\.constraintSize\(this\.env\.fontScale >= 1\.25 \? \{ minHeight: 74 \} : \{ minHeight: 58 \}\)/);
   assert.match(pulseTile, /\.justifyContent\(FlexAlign\.Start\)/);
-  assert.match(pulseTile, /\.padding\(\{\s*left:\s*6,\s*right:\s*6,\s*top:\s*10,\s*bottom:\s*10\s*\}\)/);
+  assert.match(pulseTile, /\.padding\(\{\s*left:\s*4,\s*right:\s*4,\s*top:\s*10,\s*bottom:\s*10\s*\}\)/);
 
   const fleetStart = inspector.indexOf('@Builder fleetPulseCard()');
   const fleetEnd = inspector.indexOf('@Builder xiaoYiChip()', fleetStart);

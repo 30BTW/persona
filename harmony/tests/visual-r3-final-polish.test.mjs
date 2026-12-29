@@ -646,7 +646,7 @@ test('R3-4 & R3-5: Fleet Pulse tiles pin top row uniformly; disabled relay butto
   const pulse = inspector.slice(pulseStart, pulseEnd);
   assert.match(pulse, /\.align\(Alignment\.Top\)/);
   assert.match(pulse, /\.justifyContent\(FlexAlign\.Start\)/);
-  assert.match(pulse, /\.padding\(\{\s*left:\s*6,\s*right:\s*6,\s*top:\s*10,\s*bottom:\s*10\s*\}\)/);
+  assert.match(pulse, /\.padding\(\{\s*left:\s*4,\s*right:\s*4,\s*top:\s*10,\s*bottom:\s*10\s*\}\)/);
   assert.doesNotMatch(pulse, /\.alignSelf\(ItemAlign\.Stretch\)/, 'Flex parent owns ItemAlign.Stretch directly');
 
   const fleetStart = inspector.indexOf('@Builder fleetPulseCard()');
@@ -683,11 +683,11 @@ test('R3-4 & R3-5: Fleet Pulse tiles pin top row uniformly; disabled relay butto
   assert.ok(lightRatio >= 4.5, `Light disabled relay contrast ${lightRatio.toFixed(2)}:1 must be >= 4.5:1`);
   assert.ok(darkRatio >= 4.5, `Dark OLED disabled relay contrast ${darkRatio.toFixed(2)}:1 must be >= 4.5:1`);
 
-  // Disclosure chevrons boosted from Colors.tertiary to Colors.secondary in FoldInspectorPanel & OverviewPage
+  // Disclosure chevrons boosted from Colors.tertiary to dark-aware Colors.secondarySymbol in FoldInspectorPanel & OverviewPage
   assert.doesNotMatch(fleet, /SymbolGlyph\(Symbols\.expand\)[\s\S]{0,90}Colors\.tertiary/);
-  assert.match(fleet, /SymbolGlyph\(Symbols\.expand\)\.fontSize\('11vp'\)\.fontColor\(\[Colors\.secondary\]\)/);
+  assert.match(fleet, /SymbolGlyph\(Symbols\.expand\)\.fontSize\('11vp'\)\.fontColor\(\[Colors\.secondarySymbol\(this\.env\.dark\)\]\)/);
   assert.doesNotMatch(overview, /SymbolGlyph\(Symbols\.expand\)[\s\S]{0,90}Colors\.tertiary/);
-  assert.ok((overview.match(/SymbolGlyph\(Symbols\.expand\)[\s\S]{0,90}Colors\.secondary/g) || []).length >= 2);
+  assert.ok((overview.match(/SymbolGlyph\(Symbols\.expand\)[\s\S]{0,90}Colors\.secondarySymbol\(this\.env\.dark\)/g) || []).length >= 2);
 });
 
 test('R3-6: Agents tab collapses empty All|Select controls above catalogUnavailableCard while keeping filterControl reachable and guarding loading/awaitingSource/currentHubOnly', () => {

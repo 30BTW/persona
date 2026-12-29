@@ -382,10 +382,10 @@ const SUPPLEMENTAL_HARMONY_EVIDENCE = new Map([
   ]]
 ]);
 
-test('Wave 77 evidence-path audit covers all 79 spec/cross-client-tracking.yaml items with existing Harmony implementation files', () => {
+test('Wave 77 evidence-path audit covers all 80 spec/cross-client-tracking.yaml items with existing Harmony implementation files', () => {
   const raw = readFileSync(path.join(REPO_ROOT, 'spec/cross-client-tracking.yaml'), 'utf8').replace(/\r\n/g, '\n');
   const chunks = raw.split('\n  - id: ');
-  assert.equal(chunks.length - 1, 79, 'cross-client tracking item count changed; update the frozen audit expectation deliberately');
+  assert.equal(chunks.length - 1, 80, 'cross-client tracking item count changed; update the frozen audit expectation deliberately');
   const missing = [];
   const knownGaps = [];
   const missingFiles = [];
@@ -431,6 +431,7 @@ test('Wave 77 evidence-path audit covers all 79 spec/cross-client-tracking.yaml 
   // The audit tracks deliberate Harmony gaps separately. They must remain explicit in
   // the cross-client matrix and must not be disguised with implementation paths.
   assert.deepEqual(knownGaps.sort(), [
+    'assistant-computer-migration',
     'decision-reply-images',
     'machine-op-guard-switch',
     'orca-bot-rows',
