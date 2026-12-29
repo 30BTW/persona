@@ -6,6 +6,7 @@ import type { MachineSubview } from "../../lib/machine-route";
 import type { Machine } from "../../lib/types";
 import { Loading } from "../../ui/atoms";
 import { useSidewaysRow } from "../../ui/use-sideways-row";
+import { FileTransferSection } from "./FileTransferSection";
 
 const PortsProcessesPanel = lazyPage(() => import("./PortsProcessesPanel").then((m) => m.PortsProcessesPanel));
 const ToolchainPanel = lazyPage(() => import("./ToolchainPanel").then((m) => m.ToolchainPanel));
@@ -66,5 +67,6 @@ export function MachineToolView({ machine, view, mode, path, file }: { machine: 
     {view === "files" && <FileBrowserPanel key={path} machine={machine} path={path} file={file} routed />}
     {Panel && <Panel machine={machine} />}
     {view === "storage" && <StoragePanel machine={machine} focus={mode && { mid: machine.id, mode, seq: 1 }} />}
+    {(view === "management" || view === "config") && <FileTransferSection key={`file-transfer-${machine.id}`} machine={machine} />}
   </Suspense>;
 }

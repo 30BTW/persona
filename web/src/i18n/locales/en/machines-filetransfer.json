@@ -1,0 +1,10 @@
+{
+  "title": "File transfer",
+  "allow": "Allow file transfer",
+  "hint_off": "Off by default. Turn on to receive files saved to this computer and transfer files between computers.",
+  "hint_on": "Files sent to this computer are saved in its receive folder. Chat attachments and downloads always work even when off.",
+  "receive_folder": "Receive folder",
+  "read_only": "Only a signed-in device with full access can change this setting.",
+  "load_failed": "Couldn’t load file transfer setting: {error}",
+  "save_failed": "Couldn’t update file transfer setting: {error}"
+}
