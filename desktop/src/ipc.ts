@@ -116,6 +116,16 @@ export function installDesktopIPC(window: BrowserWindow, deps: {
       return false;
     }
   };
+  const mainFrameAuthorized = (): boolean => {
+    if (disposed || !webContentsAlive()) return false;
+    try {
+      const frame = window.webContents.mainFrame;
+      const hub = deps.hub();
+      return !!frame && !frame.detached && !!hub && inHub(hub, frame.url);
+    } catch {
+      return false;
+    }
+  };
   const foregroundAuthorized = (event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean =>
     authorized(event) && (deps.foreground?.() ?? true);
   let dictationSender: Electron.WebContents | undefined;
@@ -141,6 +151,22 @@ export function installDesktopIPC(window: BrowserWindow, deps: {
     dictationSender = undefined;
     dictation.cancel();
   };
+  const ERR_ABORTED = -3;
+  let routesListening = false;
+  let routesListeningBeforeNav = false;
+  const resetRoutes = () => {
+    routesListening = false;
+    routesListeningBeforeNav = false;
+    deps.routes.started();
+  };
+  const resumeRoutesAfterAbortedNav = () => {
+    const canResume = routesListeningBeforeNav && mainFrameAuthorized();
+    routesListeningBeforeNav = false;
+    if (canResume) {
+      routesListening = true;
+      deps.routes.listen();
+    }
+  };
   // A document that goes (navigated away, crashed, closed) takes its dictation, meeting transcription, calls, recordings and detached HTML views with it.
   const cleanupDictation = () => { cancelDictation(); meetingTranscription.cancel(); deps.live.clear(); deps.ring.stopAll(); deps.htmlSandbox?.closeAll(); };
   const onBackground = () => {
@@ -156,12 +182,55 @@ export function installDesktopIPC(window: BrowserWindow, deps: {
     isInPlace?: boolean,
     isMainFrame?: boolean,
   ) => {
+    if (disposed) return;
     const mainFrame = typeof event?.isMainFrame === "boolean" ? event.isMainFrame : isMainFrame === true;
     const sameDocument = typeof event?.isSameDocument === "boolean" ? event.isSameDocument : isInPlace === true;
-    if (mainFrame && !sameDocument) cleanupDictation();
+    if (mainFrame && !sameDocument) {
+      if (routesListening) {
+        routesListening = false;
+        routesListeningBeforeNav = true;
+      }
+      deps.routes.started();
+      cleanupDictation();
+    }
+  };
+  const onDidNavigate = () => {
+    if (disposed) return;
+    routesListeningBeforeNav = false;
+  };
+  const onFailLoad = (
+    _event: Electron.Event,
+    errorCode: number,
+    _errorDescription: string,
+    _validatedURL: string,
+    isMainFrame: boolean,
+  ) => {
+    if (disposed || isMainFrame !== true) return;
+    if (errorCode === ERR_ABORTED) {
+      resumeRoutesAfterAbortedNav();
+      return;
+    }
+    resetRoutes();
+  };
+  const onStopLoading = () => {
+    if (disposed || !routesListeningBeforeNav) return;
+    try {
+      if (typeof window.webContents.isLoadingMainFrame === "function" && window.webContents.isLoadingMainFrame()) return;
+    } catch {
+      return;
+    }
+    resumeRoutesAfterAbortedNav();
+  };
+  const onRenderProcessGone = () => {
+    if (disposed) return;
+    resetRoutes();
+    cleanupDictation();
   };
   window.webContents.on("did-start-navigation", onNavigation);
-  window.webContents.on("render-process-gone", cleanupDictation);
+  window.webContents.on("did-navigate", onDidNavigate);
+  window.webContents.on("did-fail-load", onFailLoad);
+  window.webContents.on("did-stop-loading", onStopLoading);
+  window.webContents.on("render-process-gone", onRenderProcessGone);
   window.on("closed", cleanupDictation);
   (window as unknown as NodeJS.EventEmitter).on("desktop-background", onBackground);
   const onQuit = (event: Electron.Event) => { if (!event.defaultPrevented) cleanupDictation(); }; // kept on: nothing ends
@@ -243,9 +312,15 @@ export function installDesktopIPC(window: BrowserWindow, deps: {
   // The preload: a new document started (its app does not listen yet), and its app now listens for routes.
   listen("desktop:page-started", (event: Electron.IpcMainEvent) => {
     if (authorized(event)) deps.routes.started();
+    else return;
+    routesListening = false;
+    routesListeningBeforeNav = false;
   });
   listen("desktop:notification-listening", (event: Electron.IpcMainEvent) => {
     if (authorized(event)) deps.routes.listen();
+    else return;
+    routesListening = true;
+    routesListeningBeforeNav = false;
   });
   ipc.handle("desktop:login-get", function loginGet(event) {
     if (!foregroundAuthorized(event)) return { enabled: false };
@@ -311,10 +386,15 @@ export function installDesktopIPC(window: BrowserWindow, deps: {
   return () => {
     if (disposed) return;
     disposed = true;
+    routesListening = false;
+    routesListeningBeforeNav = false;
     cleanupDictation();
     if (webContentsAlive()) {
       try { window.webContents.removeListener("did-start-navigation", onNavigation); } catch {}
-      try { window.webContents.removeListener("render-process-gone", cleanupDictation); } catch {}
+      try { window.webContents.removeListener("did-navigate", onDidNavigate); } catch {}
+      try { window.webContents.removeListener("did-fail-load", onFailLoad); } catch {}
+      try { window.webContents.removeListener("did-stop-loading", onStopLoading); } catch {}
+      try { window.webContents.removeListener("render-process-gone", onRenderProcessGone); } catch {}
     }
     if (!window.isDestroyed()) {
       try { window.removeListener("closed", cleanupDictation); } catch {}
