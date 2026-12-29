@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "id": "wikipedia",
   "name": "Wikipedia 每日阅读",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "icon": "assets/icon.png",
   "description": "在 Persona 中读 Wikipedia 今日精选、热门条目和历史上的今天，搜索并阅读条目摘要。内容由 hub 通过公开 API 获取，无需账号。",
   "publisher": "nwverse",
@@ -21,7 +21,7 @@
     "source": {
       "entry": "src/index.ts",
       "bundle": "build/wikipedia.mjs",
-      "sha256": "d32c18ca4775cda3ed93fa40dc09d225e535d915522528084423129bf3455f77"
+      "sha256": "ab4a6e0f7b38965f64e14f37a099b28e5e05699b5936630ef9780319f9328d6f"
     }
   },
   "contributes": {

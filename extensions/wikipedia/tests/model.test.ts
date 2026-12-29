@@ -93,7 +93,33 @@ test("parseArticle reports malformed upstream titles as bad_answer", () => {
   for (const bad of [
     syntheticArticle("Bad", { titles: { canonical: 1 } }),
     syntheticArticle("Bad", { titles: { canonical: "a#fragment" } }),
+    syntheticArticle("Bad", { titles: { canonical: "a/../../w/api.php" } }),
   ]) {
     assert.throws(() => parseArticle(bad, "en"), (error: unknown) => error instanceof ReadError && error.code === "bad_answer");
   }
+});
+test("titles reject relative dot-segments while keeping legitimate dotted titles", () => {
+  const isInvalid = (error: unknown) => error instanceof ReadError && error.code === "invalid";
+  for (const bad of [
+    ".", "..", " . ", " .. ", "_._", "_.._", "_.", "._", "_..", ".._",
+    "./foo", "../bar", "_./foo", "_../bar", ". /foo", ".. /bar", "./", "../",
+    "a/./b", "a/../b", "a/../../w/api.php", "a/ . /b", "a/ .. /b", "a/_._/b", "a/_.._/b",
+    "foo/.", "foo/..", "foo/ .", "foo/ ..", "foo/._", "foo/.._", "/.", "/..",
+  ]) {
+    assert.throws(() => titleKey(bad), isInvalid);
+    assert.throws(() => summaryPath(bad), isInvalid);
+    assert.throws(() => articleURL("en", bad), isInvalid);
+  }
+  assert.equal(titleKey("Node.js"), "Node.js");
+  assert.equal(summaryPath("Node.js"), "/api/rest_v1/page/summary/Node.js");
+  assert.equal(articleURL("en", "Node.js"), "https://en.wikipedia.org/wiki/Node.js");
+  assert.equal(titleKey("Dr. Strangelove"), "Dr._Strangelove");
+  assert.equal(summaryPath("Dr. Strangelove"), "/api/rest_v1/page/summary/Dr._Strangelove");
+  assert.equal(articleURL("en", "Dr. Strangelove"), "https://en.wikipedia.org/wiki/Dr._Strangelove");
+  assert.equal(titleKey("...And Justice for All"), "...And_Justice_for_All");
+  assert.equal(summaryPath("...And Justice for All"), "/api/rest_v1/page/summary/...And_Justice_for_All");
+  assert.equal(articleURL("en", "...And Justice for All"), "https://en.wikipedia.org/wiki/...And_Justice_for_All");
+  assert.equal(titleKey(".NET"), ".NET");
+  assert.equal(titleKey("..."), "...");
+  assert.equal(titleKey("a/.../b"), "a/.../b");
 });

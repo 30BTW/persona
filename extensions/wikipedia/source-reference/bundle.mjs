@@ -228,7 +228,7 @@ var Renderer = class {
   pendingEffects = 0;
   pendingLoads = /* @__PURE__ */ new Set();
   dirtyLoads = /* @__PURE__ */ new Set();
-  loadFailed = false;
+  failedLoads = /* @__PURE__ */ new Set();
   readiness;
   readinessGuard;
   limits;
@@ -299,8 +299,9 @@ var Renderer = class {
       ancestors.add(value);
       try {
         if (Array.isArray(value)) {
-          if (value.length > this.limits.props - propCount) throw new Error("UI prop limit exceeded");
-          return Array.from(value, (item, index) => lower(item, key, depth + 1, ancestors, pathPart(slot, "array", String(index))));
+          const length = value.length;
+          if (length > this.limits.props - propCount) throw new Error("UI prop limit exceeded");
+          return Array.from({ length }, (_, index) => lower(value[index], key, depth + 1, ancestors, pathPart(slot, "array", String(index))));
         }
         if (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) throw new Error("native props must be plain JSON");
         if (elementTag in value) throw new Error("unsupported native prop");
@@ -324,16 +325,18 @@ var Renderer = class {
       if (depth > this.limits.depth) throw new Error("UI depth limit exceeded");
       if (node === null || node === void 0 || node === false) return [];
       if (Array.isArray(node)) {
-        if (node.length > this.limits.props - traversalCount) throw new Error("UI prop limit exceeded: child traversal limit");
+        const length = node.length;
+        if (length > this.limits.props - traversalCount) throw new Error("UI prop limit exceeded: child traversal limit");
+        const children2 = Array.from({ length }, (_, index) => node[index]);
         const siblingKeys = /* @__PURE__ */ new Set();
-        for (const child of node) {
+        for (const child of children2) {
           if (child && !Array.isArray(child) && child.type !== Fragment) {
             if (!child.key || siblingKeys.has(child.key)) throw new Error("missing or duplicate sibling key");
             siblingKeys.add(child.key);
           }
         }
         const items = [];
-        for (const child of node) items.push(...resolve(child, parent, depth + 1));
+        for (const child of children2) items.push(...resolve(child, parent, depth + 1));
         return items;
       }
       const element = node;
@@ -389,6 +392,7 @@ var Renderer = class {
       } else out = lower(props, key, depth + 1, /* @__PURE__ */ new Set(), JSON.stringify([identity, kind]));
       return [{ kind: "component", key, value: { ...out, type: kind, key } }];
     };
+    let published;
     try {
       const roots = resolve(this.tree, "", 0);
       if (roots.length !== 1 || roots[0].kind !== "view") throw new Error("one native View root is required");
@@ -402,6 +406,7 @@ var Renderer = class {
       for (const [controller, id] of this.activeEvents) if (!registrations.has(id)) controller.abort();
       for (const instance of this.instances.values()) for (const hook2 of instance.hooks) {
         if (hook2.kind === "effect") {
+          if (!hook2.snapshot || hook2.changed) this.failedLoads.delete(hook2);
           if (hook2.snapshot && hook2.changed) this.dirtyLoads.add(hook2);
           else this.dirtyLoads.delete(hook2);
           if (hook2.changed) hook2.stop?.();
@@ -410,21 +415,22 @@ var Renderer = class {
       this.registrations = registrations;
       this.callbackIDs = new Map([...registrations].map(([id, registration]) => [registration.identity, id]));
       this.nativeNodes = nativeNodes;
-      const published = this.snapshot = freeze(snapshot);
-      try {
-        this.options.onRender?.(published);
-      } catch (error) {
-        this.report(error);
-      }
-      this.commitEffects();
-      return published;
+      published = this.snapshot = freeze(snapshot);
     } catch (error) {
       this.dispose();
       throw error;
     } finally {
       this.rendering = false;
-      this.readiness?.();
     }
+    const visibility = this.visibility;
+    try {
+      this.options.onRender?.(published);
+    } catch (error) {
+      this.report(error);
+    }
+    if (this.snapshot === published && this.visibility === visibility) this.commitEffects();
+    this.readiness?.();
+    return published;
   }
   /** Read the latest immutable snapshot without triggering rendering or advancing its version. */
   current() {
@@ -488,7 +494,7 @@ var Renderer = class {
         }
         if (drains > workLimit) throw new Error("snapshot readiness work limit");
         check();
-        if (this.loadFailed) throw new Error("snapshot loading effect failed");
+        if (this.failedLoads.size) throw new Error("snapshot loading effect failed");
         if (!this.pendingLoads.size && !this.dirtyLoads.size && !this.scheduled && !this.activeEvents.size) return this.current();
         if (this.scheduled) continue;
         await waiting;
@@ -523,9 +529,11 @@ var Renderer = class {
     this.readiness?.();
   }
   commitEffects() {
+    const visibility = this.visibility;
+    const snapshot = this.snapshot;
     for (const instance of this.instances.values()) {
       for (const hook2 of instance.hooks) {
-        if (this.disposed || this.suspended) return;
+        if (this.disposed || this.suspended || this.visibility !== visibility || this.snapshot !== snapshot) return;
         if (hook2.kind === "effect" && hook2.changed) this.runEffect(hook2);
       }
     }
@@ -537,6 +545,7 @@ var Renderer = class {
     }
     hook2.changed = false;
     this.dirtyLoads.delete(hook2);
+    this.failedLoads.delete(hook2);
     const snapshot = hook2.snapshot;
     const controller = new AbortController();
     let cleanup;
@@ -568,7 +577,7 @@ var Renderer = class {
       if (stopped) clean();
     };
     const failed = (error) => {
-      if (snapshot && !controller.signal.aborted) this.loadFailed = true;
+      if (snapshot && !controller.signal.aborted) this.failedLoads.add(hook2);
       stop();
       this.report(error);
     };
@@ -605,6 +614,7 @@ var Renderer = class {
     instance.active = false;
     for (const hook2 of instance.hooks) if (hook2.kind === "effect") {
       this.dirtyLoads.delete(hook2);
+      this.failedLoads.delete(hook2);
       hook2.stop?.();
     }
   }
@@ -661,17 +671,18 @@ var Renderer = class {
         return this.options.transformResult ? this.options.transformResult(value) : value;
       }).finally(() => {
         if (invoked && this.snapshot && this.snapshot.version >= 9007199254740991) this.dispose();
-        if (invoked && this.snapshot && !this.disposed) {
+        const notify = invoked && this.snapshot && !this.disposed;
+        if (notify) {
           this.snapshot = freeze({ ...this.snapshot, version: this.snapshot.version + 1 });
-          if (!this.suspended) {
-            try {
-              this.options.onRender?.(this.snapshot);
-            } catch (error) {
-              this.report(error);
-            }
-          }
         }
         this.activeEvents.delete(controller);
+        if (notify && !this.suspended && this.snapshot) {
+          try {
+            this.options.onRender?.(this.snapshot);
+          } catch (error) {
+            this.report(error);
+          }
+        }
         this.readiness?.();
       });
       this.receipts.set(saved.eventId, { fingerprint, result });
@@ -695,8 +706,9 @@ var Renderer = class {
       ancestors.add(item);
       try {
         if (Array.isArray(item)) {
-          if (item.length > this.limits.props - count) throw new Error("UI event value limit exceeded");
-          return Array.from(item, (child) => copy(child, depth + 1));
+          const length = item.length;
+          if (length > this.limits.props - count) throw new Error("UI event value limit exceeded");
+          return Array.from({ length }, (_, index) => copy(item[index], depth + 1));
         }
         if (Object.getPrototypeOf(item) !== Object.prototype && Object.getPrototypeOf(item) !== null) throw new Error("UI event values must be plain JSON");
         const keys = [];
@@ -718,7 +730,7 @@ var Renderer = class {
     if (this.disposed || this.suspended) return;
     this.suspended = true;
     this.visibility++;
-    this.loadFailed = false;
+    this.failedLoads.clear();
     this.readiness?.();
     this.scheduled = false;
     ++this.ticket;
@@ -731,13 +743,14 @@ var Renderer = class {
   }
   /** Publish a new full snapshot before effects/timers restart. Never replay a stale callback table. */
   resume() {
-    if (this.disposed || !this.suspended) throw new Error("renderer cannot resume");
+    if (this.disposed || !this.suspended || this.rendering) throw new Error("renderer cannot resume");
     this.suspended = false;
     return this.render();
   }
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.failedLoads.clear();
     this.readiness?.();
     this.scheduled = false;
     ++this.ticket;
@@ -786,7 +799,7 @@ function withExactParams(handler) {
 }
 
 // persona-extension.json
-var persona_extension_default = { manifest_version: 1, id: "wikipedia", name: "Wikipedia \u6BCF\u65E5\u9605\u8BFB", version: "0.1.8", icon: "assets/icon.png", description: "\u5728 Persona \u4E2D\u8BFB Wikipedia \u4ECA\u65E5\u7CBE\u9009\u3001\u70ED\u95E8\u6761\u76EE\u548C\u5386\u53F2\u4E0A\u7684\u4ECA\u5929\uFF0C\u641C\u7D22\u5E76\u9605\u8BFB\u6761\u76EE\u6458\u8981\u3002\u5185\u5BB9\u7531 hub \u901A\u8FC7\u516C\u5F00 API \u83B7\u53D6\uFF0C\u65E0\u9700\u8D26\u53F7\u3002", publisher: "nwverse", homepage: "https://github.com/nwverse/persona-extensions/blob/main/extensions/wikipedia/README.md", tags: ["Wikipedia", "\u9605\u8BFB", "\u77E5\u8BC6", "\u6BCF\u65E5\u7CBE\u9009"], engines: { plugin_protocol: 1 }, runtime: { mode: "deno", source: { entry: "src/index.ts", bundle: "build/wikipedia.mjs", sha256: "" } }, contributes: { connectors: [{ id: "wikipedia", name: "Wikipedia", capabilities: ["status", "tools"], hosts: ["en.wikipedia.org", "zh.wikipedia.org", "ja.wikipedia.org"], agent_tools: ["wikipedia_*"] }], ui: [{ id: "today", title: "\u6BCF\u65E5\u9605\u8BFB", placement: "nav_page", icon: "doc" }] }, configuration: { type: "object", properties: { language: { type: "string", title: "Wikipedia \u8BED\u8A00", default: "auto", description: "auto \u8DDF\u968F Persona \u754C\u9762\u8BED\u8A00\uFF1B\u82F1\u6587\u9009 en\uFF0C\u4E2D\u6587\u9009 zh\uFF0C\u65E5\u6587\u9009 ja", oneOf: [{ const: "auto", title: "\u8DDF\u968F\u754C\u9762\u8BED\u8A00" }, { const: "en", title: "English" }, { const: "zh", title: "\u4E2D\u6587" }, { const: "ja", title: "\u65E5\u672C\u8A9E" }] } } }, permissions: { network: ["en.wikipedia.org", "zh.wikipedia.org", "ja.wikipedia.org"] } };
+var persona_extension_default = { manifest_version: 1, id: "wikipedia", name: "Wikipedia \u6BCF\u65E5\u9605\u8BFB", version: "0.1.9", icon: "assets/icon.png", description: "\u5728 Persona \u4E2D\u8BFB Wikipedia \u4ECA\u65E5\u7CBE\u9009\u3001\u70ED\u95E8\u6761\u76EE\u548C\u5386\u53F2\u4E0A\u7684\u4ECA\u5929\uFF0C\u641C\u7D22\u5E76\u9605\u8BFB\u6761\u76EE\u6458\u8981\u3002\u5185\u5BB9\u7531 hub \u901A\u8FC7\u516C\u5F00 API \u83B7\u53D6\uFF0C\u65E0\u9700\u8D26\u53F7\u3002", publisher: "nwverse", homepage: "https://github.com/nwverse/persona-extensions/blob/main/extensions/wikipedia/README.md", tags: ["Wikipedia", "\u9605\u8BFB", "\u77E5\u8BC6", "\u6BCF\u65E5\u7CBE\u9009"], engines: { plugin_protocol: 1 }, runtime: { mode: "deno", source: { entry: "src/index.ts", bundle: "build/wikipedia.mjs", sha256: "" } }, contributes: { connectors: [{ id: "wikipedia", name: "Wikipedia", capabilities: ["status", "tools"], hosts: ["en.wikipedia.org", "zh.wikipedia.org", "ja.wikipedia.org"], agent_tools: ["wikipedia_*"] }], ui: [{ id: "today", title: "\u6BCF\u65E5\u9605\u8BFB", placement: "nav_page", icon: "doc" }] }, configuration: { type: "object", properties: { language: { type: "string", title: "Wikipedia \u8BED\u8A00", default: "auto", description: "auto \u8DDF\u968F Persona \u754C\u9762\u8BED\u8A00\uFF1B\u82F1\u6587\u9009 en\uFF0C\u4E2D\u6587\u9009 zh\uFF0C\u65E5\u6587\u9009 ja", oneOf: [{ const: "auto", title: "\u8DDF\u968F\u754C\u9762\u8BED\u8A00" }, { const: "en", title: "English" }, { const: "zh", title: "\u4E2D\u6587" }, { const: "ja", title: "\u65E5\u672C\u8A9E" }] } } }, permissions: { network: ["en.wikipedia.org", "zh.wikipedia.org", "ja.wikipedia.org"] } };
 
 // src/model.ts
 var limits = Object.freeze({ request: 2e4, page: 25e3, tool: 25e3, response: 4 << 20, feedFresh: 15 * 6e4, articleFresh: 60 * 6e4, cache: 60, cacheBytes: 4 << 20, gap: 100 });
@@ -851,7 +864,9 @@ function titleKey(value) {
   const title = plain(value).trim();
   if (/[<>]|&(#[0-9]+|#x[0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);/.test(value)) throw new ReadError("invalid");
   if (!title || title.length > 255 || /[\u0000-\u001f\u007f#<>[\]{}|]/.test(title) || new TextEncoder().encode(title).byteLength > 255) throw new ReadError("invalid");
-  return title.replaceAll(" ", "_");
+  const key = title.replaceAll(" ", "_");
+  if (key.split("/").some((segment) => /^_*\.{1,2}_*$/.test(segment))) throw new ReadError("invalid");
+  return key;
 }
 function articleURL(language, title) {
   return `https://${language}.wikipedia.org/wiki/${encodeURIComponent(titleKey(title)).replaceAll("%2F", "/")}`;
