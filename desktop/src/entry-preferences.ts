@@ -7,6 +7,7 @@ export type SavedEntries = Partial<Record<DesktopEntry, unknown>>;
 
 export class EntryPreferences {
   private readonly choices: Partial<Record<DesktopEntry, boolean>> = {};
+  private readonly pending = new Map<DesktopEntry, Promise<void>>();
   private readonly shortcuts;
 
   constructor(private readonly platform: NodeJS.Platform, private readonly store: Pick<JSONStore, "update">, saved?: SavedEntries) {
@@ -37,8 +38,19 @@ export class EntryPreferences {
     await this.save(ISLAND, this.platform === "darwin" && enabled);
   }
 
-  private async save(key: DesktopEntry, enabled: boolean): Promise<void> {
-    await this.store.update({ [key]: enabled });
-    this.choices[key] = enabled;
+  private save(key: DesktopEntry, enabled: boolean): Promise<void> {
+    const previous = this.pending.get(key) ?? Promise.resolve();
+    const operation = previous.then(async () => {
+      await this.store.update({ [key]: enabled });
+      this.choices[key] = enabled;
+    });
+    const tail = operation.catch(() => {});
+    this.pending.set(key, tail);
+    void tail.finally(() => {
+      if (this.pending.get(key) === tail) {
+        this.pending.delete(key);
+      }
+    });
+    return operation;
   }
 }

@@ -201,3 +201,35 @@ test("only the active local settings frame can change a registered shortcut and 
   assert.equal(deps.entries.enabled("trayCall"), true);
   assert.deepEqual(changed, ["tray", "view"]);
 });
+
+test("setup IPC fails closed when senderFrame/getURL throw, after disposal, and on array link commands", async t => {
+  const { state, installSetupIPC } = await loadSetupIPCWithStubs(t);
+  const { win, webContents } = createFakeSetupWindow();
+  const cleanup = installSetupIPC(win as unknown as BrowserWindow, makeDeps("https://hub.example/"));
+  const hubGet = state.ipcMain.handlers.get("desktop:hub-get")!;
+  const loginGet = state.ipcMain.handlers.get("desktop:setup-login-get")!;
+  const linkCommand = state.ipcMain.handlers.get("desktop:link-command")!;
+
+  // Throwing event.senderFrame getter must return fail-closed defaults instead of rejecting.
+  const throwingEvent = { sender: webContents };
+  Object.defineProperty(throwingEvent, "senderFrame", {
+    get() { throw new TypeError("Render frame was disposed before WebFrameMain could be accessed"); },
+  });
+  assert.deepEqual(await hubGet(throwingEvent), { address: "" });
+  assert.deepEqual(await loginGet(throwingEvent), { enabled: false });
+
+  // Throwing sender.getURL() while isDestroyed() still reports false must fail closed too.
+  const origGetURL = webContents.getURL;
+  webContents.getURL = () => { throw new TypeError("Object has been destroyed"); };
+  assert.deepEqual(await hubGet({ sender: webContents, senderFrame: webContents.mainFrame }), { address: "" });
+  webContents.getURL = origGetURL;
+
+  // Array command must be rejected as unsupported without invoking Link CLI.
+  const arrayRes = await linkCommand({ sender: webContents, senderFrame: webContents.mainFrame }, []);
+  assert.deepEqual(arrayRes, { ok: false, stdout: "", stderr: "Unsupported command." });
+
+  // After cleanup(), captured handler references must remain fenced even if window is still alive.
+  cleanup();
+  assert.deepEqual(await hubGet({ sender: webContents, senderFrame: webContents.mainFrame }), { address: "" });
+  assert.deepEqual(await loginGet({ sender: webContents, senderFrame: webContents.mainFrame }), { enabled: false });
+});

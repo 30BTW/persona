@@ -164,10 +164,16 @@ export class NotchIsland {
   /** The page's two operations: the pointer over it or away, and a row clicked. Only this window's page is heard. */
   private listen(w: BrowserWindow): void {
     for (const name of ["island:hover", "island:open", "island:live"]) ipcMain.removeAllListeners(name);
-    const own = (event: Electron.IpcMainEvent): boolean =>
-      this.window === w && !w.isDestroyed() && !w.webContents.isDestroyed() &&
-      event.sender === w.webContents && !!event.senderFrame && !event.senderFrame.detached &&
-      event.senderFrame === event.sender.mainFrame;
+    const own = (event: Electron.IpcMainEvent): boolean => {
+      try {
+        if (this.window !== w || w.isDestroyed() || w.webContents.isDestroyed()) return false;
+        if (event.sender !== w.webContents) return false;
+        const frame = event.senderFrame;
+        return !!frame && !frame.detached && frame === event.sender.mainFrame;
+      } catch {
+        return false;
+      }
+    };
     ipcMain.on("island:hover", (event, inside: unknown) => {
       if (!own(event) || typeof inside !== "boolean") return;
       this.cancelClose();
@@ -224,21 +230,26 @@ export class NotchIsland {
   /** Places the window for the current state, sends the page what to draw, and hides it while there is nothing. */
   private render(): void {
     const w = this.window;
-    if (!w || w.isDestroyed() || w.webContents.isDestroyed()) return;
-    const [left] = islandSides(this.state);
-    const live = this.liveRows();
-    if (!left && !live.length) {
-      this.cancelClose();
-      this.open = false;
-      w.hide();
-      return;
+    if (!w) return;
+    try {
+      if (w.isDestroyed() || w.webContents.isDestroyed()) return;
+      const [left] = islandSides(this.state);
+      const live = this.liveRows();
+      if (!left && !live.length) {
+        this.cancelClose();
+        this.open = false;
+        w.hide();
+        return;
+      }
+      if (this.open && !this.state.rows.length && !live.length) {
+        this.cancelClose();
+        this.open = false;
+      }
+      w.setBounds(this.rect());
+      w.webContents.send("island:view", islandView(this.state, this.display(), this.opened(), live));
+      if (!w.isVisible()) w.showInactive();
+    } catch {
+      // Ignore mid-teardown native window/webContents throws.
     }
-    if (this.open && !this.state.rows.length && !live.length) {
-      this.cancelClose();
-      this.open = false;
-    }
-    w.setBounds(this.rect());
-    w.webContents.send("island:view", islandView(this.state, this.display(), this.opened(), live));
-    if (!w.isVisible()) w.showInactive();
   }
 }

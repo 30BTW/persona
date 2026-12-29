@@ -678,11 +678,11 @@ test("NotchIsland cancels pending hover-close timers when render() hides or coll
         const kinds: Array<string | undefined> = [undefined, "call", "ring", "recording"];
         const kind = kinds[nextInt(kinds.length)];
         ipcMain.emit("island:live", event, "open", kind);
-        const expectedDispatch = (hasCall || hasRing) && (kind === undefined || (kind === "call" && hasCall) || (kind === "ring" && hasRing));
+        const expectedDispatch: boolean = (hasCall || hasRing) && (kind === undefined || (kind === "call" && hasCall) || (kind === "ring" && hasRing));
         assert.equal(actions.length, before + (expectedDispatch ? 1 : 0), `seed=${seed} step=${step} kind=${String(kind)}`);
       }
 
-      const liveTimers = activeTimers();
+      const liveTimers: typeof timers = activeTimers();
       assert.ok(liveTimers.length <= 1, `seed=${seed} step=${step}: at most one hover-close timer may be active`);
       if (!w.visible) {
         assert.equal(liveTimers.length, 0, `seed=${seed} step=${step}: hidden island must not retain an active hover-close timer`);
@@ -693,4 +693,27 @@ test("NotchIsland cancels pending hover-close timers when render() hides or coll
       }
     }
   }
+});
+
+test("island IPC authorization and render tolerate throwing frame/window accessors during teardown", async t => {
+  const { island, windows, ipcMain, opened } = await createIslandHarness(t);
+  island.applyPreference(islandChoice(true));
+  const w = windows[0]!;
+  island.setState({ needsYou: 1, rows: [row(1)] }, 1);
+
+  // Event whose senderFrame getter throws (frame disposed before IPC dispatch) must be ignored cleanly.
+  const throwingEvent = { sender: w.webContents };
+  Object.defineProperty(throwingEvent, "senderFrame", {
+    get() { throw new TypeError("Render frame was disposed"); },
+  });
+  assert.doesNotThrow(() => ipcMain.emit("island:hover", throwingEvent, true));
+  assert.doesNotThrow(() => ipcMain.emit("island:open", throwingEvent, "/s/computer/session-1"));
+  assert.doesNotThrow(() => ipcMain.emit("island:live", throwingEvent, "open", "call"));
+  assert.deepEqual(opened, []);
+
+  // Native teardown throw inside setBounds/send/hide during render() must not crash callers.
+  w.setBounds = () => { throw new TypeError("Object has been destroyed"); };
+  assert.doesNotThrow(() => island.setState({ needsYou: 2, rows: [row(1)] }, 1));
+  w.hide = () => { throw new TypeError("Object has been destroyed"); };
+  assert.doesNotThrow(() => island.setState({ needsYou: 0, working: 0, unread: 0, rows: [] }, 1));
 });
