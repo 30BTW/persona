@@ -2085,7 +2085,7 @@ func (s *Service) retryTaskStart(ctx context.Context, todoID string, with retryW
 		view, err := s.continueTask(ctx, cur)
 		return view, false, err
 	}
-	failed := cur.failedStart()
+	failed := cur.failedStart() && !s.todoSuperseded(cur)
 	var st taskapp.StartClaim
 	busy := s.tasks.starts.TaskStartOnWay(todoID)
 	if failed {

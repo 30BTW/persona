@@ -981,6 +981,7 @@ func (s *Service) updateSupervisionGuardedLockedAtEvent(ctx context.Context, id 
 	s.todos.unlockMutated(id)
 	s.todosChanged(ctx)
 	if clearedFailedStart {
+		s.resolveCard(taskFailedCardID(id))
 		s.republishTodoPlan(ctx, t)
 	}
 	after := t // a review or an owner wait opened a round (a judgment closes its own)

@@ -7,6 +7,7 @@ import { repoGatePRLook } from "../features/tasks/repo-gate";
 import { hasRequestPieces } from "./request-pieces";
 import type { Interaction, Machine, Session } from "./types";
 import { failedToStart, heldDelivery, isCancelled, isClosedForHistory, isSupersededFailedStart, isAutoDone, TODO_STATUS_INFO, TODO_STATUS_RANK, todoRank, todoStatusLabel, waitsForOwner, buildTodoAgentGroups, dockAgents, findTodoForSpace, interruptedAgent, interruption, isSpacesSupported, makeSessionLookup, mostUrgentAgent, responsibleOf, runningSubagents, sortTodos, shownStatus, strikesThrough, taskNow, todoDueBy, todoStatus, todoSupervisorLabel, type Todo, type TodoAgent, type TodoSpace } from "./todos";
+import { startFailure } from "./feed";
 import { isRemovable, isOverdue } from "./todo-lines";
 import { stoppedReason } from "./todos-ask";
 import { cancellationReason, formatAgentSource, formatTodoContext, resolveLinkCurrentTodoId, supersededSummary } from "./todo-details";
@@ -297,6 +298,49 @@ describe("Agent 没开起来的任务 (#1077 / #1142)", () => {
       ...initial,
       view: { phase: "ready", section: "just_finished", reason: "finished_unseen", rank: 0 },
     })).toBe(false);
+  });
+
+  it("never classifies completed, accepted, or cancelled tasks as failed starts", () => {
+    const accepted: Todo = {
+      ...failed,
+      done_by: "review",
+      done_reason: "accepted",
+      failed_start_superseded: false,
+      phase: "done",
+      view: { phase: "done", section: "done", reason: "completed", rank: 0 },
+    };
+    const cancelled: Todo = {
+      ...failed,
+      cancelled_at: "2026-11-04T11:00:00Z",
+      failed_start_superseded: false,
+      phase: "cancelled",
+    };
+    expect(failedToStart(accepted)).toBe(false);
+    expect(todoStatus(accepted)).toBe("done");
+    expect(isClosedForHistory(accepted)).toBe(true);
+    expect(failedToStart(cancelled)).toBe(false);
+    expect(todoStatus(cancelled)).toBe("done");
+    expect(isClosedForHistory(cancelled)).toBe(true);
+
+    const closedWithoutStartError: Todo = {
+      id: "t-closed-plan",
+      title: "Deploy release",
+      plan_id: "plan-1",
+      created_at: "2026-11-04T09:00:00Z",
+      updated_at: "2026-11-04T11:00:00Z",
+      done_at: "2026-11-04T11:00:00Z",
+      done_by: "review",
+      agents: [],
+    };
+    expect(startFailure(closedWithoutStartError, {
+      "plan-1": {
+        id: "plan-1",
+        conversation: "main",
+        state: "started",
+        created_at: "2026-11-04T09:00:00Z",
+        tasks: [{ title: "Deploy release", prompt: "deploy", machine: "mac-1", cwd: "/code/app", todo_id: "t-closed-plan", error: "Codex Hooks need review" }],
+      },
+    })).toBeUndefined();
   });
 
   it("排在在做的前面，不跟已完成一起沉底（#4896）", () => {

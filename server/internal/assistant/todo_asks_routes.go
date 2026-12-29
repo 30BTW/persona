@@ -347,7 +347,7 @@ func (s *Service) answerRetry(ctx context.Context, ask ownAsk, in assistantwire.
 	}
 	at, _ := time.Parse(timeKeyLayout, ask.round) // ownAskOf checked it
 	t, ok := s.todoNow(ask.todo)
-	if !ok || !t.failedStart() || !t.DoneAt.Equal(at) {
+	if !ok || !t.failedStart() || !t.DoneAt.Equal(at) || s.todoSuperseded(t) {
 		return acceptance.ErrRoundOver
 	}
 	if in.Outcome == answerLater {

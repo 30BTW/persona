@@ -2027,7 +2027,7 @@ func (s *Service) reviewDoneTodoLocked(ctx context.Context, id string, close *ta
 // by the review when it accepted the work and cancelled when not. It only sets those four fields; storing the row and
 // what follows a close stay with reviewDoneTodoLocked.
 func reviewClose(row *db.TodoRow, reason string, accepted bool, at time.Time) {
-	row.DoneAt, row.DoneBy, row.DoneReason, row.UpdatedAt = &at, db.DoneByReview, reason, at
+	row.DoneAt, row.DoneBy, row.DoneReason, row.StartError, row.UpdatedAt = &at, db.DoneByReview, reason, "", at
 	if !accepted {
 		row.DoneBy = db.DoneByCancelled
 	}

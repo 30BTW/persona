@@ -54,7 +54,8 @@ func summary(manager assistantwire.TaskManagerID, facts *todoview.Facts, view as
 		Priority:               priorityOf(facts.Priority),
 		CloseGuard:             view.CloseGuard,
 	}
-	if startFailed(facts) {
+	if startFailed(facts) && phase != assistantwire.CoreTaskPhaseCancelled &&
+		(phase != assistantwire.CoreTaskPhaseDone || facts.Superseded) {
 		task.FailedStartSuperseded = assistantwire.FailedStartSupersededFalse
 		if facts.Superseded {
 			task.FailedStartSuperseded = assistantwire.FailedStartSupersededTrue

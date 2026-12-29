@@ -551,6 +551,9 @@ func (s *Service) deleteTodoIn(ctx context.Context, personal db.PersonalTodoStor
 
 func afterTodoRemoved(ctx context.Context, s *Service, cur Todo) {
 	s.todoPushOver(cur.ID)
+	if cur.failedStart() {
+		s.resolveCard(taskFailedCardID(cur.ID))
+	}
 	s.clearDriftCheck(cur.ID)
 	s.clearPlaceholderState(ctx, cur.ID, true)
 	s.oneShot.RevokeTodo(cur.ID)

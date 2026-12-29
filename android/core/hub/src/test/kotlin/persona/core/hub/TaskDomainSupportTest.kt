@@ -13,6 +13,8 @@ import persona.core.contracts.Supervision
 import persona.core.contracts.Todo
 import persona.core.contracts.TodoAgent
 import persona.core.contracts.TodoAsk
+import persona.core.contracts.generated.CoreTaskIdle
+import persona.core.contracts.generated.CoreTaskIdleReason
 import persona.core.contracts.generated.CoreTaskNeeds
 import persona.core.contracts.generated.CoreTaskNeedsKind
 import persona.core.contracts.generated.CoreTaskPhase
@@ -23,6 +25,8 @@ import persona.core.contracts.generated.RolePipelineEffectiveState
 import persona.core.contracts.generated.TodoBoardDue
 import persona.core.contracts.generated.TodoBoardDueGroup
 import persona.core.contracts.generated.TodoBoardDueKey
+import persona.core.contracts.generated.TodoLine
+import persona.core.contracts.generated.TodoLineKey
 import persona.core.contracts.generated.TodoListSection
 import persona.core.contracts.generated.TodoPhase
 import persona.core.contracts.generated.TodoReason
@@ -603,6 +607,126 @@ class TaskDomainSupportTest {
         assertEquals("work", normal?.manager)
         assertEquals("personal", normal?.itemType)
         assertTrue(normal?.view?.section == TodoListSection.Todo)
+    }
+
+    @Test fun staleFailedStartClearedWhenTaskRestartsClosesCancelsOrIsSuperseded() {
+        val failedAt = "2026-12-29T08:00:00Z"
+        val doneAt = "2026-12-29T10:00:00Z"
+        val cachedFailed = Todo(
+            id = "t_prod",
+            title = "Deploy release",
+            origin = "main",
+            doneAt = failedAt,
+            updatedAt = failedAt,
+            startError = "Codex paused on Hooks need review",
+            failedStartSuperseded = false,
+            phase = CoreTaskPhase.NeedsYou,
+            needs = CoreTaskNeeds(kind = CoreTaskNeedsKind.Retry, since = failedAt),
+            view = TodoSummary(
+                phase = TodoPhase.NeedsYou,
+                section = TodoListSection.NeedsYou,
+                reason = TodoReason.FailedStart,
+                line = TodoLine(key = TodoLineKey.FailedStart.raw),
+                asks = listOf(OwnerAsk(id = "todo:retry@$failedAt", kind = "retry", home = "todo")),
+            ),
+        )
+
+        // 1. Summary refresh after task succeeded and was accepted (`phase: "done"`, `done_reason: "accepted"`).
+        val doneSummary = JsonCodec.decodeFromJsonElement(
+            CoreTaskRowWire.serializer(),
+            raw("""{"id":"t_prod","title":"Deploy release","phase":"done","done_at":"$doneAt","updated_at":"$doneAt","done_by":"review","done_reason":"accepted"}"""),
+        )
+        val mergedDone = doneSummary.mergeInto(cachedFailed, "assistant")
+        assertNull(mergedDone.startError)
+        assertNull(mergedDone.failedStartSuperseded)
+        assertEquals(CoreTaskPhase.Done, mergedDone.phase)
+        assertNull(mergedDone.needs)
+        assertEquals("review", mergedDone.doneBy)
+        assertEquals("accepted", mergedDone.doneReason)
+        assertEquals(TodoPhase.Done, mergedDone.view?.phase)
+        assertEquals(TodoReason.Completed, mergedDone.view?.reason)
+        assertNull(mergedDone.view?.line)
+        assertNull(mergedDone.view?.asks)
+
+        // 2. Detail fetch after completion omits `start_error` and `failed_start_superseded` (omitempty/omitzero).
+        val doneDetail = raw("""{"id":"t_prod","title":"Deploy release","phase":"done","done_at":"$doneAt","updated_at":"$doneAt","done_by":"review","done_reason":"accepted"}""")
+        val mergedDetail = requireNotNull(mergeCoreTaskDetail(cachedFailed, doneDetail, "assistant"))
+        assertNull(mergedDetail.startError)
+        assertNull(mergedDetail.failedStartSuperseded)
+        assertEquals(TodoReason.Completed, mergedDetail.view?.reason)
+        assertNull(mergedDetail.view?.line)
+        assertNull(mergedDetail.view?.asks)
+
+        // 3. Summary refresh after task restarted and is working.
+        val workingSummary = CoreTaskRowWire(
+            id = "t_prod",
+            title = "Deploy release",
+            phase = CoreTaskPhase.Working,
+            updatedAt = "2026-12-29T08:10:00Z",
+        )
+        val mergedWorking = workingSummary.mergeInto(cachedFailed, "assistant")
+        assertNull(mergedWorking.startError)
+        assertNull(mergedWorking.failedStartSuperseded)
+        assertEquals(CoreTaskPhase.Working, mergedWorking.phase)
+        assertNull(mergedWorking.needs)
+        assertEquals(TodoReason.Unknown(""), mergedWorking.view?.reason)
+        assertNull(mergedWorking.view?.line)
+        assertNull(mergedWorking.view?.asks)
+
+        // 4. Summary refresh after cancellation or supersession by another completed task.
+        val cancelledSummary = CoreTaskRowWire(
+            id = "t_prod",
+            title = "Deploy release",
+            phase = CoreTaskPhase.Cancelled,
+            doneAt = doneAt,
+            cancelledAt = doneAt,
+            updatedAt = doneAt,
+        )
+        val mergedCancelled = cancelledSummary.mergeInto(cachedFailed, "assistant")
+        assertNull(mergedCancelled.startError)
+        assertNull(mergedCancelled.failedStartSuperseded)
+        assertEquals(TodoReason.Canceled, mergedCancelled.view?.reason)
+        assertNull(mergedCancelled.view?.asks)
+
+        val supersededSummary = CoreTaskRowWire(
+            id = "t_prod",
+            title = "Deploy release",
+            phase = CoreTaskPhase.Done,
+            doneAt = failedAt,
+            updatedAt = doneAt,
+            failedStartSuperseded = true,
+        )
+        val mergedSuperseded = supersededSummary.mergeInto(cachedFailed, "assistant")
+        assertEquals(true, mergedSuperseded.failedStartSuperseded)
+        assertEquals(TodoListSection.Done, mergedSuperseded.view?.section)
+        assertEquals(TodoReason.Superseded, mergedSuperseded.view?.reason)
+        assertNull(mergedSuperseded.view?.asks)
+
+        // 5. Write receipt closing or reopening the failed-start row clears stale failure scalars.
+        val closedWrite = mergeTodoWrite(cachedFailed, raw("""{"id":"t_prod","title":"Deploy release","done_at":"$doneAt"}"""), "t_prod", "assistant")
+        assertNull(closedWrite.startError)
+        assertNull(closedWrite.failedStartSuperseded)
+        assertEquals(TodoPhase.Done, closedWrite.view?.phase)
+        assertEquals(TodoReason.Completed, closedWrite.view?.reason)
+        assertNull(closedWrite.view?.asks)
+
+        val reopenedWrite = mergeTodoWrite(cachedFailed, raw("""{"id":"t_prod","title":"Deploy release"}"""), "t_prod", "assistant")
+        assertNull(reopenedWrite.startError)
+        assertNull(reopenedWrite.failedStartSuperseded)
+        assertEquals(TodoReason.Unknown(""), reopenedWrite.view?.reason)
+        assertNull(reopenedWrite.view?.asks)
+
+        // 6. Idle refresh with a non-start_failed idle reason also clears stale failure scalars.
+        val finishedIdle = CoreTaskRowWire(
+            id = "t_prod",
+            title = "Deploy release",
+            phase = CoreTaskPhase.Idle,
+            idle = CoreTaskIdle(reason = CoreTaskIdleReason.Finished),
+            updatedAt = doneAt,
+        ).mergeInto(cachedFailed, "assistant")
+        assertNull(finishedIdle.startError)
+        assertNull(finishedIdle.failedStartSuperseded)
+        assertEquals(TodoReason.Unknown(""), finishedIdle.view?.reason)
     }
 
     private fun view(

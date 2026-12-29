@@ -17,6 +17,11 @@ import persona.core.contracts.TaskPlan
 import persona.core.contracts.Todo
 import persona.core.contracts.TodoAgent
 import persona.core.contracts.TodoPRStatus
+import persona.core.contracts.generated.CoreTaskPhase
+import persona.core.contracts.generated.TodoListSection
+import persona.core.contracts.generated.TodoPhase
+import persona.core.contracts.generated.TodoReason
+import persona.core.contracts.generated.TodoSummary
 
 class FollowUpStartFailureTest {
     private val now = Instant.parse("2026-12-24T12:00:00Z").toEpochMilli()
@@ -236,5 +241,71 @@ class FollowUpStartFailureTest {
         )) {
             assertEquals(listOf("Write report"), blocked.prerequisiteWait(mapOf(blocker.id to blocker))?.titles)
         }
+    }
+
+    @Test
+    fun completedAndCancelledTasksNeverSurfaceAsFailedStartInNeedsYou() {
+        val accepted = Todo(
+            id = "todo-accepted",
+            title = "Production deploy",
+            origin = "main",
+            planId = "plan-old",
+            createdAt = ago(6),
+            updatedAt = ago(2),
+            doneAt = ago(2),
+            doneBy = "review",
+            doneReason = "accepted",
+            startError = "stale Hooks need review error",
+            failedStartSuperseded = false,
+            phase = CoreTaskPhase.Done,
+            view = TodoSummary(
+                phase = TodoPhase.Done,
+                section = TodoListSection.Done,
+                reason = TodoReason.Completed,
+            ),
+        )
+        val cancelled = accepted.copy(
+            id = "todo-cancelled",
+            doneBy = "cancelled",
+            cancelledAt = ago(2),
+            phase = CoreTaskPhase.Cancelled,
+            view = TodoSummary(
+                phase = TodoPhase.Done,
+                section = TodoListSection.Done,
+                reason = TodoReason.Canceled,
+            ),
+        )
+        val stalePlan = mapOf(
+            "plan-old" to TaskPlan(
+                id = "plan-old",
+                conversation = "main",
+                state = "started",
+                tasks = listOf(
+                    PlanTask(title = "Production deploy", todoId = accepted.id, error = "Codex Hooks need review"),
+                    PlanTask(title = "Production deploy", todoId = cancelled.id, error = "Codex Hooks need review"),
+                ),
+            ),
+        )
+
+        assertFalse(accepted.failedToStart())
+        assertFalse(cancelled.failedToStart())
+        assertTrue(accepted.isClosedForHistory())
+        assertTrue(cancelled.isClosedForHistory())
+        assertEquals(TriageStatus.Done, accepted.triageStatus({ null }, now))
+        assertEquals(TriageStatus.Done, cancelled.triageStatus({ null }, now))
+        assertNull(startFailure(accepted.copy(startError = null), stalePlan))
+        assertNull(startFailure(cancelled.copy(startError = null), stalePlan))
+
+        val entries = assistantEntries(
+            conversation = "main",
+            main = "main",
+            todos = listOf(accepted, cancelled),
+            sessions = emptyList(),
+            interactions = emptyList(),
+            plans = stalePlan.values.toList(),
+            feed = emptyList(),
+            now = now,
+        )
+        assertTrue("completed/cancelled tasks must not appear in Needs You", entries.needsYou.isEmpty())
     }
 }

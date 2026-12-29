@@ -165,7 +165,10 @@ fun startFailure(
 ): String? {
     if (todo.isCancelled || todo.isSupersededFailedStart()) return null
     todo.startError?.takeIf { it.isNotBlank() && todo.failedToStart(sessionLookup) }?.let { return it }
-    if (todo.agents.isNotEmpty() || todo.planId.isNullOrBlank()) return null
+    if (todo.isDone || todo.phase == persona.core.contracts.generated.CoreTaskPhase.Done ||
+        todo.phase == persona.core.contracts.generated.CoreTaskPhase.Cancelled ||
+        todo.agents.isNotEmpty() || todo.planId.isNullOrBlank()
+    ) return null
     return plans[todo.planId]?.tasks?.firstOrNull { it.todoId == todo.id }?.error?.takeIf { it.isNotBlank() }
 }
 

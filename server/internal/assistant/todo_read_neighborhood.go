@@ -10,23 +10,11 @@ import (
 // Membership indexes follow the same lock and write order as the to-do book.
 type todoMembership map[string]map[string]struct{}
 
-func (m *todoMembership) add(key, id string) {
-	records.Membership((*map[string]map[string]struct{})(m), key, id, true)
-}
-
-func (m todoMembership) remove(key, id string) {
-	records.Membership((*map[string]map[string]struct{})(&m), key, id, false)
-}
-
 // indexTodoLocked records or removes the indexed facts of a to-do. The book lock is held.
 func (b *todoBook) indexTodoLocked(t *Todo, add bool) {
 	b.touched(t.ID)
 	index := func(m *todoMembership, key string) {
-		if add {
-			m.add(key, t.ID)
-		} else {
-			m.remove(key, t.ID)
-		}
+		records.Membership((*map[string]map[string]struct{})(m), key, t.ID, add)
 	}
 	if t.PartOf != "" && t.PartOf != t.ID {
 		index(&b.childrenByTodo, t.PartOf)
@@ -73,6 +61,12 @@ func (s *Service) todoSupersededFor(rows []listedTodo, now time.Time) map[string
 		}
 	}
 	return out
+}
+
+// todoSuperseded reports whether failed start t is already covered by a related active or completed to-do.
+func (s *Service) todoSuperseded(t Todo) bool {
+	_, ok := s.todoSupersededFor([]listedTodo{{Todo: t}}, s.viewBook.Now())[t.ID]
+	return ok
 }
 
 func (b *todoBook) collectRelatedLocked(t *Todo, visit func(*Todo)) {

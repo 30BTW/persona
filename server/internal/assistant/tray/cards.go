@@ -123,7 +123,7 @@ func startFailure(t *todo, plans map[string]assistantwire.TrayPlan) bool {
 	if t.StartError != "" {
 		return true
 	}
-	if len(t.Agents) > 0 || t.PlanID == "" {
+	if !t.DoneAt.IsZero() || cancelled(t) || len(t.Agents) > 0 || t.PlanID == "" {
 		return false
 	}
 	p, ok := plans[string(t.PlanID)]

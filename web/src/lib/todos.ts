@@ -349,9 +349,25 @@ function hasPriorAgentRound(agents: Todo["agents"]): boolean {
   return (agents ?? []).some((agent) => agent.session_id && !agent.dismissed_at && !agent.start_error);
 }
 
+function isTerminalTodo(
+  todo: Pick<Todo, "phase" | "view"> & Partial<Pick<Todo, "done_at" | "done_by" | "cancelled_at">>,
+): boolean {
+  const v = todo.view;
+  return Boolean(
+    todo.cancelled_at ||
+    todo.done_by === "cancelled" ||
+    (v ? v.phase === "done" && v.reason !== "failed_start" : todo.phase === "done" || todo.phase === "cancelled") ||
+    (todo.done_at && todo.done_by && todo.done_by !== "reported"),
+  );
+}
+
 /** Its Agent did not start and no retry took over: explicit failed-start/retry signals win. A legacy view is not a Core
  *  phase: its explicit failed_start wins, while a prior round keeps every other projected state despite diagnostics. */
-export function failedToStart(todo: Pick<Todo, "start_error" | "failed_start_superseded" | "phase" | "idle" | "needs" | "view" | "agents">): boolean {
+export function failedToStart(
+  todo: Pick<Todo, "start_error" | "failed_start_superseded" | "phase" | "idle" | "needs" | "view" | "agents"> &
+    Partial<Pick<Todo, "done_at" | "done_by" | "cancelled_at">>,
+): boolean {
+  if (isTerminalTodo(todo)) return false;
   if (todo.failed_start_superseded === false || todo.needs?.kind === "retry" && todo.failed_start_superseded === undefined) return true;
   if (todo.view) {
     if (todo.view.reason === "failed_start") return true;
@@ -379,8 +395,8 @@ export function isSupersededFailedStart(todo: Pick<Todo, "view" | "failed_start_
 /** Match the hub's closed cursor window. FailTodo stores done_at for initial and follow-up start failures alike;
  *  legacy start_error and Core's explicit failed-start state keep it open unless cancelled or superseded. */
 export function isClosedForHistory(todo: Todo): boolean {
-  const failedStart = Boolean(todo.start_error) || failedToStart(todo);
-  return (Boolean(todo.done_at) && (!failedStart || isCancelled(todo))) || isSupersededFailedStart(todo);
+  if (isTerminalTodo(todo) || isSupersededFailedStart(todo)) return true;
+  return Boolean(todo.done_at) && (!(todo.start_error || failedToStart(todo)) || isCancelled(todo));
 }
 
 /**

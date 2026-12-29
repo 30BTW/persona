@@ -16,7 +16,7 @@ import type { TaskBrief } from "./brief";
 import type { RuleSuggestion } from "./rule-suggestion";
 import type { PlanStartView, PlanTaskCoveredBy } from "./plan-start-wire";
 import type { TodoAskAnswerImage } from "./todo-view-wire";
-import { failedToStart, type PlanTaskPrerequisite, type Todo, type TodoAsk } from "./todos";
+import { failedToStart, isClosedForHistory, type PlanTaskPrerequisite, type Todo, type TodoAsk } from "./todos";
 export type { PlanTaskPrerequisite };
 import { BUILTIN_MANAGER, conversationManager, defaultManager, itemHeaders, MANAGER_HEADER, managerHeaderFor, noteConversation, routedConversationManager, stampedHeaders } from "./manager-choice";
 import { currentRoster, initialRosterRead, managerOf } from "./managers";
@@ -2600,7 +2600,7 @@ export const acceptBrief: typeof import("./accept-brief").acceptBrief = (...args
  */
 export function startFailure(todo: Todo, plans: Record<string, TaskPlan>): string | undefined {
   if (todo.start_error) return failedToStart(todo) ? todo.start_error : undefined;
-  if ((todo.agents ?? []).length > 0 || !todo.plan_id) return undefined;
+  if (isClosedForHistory(todo) || todo.agents?.length || !todo.plan_id) return undefined;
   return plans[todo.plan_id]?.tasks.find((t) => t.todo_id === todo.id)?.error || undefined;
 }
 

@@ -12,20 +12,25 @@ import persona.core.contracts.JsonCodec
 import persona.core.contracts.Supervision
 import persona.core.contracts.Todo
 import persona.core.contracts.parseTime
+import persona.core.contracts.generated.CoreTaskIdle
+import persona.core.contracts.generated.CoreTaskIdleReason
 import persona.core.contracts.generated.CoreTaskNeeds
 import persona.core.contracts.generated.CoreTaskNeedsKind
 import persona.core.contracts.generated.CoreTaskPhase
 import persona.core.contracts.generated.CoreTaskPriority
 import persona.core.contracts.generated.CoreTaskWorking
 import persona.core.contracts.generated.CoreTaskWorkingReason
+import persona.core.contracts.generated.OwnerAsk
 import persona.core.contracts.generated.RolePipelineSummary
 import persona.core.contracts.generated.TodoBoardDue
 import persona.core.contracts.generated.TodoBoardDueGroup
 import persona.core.contracts.generated.TodoBoardDueKey
 import persona.core.contracts.generated.TodoCounts
 import persona.core.contracts.generated.TodoCountsSections
+import persona.core.contracts.generated.TodoLineKey
 import persona.core.contracts.generated.TodoListSection
 import persona.core.contracts.generated.TodoPhase
+import persona.core.contracts.generated.TodoReason
 import persona.core.contracts.generated.TodoSummary
 import persona.core.contracts.generated.TodoID
 
@@ -72,8 +77,11 @@ internal data class CoreTaskRowWire(
     @SerialName("created_at") val createdAt: String? = null,
     @SerialName("updated_at") val updatedAt: String? = null,
     @SerialName("done_at") val doneAt: String? = null,
+    @SerialName("done_by") val doneBy: String? = null,
+    @SerialName("done_reason") val doneReason: String? = null,
     @SerialName("seen_at") val seenAt: String? = null,
     @SerialName("cancelled_at") val cancelledAt: String? = null,
+    @SerialName("cancelled_reason") val cancelledReason: String? = null,
     @SerialName("due_at") val dueAt: String? = null,
     val project: String? = null,
     val quiet: Boolean = false,
@@ -81,9 +89,12 @@ internal data class CoreTaskRowWire(
     val priority: CoreTaskPriority? = null,
     @SerialName("direction_id") val directionId: String? = null,
     @SerialName("effective_direction_id") val effectiveDirectionId: String? = null,
+    val idle: CoreTaskIdle? = null,
     val needs: CoreTaskNeedsWire? = null,
     /** Server-owned decision freshness group (`current` or `recheck`); absent from older hubs. */
     val freshness: String? = null,
+    /** Authoritative superseded state for an uncancelled failed-start row; absent when not start-failed. */
+    @SerialName("failed_start_superseded") val failedStartSuperseded: Boolean? = null,
     /** The conversation that started the task, when it has one; absent from older managers. */
     val origin: String? = null,
     /** The conversation supervising the task, when one is set; absent from older managers. */
@@ -114,7 +125,8 @@ internal fun CoreTaskRowWire.sectionValue(previous: Todo?): TodoListSection {
         TodoPhase.Waiting -> TodoListSection.Waiting
         TodoPhase.Ready -> TodoListSection.JustFinished
         TodoPhase.Done -> when {
-            this.phase == CoreTaskPhase.Cancelled || cancelledAt != null || previous?.isCancelled == true && wasClosed == true ->
+            this.phase == CoreTaskPhase.Cancelled || cancelledAt != null || failedStartSuperseded == true ||
+                previous?.isCancelled == true && wasClosed == true ->
                 TodoListSection.Done
             wasClosed == false -> TodoListSection.JustFinished
             previous?.view?.section == TodoListSection.JustFinished -> TodoListSection.JustFinished
@@ -140,7 +152,8 @@ internal fun CoreTaskRowWire.needsBoundedDetail(previous: Todo?, detailed: Boole
     // A changed rich row can have changed dependencies, images, plan fields or delivery state that TaskSummary does
     // not carry. Refresh a small bounded number below instead of replacing those fields with empty defaults.
     // A working task that changed while its row is still narrow is one an Agent is bound to and nobody has read yet.
-    return detailed || phase == CoreTaskPhase.Working || previous.agents.isNotEmpty() || previous.supervision != null ||
+    return detailed || phase == CoreTaskPhase.Working || !previous.startError.isNullOrBlank() ||
+        previous.agents.isNotEmpty() || previous.supervision != null ||
         previous.delivery != null || previous.check != null || previous.after.isNotEmpty() || previous.images.isNotEmpty()
 }
 
@@ -173,8 +186,15 @@ private fun CoreTaskRowWire.waitingStateAdvanced(previous: Todo): Boolean {
     return false
 }
 
+private fun List<OwnerAsk>?.withoutRetryAsks(): List<OwnerAsk>? =
+    this?.filterNot { it.kind == "retry" || it.id.startsWith("todo:retry@") }?.takeIf { it.isNotEmpty() }
+
 /** Folds a narrow summary into the richest row already known, retaining every field the summary does not return. */
-internal fun CoreTaskRowWire.mergeInto(previous: Todo?, owner: String?): Todo {
+internal fun CoreTaskRowWire.mergeInto(
+    previous: Todo?,
+    owner: String?,
+    detailAuthoritative: Boolean = false,
+): Todo {
     val phase = phaseValue()
     val direction = effectiveDirectionId?.trim()?.takeIf { it.isNotEmpty() }
     val summaryOrigin = origin?.trim()?.takeIf { it.isNotEmpty() }
@@ -182,23 +202,60 @@ internal fun CoreTaskRowWire.mergeInto(previous: Todo?, owner: String?): Todo {
     val section = sectionValue(previous)
     val oldView = previous?.view
     val canWait = section == TodoListSection.CanWait
+    val base = previous ?: Todo(id = id)
+    val closed = phase == TodoPhase.Done
+    val cancelled = this.phase == CoreTaskPhase.Cancelled || cancelledAt != null
+    val superseded = failedStartSuperseded == true
+    val clearedFailedStart = closed || cancelled || superseded || when (this.phase) {
+        CoreTaskPhase.Working, CoreTaskPhase.Waiting, CoreTaskPhase.PendingReview -> true
+        CoreTaskPhase.Idle -> idle != null && idle.reason != CoreTaskIdleReason.StartFailed
+        CoreTaskPhase.NeedsYou -> needs != null && needs.kind != "retry"
+        else -> false
+    }
+    val nextReason = when {
+        cancelled -> TodoReason.Canceled
+        superseded -> TodoReason.Superseded
+        closed && (oldView?.reason == TodoReason.FailedStart || oldView?.reason == TodoReason.Superseded) ->
+            TodoReason.Completed
+        clearedFailedStart && oldView?.reason == TodoReason.FailedStart -> TodoReason.Unknown("")
+        else -> oldView?.reason ?: TodoReason.Unknown("")
+    }
+    val nextLine = if (clearedFailedStart && oldView?.line?.key == TodoLineKey.FailedStart.raw) null else oldView?.line
+    val nextAsks = when {
+        closed || cancelled || askPending == false -> null
+        clearedFailedStart -> oldView?.asks.withoutRetryAsks()
+        else -> oldView?.asks
+    }
     val view = if (oldView == null) {
-        TodoSummary(phase = phase, section = section, canWait = if (canWait) true else null)
+        TodoSummary(phase = phase, section = section, reason = nextReason, canWait = if (canWait) true else null)
     } else {
         oldView.copy(
             phase = phase,
             section = section,
+            reason = nextReason,
+            line = nextLine,
             canWait = if (canWait) true else null,
-            asks = if (askPending == false) null else oldView.asks,
+            asks = nextAsks,
         )
     }
-    val base = previous ?: Todo(id = id)
-    val closed = phase == TodoPhase.Done
-    val cancelled = this.phase == CoreTaskPhase.Cancelled || cancelledAt != null
     val staleCancellation = !cancelled && base.doneBy == "cancelled"
-    val summaryNeeds = needs?.kind?.let { kind -> CoreTaskNeeds(CoreTaskNeedsKind.of(kind), needs.since) }
+    val nextStartError = when {
+        closed && !superseded || cancelled -> null
+        clearedFailedStart && !detailAuthoritative -> null
+        else -> base.startError
+    }
+    val nextFailedStartSuperseded = when {
+        cancelled || (closed && !superseded) -> null
+        superseded -> true
+        clearedFailedStart -> null
+        failedStartSuperseded != null -> failedStartSuperseded
+        else -> base.failedStartSuperseded
+    }
+    val summaryNeeds = needs?.kind?.takeIf { it.isNotBlank() }?.let { kind ->
+        CoreTaskNeeds(CoreTaskNeedsKind.of(kind), needs.since)
+    }
     val activeNeedsYou = this.phase == CoreTaskPhase.NeedsYou && askPending != false
-    val nextNeeds = if (activeNeedsYou) summaryNeeds ?: base.needs else null
+    val nextNeeds = if (activeNeedsYou) summaryNeeds ?: if (clearedFailedStart) null else base.needs else null
     val nextFreshness = freshness ?: base.freshness.takeIf { activeNeedsYou }
     return base.copy(
         id = id,
@@ -208,9 +265,11 @@ internal fun CoreTaskRowWire.mergeInto(previous: Todo?, owner: String?): Todo {
         doneAt = doneAt,
         seenAt = seenAt ?: base.seenAt,
         cancelledAt = cancelledAt,
-        doneBy = if (!closed || staleCancellation) null else base.doneBy,
-        doneReason = if (!closed || staleCancellation) null else base.doneReason,
-        cancelledReason = if (cancelled) base.cancelledReason else null,
+        doneBy = if (!closed || staleCancellation) null else doneBy ?: base.doneBy,
+        doneReason = if (!closed || staleCancellation) null else doneReason ?: base.doneReason,
+        cancelledReason = if (cancelled) cancelledReason ?: base.cancelledReason else null,
+        startError = nextStartError,
+        failedStartSuperseded = nextFailedStartSuperseded,
         dueAt = dueAt,
         project = project,
         quiet = quiet,
@@ -222,8 +281,8 @@ internal fun CoreTaskRowWire.mergeInto(previous: Todo?, owner: String?): Todo {
         rolePipeline = rolePipeline ?: base.rolePipeline,
         manager = owner ?: base.manager,
         itemType = "task",
-        ask = if (askPending == false) null else base.ask,
-        askPending = askPending ?: base.askPending,
+        ask = if (closed || cancelled || askPending == false) null else base.ask,
+        askPending = if (closed || cancelled) false else askPending ?: base.askPending,
         phase = this.phase,
         freshness = nextFreshness,
         needs = nextNeeds,
@@ -309,7 +368,10 @@ internal fun mergeCoreTaskDetail(previous: Todo?, raw: JsonObject, owner: String
         JsonCodec.encodeToJsonElement(Todo.serializer(), previous).jsonObject.toMutableMap().apply {
             // Core detail uses a different wait projection, and its omitted lifecycle/v2 scalars are authoritative.
             remove("wait")
-            for (key in listOf("done_at", "seen_at", "cancelled_at", "due_at", "project", "priority")) remove(key)
+            for (key in listOf(
+                "done_at", "done_by", "done_reason", "seen_at", "cancelled_at", "cancelled_reason",
+                "due_at", "project", "priority", "start_error", "failed_start_superseded", "needs", "ask_pending",
+            )) remove(key)
         }
     }
     fields.remove("idle")
@@ -327,7 +389,7 @@ internal fun mergeCoreTaskDetail(previous: Todo?, raw: JsonObject, owner: String
     } catch (_: Exception) {
         null
     }
-    val merged = summary?.mergeInto(decoded, owner) ?: decoded.copy(
+    val merged = summary?.mergeInto(decoded, owner, detailAuthoritative = true) ?: decoded.copy(
         manager = owner ?: decoded.manager ?: previous?.manager,
         itemType = "task",
     )
@@ -369,6 +431,27 @@ internal fun mergeTodoWrite(previous: Todo?, raw: JsonObject, id: String, owner:
     val closed = decoded.doneAt != null || decoded.cancelledAt != null
     val cancelled = decoded.cancelledAt != null
     val staleCancellation = !cancelled && decoded.doneBy == "cancelled"
+    val lifecycleChanged = decoded.doneAt != previous?.doneAt || decoded.cancelledAt != previous?.cancelledAt
+    val clearedStartError = lifecycleChanged && !raw.containsKey("start_error")
+    val nextView = if (!clearedStartError && !closed) {
+        decoded.view
+    } else {
+        decoded.view?.let { v ->
+            val dropFailed = clearedStartError || closed
+            v.copy(
+                phase = if (closed) TodoPhase.Done else v.phase,
+                section = if (closed) TodoListSection.Done else v.section,
+                reason = when {
+                    cancelled -> TodoReason.Canceled
+                    closed && v.reason == TodoReason.FailedStart -> TodoReason.Completed
+                    dropFailed && v.reason == TodoReason.FailedStart -> TodoReason.Unknown("")
+                    else -> v.reason
+                },
+                line = if (dropFailed && v.line?.key == TodoLineKey.FailedStart.raw) null else v.line,
+                asks = if (closed) null else if (dropFailed) v.asks.withoutRetryAsks() else v.asks,
+            )
+        }
+    }
     return decoded.copy(
         id = id,
         manager = owner ?: decoded.manager ?: previous?.manager,
@@ -376,6 +459,17 @@ internal fun mergeTodoWrite(previous: Todo?, raw: JsonObject, id: String, owner:
         doneBy = if (!closed || staleCancellation) null else decoded.doneBy,
         doneReason = if (!closed || staleCancellation) null else decoded.doneReason,
         cancelledReason = if (cancelled) decoded.cancelledReason else null,
+        startError = if (clearedStartError) null else decoded.startError,
+        failedStartSuperseded = if (clearedStartError) null else decoded.failedStartSuperseded,
+        phase = when {
+            cancelled -> CoreTaskPhase.Cancelled
+            closed -> CoreTaskPhase.Done
+            clearedStartError && decoded.phase == CoreTaskPhase.NeedsYou && decoded.needs?.kind == CoreTaskNeedsKind.Retry ->
+                CoreTaskPhase.Idle
+            else -> decoded.phase
+        },
+        needs = if (closed || (clearedStartError && decoded.needs?.kind == CoreTaskNeedsKind.Retry)) null else decoded.needs,
+        view = nextView,
     )
 }
 

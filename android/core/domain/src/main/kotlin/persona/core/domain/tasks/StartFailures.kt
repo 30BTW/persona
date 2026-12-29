@@ -4,6 +4,7 @@ import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
 import persona.core.contracts.Todo
 import persona.core.contracts.TodoAgent
+import persona.core.contracts.generated.CoreTaskPhase
 import persona.core.contracts.generated.TodoLineKey
 import persona.core.contracts.generated.TodoPhase
 import persona.core.contracts.generated.TodoReason
@@ -26,22 +27,30 @@ fun Todo.isSupersededFailedStart(): Boolean =
 /** Raw detail and legacy reads can retain this diagnostic after a later round fails to start. */
 val Todo.hasStartFailureDiagnostic: Boolean get() = !startError.isNullOrBlank()
 
+private fun Todo.isCompletedNonFailed(): Boolean {
+    val summary = view
+    if (summary?.phase == TodoPhase.Done && summary.reason != TodoReason.FailedStart) return true
+    if (summary == null && (phase == CoreTaskPhase.Done || phase == CoreTaskPhase.Cancelled)) return true
+    return doneAt != null && doneBy in setOf("review", "auto", "user")
+}
+
 /**
  * Whether the first Agent never started, rather than a follow-up launch failing after a valid earlier round.
  * Explicit failed-start signals win; authoritative supersession and cancellation never become Retry work.
  */
 fun Todo.failedToStart(sessionLookup: ((SessionKey) -> Session?)? = null): Boolean {
-    if (isSupersededFailedStart() || isCancelled) return false
+    if (isSupersededFailedStart() || isCancelled || isCompletedNonFailed()) return false
     if (failedStartSuperseded == false) return true
-    if (hasStartFailureDiagnostic && view?.reason == TodoReason.FailedStart) return true
-    val priorRound = hasPriorAgentRound(sessionLookup) || view?.phase == TodoPhase.Ready ||
-        view?.reason in setOf(TodoReason.FinishedUnseen, TodoReason.FinishedRecent, TodoReason.FinishedSeen)
+    val summary = view
+    if (hasStartFailureDiagnostic && summary?.reason == TodoReason.FailedStart) return true
+    val priorRound = hasPriorAgentRound(sessionLookup) || summary?.phase == TodoPhase.Ready ||
+        summary?.reason in setOf(TodoReason.FinishedUnseen, TodoReason.FinishedRecent, TodoReason.FinishedSeen)
     return hasStartFailureDiagnostic && !priorRound
 }
 
 /** A retained diagnostic for a later launch failure, kept available without replacing the prior task state. */
 fun Todo.hasFollowUpStartDiagnostic(sessionLookup: ((SessionKey) -> Session?)? = null): Boolean =
-    hasStartFailureDiagnostic && !failedToStart(sessionLookup) && !isSupersededFailedStart() && !isCancelled
+    hasStartFailureDiagnostic && !failedToStart(sessionLookup) && !isSupersededFailedStart() && !isCancelled && !isCompletedNonFailed()
 
 /** FailTodo's stored done_at is not completion while an earlier round remains open after a follow-up failure. */
 fun Todo.effectiveDoneAt(sessionLookup: ((SessionKey) -> Session?)? = null): String? =
@@ -49,7 +58,7 @@ fun Todo.effectiveDoneAt(sessionLookup: ((SessionKey) -> Session?)? = null): Str
 
 /** Shared closed-history boundary for triage, counts, related rows, and the history cursor. */
 fun Todo.isClosedForHistory(sessionLookup: ((SessionKey) -> Session?)? = null): Boolean {
-    if (isSupersededFailedStart()) return true
+    if (isSupersededFailedStart() || isCompletedNonFailed()) return true
     if (doneAt == null) return false
     if (isCancelled || doneBy == "reported") return true
     return !hasStartFailureDiagnostic && !failedToStart(sessionLookup)

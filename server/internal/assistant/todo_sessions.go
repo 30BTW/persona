@@ -228,24 +228,20 @@ func (s *Service) writeDelayedDoneCreation(ctx context.Context, todoID, machine 
 	if err != nil || !inserted {
 		return false, err
 	}
+	recoveredFailed := false
 	s.todos.mu.Lock()
-	defer s.todos.unlockMutated(append(released, todoID)...)
 	for _, oid := range released {
-		other := s.todos.todos[oid]
-		if other == nil {
-			continue
-		}
-		for i := range other.Agents {
-			a := &other.Agents[i]
-			if a.MachineID == machine && a.SessionID == c.SessionID && a.ReleasedAt == nil {
-				a.ReleasedAt = &linkedAt
-				other.UpdatedAt = linkedAt
+		if other := s.todos.todos[oid]; other != nil {
+			for i := range other.Agents {
+				if a := &other.Agents[i]; a.MachineID == machine && a.SessionID == c.SessionID && a.ReleasedAt == nil {
+					a.ReleasedAt, other.UpdatedAt = &linkedAt, linkedAt
+				}
 			}
 		}
 	}
-	target := s.todos.todos[todoID]
-	if target != nil {
+	if target := s.todos.todos[todoID]; target != nil {
 		if startError == "" && target.failedStart() {
+			recoveredFailed = true
 			s.todos.applyStartFailureLocked(target, nil, "", linkedAt, target.StateRevision+1)
 			s.todos.activeBySession[[2]string{machine, c.SessionID}] = todoID
 		}
@@ -259,6 +255,10 @@ func (s *Service) writeDelayedDoneCreation(ctx context.Context, todoID, machine 
 				Cwd: c.Cwd, Agent: c.Agent, StartError: startError, Source: "assistant_start", Via: todoID})
 			target.UpdatedAt = linkedAt
 		}
+	}
+	s.todos.unlockMutated(append(released, todoID)...)
+	if recoveredFailed {
+		s.resolveCard(taskFailedCardID(todoID))
 	}
 	return true, nil
 }
