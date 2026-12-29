@@ -18,53 +18,45 @@ func DefaultDispatchReadOnlyRules() []proto.ReadOnlyCLIRule {
 	}
 }
 
-// MatchDispatchReadonlyPolicy checks a parsed invocation against operator prefixes, structured CLI rules,
-// and built-in read-only defaults.
-func MatchDispatchReadonlyPolicy(policy proto.CommandGatePolicy, cmd string, args []string) (matched, allowed bool) {
+// MatchDispatchReadonlyPolicy checks operator prefixes, structured rules and built-in defaults.
+// A matched denial prevents fallback to another read classifier.
+func MatchDispatchReadonlyPolicy(policy proto.CommandGatePolicy, cmd string, args []string, lookPath func(string) (string, error)) (matched, allowed bool) {
 	rules := make([]proto.ReadOnlyCLIRule, 0, len(policy.ReadOnlyCLIPrefixes)+len(policy.ReadOnlyCLIRules)+2)
 	for _, prefix := range policy.ReadOnlyCLIPrefixes {
 		rules = append(rules, proto.ReadOnlyCLIRule{Prefix: prefix})
 	}
 	rules = append(rules, policy.ReadOnlyCLIRules...)
 	rules = append(rules, DefaultDispatchReadOnlyRules()...)
-	return MatchDispatchReadonlyRules(rules, cmd, args)
+	return MatchDispatchReadonlyRules(rules, cmd, args, lookPath)
 }
 
-// MatchDispatchReadonlyPrefix checks a parsed invocation against validated
-// prefixes (and built-in defaults). A matching denial prevents fallback to another read classifier.
-func MatchDispatchReadonlyPrefix(prefixes [][]string, cmd string, args []string) (matched, allowed bool) {
-	rules := make([]proto.ReadOnlyCLIRule, 0, len(prefixes)+2)
-	for _, prefix := range prefixes {
-		rules = append(rules, proto.ReadOnlyCLIRule{Prefix: prefix})
+// MatchDispatchReadonlyRules verifies the executable of both the optional env wrapper and the command it runs.
+func MatchDispatchReadonlyRules(rules []proto.ReadOnlyCLIRule, cmd string, args []string, lookPath func(string) (string, error)) (matched, allowed bool) {
+	cmd = dispatchExecName(cmd, lookPath)
+	var unsafeEnv bool
+	if cmd == "env" {
+		cmd, args, unsafeEnv = unwrapReadonlyEnvPrefix(args)
+		cmd = dispatchExecName(cmd, lookPath)
 	}
-	rules = append(rules, DefaultDispatchReadOnlyRules()...)
-	return MatchDispatchReadonlyRules(rules, cmd, args)
-}
-
-// MatchDispatchReadonlyRules evaluates structured read-only CLI rules, unwrapping benign `env KEY=VAL` prefixes,
-// normalizing clean absolute binary paths to verified basenames, blocking write flags, and enforcing required flags.
-func MatchDispatchReadonlyRules(rules []proto.ReadOnlyCLIRule, cmd string, args []string) (matched, allowed bool) {
-	effCmd, effArgs, unsafeEnv := unwrapReadonlyEnvPrefix(cmd, args)
-	normCmd, ok := normalizeDispatchExecName(effCmd)
-	if !ok {
+	if cmd == "" {
 		return false, false
 	}
 	for _, rule := range rules {
 		prefix := rule.Prefix
-		if len(prefix) == 0 || normCmd != prefix[0] || len(effArgs) < len(prefix)-1 || !slices.Equal(effArgs[:len(prefix)-1], prefix[1:]) {
+		if len(prefix) == 0 || cmd != prefix[0] || len(args) < len(prefix)-1 || !slices.Equal(args[:len(prefix)-1], prefix[1:]) {
 			continue
 		}
 		if unsafeEnv {
 			return true, false
 		}
-		for i, arg := range effArgs {
+		for i, arg := range args {
 			// The shell parser permits some globs for built-in readers that
 			// check each expanded path. A custom CLI has no such proof.
-			if strings.ContainsRune(arg, '*') || readonlycmd.HasProtectedPathArgument(arg) || dispatchReadonlyWriteFlag(arg, effArgs[i+1:]) {
+			if strings.ContainsRune(arg, '*') || readonlycmd.HasProtectedPathArgument(arg) || dispatchReadonlyWriteFlag(arg, args[i+1:]) {
 				return true, false
 			}
 		}
-		if !hasRequiredReadonlyFlags(effArgs[len(prefix)-1:], rule.RequiredFlags) {
+		if !hasRequiredReadonlyFlags(args[len(prefix)-1:], rule.RequiredFlags) {
 			return true, false
 		}
 		return true, true
@@ -72,49 +64,45 @@ func MatchDispatchReadonlyRules(rules []proto.ReadOnlyCLIRule, cmd string, args 
 	return false, false
 }
 
-// normalizeDispatchExecName returns a bare command name directly or normalizes a clean absolute path
-// (such as a verified PATH binary /abs/path/to/yct-developer) to its bare basename, rejecting relative paths.
-func normalizeDispatchExecName(cmd string) (string, bool) {
-	if shellread.BareName(cmd) {
-		return cmd, true
+// An absolute command must name the exact PATH entry, including when that entry is a symlink.
+func dispatchExecName(cmd string, lookPath func(string) (string, error)) string {
+	if !shellread.DispatchCommandWord(cmd) {
+		return ""
 	}
-	if !strings.HasPrefix(cmd, "/") || strings.ContainsRune(cmd, '\\') || strings.Contains(cmd, "..") {
-		return "", false
+	if !path.IsAbs(cmd) {
+		return cmd
 	}
-	cleaned := path.Clean(cmd)
-	if cleaned != cmd {
-		return "", false
+	name := path.Base(cmd)
+	if found, err := lookPath(name); err != nil || found != cmd {
+		return ""
 	}
-	base := path.Base(cleaned)
-	if !shellread.BareName(base) {
-		return "", false
-	}
-	return base, true
+	return name
 }
 
-// unwrapReadonlyEnvPrefix strips leading benign `env KEY=VAL` tokens before cmd/args.
-// Unsafe flags (-i/-S/-u), privileged env overrides (LD_*/PATH/PERSONA_*), or protected paths flag unsafeEnv.
-func unwrapReadonlyEnvPrefix(cmd string, args []string) (effCmd string, effArgs []string, unsafeEnv bool) {
-	base, ok := normalizeDispatchExecName(cmd)
-	if !ok || base != "env" {
-		return cmd, args, false
+func readonlyEnvName(name string) bool {
+	switch name {
+	case "LANG", "TZ", "NO_COLOR", "TERM",
+		"LC_ALL", "LC_CTYPE", "LC_COLLATE", "LC_MESSAGES", "LC_NUMERIC", "LC_MONETARY", "LC_TIME",
+		"LC_ADDRESS", "LC_IDENTIFICATION", "LC_MEASUREMENT", "LC_NAME", "LC_PAPER", "LC_TELEPHONE":
+		return true
 	}
-	i := 0
-	for i < len(args) {
-		arg := args[i]
+	return false
+}
+
+// Keep looking for the command after an unsafe option or assignment so a matching rule denies it.
+func unwrapReadonlyEnvPrefix(args []string) (cmd string, rest []string, unsafeEnv bool) {
+	for i, arg := range args {
 		if strings.HasPrefix(arg, "-") {
 			unsafeEnv = true
-			i++
 			continue
 		}
-		if k, v, hasEq := strings.Cut(arg, "="); hasEq {
-			if !proto.ValidToolEnvName(k) || strings.ContainsRune(v, '*') || strings.ContainsAny(v, "\x00\r\n") || readonlycmd.HasProtectedPathArgument(v) {
-				unsafeEnv = true
-			}
-			i++
-			continue
+		k, v, hasEq := strings.Cut(arg, "=")
+		if !hasEq {
+			return arg, args[i+1:], unsafeEnv
 		}
-		return args[i], args[i+1:], unsafeEnv
+		if !readonlyEnvName(k) || strings.ContainsAny(v, "*\x00\r\n") || readonlycmd.HasProtectedPathArgument(v) {
+			unsafeEnv = true
+		}
 	}
 	return "", nil, true
 }

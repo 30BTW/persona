@@ -28,7 +28,7 @@ func TestMatchDispatchReadonlyRulesRejectsRequiredFlagOverrides(t *testing.T) {
 	}
 	for _, tc := range denied {
 		t.Run("deny_"+tc.name, func(t *testing.T) {
-			matched, allowed := MatchDispatchReadonlyRules(rules, "post", tc.args)
+			matched, allowed := MatchDispatchReadonlyRules(rules, "post", tc.args, dispatchTestLookPath)
 			if !matched || allowed {
 				t.Errorf("MatchDispatchReadonlyRules(post %v) = (matched=%v, allowed=%v), want (true, false)", tc.args, matched, allowed)
 			}
@@ -42,7 +42,7 @@ func TestMatchDispatchReadonlyRulesRejectsRequiredFlagOverrides(t *testing.T) {
 		{"--no-state", "--format=json", "--skip-exec"},
 	}
 	for _, args := range allowed {
-		matched, ok := MatchDispatchReadonlyRules(rules, "post", args)
+		matched, ok := MatchDispatchReadonlyRules(rules, "post", args, dispatchTestLookPath)
 		if !matched || !ok {
 			t.Errorf("MatchDispatchReadonlyRules(post %v) = (matched=%v, allowed=%v), want (true, true)", args, matched, ok)
 		}
@@ -82,7 +82,7 @@ func TestRapidRequiredReadonlyFlagsCannotBeDisabledOrNegated(t *testing.T) {
 			tokens[i], tokens[j] = tokens[j], tokens[i]
 		}
 		args := append([]string{"run"}, tokens...)
-		matched, allowed := MatchDispatchReadonlyRules(rules, "demo-cli", args)
+		matched, allowed := MatchDispatchReadonlyRules(rules, "demo-cli", args, dispatchTestLookPath)
 		if !matched {
 			t.Fatalf("rule did not match args=%q", strings.Join(args, " "))
 		}

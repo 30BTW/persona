@@ -2,14 +2,25 @@ package secgate
 
 import (
 	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/proto"
+	"pgregory.net/rapid"
 )
+
+func dispatchTestLookPath(name string) (string, error) {
+	return "/abs/path/to/" + name, nil
+}
 
 func TestMatchDispatchReadonlyPrefix(t *testing.T) {
 	prefixes := [][]string{{"demo-cli", "catalog", "list"}, {"opsctl"}, {"demo-cli", "show", ".env"}, {"demo-cli", "dump", "--write"}}
+	policy := proto.CommandGatePolicy{ReadOnlyCLIPrefixes: prefixes}
 	for _, tc := range []struct {
 		line    string
 		matched bool
@@ -29,12 +40,12 @@ func TestMatchDispatchReadonlyPrefix(t *testing.T) {
 	} {
 		t.Run(tc.line, func(t *testing.T) {
 			words := strings.Fields(tc.line)
-			if matched, allowed := MatchDispatchReadonlyPrefix(prefixes, words[0], words[1:]); matched != tc.matched || allowed != tc.allowed {
+			if matched, allowed := MatchDispatchReadonlyPolicy(policy, words[0], words[1:], dispatchTestLookPath); matched != tc.matched || allowed != tc.allowed {
 				t.Errorf("matched=%v allowed=%v, want %v %v", matched, allowed, tc.matched, tc.allowed)
 			}
 		})
 	}
-	if matched, allowed := MatchDispatchReadonlyPrefix(nil, "demo-cli", []string{"catalog", "list"}); matched || allowed {
+	if matched, allowed := MatchDispatchReadonlyPolicy(proto.CommandGatePolicy{}, "demo-cli", []string{"catalog", "list"}, dispatchTestLookPath); matched || allowed {
 		t.Fatal("empty allowlist matched a command")
 	}
 }
@@ -55,11 +66,11 @@ func TestMatchDispatchReadonlyPrefixHardening(t *testing.T) {
 			allowed: true,
 		},
 		{
-			name:    "absolute PATH binary basename normalized",
-			cmd:     "/abs/path/to/yct-developer",
+			name:    "absolute path outside PATH rejected",
+			cmd:     "/other/yct-developer",
 			args:    []string{"review", "--output", "json"},
-			matched: true,
-			allowed: true,
+			matched: false,
+			allowed: false,
 		},
 		{
 			name:    "relative path still rejected",
@@ -118,11 +129,11 @@ func TestMatchDispatchReadonlyPrefixHardening(t *testing.T) {
 			allowed: false,
 		},
 		{
-			name:    "benign env prefix unwrapped for normalized abs binary",
+			name:    "tool binary override denied even for the verified path",
 			cmd:     "env",
 			args:    []string{"LANG=C", "YCT_DEVELOPER_BIN=/abs/path/to/yct-developer", "/abs/path/to/yct-developer", "review"},
 			matched: true,
-			allowed: true,
+			allowed: false,
 		},
 		{
 			name:    "dangerous env LD_PRELOAD denied",
@@ -168,8 +179,8 @@ func TestMatchDispatchReadonlyPrefixHardening(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if matched, allowed := MatchDispatchReadonlyPrefix(nil, tc.cmd, tc.args); matched != tc.matched || allowed != tc.allowed {
-				t.Errorf("MatchDispatchReadonlyPrefix(nil, %q, %v) = (%v, %v), want (%v, %v)", tc.cmd, tc.args, matched, allowed, tc.matched, tc.allowed)
+			if matched, allowed := MatchDispatchReadonlyPolicy(proto.CommandGatePolicy{}, tc.cmd, tc.args, dispatchTestLookPath); matched != tc.matched || allowed != tc.allowed {
+				t.Errorf("matched=%v allowed=%v, want %v %v", matched, allowed, tc.matched, tc.allowed)
 			}
 		})
 	}
@@ -178,15 +189,15 @@ func TestMatchDispatchReadonlyPrefixHardening(t *testing.T) {
 func TestEvaluateReadonlyBashDispatchAbsPathAndEnvUnwrap(t *testing.T) {
 	cwd := t.TempDir()
 	ext := func(cmd string, args []string, _ string) (bool, bool) {
-		return MatchDispatchReadonlyPolicy(proto.CommandGatePolicy{}, cmd, args)
+		return MatchDispatchReadonlyPolicy(proto.CommandGatePolicy{}, cmd, args, dispatchTestLookPath)
 	}
 	for _, tc := range []struct {
 		command string
 		allowed bool
 	}{
 		{"yct-developer review", true},
-		{"/abs/path/to/yct-developer review --format=json", true},
-		{"env LANG=C YCT_DEVELOPER_BIN=/abs/path/to/yct-developer /abs/path/to/yct-developer review", true},
+		{"/other/yct-developer review --format=json", false},
+		{"env LANG=C YCT_DEVELOPER_BIN=/abs/path/to/yct-developer /abs/path/to/yct-developer review", false},
 		{"post --skip-exec --no-state", true},
 		{"post --skip-exec", false},
 		{"./yct-developer review", false},
@@ -204,8 +215,103 @@ func TestEvaluateReadonlyBashDispatchAbsPathAndEnvUnwrap(t *testing.T) {
 	}
 }
 
+func TestDispatchReadonlyCLIIdentity(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("dispatch accepts POSIX absolute paths")
+	}
+	cwd, bin, other := t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("PATH", bin)
+	executable := func(dir, name string) string {
+		t.Helper()
+		file := filepath.Join(dir, name)
+		if err := os.WriteFile(file, nil, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return file
+	}
+	installed := executable(bin, "yct-developer")
+	shadow := executable(cwd, "yct-developer")
+	missing := executable(cwd, "post")
+	wrapper, fakeWrapper := executable(bin, "env"), executable(cwd, "env")
+	link := filepath.Join(other, "yct-developer")
+	if err := os.Symlink(shadow, link); err != nil {
+		t.Fatal(err)
+	}
+	target := executable(other, "demo-cli")
+	installedLink := filepath.Join(bin, "demo-cli")
+	if err := os.Symlink(target, installedLink); err != nil {
+		t.Fatal(err)
+	}
+	policy := proto.CommandGatePolicy{
+		ReadOnlyCLIPrefixes: [][]string{{"opsctl", "show"}},
+		ReadOnlyCLIRules:    []proto.ReadOnlyCLIRule{{Prefix: []string{"demo-cli", "list"}, RequiredFlags: []string{"--dry-run"}}},
+	}
+	classify := func(cmd string, args []string, _ string) (bool, bool) {
+		return MatchDispatchReadonlyPolicy(policy, cmd, args, exec.LookPath)
+	}
+	lookup := func() (string, bool, bool) { return cwd, true, true }
+	for _, tc := range []struct {
+		command string
+		allowed bool
+	}{
+		{installed + " review --format=json", true},
+		{shadow + " review", false},
+		{link + " review", false},
+		{installedLink + " list --dry-run", true},
+		{target + " list --dry-run", false},
+		{missing + " --skip-exec --no-state", false},
+		{wrapper + " LANG=C " + installed + " review", true},
+		{fakeWrapper + " LANG=C yct-developer review", false},
+		{"env LANG=C " + shadow + " review", false},
+		{"env LANG=C LC_ALL=C LC_TIME=C TZ=UTC NO_COLOR=1 TERM=dumb yct-developer review", true},
+		{"env PYTHONPATH=lib yct-developer review", false},
+		{"env NODE_PATH=lib yct-developer review", false},
+		{"env GIT_CONFIG_COUNT=1 post --skip-exec --no-state", false},
+		{"env GIT_CONFIG_GLOBAL=config opsctl show", false},
+		{"env LANG=C YCT_DEVELOPER_BIN=other yct-developer review", false},
+		{"env DEMO_BIN=other demo-cli list --dry-run", false},
+		{"env LC_TOOL_BIN=other opsctl show", false},
+		{"env UNKNOWN=1 opsctl show", false},
+		{"env LANG=.env opsctl show", false},
+		{"opsctl show", true},
+		{"demo-cli list --dry-run", true},
+		{"demo-cli list", false},
+		{"demo-cli list --dry-run --write", false},
+	} {
+		t.Run(tc.command, func(t *testing.T) {
+			raw, _ := json.Marshal(map[string]string{"command": tc.command})
+			v, enforced := EvaluateDispatchReadonly("PreToolUse", "s1", "Bash", "", raw, cwd, false, false, lookup, nil, classify)
+			if !enforced || v.Allowed != tc.allowed {
+				t.Errorf("PreToolUse enforced=%v verdict=%+v, want allowed=%v", enforced, v, tc.allowed)
+			}
+			if _, read, external := ReadPathsWithDispatch("Bash", raw, cwd, cwd, true, classify); read != tc.allowed || external != tc.allowed {
+				t.Errorf("PermissionRequest read=%v external=%v, want both %v", read, external, tc.allowed)
+			}
+		})
+	}
+}
+
+func TestRapidDispatchReadonlyExecutableAndEnv(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		wrapper := rapid.SampledFrom([]string{"env", "/abs/path/to/env", "/other/env"}).Draw(t, "wrapper")
+		cmd := rapid.SampledFrom([]string{"opsctl", "/abs/path/to/opsctl", "/other/opsctl", "./opsctl"}).Draw(t, "command")
+		args := rapid.SliceOfN(rapid.SampledFrom([]string{"LANG=C", "LC_MESSAGES=C", "TZ=UTC", "TERM=dumb", "NO_COLOR=1"}), 0, 4).Draw(t, "environment")
+		override := rapid.Bool().Draw(t, "override")
+		if override {
+			key := rapid.StringMatching(`[A-Z]{1,12}_BIN`).Draw(t, "key")
+			args = slices.Insert(args, rapid.IntRange(0, len(args)).Draw(t, "position"), key+"=other")
+		}
+		policy := proto.CommandGatePolicy{ReadOnlyCLIPrefixes: [][]string{{"opsctl", "show"}}}
+		_, allowed := MatchDispatchReadonlyPolicy(policy, wrapper, append(args, cmd, "show"), dispatchTestLookPath)
+		want := wrapper != "/other/env" && (cmd == "opsctl" || cmd == "/abs/path/to/opsctl") && !override
+		if allowed != want {
+			t.Fatalf("%s %v %s show allowed=%v, want %v", wrapper, args, cmd, allowed, want)
+		}
+	})
+}
+
 func TestMatchDispatchReadonlyPrefixChecksArguments(t *testing.T) {
-	prefixes := [][]string{{"demo-cli", "list"}}
+	policy := proto.CommandGatePolicy{ReadOnlyCLIPrefixes: [][]string{{"demo-cli", "list"}}}
 	for _, tc := range []struct {
 		args    string
 		allowed bool
@@ -226,7 +332,7 @@ func TestMatchDispatchReadonlyPrefixChecksArguments(t *testing.T) {
 	} {
 		t.Run(tc.args, func(t *testing.T) {
 			args := append([]string{"list"}, strings.Fields(tc.args)...)
-			if matched, allowed := MatchDispatchReadonlyPrefix(prefixes, "demo-cli", args); !matched || allowed != tc.allowed {
+			if matched, allowed := MatchDispatchReadonlyPolicy(policy, "demo-cli", args, dispatchTestLookPath); !matched || allowed != tc.allowed {
 				t.Errorf("matched=%v allowed=%v, want true %v", matched, allowed, tc.allowed)
 			}
 		})
