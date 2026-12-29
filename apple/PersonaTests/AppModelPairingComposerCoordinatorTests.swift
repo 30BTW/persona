@@ -100,6 +100,12 @@ struct AppModelPairingComposerCoordinatorTests {
         #expect(!defaults.setPref("chats", for: .appTab))
         #expect(defaults.pref(.appTab) == "chats")
 
+        // Empty string writes distinguish "explicitly chose New Chat" ("") from "never chosen" (nil).
+        #expect(defaults.pref(.assistantCurrent) == nil)
+        #expect(defaults.setPref("", for: .assistantCurrent))
+        #expect(defaults.pref(.assistantCurrent) == "")
+        #expect(!defaults.setPref("", for: .assistantCurrent))
+
         #expect(defaults.setPref(["g1": true], for: .manualReadByGroup))
         #expect(!defaults.setPref(["g1": true], for: .manualReadByGroup))
         #expect(defaults.pref(.manualReadByGroup) == ["g1": true])

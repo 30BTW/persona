@@ -8,14 +8,11 @@ import UserNotifications
 
 // MARK: - AppModel & HubPairing PrefKey definitions
 
-nonisolated extension PrefKey where Value == String {
-    static let appTab = PrefKey<String>("app.tab", default: "")
-    static let assistantCurrent = PrefKey<String>("assistant.current", default: "")
-    static let hubGroup = PrefKey<String>("hub.group", default: "")
-}
-
 nonisolated extension PrefKey where Value == String? {
+    static let appTab = PrefKey<String?>("app.tab")
+    static let assistantCurrent = PrefKey<String?>("assistant.current")
     static let devOpenChat = PrefKey<String?>("dev.openChat")
+    static let hubGroup = PrefKey<String?>("hub.group")
 }
 
 extension PrefKey where Value == Bool {
