@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/wire"
@@ -20,6 +21,27 @@ const (
 	uiCreatePrefix    = "ui-create:"
 	maxDraftIDBytes   = maxRequestIDBytes - len(uiCreatePrefix)
 	maxDraftTextBytes = 5000
+	// minSegmentedUIVersion, minEmptyUIVersion and minCodeUIVersion are the
+	// first UI versions that know the segmented, empty and code components.
+	minSegmentedUIVersion = 2
+	minEmptyUIVersion     = 3
+	minCodeUIVersion      = 4
+	// statusAllValue is the non-empty sentinel for the all-documents segmented
+	// choice, because the wire omits an empty segmented value.
+	statusAllValue           = "__all__"
+	statusFilterActionPrefix = "status-filter:"
+	// minActionValuesUIVersion is the first UI version whose app sends
+	// Action.Values; older apps get the value in a colon-suffixed action ID.
+	minActionValuesUIVersion = 4
+	moreActionPrefix         = "more:"
+	detailActionPrefix       = "detail:"
+	createActionPrefix       = "create:"
+	// maxMarkdownBytes and maxMarkdownRunes bound the Markdown export in both
+	// bytes and characters; wire.StringMost is 2000.
+	maxMarkdownBytes      = 2000
+	maxMarkdownRunes      = 2000
+	maxMarkdownTitleRunes = 200
+	maxMarkdownTitleBytes = 400
 )
 
 type pageState struct {
@@ -31,6 +53,19 @@ type pageState struct {
 	Title        string `json:"t,omitempty"`
 	Text         string `json:"b,omitempty"`
 	DraftID      string `json:"d,omitempty"`
+	Status       string `json:"s,omitempty"`
+	ShowMarkdown bool   `json:"x,omitempty"`
+}
+
+func parseStatusFilter(raw string) (string, bool) {
+	switch raw {
+	case "all", statusAllValue:
+		return "", true
+	case "published", "draft":
+		return raw, true
+	default:
+		return "", false
+	}
 }
 
 func validDraftID(id string) bool {
@@ -67,6 +102,7 @@ func readState(r *ext.UIRequest) (pageState, error) {
 		len([]rune(st.Title)) > 150 ||
 		len(st.Text) > 11000 ||
 		(st.DraftID != "" && !validDraftID(st.DraftID)) ||
+		!validStatusFilter(st.Status) ||
 		len(encodePageState(st)) > wire.StateMost {
 		return pageState{}, errors.New("invalid page state")
 	}
@@ -86,24 +122,83 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 	if err != nil {
 		return nil, err
 	}
+	if strings.HasPrefix(r.Action, moreActionPrefix) {
+		offset, err := parsePositiveOffset(strings.TrimPrefix(r.Action, moreActionPrefix))
+		if err != nil {
+			return nil, errors.New("invalid next page")
+		}
+		st.Offset = offset
+		st.ShowMarkdown = false
+		v, err := a.page(ctx, r, st)
+		return &wire.ActionResult{View: v}, err
+	}
+	if strings.HasPrefix(r.Action, detailActionPrefix) {
+		id := strings.TrimPrefix(r.Action, detailActionPrefix)
+		if !validDocumentID(id) {
+			return nil, errors.New("invalid document ID")
+		}
+		st.Mode, st.DocumentID, st.ShowMarkdown = "detail", id, false
+		v, err := a.page(ctx, r, st)
+		return &wire.ActionResult{View: v}, err
+	}
+	if strings.HasPrefix(r.Action, createActionPrefix) {
+		colID := strings.TrimPrefix(r.Action, createActionPrefix)
+		if colID != "personal" && !uuidPattern.MatchString(colID) {
+			return nil, errors.New("invalid collection ID")
+		}
+		st = pageState{Mode: "create", CollectionID: colID, DraftID: randomID()}
+		v, err := a.page(ctx, r, st)
+		return &wire.ActionResult{View: v}, err
+	}
+	if r.Action == "status-filter" || strings.HasPrefix(r.Action, statusFilterActionPrefix) {
+		if st.Mode != "" {
+			return nil, errors.New("status filter is only available in the search results view")
+		}
+		raw := r.Values["status"]
+		if r.Action != "status-filter" {
+			raw = strings.TrimPrefix(r.Action, statusFilterActionPrefix)
+		}
+		filter, ok := parseStatusFilter(raw)
+		if !ok {
+			return nil, errors.New("invalid status filter")
+		}
+		st.Status = filter
+		v, err := a.page(ctx, r, st)
+		return &wire.ActionResult{View: v}, err
+	}
+	if r.Action == "clear-status-filter" {
+		if st.Mode != "" {
+			return nil, errors.New("status filter is only available in the search results view")
+		}
+		st.Status = ""
+		v, err := a.page(ctx, r, st)
+		return &wire.ActionResult{View: v}, err
+	}
 	switch r.Action {
 	case "search":
-		st = pageState{Query: strings.TrimSpace(clipText(r.Values["q"], maxQueryChars))}
+		st = pageState{Query: strings.TrimSpace(clipText(r.Values["q"], maxQueryChars)), Status: st.Status}
 	case "more":
 		offset, err := parsePositiveOffset(r.Values["offset"])
 		if err != nil {
 			return nil, errors.New("invalid next page")
 		}
 		st.Offset = offset
+		st.ShowMarkdown = false
 	case "detail":
 		if !validDocumentID(r.Values["id"]) {
 			return nil, errors.New("invalid document ID")
 		}
-		st.Mode, st.DocumentID = "detail", r.Values["id"]
+		st.Mode, st.DocumentID, st.ShowMarkdown = "detail", r.Values["id"], false
 	case "back":
-		st.Mode, st.DocumentID = "", ""
+		st.Mode, st.DocumentID, st.ShowMarkdown = "", "", false
+	case "markdown":
+		if st.Mode != "detail" || !validDocumentID(st.DocumentID) {
+			return nil, errors.New("document is required")
+		}
+		st.ShowMarkdown = !st.ShowMarkdown
 	case "collections":
-		st = pageState{Mode: "collections"}
+		st.Mode, st.DocumentID, st.ShowMarkdown = "collections", "", false
+		st.Title, st.Text, st.DraftID, st.CollectionID = "", "", "", ""
 	case "create":
 		if st.Mode != "review-create" {
 			colID := r.Values["collection_id"]
@@ -162,23 +257,67 @@ func documentKey(id string) string {
 }
 
 func documentTitle(item document) string {
+	return documentTitleFor(item, textsFor("en"))
+}
+
+func documentTitleFor(item document, t *texts) string {
 	for _, candidate := range []string{item.Title, item.ID} {
-		if s := sanitizeSingleLine(candidate); s != "" {
+		if s := cleanSingleLine(candidate); s != "" {
 			return s
 		}
 	}
-	return "Document"
+	if t == nil {
+		t = textsFor("en")
+	}
+	return t.untitledDocument
+}
+
+// encodeListState writes the list page state within wire.StateMost, dropping
+// non-list fields first so an oversized state never rides on a view.
+func encodeListState(st pageState) string {
+	if raw := encodePageState(st); raw != "" && len(raw) <= wire.StateMost {
+		return raw
+	}
+	clean := pageState{Query: st.Query, Offset: st.Offset, Status: st.Status}
+	if raw := encodePageState(clean); raw != "" && len(raw) <= wire.StateMost {
+		return raw
+	}
+	return encodePageState(pageState{})
+}
+
+// encodeCollectionsState writes the collections page state within
+// wire.StateMost, degrading from the full state to the collections mode with
+// its status and then to the collections mode alone.
+func encodeCollectionsState(st pageState) string {
+	if raw := encodePageState(st); raw != "" && len(raw) <= wire.StateMost {
+		return raw
+	}
+	clean := pageState{Mode: "collections", Status: st.Status}
+	if raw := encodePageState(clean); raw != "" && len(raw) <= wire.StateMost {
+		return raw
+	}
+	return encodePageState(pageState{Mode: "collections"})
+}
+
+type resultScan struct {
+	Results      []searchResult
+	Next         int
+	More         bool
+	HasUnscanned bool
+	Truncated    bool
 }
 
 // collectResults reads the batches from the start through the one at offset so that Load more answers the whole list,
 // longer. It stops at maxViewRecords to keep the view within the SDK's component limit, and reports whether another
-// batch can be loaded and where it starts.
-func (a *app) collectResults(ctx context.Context, c *client, query string, offset int) ([]searchResult, int, bool, error) {
+// batch can be loaded, where it starts, whether unscanned server pages remain and whether the loaded set was capped.
+func (a *app) collectResults(ctx context.Context, c *client, query string, offset int) (resultScan, error) {
 	var out []searchResult
 	seenIDs := map[string]bool{}
 	seenOffsets := map[int]bool{}
 	next, more, pages := 0, false, 0
-	for pos := 0; len(out) < maxViewRecords && pages < maxViewPages; pos = next {
+	droppedInPage := false
+	pos := 0
+	for len(out) < maxViewRecords && pages < maxViewPages {
 		if seenOffsets[pos] {
 			more = false
 			break
@@ -187,27 +326,36 @@ func (a *app) collectResults(ctx context.Context, c *client, query string, offse
 		pages++
 		page, err := c.search(ctx, query, pos)
 		if err != nil {
-			return nil, 0, false, err
+			return resultScan{}, err
 		}
 		for _, result := range page.Data {
 			item := result.Document
-			if !validDocumentID(item.ID) || sanitizeSingleLine(item.Title) == "" || item.ArchivedAt != "" || item.DeletedAt != "" || seenIDs[item.ID] {
+			if !validDocumentID(item.ID) || cleanSingleLine(item.Title) == "" || item.ArchivedAt != "" || item.DeletedAt != "" || seenIDs[item.ID] {
 				continue
+			}
+			if len(out) >= maxViewRecords {
+				droppedInPage = true
+				break
 			}
 			seenIDs[item.ID] = true
 			out = append(out, result)
-			if len(out) >= maxViewRecords {
-				break
-			}
 		}
 		if next, more, err = nextOffset(page.Pagination, pos); err != nil {
-			return nil, 0, false, err
+			return resultScan{}, err
 		}
-		if !more || pos >= offset {
+		if len(out) >= maxViewRecords || pages >= maxViewPages || !more || pos >= offset {
 			break
 		}
+		pos = next
 	}
-	return out, next, more && len(out) < maxViewRecords && pages < maxViewPages && !seenOffsets[next], nil
+	hasUnscanned := more || droppedInPage
+	return resultScan{
+		Results:      out,
+		Next:         next,
+		More:         more && len(out) < maxViewRecords && pages < maxViewPages && !seenOffsets[next],
+		HasUnscanned: hasUnscanned,
+		Truncated:    hasUnscanned && (len(out) >= maxViewRecords || pages >= maxViewPages),
+	}, nil
 }
 
 func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.View, error) {
@@ -217,11 +365,12 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	t := textsFor(r.Locale)
 	c, _, _ := a.snapshot()
 	if c == nil || c.base == "" || c.token == "" || c.tokenInvalid {
-		return &wire.View{Sections: []wire.Section{{Items: []wire.Component{{Type: wire.ComponentEmpty, Title: t.missingConfig}}}}}, nil
+		return &wire.View{Sections: []wire.Section{{Items: []wire.Component{emptyComponent(r, t.missingConfig)}}}}, nil
 	}
 	if st.Mode == "create" || st.Mode == "review-create" {
 		return createView(r, st), nil
 	}
+	token := c.token
 	if st.Mode == "collections" {
 		page, err := c.collections(ctx, 0)
 		a.record(c, err)
@@ -235,19 +384,23 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 				continue
 			}
 			seenCol[item.ID] = true
-			name := sanitizeSingleLine(item.Name)
+			name := redactInline(item.Name, token)
 			if name == "" {
 				name = item.ID
 			}
-			section.Items = append(section.Items, wire.Component{Type: wire.ComponentRow, Key: "collection-" + item.ID, Title: clipText(name, 1800), Subtitle: clipText(sanitizeSingleLine(item.Permission), 200), Action: &wire.Action{ID: "create", Values: map[string]string{"collection_id": item.ID}}})
+			createAction := &wire.Action{ID: "create", Values: map[string]string{"collection_id": item.ID}}
+			if r != nil && r.UIVersion < minActionValuesUIVersion && len(createActionPrefix)+len(item.ID) <= 128 {
+				createAction.ID = createActionPrefix + item.ID
+			}
+			section.Items = append(section.Items, wire.Component{Type: wire.ComponentRow, Key: "collection-" + item.ID, Title: clipText(name, 1800), Subtitle: clipText(redactInline(item.Permission, token), 200), Action: createAction})
 			if len(section.Items) >= maxViewRecords {
 				break
 			}
 		}
 		if len(section.Items) == 0 {
-			section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.noCollections})
+			section.Items = append(section.Items, emptyComponent(r, t.noCollections))
 		}
-		return &wire.View{Title: t.collections, State: encodePageState(st), Sections: []wire.Section{section, {Items: []wire.Component{{Type: wire.ComponentButton, Title: t.personal, Action: &wire.Action{ID: "personal"}}, {Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "back"}}}}}}, nil
+		return &wire.View{Title: t.collections, State: encodeCollectionsState(st), Sections: []wire.Section{section, {Items: []wire.Component{{Type: wire.ComponentButton, Title: t.personal, Action: &wire.Action{ID: "personal"}}, {Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "back"}}}}}}, nil
 	}
 	if st.Mode == "detail" {
 		item, err := c.document(ctx, st.DocumentID)
@@ -255,42 +408,92 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		if err != nil {
 			return nil, err
 		}
-		return detailView(r, st, item), nil
+		return detailViewWithToken(r, st, item, c.token), nil
 	}
 	if st.Mode != "" {
 		return nil, errors.New("invalid knowledge view")
 	}
 	var v *wire.View
 	section := wire.Section{Title: t.results}
+	var filterSection *wire.Section
 	if st.Query == "" {
-		section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.searchHint})
-		v = &wire.View{Title: t.knowledge, State: encodePageState(st), Search: &wire.Search{Placeholder: t.search, Action: wire.Action{ID: "search"}}}
+		section.Items = append(section.Items, emptyComponent(r, t.searchHint))
+		v = &wire.View{Title: t.knowledge, State: encodeListState(st), Search: &wire.Search{Placeholder: t.search, Action: wire.Action{ID: "search"}}}
 	} else {
-		results, next, more, err := a.collectResults(ctx, c, st.Query, st.Offset)
+		scan, err := a.collectResults(ctx, c, st.Query, st.Offset)
 		a.record(c, err)
 		if err != nil {
 			return nil, err
 		}
-		for _, result := range results {
+		loaded := make([]searchResult, 0, len(scan.Results))
+		for _, result := range scan.Results {
 			item := result.Document
-			title := sanitizeSingleLine(item.Title)
+			title := redactInline(item.Title, token)
 			if !validDocumentID(item.ID) || title == "" || item.ArchivedAt != "" || item.DeletedAt != "" {
 				continue
 			}
-			section.Items = append(section.Items, wire.Component{Type: wire.ComponentRow, Key: documentKey(item.ID), Title: clipText(title, 1800), Subtitle: clipText(sanitizeSingleLine(item.UpdatedAt), 200), Action: &wire.Action{ID: "detail", Values: map[string]string{"id": item.ID}}})
-			if snippet := sanitizeSingleLine(result.Context); snippet != "" {
+			loaded = append(loaded, result)
+		}
+		loadedTotal := len(loaded)
+		matched := 0
+		for _, result := range loaded {
+			item := result.Document
+			published := documentIsPublished(item)
+			if st.Status == "published" && !published {
+				continue
+			}
+			if st.Status == "draft" && published {
+				continue
+			}
+			title := redactInline(item.Title, token)
+			rowAction := &wire.Action{ID: "detail", Values: map[string]string{"id": item.ID}}
+			if r != nil && r.UIVersion < minActionValuesUIVersion && len(detailActionPrefix)+len(item.ID) <= 128 {
+				rowAction.ID = detailActionPrefix + item.ID
+			}
+			section.Items = append(section.Items, wire.Component{Type: wire.ComponentRow, Key: documentKey(item.ID), Title: clipText(title, 1800), Subtitle: clipText(redactInline(item.UpdatedAt, token), 200), Action: rowAction})
+			if snippet := redactInline(result.Context, token); snippet != "" {
 				section.Items = append(section.Items, wire.Component{Type: wire.ComponentText, Text: clipText(snippet, 1800), Style: wire.TextStyleSecondary})
 			}
+			matched++
 		}
-		if len(section.Items) == 0 {
-			section.Items = append(section.Items, wire.Component{Type: wire.ComponentEmpty, Title: t.noDocuments})
+		if matched == 0 {
+			emptyTitle := t.noDocuments
+			if st.Status != "" {
+				if scan.HasUnscanned {
+					emptyTitle = t.noFilteredWithMore
+				} else {
+					emptyTitle = t.noFilteredDocuments
+				}
+			}
+			section.Items = append(section.Items, emptyComponent(r, emptyTitle))
 		}
-		if more {
-			section.More = &wire.More{Title: t.more, Action: wire.Action{ID: "more", Values: map[string]string{"offset": fmt.Sprint(next)}}}
+		if scan.Truncated && loadedTotal > 0 {
+			section.Footer = clipText(fmt.Sprintf(t.listTruncated, loadedTotal), 1800)
 		}
-		v = &wire.View{Title: t.knowledge, State: encodePageState(st), Search: &wire.Search{Placeholder: t.search, Value: st.Query, Action: wire.Action{ID: "search"}}}
+		if scan.More && scan.Next > 0 {
+			nextState := st
+			nextState.Offset = scan.Next
+			nextRaw := encodePageState(nextState)
+			if nextRaw != "" && len(nextRaw) <= wire.StateMost {
+				moreAction := wire.Action{ID: "more", Values: map[string]string{"offset": fmt.Sprint(scan.Next)}}
+				if r != nil && r.UIVersion < minActionValuesUIVersion {
+					moreAction.ID = moreActionPrefix + fmt.Sprint(scan.Next)
+				}
+				section.More = &wire.More{Title: t.more, Action: moreAction}
+			}
+		}
+		v = &wire.View{Title: t.knowledge, State: encodeListState(st), Search: &wire.Search{Placeholder: t.search, Value: st.Query, Action: wire.Action{ID: "search"}}}
+		fs := statusFilterSection(r, t, st.Status, matched)
+		filterSection = &fs
 	}
-	v.Sections = []wire.Section{section, {Items: []wire.Component{{Type: wire.ComponentButton, Title: t.create, Action: &wire.Action{ID: "collections", Push: &wire.Push{Title: t.collections, State: encodePageState(pageState{Mode: "collections"})}}}}}}
+	sections := []wire.Section{section}
+	if filterSection != nil {
+		sections = append(sections, *filterSection)
+	}
+	collectionsState := pageState{Mode: "collections", Query: st.Query, Offset: st.Offset, Status: st.Status}
+	collectionsPush := encodeCollectionsState(collectionsState)
+	sections = append(sections, wire.Section{Items: []wire.Component{{Type: wire.ComponentButton, Title: t.create, Action: &wire.Action{ID: "collections", Push: &wire.Push{Title: t.collections, State: collectionsPush}}}}})
+	v.Sections = sections
 	return v, nil
 }
 
@@ -324,21 +527,199 @@ func createView(r *ext.UIRequest, st pageState) *wire.View {
 	}}}}
 }
 
+type markdownExport struct {
+	Text       string
+	Shown      int
+	Total      int
+	Truncated  bool
+	HasContent bool
+}
+
+// buildMarkdownExport renders the document title and body as copyable Markdown.
+// Text is normalized (controls, BiDi overrides, U+200B and invisible format
+// characters removed) before credential redaction while keeping line breaks,
+// and body lines are included only as whole lines within both the 2000-character
+// and 2000-byte limits.
+func buildMarkdownExport(item document, t *texts, token string) markdownExport {
+	title := strings.TrimSpace(redactInline(item.Title, token))
+	if title == "" {
+		title = strings.TrimSpace(redactInline(documentTitleFor(item, t), token))
+	}
+	if title == "" && t != nil {
+		title = t.untitledDocument
+	}
+	title = clipRunesBytes(title, maxMarkdownTitleRunes, maxMarkdownTitleBytes)
+	var b strings.Builder
+	b.WriteString("# ")
+	b.WriteString(title)
+	b.WriteString("\n\n")
+	cleanBody := strings.Trim(redactMultiline(item.Text, token), "\n")
+	if strings.TrimSpace(cleanBody) == "" {
+		return markdownExport{Text: strings.TrimRight(b.String(), "\n"), HasContent: false}
+	}
+	lines := strings.Split(cleanBody, "\n")
+	shown := 0
+	runes := utf8.RuneCountInString(b.String())
+	bytesLen := b.Len()
+	for _, line := range lines {
+		piece := line
+		if shown > 0 {
+			piece = "\n" + line
+		}
+		pieceRunes := utf8.RuneCountInString(piece)
+		if bytesLen+len(piece) > maxMarkdownBytes || runes+pieceRunes > maxMarkdownRunes {
+			break
+		}
+		b.WriteString(piece)
+		bytesLen += len(piece)
+		runes += pieceRunes
+		shown++
+	}
+	text := b.String()
+	if shown == 0 {
+		text = strings.TrimRight(text, "\n")
+	}
+	return markdownExport{
+		Text:       text,
+		Shown:      shown,
+		Total:      len(lines),
+		Truncated:  shown < len(lines),
+		HasContent: true,
+	}
+}
+
+func markdownComponent(r *ext.UIRequest, text string) wire.Component {
+	if r != nil && r.UIVersion >= minCodeUIVersion {
+		return wire.Component{Type: wire.ComponentCode, Language: "markdown", Text: text}
+	}
+	return wire.Component{Type: wire.ComponentText, Text: text, Style: wire.TextStyleCode}
+}
+
+func emptyComponent(r *ext.UIRequest, title string) wire.Component {
+	if r != nil && r.UIVersion >= minEmptyUIVersion {
+		return wire.Component{Type: wire.ComponentEmpty, Title: clipText(title, 1800)}
+	}
+	return wire.Component{Type: wire.ComponentText, Text: clipText(title, 1800), Style: wire.TextStyleSecondary}
+}
+
+// statusFilterSection draws the All / Published / Draft filter for the loaded
+// search results. On UI version 2 and newer it uses one segmented control when
+// every option title fits the 12-character limit; older apps and longer labels
+// get buttons whose action ids carry the status for apps before UI version 4
+// that drop Action.Values.
+func statusFilterSection(r *ext.UIRequest, t *texts, active string, matched int) wire.Section {
+	sec := wire.Section{Title: t.statusFilter}
+	activeTitle := t.allDocuments
+	switch active {
+	case "published":
+		activeTitle = t.publishedDocuments
+	case "draft":
+		activeTitle = t.draftDocuments
+	}
+	sec.Items = append(sec.Items, wire.Component{
+		Type: wire.ComponentText, Style: wire.TextStyleSecondary,
+		Text: clipText(fmt.Sprintf(t.activeStatusFilter, activeTitle, matched), 1800),
+	})
+	type option struct{ value, title string }
+	options := []option{
+		{statusAllValue, t.allDocuments},
+		{"published", t.publishedDocuments},
+		{"draft", t.draftDocuments},
+	}
+	segmented := r != nil && r.UIVersion >= minSegmentedUIVersion
+	if segmented {
+		for _, opt := range options {
+			if utf8.RuneCountInString(opt.title) > 12 {
+				segmented = false
+				break
+			}
+		}
+	}
+	if segmented {
+		activeValue := statusAllValue
+		if active == "published" || active == "draft" {
+			activeValue = active
+		}
+		choices := make([]wire.Choice, 0, len(options))
+		for _, opt := range options {
+			choices = append(choices, wire.Choice{Value: opt.value, Title: opt.title})
+		}
+		sec.Items = append(sec.Items, wire.Component{
+			Type: wire.ComponentSegmented, Name: "status", Choices: choices, Value: activeValue,
+			Action: &wire.Action{ID: "status-filter"},
+		})
+	} else {
+		for _, opt := range options {
+			suffix := opt.value
+			if suffix == statusAllValue {
+				suffix = "all"
+			}
+			sec.Items = append(sec.Items, wire.Component{
+				Type: wire.ComponentButton, Title: opt.title,
+				Action: &wire.Action{ID: statusFilterActionPrefix + suffix, Values: map[string]string{"status": suffix}},
+			})
+		}
+	}
+	if active != "" {
+		sec.Items = append(sec.Items, wire.Component{
+			Type: wire.ComponentButton, Title: t.clearStatusFilter,
+			Action: &wire.Action{ID: "clear-status-filter"},
+		})
+	}
+	return sec
+}
+
 func detailView(r *ext.UIRequest, st pageState, item document) *wire.View {
+	return detailViewWithToken(r, st, item, "")
+}
+
+func detailViewWithToken(r *ext.UIRequest, st pageState, item document, token string) *wire.View {
 	locale := ""
 	if r != nil {
 		locale = r.Locale
 	}
 	t := textsFor(locale)
-	state := encodePageState(st)
-	if len(state) > wire.StateMost {
-		state = encodePageState(pageState{Mode: "detail", DocumentID: st.DocumentID})
+	md := buildMarkdownExport(item, t, token)
+	viewState := st
+	if !md.HasContent {
+		viewState.ShowMarkdown = false
 	}
-	v := &wire.View{Title: clipText(documentTitle(item), 1800), State: state, Sections: []wire.Section{{Title: t.knowledge, Items: []wire.Component{
-		{Type: wire.ComponentText, Text: clipText(t.updated+": "+sanitizeSingleLine(item.UpdatedAt), 1800)},
-		{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "back"}},
-	}}}}
-	v.Sections = append(v.Sections, wire.Section{Title: t.document, Items: textComponents(clipText(sanitizeMultiline(item.Text), 50000))})
+	state := encodePageState(viewState)
+	if state == "" || len(state) > wire.StateMost {
+		for _, candidate := range []pageState{
+			{Mode: "detail", DocumentID: st.DocumentID, Status: st.Status, ShowMarkdown: viewState.ShowMarkdown},
+			{Mode: "detail", DocumentID: st.DocumentID, Status: st.Status},
+			{Mode: "detail", DocumentID: st.DocumentID},
+			{Mode: "detail"},
+		} {
+			if raw := encodePageState(candidate); raw != "" && len(raw) <= wire.StateMost {
+				state = raw
+				break
+			}
+		}
+	}
+	title := clipText(redactInline(documentTitleFor(item, t), token), 1800)
+	items := []wire.Component{
+		{Type: wire.ComponentText, Text: clipText(t.updated+": "+redactInline(item.UpdatedAt, token), 1800)},
+	}
+	if md.HasContent {
+		mdTitle := t.showMarkdown
+		if viewState.ShowMarkdown {
+			mdTitle = t.hideMarkdown
+		}
+		items = append(items, wire.Component{Type: wire.ComponentButton, Title: mdTitle, Action: &wire.Action{ID: "markdown"}})
+	}
+	items = append(items, wire.Component{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "back"}})
+	v := &wire.View{Title: title, State: state, Sections: []wire.Section{{Title: t.knowledge, Items: items}}}
+	body := redactMultiline(item.Text, token)
+	v.Sections = append(v.Sections, wire.Section{Title: t.document, Items: textComponents(clipText(body, 50000))})
+	if viewState.ShowMarkdown && md.HasContent {
+		mdItems := []wire.Component{markdownComponent(r, md.Text)}
+		if md.Truncated {
+			mdItems = append(mdItems, wire.Component{Type: wire.ComponentText, Style: wire.TextStyleSecondary, Text: clipText(fmt.Sprintf(t.markdownTruncated, md.Shown, md.Total), 1800)})
+		}
+		v.Sections = append(v.Sections, wire.Section{Title: t.markdownTitle, Items: mdItems})
+	}
 	return v
 }
 

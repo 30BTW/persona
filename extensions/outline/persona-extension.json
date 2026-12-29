@@ -2,13 +2,20 @@
   "manifest_version": 1,
   "id": "outline",
   "name": "Outline 知识库",
-  "version": "0.1.7",
+  "version": "0.2.0",
   "icon": "assets/icon.png",
-  "description": "在 Persona 中搜索 Outline 知识库，阅读 token 可见的 Markdown 文档和有效集合，确认后创建不公开的文档草稿。API key 加密保存在 hub；自托管服务要求 HTTPS，不发布、删除或移动文档，不修改权限。",
+  "description": "在 Persona 中搜索和汇总 Outline 知识库，按合集与发布状态筛选，阅读 token 可见的 Markdown 文档和有效集合，一键复制 Markdown 导出；创建不公开的文档草稿（outline_create_document 列于 confirm_always，是否弹确认卡由运行时编排档位与 hub gate 决定）。API key 加密保存在 hub；自托管服务要求 HTTPS，不发布、删除或移动文档，不修改权限。",
   "publisher": "nwverse",
   "homepage": "https://github.com/nwverse/persona-extensions/blob/main/extensions/outline/README.md",
-  "tags": ["Outline", "知识库", "文档", "自托管"],
-  "engines": {"plugin_protocol": 1},
+  "tags": [
+    "Outline",
+    "知识库",
+    "文档",
+    "自托管"
+  ],
+  "engines": {
+    "plugin_protocol": 1
+  },
   "runtime": {
     "command": {
       "linux-amd64": "bin/outline-linux-amd64",
@@ -18,23 +25,63 @@
     }
   },
   "contributes": {
-    "connectors": [{
-      "id": "outline", "name": "Outline", "capabilities": ["status", "tools", "actions"],
-      "hosts": [], "agent_tools": ["outline_*"],
-      "confirm_always": ["outline_create_document"]
-    }],
-    "ui": [{"id": "outline", "title": "Outline 知识库", "placement": "nav_page", "icon": "doc"}]
+    "connectors": [
+      {
+        "id": "outline",
+        "name": "Outline",
+        "capabilities": [
+          "status",
+          "tools",
+          "actions"
+        ],
+        "hosts": [],
+        "agent_tools": [
+          "outline_*"
+        ],
+        "confirm_always": [
+          "outline_create_document"
+        ]
+      }
+    ],
+    "ui": [
+      {
+        "id": "outline",
+        "title": "Outline 知识库",
+        "placement": "nav_page",
+        "icon": "doc"
+      }
+    ],
+    "skills": [
+      {
+        "id": "outline",
+        "title": "Outline knowledge",
+        "dir": "skills/outline"
+      }
+    ]
   },
   "configuration": {
     "type": "object",
     "properties": {
-      "instance_url": {"type": "string", "title": "Outline 实例地址", "description": "例如 https://app.getoutline.com 或 https://outline.example.com；仅本机允许 HTTP，会自动追加 /api", "format": "uri"}
+      "instance_url": {
+        "type": "string",
+        "title": "Outline 实例地址",
+        "description": "例如 https://app.getoutline.com 或 https://outline.example.com；仅本机允许 HTTP，会自动追加 /api",
+        "format": "uri"
+      }
     }
   },
-  "secrets": [{
-    "name": "api_token", "title": "Outline API key",
-    "description": "在 Outline 设置的 API & Apps 中创建；仅作为 Bearer 令牌发往配置的实例",
-    "required": true
-  }],
-  "permissions": {"network": ["app.getoutline.com", "config:instance_url"]}
+  "secrets": [
+    {
+      "name": "api_token",
+      "title": "Outline API key",
+      "description": "在 Outline 设置的 API & Apps 中创建；仅作为 Bearer 令牌发往配置的实例",
+      "required": true
+    }
+  ],
+  "permissions": {
+    "network": [
+      "app.getoutline.com",
+      "config:instance_url"
+    ]
+  }
 }

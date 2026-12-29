@@ -51,3 +51,7 @@ var (
 func validDocumentID(id string) bool {
 	return uuidPattern.MatchString(id) || urlIDPattern.MatchString(id)
 }
+
+func validCollectionID(id string) bool {
+	return id == "personal" || uuidPattern.MatchString(id)
+}

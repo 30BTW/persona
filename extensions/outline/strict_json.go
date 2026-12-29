@@ -13,6 +13,24 @@ import (
 
 const maxJSONDepth = 64
 
+// foldKey maps every rune to the smallest code point in its unicode.SimpleFold
+// orbit, so keys that encoding/json would match case-insensitively (including
+// non-ASCII folds such as the long s and Kelvin sign) cannot shadow each other.
+func foldKey(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		minR := r
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			if f < minR {
+				minR = f
+			}
+		}
+		b.WriteRune(minR)
+	}
+	return b.String()
+}
+
 type strictJSONOptions struct {
 	allowEmpty         bool
 	allowNullAsEmpty   bool
@@ -42,7 +60,7 @@ func decodeStrictJSONObject(raw []byte, out any, opts strictJSONOptions) error {
 	}
 	exactByLower := make(map[string]string, len(exactNames))
 	for _, name := range exactNames {
-		exactByLower[strings.ToLower(name)] = name
+		exactByLower[foldKey(name)] = name
 	}
 
 	dec := json.NewDecoder(bytes.NewReader(trimmed))
@@ -97,7 +115,7 @@ func validateJSONObjectBody(dec *json.Decoder, depth int, opts strictJSONOptions
 			}
 			exactKeys[key] = struct{}{}
 		} else {
-			lower := strings.ToLower(key)
+			lower := foldKey(key)
 			if _, exists := foldedKeys[lower]; exists {
 				return errors.New("duplicate or case-conflicting JSON field")
 			}
