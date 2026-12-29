@@ -61,6 +61,8 @@ func newWindowStore(t *testing.T) *windowStore {
 		zone = "Etc/GMT-10"
 	}
 	mustSeedSetting(t, st.PutSetting(t.Context(), "assistant", map[string]any{"machine_id": "server", "main": "main0001", "tasks_kernel": true, "timezone": zone}))
+	// Split and merge entries moved to the task-workspace module (#47537); enable it as the module route requires.
+	mustSeedSetting(t, st.PutSetting(t.Context(), db.ModulesSettingKey, assistant.ModuleSwitch{Enabled: []string{assistantwire.TaskWorkspaceModule}}))
 	return st
 }
 
@@ -125,14 +127,15 @@ func TestTodoWindowTopologyReadFailure(t *testing.T) {
 	now := time.Now().UTC()
 	mustSeedSetting(t, st.CreateTodo(t.Context(), db.TodoRow{ID: "todo_open", Origin: "main0001", Title: "Current example", ItemType: db.ItemTypeTask, CreatedAt: now, UpdatedAt: now}))
 	svc := newStopGateService(t, newStopGateHub(t), st, nil, nil)
-	for _, call := range [][2]string{
-		{"todo_open/split", `{"children":[{"title":"Verify","after":["ID"]}]}`},
-		{"todo_open/merge", `{"source_id":"ID"}`},
-		{"reorganize", `{"ids":["ID"],"part_of":""}`},
-		{"reorganize", `{"ids":["todo_open"],"part_of":"ID"}`},
+	workspace := assistantwire.TaskWorkspacePath + "/tasks/"
+	for _, call := range [][3]string{
+		{workspace + "todo_open/split?manager=assistant", `{"children":[{"title":"Verify","after":["ID"]}]}`},
+		{workspace + "todo_open/merge?manager=assistant", `{"source_id":"ID"}`},
+		{"/api/v1/todos/reorganize", `{"ids":["ID"],"part_of":""}`},
+		{"/api/v1/todos/reorganize", `{"ids":["todo_open"],"part_of":"ID"}`},
 	} {
 		send := func(id string, want int) string {
-			return windowHTTP(t, svc, "full", http.MethodPost, "/api/v1/todos/"+call[0], strings.ReplaceAll(call[1], "ID", id), want)
+			return windowHTTP(t, svc, "full", http.MethodPost, call[0], strings.ReplaceAll(call[1], "ID", id), want)
 		}
 		if body := send("todo_unavailable", 500); !strings.Contains(body, "history unavailable") {
 			t.Fatalf("%s hid the failed read: %s", call[0], body)
