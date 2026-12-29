@@ -121,7 +121,7 @@ func (c *Curator) QueueRerunWithin(from, to, today string, force bool, wait time
 		if err := c.St.Save(); err != nil {
 			return RerunRequest{}, err
 		}
-		c.Publish()
+		c.PublishBackground()
 	}
 	return r, nil
 }

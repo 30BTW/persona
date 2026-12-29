@@ -122,7 +122,7 @@ func (w *weeklyRunner) commitLocked(publish bool) error {
 		return err
 	}
 	if publish {
-		w.c.Publish()
+		w.c.PublishBackground()
 		if err := w.c.truncateLiveDeltaAfterPublish(drainSeq); err != nil {
 			return err
 		}
@@ -396,7 +396,7 @@ func (c *Curator) RunWeekly(ctx context.Context, week string, dry bool) (*store.
 				if retiered, rerr := c.St.RetierIfNeededLocked(); rerr != nil {
 					c.logf("weekly pre-stage cold re-tier: %v", rerr)
 				} else if retiered {
-					c.Publish()
+					c.PublishBackground()
 				}
 			}
 			c.St.Unlock()

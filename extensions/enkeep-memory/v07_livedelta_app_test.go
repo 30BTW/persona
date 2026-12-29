@@ -722,7 +722,7 @@ func TestSingleflightExtrasAndPersonPortraitsAndContextCancel(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			_ = a.memoryExtras(eff, day)
+			_ = a.buildExtras(eff, false, day)
 		}()
 	}
 	close(start)

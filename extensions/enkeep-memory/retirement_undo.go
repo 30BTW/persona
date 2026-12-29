@@ -195,7 +195,6 @@ func (a *app) retireLedgerRuleOp(id string, t tr) (ledger.RetirementOperation, e
 	}
 
 	a.invalidateMemoryCaches("rule_update")
-	a.warmMemoryPoolAsync()
 	return op, nil
 }
 
@@ -313,7 +312,6 @@ func (a *app) retireConflictRulesOp(winnerID string, loserIDs []string, markedBy
 	}
 
 	a.invalidateMemoryCaches("rule_update")
-	a.warmMemoryPoolAsync()
 	return op, nil
 }
 
@@ -460,7 +458,6 @@ func (a *app) rejectPortraitClaimOp(id string, t tr) (op ledger.RetirementOperat
 	}
 
 	a.invalidateMemoryCaches("mark_wrong")
-	a.warmMemoryPoolAsync()
 	return op, isolatedHard, nil
 }
 
@@ -530,7 +527,6 @@ func (a *app) undoRetirementOperation(_ context.Context, opID string) (ledger.Un
 	}
 	if !phase.NeedsPortraitUndo {
 		a.invalidateMemoryCaches("restore")
-		a.warmMemoryPoolAsync()
 		return phase.Summary, nil
 	}
 
@@ -568,7 +564,6 @@ func (a *app) undoRetirementOperation(_ context.Context, opID string) (ledger.Un
 
 	if !summary.AlreadyUndone {
 		a.invalidateMemoryCaches("restore")
-		a.warmMemoryPoolAsync()
 	}
 	return summary, nil
 }

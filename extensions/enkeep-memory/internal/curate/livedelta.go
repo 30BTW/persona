@@ -309,17 +309,16 @@ func (c *Curator) effectiveAuthoritativeReadEpochsLocked() map[string]uint64 {
 //     loaded, or Phase 2 save error), all four epoch maps remain intact on disk
 //     and in memory for a later commit without failing Phase 1.
 func (c *Curator) commitTwoPhaseLocked(stage1 func() error, drainSeq uint64) (committed bool, err error) {
-	return c.commitTwoPhaseLockedWithHook(stage1, drainSeq, nil)
+	return c.commitTwoPhaseLockedWithHook(stage1, drainSeq, nil, false)
 }
 
 // commitTwoPhaseLockedWithHook runs beforePublish after Phase 1 Save succeeds
-// and before the inline Publish. The daily pass uses it to release its ledger
-// leases under the store lock so the published projection is slim; other
-// callers pass nil and keep the historical ordering.
+// and before the inline Publish. background is an explicit curation-only marker.
 func (c *Curator) commitTwoPhaseLockedWithHook(
 	stage1 func() error,
 	drainSeq uint64,
 	beforePublish func(),
+	background bool,
 ) (committed bool, err error) {
 	if c.St.TxnActive() {
 		// A daily pass's transaction (or the poisoned store it left) keeps the state off the disk: nothing commits,
@@ -333,7 +332,7 @@ func (c *Curator) commitTwoPhaseLockedWithHook(
 		if beforePublish != nil {
 			beforePublish()
 		}
-		c.Publish()
+		c.publish(background)
 		if c.CommitPhaseObserver != nil {
 			c.CommitPhaseObserver("published", "")
 		}
@@ -347,7 +346,7 @@ func (c *Curator) commitTwoPhaseLockedWithHook(
 	if c.BetweenCommitPhasesHook != nil {
 		c.BetweenCommitPhasesHook()
 	}
-	if c.clearEpochsPhase2Locked(drainSeq) {
+	if c.clearEpochsPhase2Locked(drainSeq, background) {
 		committed = true
 	}
 	return committed, nil
@@ -361,7 +360,7 @@ func (c *Curator) commitTwoPhaseLockedWithHook(
 // SaveHotStateOnly(), which never re-tiers and refuses when cold is loaded),
 // and publishes before releasing fastMu. Returns true iff persisted tables were
 // cleared and saved to disk.
-func (c *Curator) clearEpochsPhase2Locked(drainedMaxSeq uint64) bool {
+func (c *Curator) clearEpochsPhase2Locked(drainedMaxSeq uint64, background ...bool) bool {
 	if c == nil || c.St == nil || c.St.S == nil {
 		return false
 	}
@@ -439,7 +438,7 @@ func (c *Curator) clearEpochsPhase2Locked(drainedMaxSeq uint64) bool {
 		c.fastMu.Unlock()
 		return false
 	}
-	c.Publish()
+	c.publish(len(background) > 0 && background[0])
 	c.fastMu.Unlock()
 	return true
 }

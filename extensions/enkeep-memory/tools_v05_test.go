@@ -251,6 +251,9 @@ func TestMemorySourceV05WiringAndOverviewStatusExitTrace(t *testing.T) {
 	a.c.UpdateConfig(func(cf *curate.Config) {
 		cf.PeoplePortraitDualChannel = false
 	})
+	// Production configuration changes invalidate through app.UpdateConfig;
+	// this focused test changes the Curator config directly.
+	a.invalidateMemoryCaches("config")
 	resOff, _, err := a.memoryPage(memsrc.Params{Contribution: memorySourceID, Limit: 200, ResidentBytes: 4096})
 	if err != nil {
 		t.Fatal(err)

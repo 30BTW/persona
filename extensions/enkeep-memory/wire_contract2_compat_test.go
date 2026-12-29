@@ -199,6 +199,7 @@ func TestAppMemoryRPCForwardCompatUnknownFieldsAndRetiredSourceWiring(t *testing
 	// Switch standing_profile to nucleus4k: retired_sources.json excludes e-retired-standing
 	// from standing while keeping unregistered README.md (e-valid-readme) in standing.
 	a.c.Cfg.StandingProfile = memsrc.StandingProfileNucleus4K
+	a.invalidateMemoryCaches("config")
 	resNucAny, err := a.memory(context.Background(), "entries", json.RawMessage(`{"contribution":"memory","limit":50}`))
 	if err != nil {
 		t.Fatalf("nucleus4k RPC failed: %v", err)

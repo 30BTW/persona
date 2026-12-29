@@ -1387,7 +1387,7 @@ func (c *Curator) runDaily(ctx context.Context, day string, dry bool, priorRefus
 			}
 			releaseLedgersOnce()
 		}
-		committed, err = c.commitTwoPhaseLockedWithHook(commitState, drainSeq, beforePublish)
+		committed, err = c.commitTwoPhaseLockedWithHook(commitState, drainSeq, beforePublish, true)
 		if committed && err != nil {
 			c.logf("daily %s commit: state written, then: %v", day, err)
 			err = nil
@@ -1511,7 +1511,7 @@ func (c *Curator) dailyStancePhase(ctx context.Context, day string, stanceUnits 
 				c.St.Lock()
 				usage.Flush(c.St)
 				if needPublish {
-					c.Publish()
+					c.PublishBackground()
 				}
 				c.St.Unlock()
 			}

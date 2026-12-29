@@ -338,6 +338,7 @@ func TestSelfcardAtlasOnFreezeReuseAndCorrectionBreak(t *testing.T) {
 	if _, err := store.AppendCorrectionEvents(st.Dir, []settle.CorrectionEvent{ev}); err != nil {
 		t.Fatalf("append correction: %v", err)
 	}
+	a.invalidateMemoryCaches("correction")
 	r3 := selfCardMemoryPage(t, a)
 	surfaceRowsThird := selfCardEntryTexts(r3)
 	nameLine3 := surfaceRowsThird["w2:selfcard:identity.name"]

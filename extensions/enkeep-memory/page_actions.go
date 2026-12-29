@@ -151,7 +151,6 @@ func (a *app) v4Action(ctx context.Context, s *page, act string, values map[stri
 		c.St.Unlock()
 		if err == nil {
 			a.commitRefreshedPortrait(c.St.Dir, pt, fp, saved, true)
-			a.warmMemoryPoolAsync()
 			toast = t.s("已按最新已确认线索刷新我的画像", "Portrait refreshed from confirmed clues")
 		}
 	case act == "portrait:confirm_all_high":
@@ -328,7 +327,6 @@ func (a *app) v4Action(ctx context.Context, s *page, act string, values map[stri
 		var res *ledger.MapResult
 		res, err = a.runLedgerMap(ctx, a.localDay(), true, true)
 		if err == nil {
-			a.warmMemoryPoolAsync()
 			if res != nil {
 				toast = t.f("账本映射完成：新建 %d · 归并 %d · 精简 %d", "Ledger mapped: created %d · attached %d · compacted %d", res.Created, res.Attached, res.Compacted)
 			} else {
@@ -434,19 +432,16 @@ func (a *app) v4Action(ctx context.Context, s *page, act string, values map[stri
 					), nil
 				}); perr != nil {
 					a.invalidateMemoryCaches("rule_update")
-					a.warmMemoryPoolAsync()
 					return "", true, perr
 				}
 				if cerr := h.Update(func(ls *ledger.State) (bool, error) {
 					return ls.ClearPortraitRestorePending(restoreInfo.RuleID), nil
 				}); cerr != nil {
 					a.invalidateMemoryCaches("rule_update")
-					a.warmMemoryPoolAsync()
 					return "", true, cerr
 				}
 			}
 			a.invalidateMemoryCaches("rule_update")
-			a.warmMemoryPoolAsync()
 			switch verb {
 			case "confirm":
 				toast = t.s("规则已确认生效", "Rule confirmed active")
@@ -597,11 +592,9 @@ func (a *app) v4Action(ctx context.Context, s *page, act string, values map[stri
 				if err == nil {
 					a.noteRecallRestoredToolIDs(id)
 					a.invalidateMemoryCaches("restore")
-					a.warmMemoryPoolAsync()
 					toast = t.s("恢复了；已立即回到本地出口", "Restored; immediately active on local exits")
 				}
 			} else {
-				a.warmMemoryPoolAsync()
 				a.scheduleLiveDeltaDrain()
 				toast = t.s("已立即恢复；后台整理结束后同步写入主库", "Restored immediately via LiveDelta; primary state will persist after the active pass")
 			}
@@ -670,7 +663,6 @@ func (a *app) v4Action(ctx context.Context, s *page, act string, values map[stri
 				if _, _, aerr := c.St.LiveDelta().AppendBatch(batch); aerr != nil {
 					return "", true, aerr
 				}
-				a.warmMemoryPoolAsync()
 				a.scheduleLiveDeltaDrain()
 				// The verdict is durably queued via LiveDelta; mirror the
 				// double-key correction events from the current entries (slot,
@@ -1045,7 +1037,6 @@ func (a *app) mutatePortraitLocked(fn func(st *store.State, pt *portrait.Portrai
 	}
 	a.swapPortraitLocked(pt, dir, fp, fp.Exists)
 	a.portraitIOMu.Unlock()
-	a.invalidateLocalMemoryCaches()
-	a.warmMemoryPoolAsync()
+	a.servedChanged(true, "local")
 	return nil
 }

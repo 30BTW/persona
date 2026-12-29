@@ -106,8 +106,17 @@ func (a *app) onPublish(st *store.State) {
 		a.syncWirePlaceIndexProjectsSync(st)
 	}
 	// Publish runs after the primary state save; this also covers daily/weekly checkpoints and
-	// people/contact writes that change the memory projection.
-	a.invalidateMemoryCaches("curate")
+	// people/contact writes that change the memory projection. Only an explicitly marked pure
+	// background curation commit may keep serving the old input set while the new one is built.
+	background := false
+	if snap := a.c.Live.Snapshot(); snap != nil && snap.State == st {
+		background = snap.Background
+	}
+	if background {
+		a.servedChanged(false, "curate")
+	} else {
+		a.invalidateMemoryCaches("curate")
+	}
 	if a == nil || st == nil {
 		return
 	}
@@ -119,7 +128,7 @@ func (a *app) onPublish(st *store.State) {
 		a.pubMu.Unlock()
 		return
 	}
-	launch := a.enqueuePublishLocked(st, true)
+	launch := a.enqueuePublishLocked(st, true, !background)
 	a.pubMu.Unlock()
 	if launch {
 		go a.runPublishWorker()
@@ -152,7 +161,7 @@ func (a *app) scheduleConfigPublishRefresh() bool {
 		a.pubMu.Unlock()
 		return false
 	}
-	launch := a.enqueuePublishLocked(snap.State, false)
+	launch := a.enqueuePublishLocked(snap.State, false, true)
 	a.pubMu.Unlock()
 	if launch {
 		go a.runPublishWorker()
@@ -163,7 +172,7 @@ func (a *app) scheduleConfigPublishRefresh() bool {
 // enqueuePublishLocked performs the common coalescing, debounce and singleflight
 // worker-launch tail for onPublish and config-triggered refreshes. pubMu must be
 // held. The returned bool tells the caller to launch runPublishWorker after unlocking.
-func (a *app) enqueuePublishLocked(st *store.State, fromPublish bool) bool {
+func (a *app) enqueuePublishLocked(st *store.State, fromPublish, immediate bool) bool {
 	// A late callback from an older publish must not roll the pending state back
 	// after a newer Publish already swapped Live. Reading Live under pubMu pins the
 	// queue to at least the newest published snapshot; if Publish swaps after this
@@ -182,6 +191,7 @@ func (a *app) enqueuePublishLocked(st *store.State, fromPublish bool) bool {
 	}
 	a.pubLatest = st
 	a.pubDirty = true
+	a.pubImmediate = a.pubImmediate || immediate
 	a.pubGenQueued++
 	if a.isDraining() {
 		return false
@@ -225,10 +235,7 @@ func (a *app) kickPublishWorker() {
 	go a.runPublishWorker()
 }
 
-// kickStartupPublishWorker flushes the startup publish debounce immediately on
-// the standard publish-worker path so warmMemoryPoolForSnapshot completes
-// before the recall index build starts. If nothing is pending to publish, it
-// triggers one recall index build directly.
+// kickStartupPublishWorker flushes startup work and schedules recall when publish is idle.
 func (a *app) kickStartupPublishWorker() {
 	if a == nil {
 		return
@@ -273,6 +280,8 @@ func (a *app) runPublishWorker() {
 		}
 		st := a.pubLatest
 		gen := a.pubGenQueued
+		immediate := a.pubImmediate
+		a.pubImmediate = false
 		hook := a.onPublishRefreshHook
 		isStartup := st != nil && st == a.pubStartupState
 		startCfgGen := a.pubStartupCfgGen
@@ -281,7 +290,7 @@ func (a *app) runPublishWorker() {
 		a.pubDirty = false
 		a.pubMu.Unlock()
 
-		a.runPublishRefreshWithMode(st, isStartup, startCfgGen)
+		a.runPublishRefreshWithMode(st, isStartup, startCfgGen, immediate)
 		if hook != nil {
 			hook(st)
 		}
@@ -311,11 +320,7 @@ func (a *app) runPublishWorker() {
 	}
 }
 
-func (a *app) runPublishRefresh(st *store.State) {
-	a.runPublishRefreshWithMode(st, false, 0)
-}
-
-func (a *app) runPublishRefreshWithMode(st *store.State, startupInitial bool, startCfgGen uint64) {
+func (a *app) runPublishRefreshWithMode(st *store.State, startupInitial bool, startCfgGen uint64, immediate bool) {
 	if a.isClosed() || st == nil {
 		return
 	}
@@ -336,17 +341,14 @@ func (a *app) runPublishRefreshWithMode(st *store.State, startupInitial bool, st
 	if startupInitial && a.startupCfgChanged(startCfgGen) {
 		startupInitial = false
 	}
-	// On the initial startup publish right after init() loaded fresh, config-consistent
-	// persisted files, skip redundant overview/portrait refreshes when none of the sidecar
-	// files changed on disk and no refresh-relevant UpdateConfig arrived. This preserves
-	// immutable snapshot pointers so the first memory.entries RPC and warmMemoryPoolForSnapshot
-	// coalesce in extrasSF and poolViewSF instead of racing a double build.
+	// Skip redundant startup sidecar refreshes when their persisted files and
+	// refresh-relevant configuration are unchanged.
 	if !startupInitial || ledChanged || ovDiskChanged || ptDiskChanged {
-		a.overviewRefreshCore(st, false)
+		a.overviewRefreshCore(st, false, !immediate)
 		if a.isClosed() {
 			return
 		}
-		a.portraitRefreshLightCore(st, false)
+		a.portraitRefreshLightCore(st, false, !immediate)
 		if a.isClosed() {
 			return
 		}
@@ -357,9 +359,7 @@ func (a *app) runPublishRefreshWithMode(st *store.State, startupInitial bool, st
 	}
 	// Update RecallCatalog before warming the pool so the warmed room view matches
 	// the first real read; DrainPublish stays non-blocking while the worker runs.
-	if a.triggerRecallIndexBuild(st, true) == nil {
-		a.warmMemoryPoolForSnapshot(st)
-	}
+	a.triggerRecallIndexBuild(st, true)
 }
 
 func (a *app) reloadOverviewChanged() bool {
@@ -388,7 +388,7 @@ func (a *app) DrainPublish() {
 		return
 	}
 	a.drainPublishContext(nil)
-	a.warmWG.Wait()
+	a.waitWarmPool()
 }
 
 // drainPublishContext flushes any debounced or in-flight async onPublish refresh and waits for
@@ -451,7 +451,7 @@ func (a *app) drainPublishContext(ctx context.Context) bool {
 	}
 	warmDone := make(chan struct{})
 	go func() {
-		a.warmWG.Wait()
+		a.waitWarmPool()
 		close(warmDone)
 	}()
 	select {
@@ -463,8 +463,8 @@ func (a *app) drainPublishContext(ctx context.Context) bool {
 }
 
 // overviewRefresh is L3 on a published snapshot.
-func (a *app) overviewRefresh(st *store.State) {
-	a.overviewRefreshCore(st, true)
+func (a *app) overviewRefresh(st *store.State, background ...bool) {
+	a.overviewRefreshCore(st, true, background...)
 }
 
 // correctionLogStatForRefresh returns (size, modTimeUnixNano) of
@@ -478,7 +478,8 @@ func (a *app) correctionLogStatForRefresh(claimsRead string) (int64, int64) {
 	return statCorrectionsFile(a.stateDir(), a.statCorrectionLog)
 }
 
-func (a *app) overviewRefreshCore(st *store.State, checkDisk bool) {
+func (a *app) overviewRefreshCore(st *store.State, checkDisk bool, background ...bool) {
+	bg := len(background) > 0 && background[0]
 	if a.readOnly || a.ov == nil || st == nil {
 		return
 	}
@@ -526,7 +527,11 @@ func (a *app) overviewRefreshCore(st *store.State, checkDisk bool) {
 		a.ovRefreshMu.Lock()
 		a.ovRefreshValid = false
 		a.ovRefreshMu.Unlock()
-		a.invalidateMemoryCaches("curate")
+		if bg {
+			a.servedChanged(false, "curate")
+		} else {
+			a.invalidateMemoryCaches("curate")
+		}
 		return
 	}
 	if st.IsProjection() && a.ov.Snapshot() == key.ov {
@@ -601,6 +606,16 @@ func (a *app) monthDue(monday time.Time, lastWeek string) string {
 	return month
 }
 
+type backgroundCurationCtxKey struct{}
+
+func withBackgroundCuration(ctx context.Context) context.Context {
+	return context.WithValue(ctx, backgroundCurationCtxKey{}, true)
+}
+
+func isBackgroundCuration(ctx context.Context) bool {
+	return ctx != nil && ctx.Value(backgroundCurationCtxKey{}) == true
+}
+
 // runOverview runs one overview pass of kind for period on the last snapshot.
 func (a *app) runOverview(ctx context.Context, kind, period string) error {
 	if a.ov == nil {
@@ -644,10 +659,15 @@ func (a *app) commit(ctx context.Context, n *overview.State) error {
 	}
 	// Holder.Update has durably persisted the overview state. Notify even when legacy refresh/portrait work
 	// below reports "unchanged" or skips, because the explicit patterns themselves feed memory.entries.
-	a.invalidateMemoryCaches("curate")
+	background := isBackgroundCuration(ctx)
+	if background {
+		a.servedChanged(false, "curate")
+	} else {
+		a.invalidateMemoryCaches("curate")
+	}
 	if st, err := a.snapshotState(); err == nil {
-		a.syncOverviewSingleSource(st) // v0.7 single mode: new patterns reach the standing set through the ledger
-		a.overviewRefresh(st)
+		a.syncOverviewSingleSource(st, background) // v0.7 single mode: new patterns reach the standing set through the ledger
+		a.overviewRefresh(st, background)
 		a.overviewProfile(ctx, st)
 		a.overviewPortrait(ctx, st)
 	}
@@ -674,8 +694,7 @@ func (a *app) overviewPortrait(ctx context.Context, st *store.State) {
 		return
 	}
 	if pt != nil {
-		a.commitRefreshedPortrait(a.c.St.Dir, pt, fp, saved, true)
-		a.warmMemoryPoolAsync()
+		a.commitRefreshedPortrait(a.c.St.Dir, pt, fp, saved, true, isBackgroundCuration(ctx))
 	}
 }
 

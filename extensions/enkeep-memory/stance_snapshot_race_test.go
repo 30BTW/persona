@@ -115,7 +115,7 @@ func TestStanceSnapshotIsolationAndConcurrentRace(t *testing.T) {
 	if views, gen := a.c.StancesSnapshot(); len(views) != 0 || gen != 0 {
 		t.Fatalf("under shadow, StancesSnapshot = (%d, %d), want (0, 0)", len(views), gen)
 	}
-	a.invalidateLocalMemoryCaches()
+	a.servedChanged(true, "local")
 	resShadow := callMemory(`{"contribution":"memory","limit":50,"layers":["stance"]}`)
 	if len(resShadow.Entries) != 0 {
 		t.Fatalf("memory(shadow) returned %d stance entries, want 0", len(resShadow.Entries))
@@ -126,7 +126,7 @@ func TestStanceSnapshotIsolationAndConcurrentRace(t *testing.T) {
 	st.Lock()
 	a.c.Publish()
 	st.Unlock()
-	a.invalidateLocalMemoryCaches()
+	a.servedChanged(true, "local")
 	resOn := callMemory(`{"contribution":"memory","limit":50,"layers":["stance"],"projects":["atlas-core"]}`)
 	if len(resOn.Entries) != 1 || resOn.Entries[0].ID != stanceID {
 		t.Fatalf("memory(on) got %+v, want [%s]", resOn.Entries, stanceID)
@@ -140,7 +140,7 @@ func TestStanceSnapshotIsolationAndConcurrentRace(t *testing.T) {
 	if err := os.Remove(stance.FilePath(dir)); err != nil {
 		t.Fatalf("remove stances-state.json: %v", err)
 	}
-	a.invalidateLocalMemoryCaches()
+	a.servedChanged(true, "local")
 	resCachedSnap := callMemory(`{"contribution":"memory","limit":50,"layers":["stance"]}`)
 	if len(resCachedSnap.Entries) != 1 || resCachedSnap.Entries[0].ID != stanceID {
 		t.Fatalf("expected published immutable snapshot to stay intact until next Publish(), got %+v", resCachedSnap.Entries)
@@ -182,7 +182,7 @@ func TestStanceSnapshotIsolationAndConcurrentRace(t *testing.T) {
 			st.Lock()
 			a.c.Publish()
 			st.Unlock()
-			a.invalidateLocalMemoryCaches()
+			a.servedChanged(true, "local")
 		}
 		close(stop)
 	}()

@@ -56,8 +56,8 @@ func TestInvalidationLogs_Coalesced30sAndContentFree(t *testing.T) {
 	}
 
 	// Local-only invalidations log under scope=local and coalesce independently.
-	a.invalidateLocalMemoryCaches()
-	a.invalidateLocalMemoryCaches()
+	a.servedChanged(true, "local")
+	a.servedChanged(true, "local")
 
 	// Empty reason maps to "unspecified"; free-form / secret text maps to "other".
 	const secretReason = "secret user note with spaces"
@@ -67,7 +67,7 @@ func TestInvalidationLogs_Coalesced30sAndContentFree(t *testing.T) {
 	// Advance clock by 30s: next "curate" log reports suppressed=2 from the previous window.
 	curTime = curTime.Add(30 * time.Second)
 	a.invalidateMemoryCaches("curate")
-	a.invalidateLocalMemoryCaches()
+	a.servedChanged(true, "local")
 
 	logMu.Lock()
 	gotLogs := append([]string(nil), logs...)

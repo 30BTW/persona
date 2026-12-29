@@ -418,7 +418,7 @@ func TestInvalidateLocalMemoryCachesDoesNotNotify(t *testing.T) {
 	a.memoryNotify.maxWait = time.Hour
 	t.Cleanup(a.memoryNotify.close)
 
-	a.invalidateLocalMemoryCaches()
+	a.servedChanged(true, "local")
 	if got := a.memCacheGeneration(); got != 8 {
 		t.Fatalf("local generation = %d, want 8", got)
 	}

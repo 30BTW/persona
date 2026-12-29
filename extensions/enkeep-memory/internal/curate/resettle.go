@@ -143,7 +143,7 @@ func (c *Curator) ResettleWithin(today string, apply bool, wait time.Duration) (
 		if err := c.St.Save(); err != nil {
 			return r, err
 		}
-		c.Publish()
+		c.PublishBackground()
 	}
 	return r, nil
 }

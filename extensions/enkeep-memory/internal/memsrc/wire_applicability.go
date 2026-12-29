@@ -23,6 +23,8 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 )
 
+const maxSelfCardWireCache = 2
+
 // HubSupportsWireApplicability reports whether the Hub advertised the
 // memory_applicability capability during initialize.
 func HubSupportsWireApplicability(caps []string) bool {
@@ -2118,7 +2120,7 @@ func (v *poolRoomView) getOrBuildSelfCardWireStateCtx(ctx context.Context, ck se
 				}
 			}
 			var next []selfCardWireCacheEntry
-			if len(cur) >= maxPoolCache {
+			if len(cur) >= maxSelfCardWireCache {
 				next = make([]selfCardWireCacheEntry, len(cur))
 				copy(next, cur[1:])
 				next[len(next)-1] = selfCardWireCacheEntry{key: ck, state: ws}

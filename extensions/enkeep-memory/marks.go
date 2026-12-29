@@ -127,7 +127,6 @@ func (a *app) applyMarks(ctx context.Context) {
 			// state.json was saved and published above; tell the hub only after the local exit
 			// projection has been dropped.
 			a.invalidateMemoryCaches("mark_wrong")
-			a.warmMemoryPoolAsync()
 		}
 		// Trim only the applied prefix so marks appended concurrently during withdraw/Save are preserved and applied next.
 		a.marksMu.Lock()

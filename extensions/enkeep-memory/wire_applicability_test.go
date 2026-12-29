@@ -967,7 +967,12 @@ func TestAppWireApplicabilityAuditTracksPoolsSeparatelyAndMonotonicSnapshots(t *
 
 	// Epoch read before a new Publish + clear: a write carrying (oldEpoch, newSeq=3)
 	// must be rejected, and the next real read must record snapshot 3 normally.
-	a.c.OnPublish = func(*store.State) { a.invalidateMemoryCaches() }
+	a.c.OnPublish = func(*store.State) {
+		// Keep this audit-board test focused on explicit 4096B reads; do not
+		// start the publisher's unrelated default-room warm build.
+		a.c.OnPublish = nil
+		a.invalidateMemoryCaches()
+	}
 	prePublishEpoch := a.wireAuditEpoch.Load()
 	a.c.St.Lock()
 	a.c.St.S.Entries["e-botanical-third"] = &entry.Entry{
@@ -1028,6 +1033,7 @@ func TestAppWireApplicabilityStatusExcludesNonServingPoolWhenSelfcardAtlasActive
 	a := newWireApplicabilityTestApp(t, 4,
 		[]string{wire.HubCapabilityMemoryApplicability, wire.HubCapabilityMemoryApplicabilityReincluded},
 		testAppPerEntryWireReader(nil), "w2-status-only")
+	a.c.OnPublish = func(*store.State) {}
 	a.asOfDay = "2026-08-15"
 	if err := a.UpdateConfig(json.RawMessage(`{"wire_applicability":true,"selfcard_atlas":true}`)); err != nil {
 		t.Fatalf("UpdateConfig(wire+w2): %v", err)
@@ -1097,6 +1103,7 @@ func TestAppWirePlaceIndexSwapAndOffModeByteIdentical(t *testing.T) {
 	a := newWireApplicabilityTestApp(t, 1,
 		[]string{wire.HubCapabilityMemoryApplicability, wire.HubCapabilityMemoryApplicabilityReincluded},
 		testAppPerEntryWireReader(nil), "place-idx-swap")
+	a.c.OnPublish = func(*store.State) {}
 	a.asOfDay = "2026-08-15"
 
 	a.c.St.Lock()
@@ -1140,6 +1147,8 @@ func TestAppWirePlaceIndexSwapAndOffModeByteIdentical(t *testing.T) {
 		t.Fatalf("UpdateConfig(true): %v", err)
 	}
 	a.setWirePlaceIndex(idx1)
+	a.servedChanged(false, "wire_places")
+	a.waitWarmPool()
 	res1, _, err := a.memoryPage(memsrc.Params{Contribution: memorySourceID, Limit: 20})
 	if err != nil {
 		t.Fatalf("on idx1: %v", err)
@@ -1158,6 +1167,8 @@ func TestAppWirePlaceIndexSwapAndOffModeByteIdentical(t *testing.T) {
 
 	// Swap atomic WirePlaceIndex -> idx2 takes effect immediately on next page (cache key includes index version).
 	a.setWirePlaceIndex(idx2)
+	a.servedChanged(false, "wire_places")
+	a.waitWarmPool()
 	res2, _, err := a.memoryPage(memsrc.Params{Contribution: memorySourceID, Limit: 20})
 	if err != nil {
 		t.Fatalf("on idx2: %v", err)

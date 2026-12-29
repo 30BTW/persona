@@ -46,7 +46,7 @@ func waitWarmMemoryPool(t *testing.T, a *app) {
 	go func() {
 		a.DrainPublish()
 		a.waitRecallIndexBuild()
-		a.warmWG.Wait()
+		a.waitWarmPool()
 		close(done)
 	}()
 	select {

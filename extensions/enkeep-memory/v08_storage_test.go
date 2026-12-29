@@ -243,7 +243,7 @@ func TestWarmMemoryPoolAndLedgerConcurrencyRaceFree(t *testing.T) {
 				case 1:
 					_ = a.ledgerSnapshot()
 				case 2:
-					a.warmMemoryPoolAsync()
+					a.servedChanged(false, "test")
 				case 3:
 					_, _, _ = a.memoryPage(memsrc.Params{Contribution: memorySourceID, Limit: 10, ResidentBytes: 4096})
 					_, _, _ = a.memoryPage(memsrc.Params{Contribution: memorySourceID, Limit: 10, ResidentBytes: 16384})

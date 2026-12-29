@@ -1969,7 +1969,7 @@ func TestRecallDerivedSnapshotCache_ReuseAndInvalidation(t *testing.T) {
 	}
 
 	// 7. invalidateLocalMemoryCaches clears recallDerived immediately and bumps memGen.
-	a.invalidateLocalMemoryCaches()
+	a.servedChanged(true, "local")
 	if got := a.recallDerived.Load(); got != nil {
 		t.Fatalf("invalidateLocalMemoryCaches must clear recallDerived immediately, got %p", got)
 	}
@@ -1979,7 +1979,7 @@ func TestRecallDerivedSnapshotCache_ReuseAndInvalidation(t *testing.T) {
 	}
 	// Stale pre-invalidation memGen must not overwrite the cache after a concurrent bump.
 	staleGen := a.memCacheGeneration()
-	a.invalidateLocalMemoryCaches()
+	a.servedChanged(true, "local")
 	_ = a.recallDerivedFor(inTomb, 2, staleGen)
 	if got := a.recallDerived.Load(); got != nil {
 		t.Fatalf("stale memGen writeback must not populate recallDerived after invalidation, got %p", got)

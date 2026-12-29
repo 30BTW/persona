@@ -710,6 +710,7 @@ func (a *app) resumePublishAfterDrain() {
 	if a == nil || a.closing.Load() {
 		return
 	}
+	defer a.resumeServedWorker()
 	a.pubMu.Lock()
 	if a.pubClosed || a.pubRunning || !a.pubDirty || a.pubTimer != nil || a.isDraining() {
 		a.pubMu.Unlock()

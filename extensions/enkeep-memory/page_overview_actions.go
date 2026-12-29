@@ -171,7 +171,6 @@ func (a *app) overviewAction(_ context.Context, _ *page, act string, _ map[strin
 	}))
 
 	a.invalidateMemoryCaches("rule_update")
-	a.warmMemoryPoolAsync()
 	if wantHard {
 		return t.s("已设为必须遵守，并同步到助手规则", "Marked required and synced to the rules"), true, nil
 	}

@@ -147,7 +147,7 @@ func (c *Curator) runSynthForWeekly(ctx context.Context, day, weeklyRunID string
 		return nil, err
 	}
 	err := c.St.Save()
-	c.Publish()
+	c.PublishBackground()
 	if err == nil {
 		err = c.truncateLiveDeltaAfterPublish(drainSeq)
 	}

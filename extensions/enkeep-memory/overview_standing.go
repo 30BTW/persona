@@ -206,7 +206,8 @@ func writeShadowStandingFile(dir string, rep ShadowStanding) error {
 // syncOverviewSingleSource hands the overview's used patterns to the ledger and the portrait after a weekly or monthly
 // pass in single mode, so new patterns keep reaching the standing set through the single source. Idempotent: rules,
 // claims and versions already handed over are not written again.
-func (a *app) syncOverviewSingleSource(st *store.State) {
+func (a *app) syncOverviewSingleSource(st *store.State, background ...bool) {
+	bg := len(background) > 0 && background[0]
 	if a.overviewStandingMode() != curate.OverviewStandingSingle || a.readOnly || st == nil || a.ov == nil ||
 		a.c == nil || a.c.St == nil || a.c.St.Dir == "" {
 		return
@@ -236,7 +237,7 @@ func (a *app) syncOverviewSingleSource(st *store.State) {
 		return
 	}
 	if mig.Stats.ClaimsNew > 0 {
-		if err := a.saveAndSetPortrait(dir, mig.Portrait, true); err != nil {
+		if err := a.saveAndSetPortrait(dir, mig.Portrait, true, bg); err != nil {
 			log.Printf("enkeep-memory: overview single-source sync: portrait: %v", err)
 		}
 	}
@@ -246,5 +247,9 @@ func (a *app) syncOverviewSingleSource(st *store.State) {
 		log.Printf("enkeep-memory: overview single-source sync: %d rule(s), %d claim(s), %d version(s), %d review item(s)",
 			mig.Stats.RulesNew, mig.Stats.ClaimsNew, n, mig.Stats.ReviewItems)
 	}
-	a.invalidateMemoryCaches("overview_sync")
+	if bg {
+		a.servedChanged(false, "overview_sync")
+	} else {
+		a.invalidateMemoryCaches("overview_sync")
+	}
 }

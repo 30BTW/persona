@@ -175,7 +175,7 @@ func BenchmarkFullEntryRecall60k_CJK(b *testing.B) {
 			}
 			c.Publish()
 			st.Unlock()
-			a.invalidateLocalMemoryCaches()
+			a.servedChanged(true, "local")
 			b.StartTimer()
 
 			res, err := a.memoryRecall(ctx, rawReq)
@@ -213,7 +213,7 @@ func BenchmarkFullEntryRecall60k_CJK(b *testing.B) {
 			if err != nil {
 				b.Fatal(err)
 			}
-			a.invalidateLocalMemoryCaches()
+			a.servedChanged(true, "local")
 			b.StartTimer()
 
 			res, err := a.memoryRecall(ctx, rawReq)

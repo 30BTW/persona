@@ -52,6 +52,7 @@ type Snapshot struct {
 	At             time.Time
 	State          *store.State             // a copy of the whole state, for the main page and the overview card; never changed
 	Profile        *profile.Summary         // the last built user profile summary, read-only
+	Background     bool                     // explicitly marked pure background curation commit; readers may keep the previous served set until the new one is warm
 	RetiredSources map[string]bool          // immutable explicit-retired map (ref -> false) built once under store lock in Publish()
 	Stances        []entry.StanceExportView // immutable read-only stance/domain_principle views built once under store lock in Publish()
 	StancesGen     uint64                   // monotonic generation bumped when stances-state.json changes
@@ -177,11 +178,20 @@ func (l *Live) ReadRefused() ReadRefusedStatus {
 // Call it with the store's lock held: after a run, after a source is forgotten, after the user changed something
 // from a page, and once at start.
 func (c *Curator) Publish() {
+	c.publish(false)
+}
+
+// PublishBackground marks an explicitly identified pure background curation commit.
+func (c *Curator) PublishBackground() {
+	c.publish(true)
+}
+
+func (c *Curator) publish(background bool) {
 	if c.Live == nil || (c.St != nil && c.St.TxnActive()) {
 		return // a daily pass in flight: the pages keep the committed snapshot until its commit
 	}
 	now := c.now()
-	s := &Snapshot{At: now}
+	s := &Snapshot{At: now, Background: background}
 	// Publish the serving projection: heavy ledger objects (full graph, items,
 	// proposals) are never pinned into Live.snap; graphHot and sidecar reads
 	// remain available.

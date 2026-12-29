@@ -120,7 +120,7 @@ func TestTwoPhaseHookSkipsPublishOnStage1Error(t *testing.T) {
 	stageErr := errCommitStageFailed
 	_, err = c.commitTwoPhaseLockedWithHook(func() error {
 		return stageErr
-	}, 0, func() { hookCalls++ })
+	}, 0, func() { hookCalls++ }, false)
 	if err != stageErr {
 		t.Fatalf("err = %v, want stage error", err)
 	}
