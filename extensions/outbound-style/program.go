@@ -34,9 +34,9 @@ func Program() ext.Program {
 		},
 		Namespaces: map[string]ext.Handler{
 			ext.OutboundNamespace: ext.Methods{
-				"prepare": ext.Method(h.Prepare),
-				// Observe answers no result; ext.Method still expects a value.
-				"observe": ext.Method(func(ctx context.Context, p wire.OutboundObserveParams) (ext.Empty, error) {
+				"prepare": strictOutboundMethod(maxPrepareParamsBytes, prepareParamsSchema, h.stats, h.Prepare),
+				// Observe answers no result; strictOutboundMethod still expects a value.
+				"observe": strictOutboundMethod(maxObserveParamsBytes, observeParamsSchema, nil, func(ctx context.Context, p wire.OutboundObserveParams) (ext.Empty, error) {
 					return ext.Empty{}, h.Observe(ctx, p)
 				}),
 			}.For(extensionID),

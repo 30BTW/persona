@@ -447,12 +447,28 @@ func stripInlineCodeSpans(line string, out *strings.Builder) {
 		byLen[runLen] = append(byLen[runLen], backtickRun{start: start, end: j})
 	}
 	cursors := make(map[int]int, len(byLen))
+	backslashes := 0
 	for j := 0; j < len(line); {
 		if line[j] != '`' {
+			if line[j] == '\\' {
+				backslashes++
+			} else {
+				backslashes = 0
+			}
 			out.WriteByte(line[j])
 			j++
 			continue
 		}
+		if backslashes%2 == 1 {
+			// CommonMark 6.1: an opening backtick preceded by an odd number of
+			// backslashes is escaped as a literal character and does not open
+			// a code span.
+			backslashes = 0
+			out.WriteByte('`')
+			j++
+			continue
+		}
+		backslashes = 0
 		start := j
 		for j < len(line) && line[j] == '`' {
 			j++

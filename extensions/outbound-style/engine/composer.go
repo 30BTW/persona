@@ -1173,7 +1173,7 @@ func isLinkTargetCandidate(dest string) bool {
 	if compact == "" {
 		return false
 	}
-	if strings.HasPrefix(compact, "//") {
+	if len(compact) >= 2 && isSlashOrBackslash(compact[0]) && isSlashOrBackslash(compact[1]) {
 		return true
 	}
 	if len(compact) >= 4 && strings.EqualFold(compact[:4], "www.") {
@@ -1181,6 +1181,10 @@ func isLinkTargetCandidate(dest string) bool {
 	}
 	_, ok := leadingURIScheme(compact)
 	return ok
+}
+
+func isSlashOrBackslash(c byte) bool {
+	return c == '/' || c == '\\'
 }
 
 func leadingURIScheme(s string) (string, bool) {
@@ -1194,7 +1198,7 @@ func leadingURIScheme(s string) (string, bool) {
 				return "", false
 			}
 			scheme := strings.ToLower(s[:i])
-			if i+2 < len(s) && s[i+1] == '/' && s[i+2] == '/' {
+			if i+2 < len(s) && isSlashOrBackslash(s[i+1]) && isSlashOrBackslash(s[i+2]) {
 				return scheme, true
 			}
 			if _, ok := slashlessURISchemes[scheme]; ok {
@@ -1210,30 +1214,85 @@ func leadingURIScheme(s string) (string, bool) {
 }
 
 func extractMarkdownLinkDestinations(s string) []string {
+	out := scanMarkdownLinkDestinations(s)
+	if !strings.ContainsRune(s, '`') {
+		return out
+	}
+	scrubbed := stripCodeBlocksAndSpans(normalizeLF(s))
+	if scrubbed == s {
+		return out
+	}
+	extra := scanMarkdownLinkDestinations(scrubbed)
+	if len(extra) == 0 {
+		return out
+	}
+	seen := make(map[string]struct{}, len(out)+len(extra))
+	for _, d := range out {
+		seen[d] = struct{}{}
+	}
+	for _, d := range extra {
+		if _, dup := seen[d]; dup {
+			continue
+		}
+		seen[d] = struct{}{}
+		out = append(out, d)
+	}
+	return out
+}
+
+func scanMarkdownLinkDestinations(s string) []string {
 	var out []string
 	n := len(s)
-	hasOpenBracket := false
+	var bracketStack []bool // true for image opener `![`, false for link opener `[`
 	lineEmpty := true
-	lastLineEnd := -1
-	var lineTable markdownLineStopTable
+	backslashes := 0
+	bangActive := false
+	lastTokenEnd := -1
+	var tokenTable markdownLineStopTable
 	for i := 0; i < n; i++ {
-		switch s[i] {
+		c := s[i]
+		escaped := backslashes%2 == 1
+		if c == '\\' {
+			backslashes++
+			bangActive = false
+			lineEmpty = false
+			continue
+		}
+		backslashes = 0
+		if c == '!' {
+			bangActive = !escaped
+			lineEmpty = false
+			continue
+		}
+		isImageOpener := bangActive
+		bangActive = false
+		switch c {
 		case '\n':
 			if lineEmpty {
-				hasOpenBracket = false
+				bracketStack = bracketStack[:0]
 			}
 			lineEmpty = true
 			continue
 		case ' ', '\t', '\r':
 			continue
 		case '[':
-			hasOpenBracket = true
+			if !escaped {
+				bracketStack = append(bracketStack, isImageOpener)
+			}
 			lineEmpty = false
 			continue
 		default:
 			lineEmpty = false
 		}
-		if s[i] != ']' || i+1 >= n || s[i+1] != '(' || !hasOpenBracket {
+		if c != ']' || escaped {
+			continue
+		}
+		if len(bracketStack) == 0 {
+			continue
+		}
+		isImage := bracketStack[len(bracketStack)-1]
+		bracketStack = bracketStack[:len(bracketStack)-1]
+		if i+1 >= n || s[i+1] != '(' {
 			continue
 		}
 		j := skipMarkdownLinkOptSpace(s, i+2)
@@ -1247,25 +1306,30 @@ func extractMarkdownLinkDestinations(s string) []string {
 				if dest != "" {
 					out = append(out, dest)
 				}
+				if !isImage {
+					// CommonMark 6.3: links may not contain other links, so
+					// closing a non-image link deactivates earlier `[` openers.
+					bracketStack = bracketStack[:0]
+				}
 			}
 			continue
 		}
 		start := j
 		destEnd := -1
 		closed := false
-		if start < lastLineEnd {
-			if lineTable.stopAt == nil || start < lineTable.segStart || start >= lineTable.segEnd {
-				lineTable = buildMarkdownLineStopTable(s, start, lastLineEnd)
+		if start < lastTokenEnd {
+			if tokenTable.stopAt == nil || start < tokenTable.segStart || start >= tokenTable.segEnd {
+				tokenTable = buildMarkdownTokenStopTable(s, start, lastTokenEnd)
 			}
-			if stopRel := lineTable.stopAt[start-lineTable.segStart]; stopRel >= 0 {
-				destEnd = lineTable.segStart + stopRel
-				if destEnd < lineTable.segEnd && s[destEnd] == ')' {
+			if stopRel := tokenTable.stopAt[start-tokenTable.segStart]; stopRel >= 0 {
+				destEnd = tokenTable.segStart + stopRel
+				if destEnd < tokenTable.segEnd && s[destEnd] == ')' {
 					closed = true
 				}
 			}
 		} else {
 			parenDepth := 0
-			for j < n && s[j] != '\n' && s[j] != '\r' {
+			for j < n && s[j] != ' ' && s[j] != '\t' && s[j] != '\n' && s[j] != '\r' {
 				switch s[j] {
 				case '(':
 					parenDepth++
@@ -1273,27 +1337,22 @@ func extractMarkdownLinkDestinations(s string) []string {
 					if parenDepth == 0 {
 						destEnd = j
 						closed = true
-						goto foundFirstLineStop
+						goto foundTokenStop
 					}
 					parenDepth--
-				case ' ', '\t':
-					if parenDepth == 0 {
-						destEnd = j
-						goto foundFirstLineStop
-					}
 				}
 				j++
 			}
 			if parenDepth == 0 && j > start {
 				destEnd = j
 			}
-		foundFirstLineStop:
-			if rel := strings.IndexAny(s[j:], "\n\r"); rel >= 0 {
-				lastLineEnd = j + rel
+		foundTokenStop:
+			if rel := strings.IndexAny(s[j:], " \t\n\r"); rel >= 0 {
+				lastTokenEnd = j + rel
 			} else {
-				lastLineEnd = n
+				lastTokenEnd = n
 			}
-			lineTable = markdownLineStopTable{}
+			tokenTable = markdownLineStopTable{}
 		}
 		if !closed && destEnd > start {
 			k := skipMarkdownLinkOptSpace(s, destEnd)
@@ -1345,7 +1404,12 @@ func extractMarkdownLinkDestinations(s string) []string {
 			if dest := strings.TrimSpace(s[start:destEnd]); dest != "" {
 				out = append(out, dest)
 			}
+			if !isImage {
+				bracketStack = bracketStack[:0]
+			}
 			i = destEnd - 1
+			backslashes = 0
+			bangActive = false
 		}
 	}
 	return out
@@ -1357,12 +1421,12 @@ type markdownLineStopTable struct {
 	stopAt   []int
 }
 
-// buildMarkdownLineStopTable precomputes, in O(L) time for s[segStart:segEnd]
-// (which contains no '\n' or '\r'), the relative offset within the segment
-// where an unbracketed Markdown link destination scan starting at each offset u
-// stops: the first v >= u at paren depth 0 with s[segStart+v] in {')', ' ', '\t'},
-// L if the scan reaches segEnd at paren depth 0, or -1 if parens remain open.
-func buildMarkdownLineStopTable(s string, segStart, segEnd int) markdownLineStopTable {
+// buildMarkdownTokenStopTable precomputes, in O(L) time for a whitespace-free
+// slice s[segStart:segEnd], the relative offset within the slice where an
+// unbracketed Markdown link destination scan starting at each offset u stops:
+// the first v >= u at paren depth 0 with s[segStart+v] == ')', L if the scan
+// reaches segEnd at paren depth 0, or -1 if parens remain open.
+func buildMarkdownTokenStopTable(s string, segStart, segEnd int) markdownLineStopTable {
 	seg := s[segStart:segEnd]
 	L := len(seg)
 	stopAt := make([]int, L+1)
@@ -1394,8 +1458,7 @@ func buildMarkdownLineStopTable(s string, segStart, segEnd int) markdownLineStop
 	for v := L - 1; v >= 0; v-- {
 		b := stopAt[v]
 		idx := b - minBal
-		switch seg[v] {
-		case ')', ' ', '\t':
+		if seg[v] == ')' {
 			nextAtBal[idx] = v
 		}
 		stopAt[v] = nextAtBal[idx]
@@ -1428,17 +1491,68 @@ func skipMarkdownLinkOptSpace(s string, j int) int {
 	return j
 }
 
+// stripMarkdownContainerPrefixes peels leading CommonMark blockquote (`>`) and
+// list item (`- `, `* `, `+ `, `1. `, `1) `) markers so link reference
+// definitions inside containers are still inspected.
+func stripMarkdownContainerPrefixes(line string) string {
+	s := strings.TrimLeft(line, " \t")
+	for len(s) > 0 {
+		if s[0] == '>' {
+			s = strings.TrimLeft(s[1:], " \t")
+			continue
+		}
+		if (s[0] == '-' || s[0] == '*' || s[0] == '+') && len(s) >= 2 && (s[1] == ' ' || s[1] == '\t') {
+			s = strings.TrimLeft(s[2:], " \t")
+			continue
+		}
+		if s[0] >= '0' && s[0] <= '9' {
+			j := 0
+			for j < len(s) && j < 9 && s[j] >= '0' && s[j] <= '9' {
+				j++
+			}
+			if j+1 < len(s) && (s[j] == '.' || s[j] == ')') && (s[j+1] == ' ' || s[j+1] == '\t') {
+				s = strings.TrimLeft(s[j+2:], " \t")
+				continue
+			}
+		}
+		break
+	}
+	return s
+}
+
+// scanMarkdownRefLabel scans a CommonMark link reference label segment
+// honoring backslash escapes (`\\`, `\[`, `\]`). It reports whether the label
+// segment is valid, whether it closed with unescaped `]:`, and the index of `]`.
+func scanMarkdownRefLabel(s string, start int) (closeIdx int, valid bool, closed bool) {
+	for i := start; i < len(s); i++ {
+		switch s[i] {
+		case '\\':
+			if i+1 < len(s) {
+				i++
+			}
+		case '[':
+			return 0, false, false
+		case ']':
+			if i+1 < len(s) && s[i+1] == ':' {
+				return i, true, true
+			}
+			return 0, false, false
+		}
+	}
+	return len(s), true, false
+}
+
 // extractMarkdownReferenceLinkDestinations extracts CommonMark link reference
-// definitions ("[label]: dest", "[label]: <dest>", multiline labels, and
-// next-line destinations). Non-link prose lines such as "[INFO]: started" are
-// harmlessly filtered out by callers via hasLinkDangerousScheme /
-// isLinkTargetCandidate.
+// definitions ("[label]: dest", "[label]: <dest>", escaped brackets in labels,
+// blockquote/list container definitions, multiline labels, and next-line
+// destinations). Non-link prose lines such as "[INFO]: started" are harmlessly
+// filtered out by callers via hasLinkDangerousScheme / isLinkTargetCandidate.
 func extractMarkdownReferenceLinkDestinations(s string) []string {
 	lines := strings.Split(normalizeLF(s), "\n")
 	var out []string
 	openLabel := false
 	for i := 0; i < len(lines); i++ {
-		trimmed := strings.TrimLeft(lines[i], " \t")
+		trimmed := stripMarkdownContainerPrefixes(lines[i])
 		if trimmed == "" {
 			openLabel = false
 			continue
@@ -1446,26 +1560,23 @@ func extractMarkdownReferenceLinkDestinations(s string) []string {
 		var rest string
 		hasDef := false
 		if trimmed[0] == '[' {
-			if closeRel := strings.Index(trimmed[1:], "]:"); closeRel > 0 {
-				label := trimmed[1 : 1+closeRel]
-				if !strings.ContainsAny(label, "[]") {
-					rest = strings.TrimLeft(trimmed[1+closeRel+2:], " \t")
-					hasDef = true
-				}
+			closeIdx, valid, closed := scanMarkdownRefLabel(trimmed, 1)
+			if valid && closed && closeIdx > 1 {
+				rest = strings.TrimLeft(trimmed[closeIdx+2:], " \t")
+				hasDef = true
 				openLabel = false
-			} else if !strings.ContainsAny(trimmed[1:], "[]") {
+			} else if valid && !closed {
 				openLabel = true
 			} else {
 				openLabel = false
 			}
 		} else if openLabel {
-			if closeRel := strings.Index(trimmed, "]:"); closeRel >= 0 {
-				if !strings.ContainsAny(trimmed[:closeRel], "[]") {
-					rest = strings.TrimLeft(trimmed[closeRel+2:], " \t")
-					hasDef = true
-				}
+			closeIdx, valid, closed := scanMarkdownRefLabel(trimmed, 0)
+			if valid && closed {
+				rest = strings.TrimLeft(trimmed[closeIdx+2:], " \t")
+				hasDef = true
 				openLabel = false
-			} else if strings.ContainsAny(trimmed, "[]") {
+			} else if !valid {
 				openLabel = false
 			}
 		}
@@ -1473,7 +1584,7 @@ func extractMarkdownReferenceLinkDestinations(s string) []string {
 			continue
 		}
 		if rest == "" && i+1 < len(lines) {
-			rest = strings.TrimLeft(lines[i+1], " \t")
+			rest = stripMarkdownContainerPrefixes(lines[i+1])
 		}
 		if rest == "" {
 			continue
@@ -1537,11 +1648,14 @@ func extractHTMLAttrLinkTargets(s string) []string {
 				j++
 				end := strings.IndexByte(s[j:], q)
 				if end < 0 {
-					off = j
+					off = pos + len(attr)
 					continue
 				}
 				dest = strings.TrimSpace(s[j : j+end])
-				off = j + end + 1
+				// Advance only past the matched attribute name so a decoy
+				// attribute inside another quote (e.g. title='href="' href=...)
+				// cannot swallow the real href/src attribute that follows.
+				off = pos + len(attr)
 			} else {
 				start := j
 				for j < len(s) {
