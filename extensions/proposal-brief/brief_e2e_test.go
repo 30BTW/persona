@@ -966,6 +966,73 @@ func TestCandidateGuardRejectsForgedBareURLSuffix(t *testing.T) {
 	})
 }
 
+// TestCandidateGuardRejectsUnbalancedParenthesizedURL covers URLs whose paired
+// closing parenthesis must survive normalization so a missing closing paren
+// cannot alias the grounded URL.
+func TestCandidateGuardRejectsUnbalancedParenthesizedURL(t *testing.T) {
+	body := "Proposal citing https://docs.example.org/Go_(programming_language) in the source."
+	for _, tc := range []struct {
+		name string
+		text string
+	}{
+		{"bare URL missing closing paren", "See https://docs.example.org/Go_(programming_language in the appendix."},
+		{"markdown URL missing closing paren", "See [Go](https://docs.example.org/Go_(programming_language) in the appendix."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cand := replaceBriefAppendix(tc.text)
+			if codes := validateBriefCandidate(body, "", "", cand, DocPrecheckReport{}); !containsCode(codes, "invented_url") {
+				t.Fatalf("URL missing closing paren must trigger invented_url, got %v", codes)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name string
+		text string
+	}{
+		{"exact grounded bare URL", "See https://docs.example.org/Go_(programming_language) in the appendix."},
+		{"exact grounded markdown URL", "See [Go](https://docs.example.org/Go_(programming_language)) in the appendix."},
+		{"grounded URL with trailing period", "See https://docs.example.org/Go_(programming_language). in the appendix."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cand := replaceBriefAppendix(tc.text)
+			if codes := validateBriefCandidate(body, "", "", cand, DocPrecheckReport{}); len(codes) != 0 {
+				t.Fatalf("grounded paired-paren URL must pass, got %v", codes)
+			}
+		})
+	}
+}
+
+// TestTrimTrailingURLPunctuationKeepsPairedClose covers the shared trailing
+// punctuation trimming boundaries.
+func TestTrimTrailingURLPunctuationKeepsPairedClose(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"paired_close_kept", "https://docs.example.org/Go_(programming_language)", "https://docs.example.org/Go_(programming_language)"},
+		{"dot_after_paired_close", "https://docs.example.org/Go_(programming_language).", "https://docs.example.org/Go_(programming_language)"},
+		{"extra_outer_close_trimmed", "https://docs.example.org/Go_(programming_language))", "https://docs.example.org/Go_(programming_language)"},
+		{"unmatched_close_and_dot", "https://docs.example.org/foo).", "https://docs.example.org/foo"},
+		{"missing_close_kept", "https://docs.example.org/Go_(programming_language", "https://docs.example.org/Go_(programming_language"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := trimTrailingURLPunctuation(tc.in); got != tc.want {
+				t.Fatalf("trimTrailingURLPunctuation(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+	if got := normalizeGroundedURL("https://docs.example.org/Go_(programming_language)"); got != "https://docs.example.org/Go_(programming_language)" {
+		t.Fatalf("normalizeGroundedURL dropped paired close paren: %q", got)
+	}
+	if normalizeGroundedURL("https://docs.example.org/Go_(programming_language") ==
+		normalizeGroundedURL("https://docs.example.org/Go_(programming_language)") {
+		t.Fatal("missing close paren must not alias the paired URL")
+	}
+}
+
 // TestStandaloneDangerousSchemeRejectsWhitespaceInsideScheme covers scheme
 // tokens obfuscated with ASCII whitespace/control characters between letters.
 func TestStandaloneDangerousSchemeRejectsWhitespaceInsideScheme(t *testing.T) {

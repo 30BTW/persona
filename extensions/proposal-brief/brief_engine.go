@@ -947,7 +947,7 @@ func extractFullHTTPURLs(s string) []string {
 				}
 				i += sz
 			}
-			out = append(out, strings.TrimRight(s[start:i], ".,;:!?)"))
+			out = append(out, trimTrailingURLPunctuation(s[start:i]))
 			continue
 		}
 		i++
@@ -1185,6 +1185,23 @@ func extractMarkdownInlineLinkDests(norm string) []string {
 			if dest := parseMarkdownLinkDest(norm[openParen+1 : closeParen]); dest != "" {
 				out = append(out, dest)
 			}
+			continue
+		}
+		// An unclosed inline link such as [Go](https://host/Go_(lang) has one
+		// trailing ')' that may close the destination's own '(' rather than
+		// the link. Inspect the destination without that trailing ')' so a
+		// truncated URL cannot borrow the grounded paired URL's key.
+		rest := norm[openParen+1:]
+		if nl := strings.IndexByte(rest, '\n'); nl >= 0 {
+			rest = rest[:nl]
+		}
+		if dest := parseMarkdownLinkDest(rest); dest != "" {
+			if strings.HasSuffix(dest, ")") {
+				dest = strings.TrimSuffix(dest, ")")
+			}
+			if dest != "" {
+				out = append(out, dest)
+			}
 		}
 	}
 	return out
@@ -1411,8 +1428,34 @@ func extractAngleAutolinkDests(norm string) []string {
 	return out
 }
 
+// trimTrailingURLPunctuation removes trailing sentence punctuation while
+// keeping a closing parenthesis that is paired with an earlier opening one.
+func trimTrailingURLPunctuation(u string) string {
+	lastKeep := -1
+	depth := 0
+	for i := 0; i < len(u); i++ {
+		switch u[i] {
+		case '(':
+			depth++
+			lastKeep = i
+		case ')':
+			if depth > 0 {
+				depth--
+				lastKeep = i
+			}
+		case '.', ',', ';', ':', '!', '?':
+		default:
+			lastKeep = i
+		}
+	}
+	if lastKeep < 0 {
+		return ""
+	}
+	return u[:lastKeep+1]
+}
+
 func normalizeGroundedURL(u string) string {
-	trimmed := strings.TrimRight(u, ".,;:!?)")
+	trimmed := trimTrailingURLPunctuation(u)
 	parsed, err := url.Parse(trimmed)
 	if err == nil && parsed.Scheme != "" && parsed.Host != "" {
 		parsed.Scheme = strings.ToLower(parsed.Scheme)
@@ -1437,7 +1480,7 @@ func extractHTTPURLs(s string) []string {
 				}
 				i += sz
 			}
-			out = append(out, strings.TrimRight(s[start:i], ".,;:!?)"))
+			out = append(out, trimTrailingURLPunctuation(s[start:i]))
 			continue
 		}
 		i++

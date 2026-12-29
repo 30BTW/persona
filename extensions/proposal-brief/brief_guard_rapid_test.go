@@ -45,12 +45,14 @@ func TestRapidURLGroundingEntityAndDangerousSchemes(t *testing.T) {
 	}
 
 	var (
-		groundedAllowed   int
-		entityAllowed     int
-		ungroundedReject  int
-		forgedRejected    int
-		dangerousRejected int
-		benignAllowed     int
+		groundedAllowed    int
+		entityAllowed      int
+		ungroundedReject   int
+		forgedRejected     int
+		pairedAllowed      int
+		missingParenReject int
+		dangerousRejected  int
+		benignAllowed      int
 	)
 
 	rapid.Check(t, func(rt *rapid.T) {
@@ -116,6 +118,30 @@ func TestRapidURLGroundingEntityAndDangerousSchemes(t *testing.T) {
 			forgedRejected++
 		}
 
+		inner := rapid.StringMatching(`[a-z]{2,6}`).Draw(rt, "parenInner")
+		parenURL := scheme + "://" + host + "/Go_(" + inner + ")"
+		parenBody := "Proposal citing " + parenURL + " in the source."
+		for _, cand := range []string{
+			"See " + parenURL + " in the appendix.",
+			"See [Go](" + parenURL + ") in the appendix.",
+			"See " + parenURL + ". in the appendix.",
+		} {
+			if hasInventedURL(cand, parenBody) {
+				rt.Fatalf("grounded paired-paren URL candidate %q must be allowed", cand)
+			}
+			pairedAllowed++
+		}
+		missingParen := strings.TrimSuffix(parenURL, ")")
+		for _, cand := range []string{
+			"See " + missingParen + " in the appendix.",
+			"See [Go](" + missingParen + ") in the appendix.",
+		} {
+			if !hasInventedURL(cand, parenBody) {
+				rt.Fatalf("missing-paren URL candidate %q must be rejected", cand)
+			}
+			missingParenReject++
+		}
+
 		schemeCases := []struct {
 			name    string
 			payload string
@@ -156,6 +182,8 @@ func TestRapidURLGroundingEntityAndDangerousSchemes(t *testing.T) {
 		{"entityAllowed", entityAllowed},
 		{"ungroundedReject", ungroundedReject},
 		{"forgedRejected", forgedRejected},
+		{"pairedAllowed", pairedAllowed},
+		{"missingParenReject", missingParenReject},
 		{"dangerousRejected", dangerousRejected},
 		{"benignAllowed", benignAllowed},
 	} {
