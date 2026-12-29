@@ -16,6 +16,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/hub/extterminal/socketflow"
 	"github.com/nwverse/persona/server/internal/hubedge"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -39,7 +40,7 @@ func newShutdownOrderStore() *shutdownOrderStore {
 }
 
 func (s *shutdownOrderStore) PutSetting(ctx context.Context, key string, value any) error {
-	if key == eventLogKey && s.eventLogFailure != nil {
+	if key == "hub.event_log" && s.eventLogFailure != nil {
 		s.record("event log attempted")
 		return s.eventLogFailure(ctx)
 	}
@@ -135,7 +136,7 @@ func TestControlledShutdownRequiresEventLogHandover(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				h := newTestHub(t)
 				h.slot = &hubedge.Slot{} // The Edge owns rollback and needs a durable writer acknowledgement.
-				h.events = newEventLog()
+				h.replay.Rotate(socketflow.NewStream("test"))
 				h.shutdown = newShutdownBudget(h.cfg)
 				t.Cleanup(h.shutdown.close)
 				h.stopping.Store(true)

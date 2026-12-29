@@ -107,10 +107,11 @@ func TestTransferEventsRelay(t *testing.T) {
 		t.Fatalf("%d %d %d", len(knows.out), len(watch.out), len(other.out))
 	}
 	h.mu.Lock()
-	logged := h.events != nil && len(h.events.events) > 0
+	stream, seq, _, _ := h.replay.Resume("", 0, false, randomHex)
+	_, _, _, missed := h.replay.Resume(stream, 0, true, randomHex)
 	h.mu.Unlock()
-	if logged {
-		t.Fatal("in the event log")
+	if seq != 0 || len(missed) != 0 {
+		t.Fatalf("file_transfer entered the event log: seq=%d events=%d", seq, len(missed))
 	}
 }
 

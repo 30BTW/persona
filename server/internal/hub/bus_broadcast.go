@@ -27,6 +27,7 @@ import (
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/hub/clientop"
+	"github.com/nwverse/persona/server/internal/hub/extterminal/socketflow"
 	pushapp "github.com/nwverse/persona/server/internal/hub/push/app"
 	"github.com/nwverse/persona/server/internal/hub/taskcaps"
 	"github.com/nwverse/persona/server/internal/hubhealth"
@@ -162,7 +163,7 @@ func (h *Hub) deliverBroadcastGap(parent context.Context, from string, dropped i
 	var toClose []*client
 	h.bus.audience.broadcast.Lock()
 	h.mu.Lock()
-	h.events = newEventLog()
+	h.replay.Rotate(socketflow.NewStream(randomHex(8)))
 	targets := make([]*client, 0, len(h.clients))
 	for c := range h.clients {
 		targets = append(targets, c)

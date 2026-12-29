@@ -1481,7 +1481,6 @@ runProbes().catch((err) => {
 		version: "e2e",
 		byID:    map[string]*Machine{},
 		clients: map[*client]struct{}{},
-		calls:   map[string]chan proto.ToolResult{},
 	}
 	portNode(t, h, []proto.Session{{SessionID: "s1", Ports: []proto.Port{{Port: devPort, Title: "Dev"}, {Port: stoppedPort, Title: "Stopped"}}}})
 

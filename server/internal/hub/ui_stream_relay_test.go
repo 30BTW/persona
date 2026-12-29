@@ -40,7 +40,12 @@ func TestUIStreamRelayKeepsResumeSequenceHubOwned(t *testing.T) {
 			if got.Type != "extension_ui_stream" || got.Kind != kind || got.Manager != assistantwire.AssistantID || got.Payload.EventSeq != 7 || got.Payload.Text != "Example page data" {
 				t.Errorf("page data or authenticated manager changed: %+v", got)
 			}
-			requireThat(t, h.events == nil, "private frame entered the global event log")
+			created := false
+			_, seq, _, _ := h.replay.Resume("", 0, false, func(int) string {
+				created = true
+				return "probe"
+			})
+			requireThat(t, created && seq == 0, "private frame entered the global event log")
 		})
 	}
 }
@@ -72,7 +77,12 @@ func TestUIStreamRelayRetainsRecipientGuards(t *testing.T) {
 			requireNoError(t, err)
 			busEvents[extwire.EventUIStream](h, nil, raw)
 			requireThat(t, len(app.out) == 0, "ineligible recipient received a private frame")
-			requireThat(t, h.events == nil, "rejected private frame entered the global event log")
+			created := false
+			_, seq, _, _ := h.replay.Resume("", 0, false, func(int) string {
+				created = true
+				return "probe"
+			})
+			requireThat(t, created && seq == 0, "rejected private frame entered the global event log")
 		})
 	}
 }

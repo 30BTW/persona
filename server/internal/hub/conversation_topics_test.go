@@ -49,12 +49,13 @@ func TestConversationTopicsFeatureFollowsOnlyTheDefaultManager(t *testing.T) {
 }
 
 func TestConversationTopicsDeletedEventIsScrubbed(t *testing.T) {
-	h := &Hub{deletedConversationContent: map[[2]string]bool{{assistantwire.AssistantID, "chat-1"}: true}}
+	h := &Hub{}
+	h.replay.DeleteConversation(assistantwire.AssistantID, "test-machine", "chat-1")
 	raw := []byte(`{"type":"conversation_topics","conversation":"chat-1","version":4}`)
-	if !h.deletedConversationEventLocked("conversation_topics", raw) {
+	if _, accepted := h.replay.Append("conversation_topics", raw, false, false, time.Now(), randomHex); accepted {
 		t.Fatal("the retained event log would replay a deleted conversation's review invalidation")
 	}
-	if h.deletedConversationEventLocked("conversation_topics", []byte(`{"type":"conversation_topics","conversation":"chat-2","version":4}`)) {
+	if _, accepted := h.replay.Append("conversation_topics", []byte(`{"type":"conversation_topics","conversation":"chat-2","version":4}`), false, false, time.Now(), randomHex); !accepted {
 		t.Fatal("another conversation's review invalidation was scrubbed")
 	}
 }

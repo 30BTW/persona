@@ -268,8 +268,7 @@ func newTestHubWithDeployCtx(t *testing.T, deployCtx context.Context) *Hub {
 	h := withLive(&Hub{
 		deployCtx: deployCtx, cfg: cfg, version: "test", logger: log.New(io.Discard, "", 0),
 		byID: map[string]*Machine{}, clients: map[*client]struct{}{},
-		calls: map[string]chan proto.ToolResult{},
-		push:  newPusher(cfg.dir, nil, func(string, ...any) {}),
+		push: newPusher(cfg.dir, nil, func(string, ...any) {}),
 		// fake nodes start sessions they never list: do not wait the full listedWaitMax on each start
 		listedWait: 50 * time.Millisecond,
 	})
@@ -311,25 +310,6 @@ func TestCallPhoneWithoutPhone(t *testing.T) {
 	if !r.IsError || !strings.Contains(textOf(r), "not connected") {
 		t.Fatalf("unexpected result %+v", r)
 	}
-}
-
-func TestToolResultDeliversToWaiter(t *testing.T) {
-	h := newTestHub(t)
-	ch := make(chan proto.ToolResult, 1)
-	h.mu.Lock()
-	h.calls["c1"] = ch
-	h.mu.Unlock()
-	h.toolResult("c1", proto.TextResult("hello", false))
-	select {
-	case r := <-ch:
-		if textOf(r) != "hello" {
-			t.Fatalf("result = %+v", r)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("tool result was not delivered")
-	}
-	// An unknown call id is ignored rather than blocking.
-	h.toolResult("nope", proto.TextResult("x", false))
 }
 
 func TestPhoneToolsPersist(t *testing.T) {

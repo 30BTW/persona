@@ -83,15 +83,8 @@ func (h *Hub) callRuntimeCLI(ctx context.Context, cmd string, args json.RawMessa
 	}
 	input, _ := json.Marshal(map[string]any{"cmd": cmd, "args": args})
 	id := randomHex(8)
-	ch := make(chan proto.ToolResult, 1)
-	h.mu.Lock()
-	h.calls[id] = ch
-	h.mu.Unlock()
-	defer func() {
-		h.mu.Lock()
-		delete(h.calls, id)
-		h.mu.Unlock()
-	}()
+	ch, finish := h.phoneReplies.Begin(id)
+	defer finish()
 	c.sendJSON(map[string]any{"type": "tool_call", "call_id": id, "name": runtimeCLITool, "args": json.RawMessage(input)})
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

@@ -1,4 +1,4 @@
-package hub
+package socketflow
 
 import (
 	"strings"
@@ -11,14 +11,14 @@ import (
 // which every broadcast and every connecting app waits on.
 func BenchmarkEventLogAdd(b *testing.B) {
 	body := []byte(`{"type":"sessions","machine_id":"m1","sessions":[{"id":"s1","title":"` + strings.Repeat("t", 300) + `"}]}`)
-	l := newEventLog()
+	l := NewStream("test")
 	now := time.Now()
 	for range eventLogMax {
-		l.add(body, false, now)
+		l.addApprovalMirror(body, false, false, now)
 	}
 	b.ReportAllocs()
 	for b.Loop() {
-		l.add(body, false, now)
+		l.addApprovalMirror(body, false, false, now)
 	}
 	if len(l.events) != eventLogMax {
 		b.Fatalf("log holds %d events", len(l.events))

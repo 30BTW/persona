@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,104 +25,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/update"
 )
-
-func TestStampEvent(t *testing.T) {
-	for in, want := range map[string]string{
-		`{"type":"todos"}`: `{"event_seq":7,"type":"todos"}`,
-		`{}`:               `{"event_seq":7}`,
-		`[1]`:              `[1]`,
-	} {
-		if got := string(stampEvent([]byte(in), 7)); got != want {
-			t.Errorf("stampEvent(%s) = %s, want %s", in, got, want)
-		}
-		var v any
-		if err := json.Unmarshal(stampEvent([]byte(in), 7), &v); err != nil {
-			t.Errorf("stampEvent(%s): not JSON: %v", in, err)
-		}
-	}
-}
-
-func TestEventLogSince(t *testing.T) {
-	l := newEventLog()
-	now := time.Now()
-	for i := range 5 {
-		l.add([]byte(fmt.Sprintf(`{"type":"t","i":%d}`, i)), false, now)
-	}
-	if missed, ok := l.since(l.stream, 5); !ok || len(missed) != 0 {
-		t.Fatalf("up to date: %v %v", missed, ok)
-	}
-	missed, ok := l.since(l.stream, 2)
-	if !ok || len(missed) != 3 || missed[0].Seq != 3 || !strings.HasPrefix(string(missed[0].Body), `{"event_seq":3,`) {
-		t.Fatalf("missed 3..5: %v %v", missed, ok)
-	}
-	for name, c := range map[string]struct {
-		stream string
-		after  int64
-	}{"other stream": {"x", 2}, "ahead": {l.stream, 9}, "no stream": {"", 2}} {
-		if _, ok := l.since(c.stream, c.after); ok {
-			t.Errorf("%s: resumed", name)
-		}
-	}
-	// Fallen out of the log: no resume, the client refreshes.
-	l.events = l.events[2:]
-	if _, ok := l.since(l.stream, 1); ok {
-		t.Fatal("resumed over a hole")
-	}
-	if _, ok := l.since(l.stream, 2); !ok {
-		t.Fatal("the oldest kept event follows: resumable")
-	}
-	// Too much to catch up on: refresh.
-	for range eventReplayMax + 1 {
-		l.add([]byte(`{"type":"t"}`), false, now)
-	}
-	if _, ok := l.since(l.stream, 5); ok {
-		t.Fatal("replayed more than a client's queue holds")
-	}
-	// Old events go.
-	l.add([]byte(`{"type":"t"}`), false, now.Add(eventLogAge+time.Minute))
-	if len(l.events) != 1 {
-		t.Fatalf("aged events kept: %d", len(l.events))
-	}
-}
-
-// A full log drops its oldest event on every add. It must keep the latest eventLogMax, in order and resumable, without
-// copying them all each time: that was 2000 events' worth of copying per broadcast, under Hub.mu.
-func TestEventLogFullDropsOldestCheaply(t *testing.T) {
-	l := newEventLog()
-	now := time.Now()
-	body := []byte(`{"type":"sessions","title":"` + strings.Repeat("t", 200) + `"}`)
-	for range eventLogMax {
-		l.add(body, false, now)
-	}
-	const adds = 1000
-	var before, after runtime.MemStats
-	runtime.ReadMemStats(&before)
-	for range adds {
-		l.add(body, false, now)
-	}
-	runtime.ReadMemStats(&after)
-	if per := (after.TotalAlloc - before.TotalAlloc) / adds; per > 8<<10 {
-		t.Errorf("an add to a full log allocates %d bytes", per)
-	}
-	if len(l.events) != eventLogMax || cap(l.events) > 2*eventLogMax {
-		t.Fatalf("log holds %d events in an array of %d", len(l.events), cap(l.events))
-	}
-	size := 0
-	for i, e := range l.events {
-		if e.Seq != l.seq-int64(eventLogMax-1-i) {
-			t.Fatalf("events[%d].Seq = %d, latest %d", i, e.Seq, l.seq)
-		}
-		size += len(e.Body)
-	}
-	if size != l.bytes {
-		t.Fatalf("bytes = %d, events hold %d", l.bytes, size)
-	}
-	missed, ok := l.since(l.stream, l.seq-10)
-	if !ok || len(missed) != 10 || missed[0].Seq != l.seq-9 ||
-		!strings.HasPrefix(string(missed[0].Body), `{"event_seq":`+strconv.FormatInt(l.seq-9, 10)+`,`) {
-		t.Fatalf("resume over the last 10: %d events, ok %v", len(missed), ok)
-	}
-}
 
 func TestHelloResumes(t *testing.T) {
 	h := newTestHub(t)
@@ -144,16 +45,20 @@ func TestHelloResumes(t *testing.T) {
 			}
 		}
 	}
-	stream := h.events.stream
+	h.mu.Lock()
+	stream, _, _, _ := h.replay.Resume("", 0, false, randomHex)
 	c := &client{out: make(chan []byte, 512)}
 	h.helloLocked(c, wsHello{Type: "hello"}, stream, 1, true)
+	h.mu.Unlock()
 	got := read(c)
 	if len(got) != 3 || got[0]["type"] != "hello" || got[0]["resumed"] != true || got[0]["event_seq"] != float64(4) ||
 		got[1]["type"] != "inbox" || got[1]["event_seq"] != float64(2) || got[2]["type"] != "lark" {
 		t.Fatalf("resumed hello and replay (the form held back): %v", got)
 	}
 	c = &client{out: make(chan []byte, 512)}
+	h.mu.Lock()
 	h.helloLocked(c, wsHello{Type: "hello"}, "another", 1, true)
+	h.mu.Unlock()
 	if got := read(c); len(got) != 1 || got[0]["resumed"] != false || got[0]["event_stream"] != stream {
 		t.Fatalf("another stream: %v", got)
 	}
@@ -173,25 +78,39 @@ func TestEventLogHandOver(t *testing.T) {
 	a := newTestHub(t)
 	a.store = database
 	a.loadEventLog(ctx)
+	a.mu.Lock()
+	aStream, _, _, _ := a.replay.Resume("", 0, false, randomHex)
+	a.mu.Unlock()
 	a.broadcast(map[string]any{"type": "todos"})
 	a.broadcast(map[string]any{"type": "inbox"})
-	a.saveEventLog(ctx)
+	if err := a.saveEventLog(ctx); err != nil {
+		t.Fatal(err)
+	}
 
 	b := newTestHub(t)
 	b.store = database
 	b.loadEventLog(ctx)
-	if b.events.stream != a.events.stream || b.events.seq != 2 {
-		t.Fatalf("not continued: %s/%d after %s/%d", b.events.stream, b.events.seq, a.events.stream, a.events.seq)
+	b.mu.Lock()
+	bStream, bSeq, _, _ := b.replay.Resume("", 0, false, randomHex)
+	b.mu.Unlock()
+	if bStream != aStream || bSeq != 2 {
+		t.Fatalf("not continued: %s/%d after %s/2", bStream, bSeq, aStream)
 	}
 	b.broadcast(map[string]any{"type": "lark"})
-	if missed, ok := b.events.since(a.events.stream, 1); !ok || len(missed) != 2 || missed[1].Seq != 3 {
-		t.Fatalf("the next hub replays across the restart: %v %v", missed, ok)
+	b.mu.Lock()
+	_, _, resumed, missed := b.replay.Resume(aStream, 1, true, randomHex)
+	b.mu.Unlock()
+	if !resumed || len(missed) != 2 || missed[1].Seq != 3 {
+		t.Fatalf("the next hub replays across the restart: %v %v", missed, resumed)
 	}
 	// Taken once: a hub that crashes later must not continue numbers it may have handed out since.
 	c := newTestHub(t)
 	c.store = database
 	c.loadEventLog(ctx)
-	if c.events.stream == a.events.stream {
+	c.mu.Lock()
+	cStream, _, _, _ := c.replay.Resume("", 0, false, randomHex)
+	c.mu.Unlock()
+	if cStream == aStream {
 		t.Fatal("the hand-over was read twice")
 	}
 }

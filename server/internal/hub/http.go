@@ -1924,14 +1924,11 @@ func (h *Hub) broadcastToApprovalMirror(typ string, b []byte, elicitation, appro
 	h.bus.audience.broadcast.Lock()
 	defer h.bus.audience.broadcast.Unlock()
 	h.mu.Lock()
-	if h.deletedConversationEventLocked(typ, b) {
+	b, accepted := h.replay.Append(typ, b, elicitation, approvalMirror, time.Now(), randomHex)
+	if !accepted {
 		h.mu.Unlock()
 		return
 	}
-	if h.events == nil {
-		h.events = newEventLog()
-	}
-	b = h.events.addApprovalMirror(b, elicitation, approvalMirror, time.Now())
 	targets := make([]*client, 0, len(h.clients))
 	for c := range h.clients {
 		targets = append(targets, c)
@@ -2807,7 +2804,7 @@ func (h *Hub) onClientMessage(ctx context.Context, c *client, data []byte) {
 		if c.role != roleFull {
 			return
 		}
-		h.toolResult(msg.CallID, proto.ToolResult{Content: msg.Content, IsError: msg.IsError})
+		h.phoneReplies.Deliver(msg.CallID, proto.ToolResult{Content: msg.Content, IsError: msg.IsError})
 	case "device_relay_register":
 		h.onDeviceRelayRegister(c, data)
 	case "device_relay_unregister":

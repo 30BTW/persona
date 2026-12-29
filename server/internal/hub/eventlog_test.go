@@ -8,85 +8,6 @@ import (
 	"time"
 )
 
-func TestEventLogReplays400InOrderAndRequiresSnapshotsFor401(t *testing.T) {
-	log := newEventLog()
-	now := time.Now()
-	for seq := 1; seq <= 401; seq++ {
-		log.add([]byte(`{"type":"todos"}`), false, now)
-	}
-	events, ok := log.since(log.stream, 1)
-	if !ok || len(events) != 400 {
-		t.Fatalf("gap 400: got %d events, resumed %v", len(events), ok)
-	}
-	for index, event := range events {
-		if event.Seq != int64(index+2) {
-			t.Fatalf("event %d has sequence %d", index, event.Seq)
-		}
-	}
-	if events, ok := log.since(log.stream, 0); ok || len(events) != 0 {
-		t.Fatalf("gap 401: got %d events, resumed %v", len(events), ok)
-	}
-}
-
-// The log owns event_seq: a body that carries its own at the top level (a node's hook.event; a manager's
-// ws.broadcast loses its own earlier, in relayBroadcastFrom) goes out with the hub's only, or the apps would read the
-// sender's number (the last of two) as their resume cursor. A body that has the name only deeper down or as text comes back byte for byte.
-func TestStampEventOwnsTheKey(t *testing.T) {
-	for in, want := range map[string]string{
-		`{"event_seq":999999,"type":"task_plan"}`:                    `{"event_seq":7,"type":"task_plan"}`,
-		`{"a":1,"event_seq":3,"type":"todos"}`:                       `{"event_seq":7,"a":1,"type":"todos"}`,
-		`{"event_seq":1,"event_seq":2,"type":"todos"}`:               `{"event_seq":7,"type":"todos"}`,
-		`{"event_seq":"x"}`:                                          `{"event_seq":7}`,
-		`{"event_seq":1,"n":1.50,"big":12345678901234567890}`:        `{"event_seq":7,"big":12345678901234567890,"n":1.50}`,
-		`{"event_seq":1,"note":"<b>&</b>","type":"inbox"}`:           `{"event_seq":7,"note":"<b>&</b>","type":"inbox"}`,
-		`{"event_seq":1,"note":"\u003cb\u003e","type":"hook_event"}`: `{"event_seq":7,"note":"\u003cb\u003e","type":"hook_event"}`,
-		// Not at the top level: the body comes back as it was, key order and spacing kept.
-		`{"type":"inbox","item":{"event_seq":5}}`:     `{"event_seq":7,"type":"inbox","item":{"event_seq":5}}`,
-		`{"z":1,"type":"todos","list":["event_seq"]}`: `{"event_seq":7,"z":1,"type":"todos","list":["event_seq"]}`,
-		`{"type": "todos", "note": "event_seq"}`:      `{"event_seq":7,"type": "todos", "note": "event_seq"}`,
-		// The apps read exact keys: a case variant is the sender's own field.
-		`{"Event_seq":1,"type":"todos"}`: `{"event_seq":7,"Event_seq":1,"type":"todos"}`,
-	} {
-		got := stampEvent([]byte(in), 7)
-		if string(got) != want {
-			t.Errorf("stampEvent(%s) = %s, want %s", in, got, want)
-		}
-		if seqs := topLevel(t, got, "event_seq"); len(seqs) != 1 || seqs[0] != "7" {
-			t.Errorf("stampEvent(%s): event_seq %v, want only the hub's 7", in, seqs)
-		}
-	}
-}
-
-func TestHasEventSeq(t *testing.T) {
-	for in, want := range map[string]bool{
-		`"event_seq"`: true, `{"event_seq":1}`: true, `{"q":"qq","last_seq":1,"event_seq":2}`: true, `["event_seq"]`: true,
-		``: false, `q`: false, `"event_seq`: false, `event_seq"`: false, `{"last_seq":1,"seq":2}`: false,
-		`{"Event_seq":1}`: false, `{"event_sequence":1}`: false, `{"xevent_seq":1}`: false,
-	} {
-		if got := hasEventSeq([]byte(in)); got != want {
-			t.Errorf("hasEventSeq(%s) = %v", in, got)
-		}
-	}
-}
-
-// What the log keeps for a resuming app is what the apps got: the sender's event_seq taken out there too.
-func TestEventLogKeepsTheStampedBody(t *testing.T) {
-	l := newEventLog()
-	now := time.Now()
-	l.add([]byte(`{"type":"todos"}`), false, now)
-	sent := l.add([]byte(`{"event_seq":999999,"type":"task_plan"}`), false, now)
-	if want := `{"event_seq":2,"type":"task_plan"}`; string(sent) != want {
-		t.Fatalf("sent %s, want %s", sent, want)
-	}
-	missed, ok := l.since(l.stream, 1)
-	if !ok || len(missed) != 1 || missed[0].Seq != 2 || !bytes.Equal(missed[0].Body, sent) {
-		t.Fatalf("replay after 1: %v %v, want %s", missed, ok, sent)
-	}
-	if l.bytes != len(`{"event_seq":1,"type":"todos"}`)+len(sent) {
-		t.Fatalf("bytes = %d", l.bytes)
-	}
-}
-
 // A manager's ws.broadcast with its own top-level event_seq reaches the apps with the key once, the hub's number, and
 // a resuming app is replayed that same body.
 func TestBusBroadcastCarriesOnlyTheHubsEventSeq(t *testing.T) {
@@ -102,24 +23,27 @@ func TestBusBroadcastCarriesOnlyTheHubsEventSeq(t *testing.T) {
 		t.Fatalf("the apps got %s, want %s (with the hub's event_seq)", raw, msg)
 	}
 	h.mu.Lock()
-	stream := h.events.stream
-	var logged *loggedEvent
-	for i := range h.events.events {
-		if bytes.Equal(h.events.events[i].Body, raw) {
-			logged = &h.events.events[i]
+	stream, _, _, _ := h.replay.Resume("", 0, false, randomHex)
+	_, _, _, events := h.replay.Resume(stream, 0, true, randomHex)
+	h.mu.Unlock()
+	var loggedSeq int64
+	logged := false
+	for i := range events {
+		if bytes.Equal(events[i].Body, raw) {
+			loggedSeq = events[i].Seq
+			logged = true
 		}
 	}
-	h.mu.Unlock()
-	if logged == nil {
+	if !logged {
 		t.Fatalf("the log does not hold what the apps got: %s", raw)
 	}
-	if seqs := topLevel(t, raw, "event_seq"); len(seqs) != 1 || seqs[0] != strconv.FormatInt(logged.Seq, 10) {
-		t.Fatalf("the apps got %s: event_seq %v, want only the hub's %d", raw, seqs, logged.Seq)
+	if seqs := topLevel(t, raw, "event_seq"); len(seqs) != 1 || seqs[0] != strconv.FormatInt(loggedSeq, 10) {
+		t.Fatalf("the apps got %s: event_seq %v, want only the hub's %d", raw, seqs, loggedSeq)
 	}
 
 	resumed := &client{out: make(chan []byte, 512)}
 	h.mu.Lock()
-	h.helloLocked(resumed, wsHello{Type: "hello"}, stream, logged.Seq-1, true)
+	h.helloLocked(resumed, wsHello{Type: "hello"}, stream, loggedSeq-1, true)
 	h.mu.Unlock()
 	var hello map[string]any
 	if err := json.Unmarshal(<-resumed.out, &hello); err != nil || hello["resumed"] != true {

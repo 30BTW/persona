@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/hub/extterminal/socketflow"
 	"github.com/nwverse/persona/server/internal/hub/federation"
 	"github.com/nwverse/persona/server/internal/hub/httpauth"
 	"github.com/nwverse/persona/server/internal/hub/hubttft"
@@ -160,7 +161,7 @@ type Hub struct {
 
 	mu      sync.Mutex
 	clients map[*client]struct{}
-	events  *eventLog // what was broadcast lately, numbered (eventlog.go); guarded by mu
+	replay  socketflow.Replay // numbered broadcast log and deletion tombstones (eventlog.go); guarded by mu
 	// rings: the notify events kept for the devices without a push route while they have no ws_notify socket
 	// (notifyring.go); guarded by mu.
 	rings notifyRings
@@ -181,7 +182,7 @@ type Hub struct {
 	sessionCache        sessioncache.Cache
 	phoneTools          map[string]db.PhoneToolRegistration
 	clientOS            map[string]string // credential -> latest client_hello.os.name ("iOS", "iPadOS", …); guarded by mu
-	calls               map[string]chan proto.ToolResult
+	phoneReplies        socketflow.PhoneReplies
 	deviceRelayCalls    map[string]*deviceRelayPending
 	deviceRelaySeen     map[wireids.DeviceID]bool
 	deviceRelayByExt    map[string]int
@@ -221,8 +222,6 @@ type Hub struct {
 	langs      userLangs
 	apps       clientApps  // the apps' versions as they last said (client_apps.go)
 	deleted    deletedBook // conversations taken out of the apps' lists (deleted_sessions.go)
-
-	deletedConversationContent map[[2]string]bool // Manager/conversation transport tombstones; guarded by mu.
 
 	secret         secretState                         // secretkey.go
 	devtok         devTokens                           // device token lookups (devicetokens.go)
@@ -362,7 +361,7 @@ func runHub(ctx context.Context, b update.Build, cfg *Config, budget *shutdownBu
 	h := &Hub{
 		deployCtx: ctx,
 		shutdown:  budget, cfg: cfg, version: b.Version, build: b, logger: slot.Logger(),
-		byID: map[string]*Machine{}, clients: map[*client]struct{}{}, calls: map[string]chan proto.ToolResult{},
+		byID: map[string]*Machine{}, clients: map[*client]struct{}{},
 		slot: slot,
 	}
 	defer func() { h.flushTraffic(time.Now(), true) }()
@@ -841,15 +840,8 @@ func (h *Hub) callPhoneWithWaitAutonomousV2(ctx context.Context, name string, ar
 	}
 	standIn := primary != "" && c.device != primary
 	id := randomHex(8)
-	ch := make(chan proto.ToolResult, 1)
-	h.mu.Lock()
-	h.calls[id] = ch
-	h.mu.Unlock()
-	defer func() {
-		h.mu.Lock()
-		delete(h.calls, id)
-		h.mu.Unlock()
-	}()
+	ch, finish := h.phoneReplies.Begin(id)
+	defer finish()
 	autoEligible := autonomous && phoneToolAutonomousEligible(name, args)
 	wireCall := map[string]any{"type": "tool_call", "call_id": id, "name": name, "args": args}
 	if autoEligible {
@@ -1042,18 +1034,6 @@ func (h *Hub) wakePhone(ctx context.Context, name, primary string) (*client, boo
 			h.logf("phone did not wake up for a tool call within 20 s")
 			return nil, true
 		case <-t.C:
-		}
-	}
-}
-
-func (h *Hub) toolResult(id string, r proto.ToolResult) {
-	h.mu.Lock()
-	ch := h.calls[id]
-	h.mu.Unlock()
-	if ch != nil {
-		select {
-		case ch <- r:
-		default:
 		}
 	}
 }

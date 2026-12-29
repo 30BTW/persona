@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/hub/updateprogram"
 
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/hub/extterminal/socketflow"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/update"
@@ -149,8 +150,13 @@ func TestHubUpdateLiveAndSavedReplayAreRedacted(t *testing.T) {
 			t.Skip("PERSONA_TEST_DATABASE_URL not set")
 		}
 		now := time.Now()
-		old := newEventLog()
-		old.add([]byte(`{"type":"todos"}`), false, now)
+		// The old Hub's log keeps the original, unprojected frames; Append bypasses the live redaction path.
+		old := &socketflow.Replay{}
+		old.Rotate(socketflow.NewStream("old-stream"))
+		appendOld := func(kind string, raw []byte) {
+			old.Append(kind, raw, false, false, now, randomHex)
+		}
+		appendOld("todos", []byte(`{"type":"todos"}`))
 		withDevices, err := json.Marshal(newHubUpdateEvent(private))
 		if err != nil {
 			t.Fatal(err)
@@ -161,15 +167,14 @@ func TestHubUpdateLiveAndSavedReplayAreRedacted(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		old.add(raw, false, now)
-		old.add(withDevices, false, now)
+		appendOld("hub_update", raw)
+		appendOld("hub_update", withDevices)
 		docker, err := json.Marshal(newHubUpdateEvent(pinnedDockerUpdateFixture()))
 		if err != nil {
 			t.Fatal(err)
 		}
-		old.add(docker, false, now)
-		saved := savedEventLog{Stream: old.stream, Seq: old.seq, Events: old.events, SavedAt: now}
-		if err := h.store.PutSetting(t.Context(), eventLogKey, saved); err != nil {
+		appendOld("hub_update", docker)
+		if err := old.Handover(now).Save(t.Context(), h.store); err != nil {
 			t.Fatal(err)
 		}
 		next := newTestHub(t)
@@ -177,7 +182,7 @@ func TestHubUpdateLiveAndSavedReplayAreRedacted(t *testing.T) {
 		next.loadEventLog(t.Context())
 		c := &client{out: make(chan []byte, 8)}
 		next.mu.Lock()
-		next.helloLocked(c, wsHello{Type: "hello"}, old.stream, 1, true)
+		next.helloLocked(c, wsHello{Type: "hello"}, "old-stream", 1, true)
 		next.mu.Unlock()
 		if hello := nextTyped(t, c, "hello"); !bytes.Contains(hello, []byte(`"resumed":true`)) {
 			t.Fatalf("old stream was not resumed: %s", hello)

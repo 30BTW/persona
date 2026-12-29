@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/nwverse/persona/server/internal/hub/extterminal/socketflow"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/proxyproto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -531,13 +532,15 @@ func TestHubWSHistoryResumeBurstAndShutdown(t *testing.T) {
 		seedCards = append(seedCards, proto.Interaction{ID: strconv.Itoa(i)})
 	}
 	replacePending(h, "", seedCards)
-	h.events = newEventLog()
+	h.mu.Lock()
+	h.replay.Rotate(socketflow.NewStream("test"))
 	for range 300 {
-		h.events.add([]byte(`{"type":"notice"}`), false, time.Now())
+		h.replay.Append("notice", []byte(`{"type":"notice"}`), false, false, time.Now(), randomHex)
 	}
+	h.mu.Unlock()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
-	ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/api/v1/ws?token="+h.cfg.Token+"&event_stream="+h.events.stream+"&event_seq=0", &websocket.DialOptions{HTTPHeader: http.Header{"X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}})
+	ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/api/v1/ws?token="+h.cfg.Token+"&event_stream=test&event_seq=0", &websocket.DialOptions{HTTPHeader: http.Header{"X-Persona-Client-Protocol": {"2"}, "X-Persona-Min-Hub-Protocol": {"1"}}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -197,8 +197,10 @@ func TestPersonaDeletedBroadcastsAndReplayCannotExposeContent(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.mu.Lock()
+	current, _, _, _ := h.replay.Resume("", 0, false, randomHex)
+	_, _, _, events := h.replay.Resume(current, 0, true, randomHex)
 	var oldSequence int64
-	for _, event := range h.events.events {
+	for _, event := range events {
 		if strings.Contains(string(event.Body), secret) {
 			oldSequence = event.Seq
 		}
@@ -233,8 +235,10 @@ func TestPersonaDeletedBroadcastsAndReplayCannotExposeContent(t *testing.T) {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	current, _, _, _ = h.replay.Resume("", 0, false, randomHex)
+	_, _, _, events = h.replay.Resume(current, 0, true, randomHex)
 	keptSequence := false
-	for _, event := range h.events.events {
+	for _, event := range events {
 		if strings.Contains(string(event.Body), secret) {
 			t.Error("reconnect replay retains deleted feed text")
 		}

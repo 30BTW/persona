@@ -3,6 +3,7 @@ package hub
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -63,14 +64,22 @@ func TestBroadcastPerLanguage(t *testing.T) {
 			var numbered [2][]byte
 			for i := range numbered {
 				seq++
-				numbered[i] = stampEvent(tc.raw, seq)
+				// The log owns the key: build the independent expected object rather than calling the hub's stamper.
+				numbered[i] = append([]byte(fmt.Sprintf(`{"event_seq":%d,`, seq)), tc.raw[1:]...)
 				if tc.elicitation {
 					h.broadcastTo(tc.typ, tc.raw, true)
 				} else {
 					h.broadcastRaw(tc.typ, tc.raw)
 				}
-				logged := h.events.events[len(h.events.events)-1]
-				if h.events.seq != seq || len(h.events.events) != int(seq) || logged.Seq != seq || logged.Elicitation != tc.elicitation || !bytes.Equal(logged.Body, numbered[i]) {
+				h.mu.Lock()
+				current, logSeq, _, _ := h.replay.Resume("", 0, false, randomHex)
+				_, _, _, frames := h.replay.Resume(current, 0, true, randomHex)
+				h.mu.Unlock()
+				if logSeq != seq || len(frames) != int(seq) {
+					t.Fatalf("event log changed: seq=%d frames=%d want %d", logSeq, len(frames), seq)
+				}
+				logged := frames[len(frames)-1]
+				if logged.Seq != seq || logged.Elicitation != tc.elicitation || !bytes.Equal(logged.Body, numbered[i]) {
 					t.Fatalf("event log changed: %+v", logged)
 				}
 			}

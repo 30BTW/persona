@@ -138,11 +138,12 @@ func TestHeartbeatConnectionsNegotiateIndependently(t *testing.T) {
 }
 func TestHeartbeatAckFollowsBootstrapAndLiveQueueStaysBounded(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		h := &Hub{events: newEventLog()}
-		h.events.add([]byte(`{"type":"notice"}`), false, time.Now())
+		h := &Hub{}
+		h.replay.Rotate(socketflow.NewStream("test"))
+		h.replay.Append("notice", []byte(`{"type":"notice"}`), false, false, time.Now(), randomHex)
 		c := &client{out: make(chan []byte, 512), bootstrap: socketflow.NewBootstrap(nil),
 			meta: clientMeta{updates: make(chan heartbeatConfig, 1)}}
-		h.helloLocked(c, wsHello{Type: "hello"}, h.events.stream, 0, true)
+		h.helloLocked(c, wsHello{Type: "hello"}, "test", 0, true)
 		c.bootstrap.Publish(c.out, false)
 		s := &heartbeatSocket{writes: make(chan []byte, 604)}
 		ctx, cancel := context.WithCancel(t.Context())

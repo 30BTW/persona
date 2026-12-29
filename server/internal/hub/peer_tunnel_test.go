@@ -129,7 +129,6 @@ func startRealTunnelHub(t *testing.T, opts realTunnelHubOpts) *realTunnelHub {
 		logger:  logger,
 		byID:    map[string]*Machine{},
 		clients: map[*client]struct{}{},
-		calls:   map[string]chan proto.ToolResult{},
 		push:    newPusher(dir, nil, func(string, ...any) {}),
 		store:   opts.store,
 	})

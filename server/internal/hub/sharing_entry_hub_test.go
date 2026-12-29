@@ -24,7 +24,6 @@ import (
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/hub/publicshare"
 	"github.com/nwverse/persona/server/internal/link"
-	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -77,7 +76,6 @@ func TestSharingDefaultOriginAndPublicViewerThroughEntryHub(t *testing.T) {
 			logger:  log.New(io.Discard, "", 0),
 			byID:    map[string]*Machine{},
 			clients: map[*client]struct{}{},
-			calls:   map[string]chan proto.ToolResult{},
 			push:    newPusher(dir, nil, func(string, ...any) {}),
 			store:   st,
 		}

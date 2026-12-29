@@ -219,11 +219,8 @@ func (h *Hub) deliverPhoneWrites(ctx context.Context) {
 
 func (h *Hub) deliverPhoneWrite(ctx context.Context, phone *client, write *db.PhoneWrite) (proto.ToolResult, string) {
 	id := randomHex(16)
-	ch := make(chan proto.ToolResult, 1)
-	h.mu.Lock()
-	h.calls[id] = ch
-	h.mu.Unlock()
-	defer func() { h.mu.Lock(); delete(h.calls, id); h.mu.Unlock() }()
+	ch, finish := h.phoneReplies.Begin(id)
+	defer finish()
 	ctx, cancel := context.WithTimeout(ctx, phoneConfirmWait)
 	defer cancel()
 	select {

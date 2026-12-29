@@ -19,10 +19,8 @@ func TestExtensionOperationRelay(t *testing.T) {
 	seq := func() int64 {
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		if h.events == nil {
-			return 0
-		}
-		return h.events.seq
+		_, current, _, _ := h.replay.Resume("", 0, false, randomHex)
+		return current
 	}
 	before := seq()
 	if err := h.relayBroadcastFrom(assistantwire.AssistantID, json.RawMessage(`{"type":"extension_operation","operation":{"id":"op1"}}`)); err != nil {
@@ -67,7 +65,7 @@ func TestExtensionOperationPerLanguage(t *testing.T) {
 	}
 }
 
-// TestExtensionOperationCarriesNoEventSeq: an extension_operation skips the event log, so stampEvent never sees it, yet
+// TestExtensionOperationCarriesNoEventSeq: an extension_operation skips the event log, so the replay stamper never sees it, yet
 // the apps read event_seq from every message but hello for their resume cursor. A manager's own top-level one is taken
 // out on this path too; one deeper down is the operation's own field and stays.
 func TestExtensionOperationCarriesNoEventSeq(t *testing.T) {

@@ -90,10 +90,8 @@ func TestSubscribeWaitingForTheNodeLeavesTheConnectionRead(t *testing.T) {
 
 	a.wait(t, "live text before the watch answers", 0, typeIs("delta", "session_id", "s1", "text", "partial reply"))
 	// A phone tool's result that a turn of the assistant waits for comes in on this socket.
-	result := make(chan proto.ToolResult, 1)
-	mh.h.mu.Lock()
-	mh.h.calls["call1"] = result
-	mh.h.mu.Unlock()
+	result, finish := mh.h.phoneReplies.Begin("call1")
+	defer finish()
 	a.send(t, map[string]any{"type": "tool_result", "call_id": "call1", "content": []map[string]any{{"type": "text", "text": "ok"}}})
 	select {
 	case <-result:

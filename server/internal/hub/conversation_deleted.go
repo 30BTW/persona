@@ -65,30 +65,7 @@ func (h *Hub) conversationDeletedPush(m *Machine, id string) {
 	key := [2]string{m.cfg.ID, id}
 	owner := h.machineOwner(m.cfg.ID)
 	h.mu.Lock()
-	if h.deletedConversationContent == nil {
-		h.deletedConversationContent = map[[2]string]bool{}
-	}
-	h.deletedConversationContent[[2]string{owner, id}] = true
-	if h.events != nil {
-		for i := range h.events.events {
-			e := &h.events.events[i]
-			var v struct {
-				Type         string `json:"type"`
-				Conversation string `json:"conversation"`
-				Manager      string `json:"manager"`
-			}
-			_ = json.Unmarshal(e.Body, &v)
-			if v.Manager == "" {
-				v.Manager = assistantwire.AssistantID
-			}
-			if v.Conversation == id && v.Manager == owner && h.deletedConversationEventLocked(v.Type, e.Body) {
-				replacement, _ := json.Marshal(deletedConversationEvent(m.cfg.ID, id))
-				replacement = stampEvent(replacement, e.Seq)
-				h.events.bytes += len(replacement) - len(e.Body)
-				e.Body = replacement
-			}
-		}
-	}
+	h.replay.DeleteConversation(owner, m.cfg.ID, id)
 	delete(h.deltas, key)
 	watchers := 0
 	for c := range h.clients {
@@ -107,25 +84,6 @@ func (h *Hub) conversationDeletedPush(m *Machine, id string) {
 		go m.syncUnwatch(id)
 	}
 	h.broadcast(deletedConversationEvent(m.cfg.ID, id))
-}
-
-func (h *Hub) deletedConversationEventLocked(kind string, raw []byte) bool {
-	switch kind {
-	case "assistant_feed", "assistant_view", "assistant_view_action", "assistant_view_block", string(assistantwire.ConversationTopicsChanged), string(assistantwire.TimelineHighlightsChanged), string(assistantwire.ConversationTrayChanged):
-	default:
-		return false
-	}
-	var event struct {
-		Conversation string `json:"conversation"`
-		Manager      string `json:"manager"`
-	}
-	if json.Unmarshal(raw, &event) != nil {
-		return false
-	}
-	if event.Manager == "" {
-		event.Manager = assistantwire.AssistantID
-	}
-	return h.deletedConversationContent[[2]string{event.Manager, event.Conversation}]
 }
 
 // A delayed pre-delete fleet snapshot must not undo an acknowledged deletion.

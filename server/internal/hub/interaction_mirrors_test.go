@@ -464,7 +464,7 @@ func TestApprovalMirrorsRequireClientCapabilityEverywhere(t *testing.T) {
 	// Event replay uses the same opt-in as live delivery. In particular, an old
 	// client cannot catch up on a copy it never knew how to deduplicate.
 	h.mu.Lock()
-	stream := h.events.stream
+	stream, _, _, _ := h.replay.Resume("", 0, false, randomHex)
 	replayLegacy := &client{out: make(chan []byte, 16)}
 	replayCapable := &client{out: make(chan []byte, 16), urlFeatures: map[string]bool{featureApprovalMirrors: true}}
 	h.helloLocked(replayLegacy, wsHello{Type: "hello"}, stream, 0, true)
@@ -528,7 +528,7 @@ func TestMirrorResolutionRequiresClientCapabilityLiveAndReplay(t *testing.T) {
 	}
 
 	h.mu.Lock()
-	stream := h.events.stream
+	stream, _, _, _ := h.replay.Resume("", 0, false, randomHex)
 	replayLegacy := &client{out: make(chan []byte, 16)}
 	replayCapable := &client{out: make(chan []byte, 16), urlFeatures: map[string]bool{featureApprovalMirrors: true}}
 	h.helloLocked(replayLegacy, wsHello{Type: "hello"}, stream, 0, true)

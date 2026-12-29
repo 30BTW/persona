@@ -64,7 +64,6 @@ func startArtifactMeshPair(t *testing.T, centerStore *db.DB, centerArtifacts *Ar
 			logger:  log.New(io.Discard, "", 0),
 			byID:    map[string]*Machine{},
 			clients: map[*client]struct{}{},
-			calls:   map[string]chan proto.ToolResult{},
 			push:    newPusher(dir, nil, func(string, ...any) {}),
 			store:   st,
 		})

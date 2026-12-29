@@ -88,7 +88,10 @@ func TestHubUIStreamHistory(t *testing.T) {
 				}
 			}
 		}
-		if h.events.seq != seq {
+		h.mu.Lock()
+		_, logSeq, _, _ := h.replay.Resume("", 0, false, randomHex)
+		h.mu.Unlock()
+		if logSeq != seq {
 			t.Fatal("private frame advanced resume cursor")
 		}
 	}
