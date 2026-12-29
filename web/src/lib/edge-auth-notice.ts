@@ -3,6 +3,7 @@
 // after a close. The action waits for durable image writes; a failed write keeps the page alive and explains why.
 import { t } from "../i18n";
 import { dropToastsSaying, toast } from "../ui/atoms";
+import { recordReloadReason } from "./chunk-recovery";
 import { reloadForSignIn } from "./edge-auth";
 import { restoreImportLink } from "./import-link";
 import {
@@ -27,6 +28,7 @@ let activeSignInReload: Promise<void> | null = null;
 function executeForcedSignInReload(fallbackReload: boolean): void {
   if (!reloadForSignIn(Date.now(), undefined, undefined, true) && fallbackReload) {
     restoreImportLink();
+    recordReloadReason("edge-sign-in-fallback");
     window.location.reload();
   }
 }

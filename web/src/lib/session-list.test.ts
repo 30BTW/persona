@@ -42,7 +42,7 @@ describe("SessionList baseline, filters and structural sharing", () => {
     expect(PAGE_SIZE).toBe(50);
     const list = make();
     const snapshot = list.getSnapshot();
-    expect(snapshot).toEqual({ rows: [], loaded: false, loading: false, loadingMore: false, error: null, total: 0, counts: null, hasMore: false, supported: null });
+    expect(snapshot).toEqual({ rows: [], loaded: false, loading: false, loadingMore: false, error: null, recovering: false, total: 0, counts: null, hasMore: false, supported: null });
     expect(list.getSnapshot()).toBe(snapshot);
     expect(api).not.toHaveBeenCalled();
   });
@@ -482,15 +482,103 @@ describe("retry, expiry and legacy capability handling", () => {
     expect(list.getSnapshot().error).toBeTruthy();
   });
 
-  it("does not retry expiry forever if the replacement baseline fails", async () => {
+  it("keeps the held rows and backs off instead of blanking on a restart expiry, then gives up after the cap", async () => {
+    vi.useFakeTimers();
+    try {
+      const list = make();
+      await list.load();
+      const held = list.getSnapshot().rows;
+      const expired = failure(409, "revision_expired");
+      pages.mockRejectedValue(expired);
+      // The first read follows the expired delta, rebaselines once immediately, then the failed baseline starts backoff.
+      await expect(list.load()).resolves.toBeUndefined();
+      expect(pages).toHaveBeenCalledTimes(3);
+      expect(ids(list)).toEqual(held.map((r) => r.id));
+      expect(list.getSnapshot()).toMatchObject({ loaded: true, recovering: true, error: null });
+
+      // Every scheduled attempt fails; after RECOVERY_MAX_ATTEMPTS the retry stops and the error is shown, rows kept.
+      for (let i = 0; i < 8; i++) await vi.advanceTimersByTimeAsync(30_000);
+      expect(pages).toHaveBeenCalledTimes(3 + 5);
+      expect(ids(list)).toEqual(held.map((r) => r.id));
+      expect(list.getSnapshot()).toMatchObject({ recovering: false });
+      expect(list.getSnapshot().error).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("recovers after a short restart gap and clears the recovering hint", async () => {
+    vi.useFakeTimers();
+    try {
+      const list = make();
+      await list.load();
+      const held = ids(list);
+      // Delta fails on the old epoch, the immediate rebaseline fails too (manager still reconnecting), then the
+      // backoff retry answers with a fresh baseline.
+      pages.mockRejectedValueOnce(failure(409, "revision_expired"))
+        .mockRejectedValueOnce(failure(409, "tasks_contracts_unavailable"))
+        .mockResolvedValueOnce(page([row("fresh", 1)], { revision: "new-epoch", total: 1 }));
+      await list.load();
+      expect(list.getSnapshot()).toMatchObject({ recovering: true, error: null });
+      expect(ids(list)).toEqual(held); // the failed rebaseline keeps the previous rows until the retry lands
+
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(ids(list)).toEqual(["fresh"]);
+      expect(list.getSnapshot()).toMatchObject({ recovering: false, error: null, loaded: true });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the first restart read pending until an empty success", async () => {
+    vi.useFakeTimers();
+    try {
+      const list = make();
+      pages.mockRejectedValueOnce(failure(409, "tasks_contracts_unavailable"))
+        .mockResolvedValueOnce(page([], { revision: "empty", total: 0 }));
+      await list.load();
+      expect(list.getSnapshot()).toMatchObject({ loaded: false, recovering: true, error: null });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(list.getSnapshot()).toMatchObject({ loaded: true, rows: [], recovering: false, error: null });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says at once that the manager is offline, keeps held rows, and still recovers by itself", async () => {
+    vi.useFakeTimers();
+    try {
+      const first = make();
+      pages.mockRejectedValueOnce(failure(503, "assistant_offline"));
+      await first.load();
+      expect(first.getSnapshot()).toMatchObject({ loaded: false, rows: [], recovering: true });
+      expect(first.getSnapshot().error).toBeTruthy();
+      first.reset();
+
+      const list = make();
+      await list.load();
+      const held = ids(list);
+      pages.mockRejectedValueOnce(failure(503, "assistant_offline"))
+        .mockResolvedValueOnce(page([row("fresh", 1)], { revision: "back", total: 1 }));
+      await list.load();
+      expect(ids(list)).toEqual(held);
+      expect(list.getSnapshot().error).toBeTruthy();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(ids(list)).toEqual(["fresh"]);
+      expect(list.getSnapshot()).toMatchObject({ recovering: false, error: null });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows an empty state after a successful first page that is empty, and keeps it on later empty deltas", async () => {
+    pages.mockResolvedValueOnce(page([], { revision: "empty", total: 0 }));
     const list = make();
     await list.load();
-    const expired = failure(409, "revision_expired");
-    pages.mockRejectedValue(expired);
-    await expect(list.load()).rejects.toBe(expired);
-    expect(pages).toHaveBeenCalledTimes(3);
-    expect(list.getSnapshot()).toMatchObject({ loaded: false, loading: false });
-    expect(list.getSnapshot().error).toBeTruthy();
+    expect(list.getSnapshot()).toMatchObject({ loaded: true, rows: [], error: null, recovering: false });
+    pages.mockResolvedValueOnce(page([], { revision: "empty-2", total: 0 }));
+    await list.load();
+    expect(list.getSnapshot()).toMatchObject({ loaded: true, rows: [], error: null, recovering: false });
   });
 
   it("preserves loaded rows and cursor when more fails, retrying the same cursor", async () => {

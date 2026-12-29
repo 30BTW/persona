@@ -82,11 +82,17 @@ describe("the page's drafts and dialogs", () => {
 });
 
 describe("the checker", () => {
-  function setup(o: { served?: string | Error | Promise<string>; calm?: Partial<Calm>; prepare?: () => Promise<unknown> } = {}) {
+  function setup(o: {
+    served?: string | Error | Promise<string>;
+    calm?: Partial<Calm>;
+    prepare?: () => Promise<unknown>;
+    gate?: (calm: Calm, reload: () => void) => void;
+  } = {}) {
     const log: string[] = [];
     let now = 1_000_000;
     let served: string | Error | Promise<string> = o.served ?? shell("index-A.js");
     let calm: Calm = { hidden: false, draft: false, overlay: false, quietMs: QUIET_MS, ...o.calm };
+    const gate = o.gate;
     const c = newVersionChecker({
       running: () => "/assets/index-A.js",
       fetchShell: async () => {
@@ -95,6 +101,7 @@ describe("the checker", () => {
         return served;
       },
       prepare: o.prepare,
+      gate,
       calm: () => calm,
       reload: () => log.push("reload"),
       notify: (reloadNow, held) => {
@@ -106,13 +113,78 @@ describe("the checker", () => {
     let reloadLater: (() => void) | undefined;
     return {
       c,
+      gate,
       log,
-      serve: (s: string | Error) => (served = s),
+      serve: (s: string | Error | Promise<string>) => (served = s),
       setCalm: (x: Partial<Calm>) => (calm = { ...calm, ...x }),
       wait: (ms: number) => (now += ms),
       click: () => reloadLater?.(),
     };
   }
+
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+
+  describe("waiting for the hub's lists to recover before an automatic reload", () => {
+    it("passes the reload action to the gate while calm and does not reload itself", async () => {
+      const gate = vi.fn();
+      const t = setup({ served: shell("index-B.js"), gate });
+      await t.c.check(true);
+      expect(gate).toHaveBeenCalled();
+      const [calm, reload] = gate.mock.calls[0];
+      expect(calm).toMatchObject({ hidden: false, draft: false });
+      expect(typeof reload).toBe("function");
+      expect(t.log).toEqual(["fetch", "notify"]);
+    });
+
+    it("consults the gate while busy and notifies once", async () => {
+      const gate = vi.fn();
+      const t = setup({ served: shell("index-B.js"), calm: { draft: true }, gate });
+      await t.c.check(true);
+      t.c.tick();
+      expect(gate).toHaveBeenCalled();
+      expect(t.log).toEqual(["fetch", "notify"]);
+    });
+
+    it("the notice button reloads immediately even though the busy tick consulted the gate", async () => {
+      const gate = vi.fn();
+      const t = setup({ served: shell("index-B.js"), calm: { overlay: true }, gate });
+      await t.c.check(true);
+      expect(t.log).toEqual(["fetch", "notify"]);
+      const callsBeforeClick = gate.mock.calls.length;
+      t.click();
+      expect(t.log).toEqual(["fetch", "notify", "reload"]);
+      expect(gate.mock.calls.length).toBe(callsBeforeClick);
+    });
+
+    it("re-checks calm when the gate's async callback fires after the page became busy", async () => {
+      const heldCallbacks: Array<() => void> = [];
+      const gate = vi.fn((_calm: Calm, reload: () => void) => {
+        heldCallbacks.push(reload);
+      });
+      const t = setup({ served: shell("index-B.js"), gate });
+      await t.c.check(true);
+      expect(gate).toHaveBeenCalledTimes(1);
+      // The probe is still in flight when the user starts typing.
+      t.setCalm({ draft: true });
+      t.c.tick();
+      expect(t.log).toEqual(["fetch", "notify"]);
+      // The probe resolves ready while the page is busy: the callback must re-check calm and not reload.
+      heldCallbacks[0]();
+      expect(t.log).toEqual(["fetch", "notify"]);
+      // Idle again: the next tick consults the gate with a fresh callback, which then reloads.
+      t.setCalm({ draft: false });
+      t.c.tick();
+      expect(gate).toHaveBeenCalledTimes(3);
+      heldCallbacks[2]();
+      expect(t.log).toEqual(["fetch", "notify", "reload"]);
+    });
+
+    it("reloads directly when no gate is supplied", async () => {
+      const t = setup({ served: shell("index-B.js") });
+      await t.c.check(true);
+      expect(t.log).toEqual(["fetch", "reload"]);
+    });
+  });
 
   it("while something live holds it, says so in the holder's words and reloads once it is let go (#22594)", async () => {
     const t = setup({ served: shell("index-B.js"), calm: { held: "录音结束后再加载", hidden: true } });
@@ -121,6 +193,7 @@ describe("the checker", () => {
     expect(t.log).toEqual(["fetch", "notify: 录音结束后再加载"]);
     t.setCalm({ held: undefined });
     t.c.tick();
+    await flush();
     expect(t.log).toEqual(["fetch", "notify: 录音结束后再加载", "reload"]);
   });
 
@@ -134,6 +207,7 @@ describe("the checker", () => {
   it("reloads at once when a new build is served and the page is idle", async () => {
     const t = setup({ served: shell("index-B.js") });
     await t.c.check(true);
+    await flush();
     expect(t.log).toEqual(["fetch", "reload"]);
   });
 
@@ -149,6 +223,7 @@ describe("the checker", () => {
     t.setCalm({ quietMs: QUIET_MS });
     t.c.tick();
     t.c.tick();
+    await flush();
     expect(t.log).toEqual(["fetch", "notify", "reload"]);
   });
 
@@ -158,6 +233,7 @@ describe("the checker", () => {
     expect(t.c.waiting()).toBe(false);
     t.serve(shell("index-A.js", "styles-NEW.css"));
     await t.c.check(true);
+    await flush();
     expect(t.log).toEqual(["fetch", "fetch", "reload"]);
     expect(shellFingerprint(shell("index-A.js"))).toBe("/assets/index-A.js /assets/react-AAAA.js /assets/styles-CCCC.css");
     expect(shellFingerprint("<html>sign in</html>")).toBe("");
@@ -185,6 +261,23 @@ describe("the checker", () => {
 
   it("waits for overlapping shell checks before reporting the reload state", async () => {
     let answer!: (html: string) => void;
+    const t = setup();
+    const initial = t.c.check(true);
+    t.serve(new Promise<string>((resolve) => { answer = resolve; }));
+    const reconnect = t.c.check(true);
+    const checked = vi.fn();
+    const wait = t.c.whenChecked()!.then(() => checked(t.c.waiting()));
+    await initial;
+    expect(checked).not.toHaveBeenCalled();
+    answer(shell("index-B.js"));
+    await reconnect;
+    await wait;
+    expect(checked).toHaveBeenCalledWith(true);
+    expect(t.c.whenChecked()).toBeUndefined();
+  });
+
+  it("drops the late answer of an overtaken check, but still waits for it to end", async () => {
+    let answer!: (html: string) => void;
     const t = setup({ served: new Promise<string>((resolve) => { answer = resolve; }) });
     const initial = t.c.check(true);
     t.serve(shell("index-A.js"));
@@ -192,11 +285,13 @@ describe("the checker", () => {
     const checked = vi.fn();
     const wait = t.c.whenChecked()!.then(() => checked(t.c.waiting()));
     await reconnect;
+    await flush();
     expect(checked).not.toHaveBeenCalled();
     answer(shell("index-B.js"));
     await initial;
     await wait;
-    expect(checked).toHaveBeenCalledWith(true);
+    expect(checked).toHaveBeenCalledWith(false);
+    expect(t.log).toEqual(["fetch", "fetch"]); // no notice and no reload from it
     expect(t.c.whenChecked()).toBeUndefined();
   });
 
@@ -228,6 +323,18 @@ describe("the checker", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("keeps owing the refresh through failed checks and once the reload has started, so release notes stay unread", async () => {
+    const t = setup({ served: shell("index-B.js"), gate: vi.fn() });
+    await t.c.check(true);
+    expect(t.c.waiting()).toBe(true);
+    t.serve(new Error("the server is restarting"));
+    await t.c.check(true);
+    expect(t.c.waiting()).toBe(true);
+    t.click();
+    expect(t.log.at(-1)).toBe("reload");
+    expect(t.c.waiting()).toBe(true); // the page is about to go
   });
 
   describe("preparing a new build", () => {

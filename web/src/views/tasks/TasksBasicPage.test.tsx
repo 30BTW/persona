@@ -699,12 +699,111 @@ describe("TasksBasicPage", () => {
     vi.useRealTimers();
   });
 
-  it("shows calm kernel-off state when backend returns 409 tasks_contracts_unavailable", async () => {
-    vi.stubGlobal("fetch", vi.fn(() => json({ code: "tasks_contracts_unavailable", error: "off" }, 409)));
-    act(() => root.render(<TasksBasicPage />));
-    await flush();
-    expect(host.querySelector('[data-testid="tasks-kernel-off"]')).not.toBeNull();
-    expect(host.textContent).toContain(t("tasks-core.kernel_off_title"));
+  it.each([true, false])("keeps the first task read loading until success or calm kernel-off state (recovers=%s)", async (recovers) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let calls = 0;
+      vi.stubGlobal("fetch", vi.fn((url: string) => {
+        if (!url.startsWith("/api/v1/tasks")) return json({});
+        if (++calls === 1 || !recovers) return json({ code: "tasks_contracts_unavailable", error: "off" }, 409);
+        return json({ tasks: [], counts: { open: 0, closed: 0, needs_you: 0 } });
+      }));
+      act(() => root.render(<TasksBasicPage />));
+      await flush();
+      expect(host.querySelector('[data-testid="tasks-kernel-off"],[data-testid="tasks-list-empty"]')).toBeNull();
+      await act(async () => { await vi.advanceTimersByTimeAsync(45_000); });
+      expect(host.querySelector(recovers ? '[data-testid="tasks-list-empty"]' : '[data-testid="tasks-kernel-off"]')).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the loaded tasks and shows recovery while a restart 409 retries, then updates after recovery", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const roster = {
+        default: "assistant",
+        managers: [{ id: "assistant", name: "Default", online: true, tasks_contracts_v1: true }],
+      };
+      let calls = 0;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn((url: string) => {
+          if (url === "/api/v1/managers") return json(roster);
+          if (!url.startsWith("/api/v1/tasks")) return json({});
+          calls += 1;
+          if (calls === 1) {
+            return json({
+              tasks: [{ id: "todo_keep", manager: "assistant", title: "Before restart", phase: "working", updated_at: "2026-12-01T10:00:00Z" }],
+              counts: { open: 1, closed: 0, needs_you: 0 },
+            });
+          }
+          if (calls <= 4) return json({ code: "tasks_contracts_unavailable", error: "off" }, 409);
+          return json({
+            tasks: [{ id: "todo_keep", manager: "assistant", title: "After restart", phase: "working", updated_at: "2026-12-01T11:00:00Z" }],
+            counts: { open: 1, closed: 0, needs_you: 0 },
+          });
+        }),
+      );
+      act(() => root.render(<TasksBasicPage />));
+      await flush();
+      expect(host.textContent).toContain("Before restart");
+
+      // A manual refresh right after the hub restart meets the temporary capability refusal.
+      const refreshBtn = [...host.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === t("tasks-core.refresh"))!;
+      act(() => refreshBtn.click());
+      await flush();
+      expect(host.querySelector('[data-testid="tasks-list-recovering"]')).not.toBeNull();
+      expect(host.textContent).toContain("Before restart");
+      expect(host.querySelector('[data-testid="tasks-kernel-off"]')).toBeNull();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+      expect(host.querySelector('[data-testid="tasks-list-recovering"]')).toBeNull();
+      expect(host.textContent).toContain("After restart");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("closes creation at once when the manager goes offline over a held list, keeps the rows, and reopens by itself", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const roster = {
+        default: "assistant",
+        managers: [{ id: "assistant", name: "Default", online: true, tasks_contracts_v1: true, tasks_write_routes_v1: true }],
+      };
+      setRoster(roster);
+      let offline = false;
+      vi.stubGlobal("fetch", vi.fn((url: string) => {
+        if (url === "/api/v1/managers") return json(roster);
+        if (!url.startsWith("/api/v1/tasks")) return json({});
+        if (offline) return json({ code: "assistant_offline", error: "offline" }, 503);
+        return json({
+          tasks: [{ id: "todo_held", manager: "assistant", title: "Held row", phase: "working", updated_at: "2026-12-01T10:00:00Z" }],
+          counts: { open: 1, closed: 0, needs_you: 0 },
+        });
+      }));
+      act(() => root.render(<TasksBasicPage />));
+      await flush();
+      expect(host.querySelector('[data-testid="tasks-new-btn"]')).not.toBeNull();
+
+      offline = true;
+      const refreshBtn = [...host.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === t("tasks-core.refresh"))!;
+      act(() => refreshBtn.click());
+      await flush();
+      expect(host.textContent).toContain("Held row");
+      expect(host.querySelector('[data-testid="tasks-new-btn"]')).toBeNull();
+
+      offline = false;
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      expect(host.textContent).toContain("Held row");
+      expect(host.querySelector('[data-testid="tasks-list-recovering"]')).toBeNull();
+      expect(host.querySelector('[data-testid="tasks-new-btn"]')).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("recovers from auto-load pagination failure via inline Retry without looping", async () => {

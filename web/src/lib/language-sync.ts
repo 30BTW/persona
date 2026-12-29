@@ -5,6 +5,7 @@
 // with a button that reloads at once, and the page looks again when it goes to the background and every few seconds.
 import { currentLanguage, i18nRest, LANGUAGE_KEY, preferredLanguage, t } from "../i18n";
 import { toast } from "../ui/atoms";
+import { recordReloadReason } from "./chunk-recovery";
 import { mayReload, pageCalm, quietMs, WAIT_TICK_MS, type Calm } from "./new-version";
 
 /** What the follower needs from the world; tests swap it. */
@@ -48,7 +49,10 @@ export function startLanguageSync() {
   const follower = languageFollower({
     differs: () => preferredLanguage() !== currentLanguage(),
     calm: pageCalm,
-    reload: () => location.reload(),
+    reload: () => {
+      recordReloadReason("language-other-tab");
+      location.reload();
+    },
     notify: (reloadNow) => {
       // Its words are in the catalog's rest, which may still be on its way this early: main.tsx's own imports, this one
       // included, do not wait for it (docs/web/web.md "Internationalization"). Without it, no toast: the page still

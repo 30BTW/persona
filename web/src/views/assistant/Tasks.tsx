@@ -12,6 +12,7 @@ import { tellHubOfKeptRestores } from "../../lib/todo-restore";
 import type { TaskCardMetadata } from "../../lib/task-cards";
 import { directUserInteraction, directUserWaiting, projectDirectWaiting, takeDirectWaitingRequest } from "../../lib/direct-waiting";
 import { useRestoredTodos } from "../../lib/todo-restore";
+import { runtimeSessions } from "../../lib/runtime-list";
 import { parkedTaskRoots } from "../../lib/parked-task-roots";
 import { useClearedFinished } from "../../lib/finished-cleared";
 import { reviewReportLab, subscribeReviewReportLab } from "../../lib/labs";
@@ -728,6 +729,13 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
     return { ...ran, ...withTrayFinished(ran.entries, hubTray) };
   }, [own, hubTray]);
   const listReady = useStore((s) => s.todosLoaded);
+  const todosRecovering = useStore((s) => s.todosRecovering);
+  const sessionsRecovering = useSyncExternalStore(
+    runtimeSessions.subscribe,
+    () => runtimeSessions.getSnapshot().recovering,
+    () => false,
+  );
+  const recovering = todosRecovering || sessionsRecovering;
   const finishedOpen = !plain && tray === "finished" && trayAllowed("finished");
   const pendingFinished = useMemo(() => {
     const known = new Set(todos.map((todo) => todo.id));
@@ -988,6 +996,11 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
       )}
       {trayPanel}
       {pipelinePanel}
+      {recovering && (
+        <p role="status" data-testid="assistant-tray-recovering" className="px-1 text-[11px] leading-tight text-ink-3">
+          {t("app.reconnecting")}
+        </p>
+      )}
       {/* The entries are the dock's old "All" / task capsules (DOCK_CAPSULE), content-wide at the leading edge; the
           open tray is the selected capsule. The scroller pads by a capsule's touch area beyond it (6 px, #24551) and
           takes it back, as the dock's did for the focus ring, so a large font scrolls sideways instead of clipping

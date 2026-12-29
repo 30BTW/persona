@@ -56,6 +56,8 @@
   "kernel_off_body": "Update this assistant to use the Tasks view.",
   "open_labs": "Open Settings",
   "list_error_title": "Couldn't load tasks",
+  "recovering": "Reconnecting — the list below is the last one before the restart.",
+  "recovery_failed": "Couldn’t reconnect automatically. Retry to refresh the list.",
   "offline_title": "Assistant is offline",
   "offline_body": "This task's assistant is unreachable right now. Keep this page open and retry when it's back.",
   "detail_error_title": "Couldn't load task",

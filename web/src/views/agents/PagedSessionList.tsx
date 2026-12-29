@@ -773,6 +773,8 @@ export function PagedSessionList<T>({ root, path, identity, compare, removeIdent
       </div>
       {/* not twice: the list's own error with its Retry says it (its groups', or its rows') */}
       {(facetError || scopeError) && !(sections ? grouped.error : page.error) && <p role="alert" className="px-2 text-xs text-red">{facetError || scopeError}</p>}
+      {/* a restart gap keeps the last rows and says it is recovering, instead of showing them as a complete list (#restart-keep-lists) */}
+      {page.recovering && !page.error && <p role="status" className="px-2 py-1 text-xs text-ink-3">{t("app.reconnecting")}</p>}
       {sections && <>
         {displayGroups && displayGroups.length > 0 && <Suspense fallback={loadingLine}>
           <GroupedSessions groups={displayGroups} dimension={dimension as GroupDimension} kind={personal ? "personal" : "runtime"} scope={groupScope} source={source}

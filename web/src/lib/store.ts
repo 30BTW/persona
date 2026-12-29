@@ -29,7 +29,8 @@ import { isCompleteSessionRow, markCompleteSessionRow } from "./complete-session
 import { dueMarks, heldRows, liveMarks, markOver, newMark, nextDue, seenCopy, settleMarks, unansweredMarks, unseen, type SeenMark, type SeenMarks } from "./seen-outbox";
 import { manualRead, onManualReadChange } from "./manual-read";
 import { clearEdgeAuthReloadLock, probeEdge } from "./edge-auth";
-import { api, ApiError, CLIENT_FEATURES, CLIENT_PONG_TIMEOUT, CLIENT_PLATFORM, CLIENT_PROTOCOL, CLIENT_VERSION, errorText, getToken, isCompatCode, isTemporaryViewSession, isWriteBlockedByCompat, MIN_HUB_PROTOCOL, noteClientCompatRefusal, notifyUnauthorized, onClientCompatRefusal, resetClientCompatRefusal, credentialOwner, invalidateInFlightGets, onCredentialChange, sessionPath, type ClientCompatCode, type ClientCompatRefusal } from "./api";
+import { RestartReadRetry } from "./restart-read-retry";
+import { api, ApiError, CLIENT_FEATURES, CLIENT_PONG_TIMEOUT, CLIENT_PLATFORM, CLIENT_PROTOCOL, CLIENT_VERSION, errorText, getToken, isCompatCode, isManagerOfflineError, isTemporaryViewSession, isWriteBlockedByCompat, MIN_HUB_PROTOCOL, noteClientCompatRefusal, notifyUnauthorized, onClientCompatRefusal, resetClientCompatRefusal, credentialOwner, invalidateInFlightGets, onCredentialChange, sessionPath, type ClientCompatCode, type ClientCompatRefusal } from "./api";
 import { ListBackoff } from "./read-backoff";
 import { takeEarlyAssistant } from "./early-reads";
 import { clientInstance, helloDeviceId } from "./device-id";
@@ -190,6 +191,7 @@ export interface State {
   todoRead?: TodoReadMetadata & Pick<TodoBoardRead, "settings_revisions_by_manager" | "count_revision" | "count_revisions_by_manager">;
   todosSupported: boolean;
   todosLoaded: boolean;
+  todosRecovering?: boolean;
   /** Highest to-do write sequence of the list held; 0 from an older hub. */
   todoWriteSeq: number;
   /** A complete list read is under way, so a missing row is not proof of deletion yet. */
@@ -240,7 +242,7 @@ function emptyTodoRead(supported = true, loaded = false) {
     todoFirstSeen: {},
     todoRefetchDone: {},
     todoGone: {},
-    todosError: null,
+    todosError: null, todosRecovering: false,
     spacesSupported: supported,
   cardRowVersion: 0,
   };
@@ -425,7 +427,9 @@ runtimeSessions.subscribe(() => {
     listedFull = next;
   }
   const sessions = rowsChanged ? evictUnlistedSessions(rows) : undefined;
-  if (rowsChanged || counts !== state.sessionCounts || sessions) set({ sessionSummaries: rows, sessionCounts: counts, ...(sessions && { sessions }) });
+  if (rowsChanged || counts !== state.sessionCounts || sessions) {
+    set({ sessionSummaries: rows, sessionCounts: counts, ...(sessions && { sessions }) });
+  }
 });
 function evictUnlistedSessions(rows: Session[]): Record<string, Session[]> | undefined {
   if (!runtimeSessions.isSummary() || !rows.length) return undefined;
@@ -2971,7 +2975,7 @@ const todosAsked = numbered("/todos");
 const assistantAsked = numbered("/assistant");
 export const assistantReadRevision = () => assistantAsked.revision;
 const readBackoff = new ListBackoff();
-
+const todosRecovery = new RestartReadRetry();
 // The unmodified 200 body and its validator, partitioned by credential and route ("" for the default).
 type KeptAssistant = { owner: string; manager: string; etag: string; body: AssistantInfo; view?: AssistantInfo };
 const keptAssistants = new Map<string, KeptAssistant>();
@@ -3143,7 +3147,8 @@ function applyTodos(read: TodosRead) {
   const { answer, owner, etag, revision, writeSeq, notModified, boardReady, completeConversationFields } = read;
   if (notModified) {
     if (revision && keptTodos && keptTodos.etag === etag) keptTodos.revision = revision;
-    set({ todosLoaded: true, todosSupported: true, todosError: null, ...(writeSeq ? { todoWriteSeq: writeSeq } : {}) });
+    todosRecovery.reset();
+    set({ todosLoaded: true, todosSupported: true, todosError: null, todosRecovering: false, ...(writeSeq ? { todoWriteSeq: writeSeq } : {}) });
     return;
   }
   // Only the answer that may update the rows can replace their validators.
@@ -3172,6 +3177,7 @@ function applyTodos(read: TodosRead) {
   }
   // A fresh row replaces its history copy. Rows outside the bounded window stay until an explicit write.
   const older = olderClosedTodos.filter(({ id }) => !listed.has(id));
+  todosRecovery.reset();
   const rows = list.map((t) => keepDecisionClears(previousById.get(t.id), t));
   publishTodoCache({
     todos: [...rows, ...older],
@@ -3189,7 +3195,7 @@ function applyTodos(read: TodosRead) {
     todoWriteSeq: writeSeq || answer.todo_write_seq || 0,
     todoFirstSeen: firstSeen,
     todoRefetchDone: refetchDone,
-    todosError: null,
+    todosError: null, todosRecovering: false,
     spacesSupported: !list.length || isSpacesSupported(list),
   });
   keepTaskRows([]);
@@ -3398,6 +3404,7 @@ async function refreshTodosApplied(opts?: { coalesce?: boolean; invalidate?: boo
     readBackoff.reset("/todos");
     todosAsked.forget();
     keptTodos = null;
+    todosRecovery.reset();
     clearKeptDomainReads();
     resetTaskLookupState();
   }
@@ -3420,11 +3427,17 @@ async function refreshTodosApplied(opts?: { coalesce?: boolean; invalidate?: boo
     readBackoff.recordFailure("/todos", reason);
     if (!asked.fresh()) return false;
     if (reason instanceof ApiError && reason.status === 404) {
+      todosRecovery.reset();
       keptTodos = null;
       clearKeptDomainReads();
       publishTodoCache(emptyTodoRead(false, true));
+    } else if (todosRecovery.failed(reason, () => void refreshTodos({ coalesce: true }))) {
+      set(isManagerOfflineError(reason)
+        ? { todosLoaded: true, todosError: errorText(reason), todosRecovering: true }
+        : { todosError: null, todosRecovering: true });
     } else {
-      set({ todosLoaded: true, todosError: errorText(reason) });
+      todosRecovery.reset();
+      set({ todosLoaded: true, todosRecovering: false, todosError: errorText(reason) });
     }
     todoReadsChanged();
   } finally {
@@ -4029,6 +4042,7 @@ function resendSeen() {
 export function reset() {
   invalidateInFlightGets();
   clearMissingReadTimer();
+  todosRecovery.reset();
   readBackoff.reset();
   resetAgentsDisplay();
   resetClientCompatRefusal();

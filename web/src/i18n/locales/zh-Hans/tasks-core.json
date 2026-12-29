@@ -56,6 +56,8 @@
   "kernel_off_body": "请更新当前助手以使用任务视图。",
   "open_labs": "前往设置",
   "list_error_title": "无法加载任务列表",
+  "recovering": "正在恢复连接，下方是重启前的任务列表。",
+  "recovery_failed": "自动恢复失败，请手动重试刷新列表。",
   "offline_title": "助手当前离线",
   "offline_body": "该任务所属助手暂时不可达。当前链接已保留，恢复连接后点击重试即可。",
   "detail_error_title": "无法加载任务详情",

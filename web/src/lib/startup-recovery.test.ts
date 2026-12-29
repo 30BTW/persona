@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { isChunkError, reloadForStaleChunk, SHELL_CACHE_NAME } from "./chunk-recovery";
+import { isChunkError, reloadForStaleChunk, setBuildWaiting, SHELL_CACHE_NAME, trackReloads } from "./chunk-recovery";
 import { isStartupLoadError, recoverStartup, renderStartupFallback } from "./startup-recovery";
 import { SHELL_CACHE } from "./sw-routes";
 
@@ -141,6 +141,41 @@ describe("startup and stale-chunk recovery", () => {
     expect(reloadForStaleChunk(new TypeError("Failed to fetch dynamically imported module: http://[bad/assets/App-1.js"), reload)).toBe(true);
     await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("records a stale-chunk reason only for a reload that happens, not one given back to a new build", async () => {
+    const err = new TypeError("Failed to fetch dynamically imported module: https://hub.example.com/assets/Page-1.js");
+    const deleted: string[] = [];
+    vi.stubGlobal("caches", { delete: async (name: string) => { deleted.push(name); return true; } });
+    const reasons: Array<string | undefined> = [];
+    trackReloads((_entry, detail) => void reasons.push(detail));
+    // Fails a chunk, lets `meanwhile` happen while the server is being asked, then answers that the file is gone.
+    const run = async (meanwhile: () => void) => {
+      let answer: (r: Response) => void = () => {};
+      vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => (answer = resolve))));
+      const reload = vi.fn();
+      expect(reloadForStaleChunk(err, reload)).toBe(true);
+      expect(reasons).toEqual([]); // still asking: nothing has reloaded yet
+      meanwhile();
+      answer(new Response(null, { status: 404 }));
+      await new Promise((r) => setTimeout(r, 20));
+      return reload;
+    };
+    try {
+      // a new build found while asking: its own reload is coming, the shell it cached stays, and the slot is given back
+      expect(await run(() => setBuildWaiting(true))).not.toHaveBeenCalled();
+      expect(reasons).toEqual([]);
+      expect(deleted).toEqual([]);
+      expect(sessionStorage.getItem("persona.chunkReload")).toBeNull();
+      // that build went away again: the next failure takes the slot that was given back
+      setBuildWaiting(false);
+      expect(await run(() => {})).toHaveBeenCalledOnce();
+      expect(reasons).toEqual(["stale-chunk"]);
+      expect(deleted).toEqual([SHELL_CACHE]);
+    } finally {
+      setBuildWaiting(false);
+      trackReloads(() => {});
+    }
   });
 
   it("does not loop-reload when sessionStorage is blocked and the current navigation is already a reload", () => {

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, HubTimeoutError, setToken } from "./api";
+import { ApiError, HubTimeoutError, isRestartGapError, setToken } from "./api";
 import { isBackoffFailure, jitteredDelay, ListBackoff } from "./read-backoff";
 import {
   refreshDirectionTree,
@@ -55,7 +55,11 @@ describe("read-backoff utilities", () => {
     expect(isBackoffFailure(new DOMException("aborted", "AbortError"))).toBe(false);
     expect(isBackoffFailure(new ApiError(404, "not found", {}, true))).toBe(false);
     expect(isBackoffFailure(new ApiError(500, "internal", {}, true))).toBe(false);
+    // Coded restart gaps are classified separately from ordinary overload backoff.
     expect(isBackoffFailure(new ApiError(503, "offline", { code: "assistant_offline" }, true))).toBe(false);
+    expect(isRestartGapError(new ApiError(503, "offline", { code: "assistant_offline" }, true))).toBe(true);
+    expect(isRestartGapError(new ApiError(409, "epoch", { code: "revision_expired" }, true))).toBe(true);
+    expect(isRestartGapError(new ApiError(409, "contracts", { code: "tasks_contracts_unavailable" }, true))).toBe(true);
   });
 
   it("escalates exponentially with jitter, honors Retry-After, and resets on success", () => {

@@ -8,6 +8,12 @@ export const SHELL_CACHE_NAME = "persona-shell-v2";
 const RELOADED = "persona.chunkReload";
 const RELOAD_WINDOW_MS = 60_000;
 
+// Diagnostics are installed by the post-render version checker.
+export let recordReloadReason: (entry: string, detail?: string) => void = () => {};
+export function trackReloads(record: typeof recordReloadReason) {
+  recordReloadReason = record;
+}
+
 /** Whether an error is a chunk that would not load (a dynamic import whose file is gone, a bad MIME type, or a network failure). */
 export function isChunkError(e: unknown): boolean {
   const msg = e instanceof Error ? `${e.name} ${e.message}` : String(e);
@@ -46,9 +52,16 @@ export async function clearShellCache(): Promise<void> {
 }
 
 /** Reloads the page after clearing any stale cached shell when CacheStorage is available. */
-export function reloadClearingShell(reload: () => void = reloadPage): void {
+export function reloadClearingShell(reload: () => void = reloadPage, reason = "manual-or-boundary-reload"): void {
+  recordReloadReason("chunk-recovery", reason);
   if ("caches" in globalThis) void clearShellCache().finally(reload);
   else reload();
+}
+
+// Shared by the Vite listener and route boundaries. Keep the import rejection available to local fallbacks.
+export let updating = false;
+export function setBuildWaiting(value: boolean) {
+  updating = value;
 }
 
 /** How long the server gets to say whether the build is gone before the reload goes ahead without clearing. */
@@ -98,6 +111,7 @@ export function reloadForStaleChunk(
   reload: () => void = reloadPage,
   match: (error: unknown) => boolean = isChunkError,
 ): boolean {
+  if (updating) return false;
   if (typeof navigator !== "undefined" && navigator.onLine === false) return false;
   if (typeof location !== "undefined" && new URLSearchParams(location.search).getAll("no_boot_reload").includes("1")) return false;
   if (!reloadsFor(error, lastReload(), Date.now(), match)) return false;
@@ -116,8 +130,20 @@ export function reloadForStaleChunk(
   }
   // The reload follows the server's answer (at most ASK_MS) whatever the address does meanwhile: the app rewrites it on
   // the same page (?at=, ?session=, a conversation's tab address), so it cannot tell a new page from the same one.
+  // The one exception is a new build found while asking: its own reload is coming and the shell it has just cached
+  // stays, so this reload is given back.
   void staleBuild(error)
-    .then((stale) => (stale ? clearShellCache() : undefined))
-    .finally(reload);
+    .then((stale) => (stale && !updating ? clearShellCache() : undefined))
+    .finally(() => {
+      if (!updating) {
+        recordReloadReason("chunk-recovery", "stale-chunk");
+        return reload();
+      }
+      try {
+        sessionStorage.removeItem(RELOADED);
+      } catch {
+        // storage blocked: nothing was kept
+      }
+    });
   return true;
 }

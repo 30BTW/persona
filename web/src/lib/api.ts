@@ -922,6 +922,25 @@ export function isTransient(e: unknown): boolean {
   return e instanceof ApiError && [502, 503, 504].includes(e.status) && (!e.isJson || (!e.code && e.body.delivered === undefined));
 }
 
+const RESTART_GAP_CODES = new Set([
+  "tasks_contracts_unavailable",
+  "revision_expired",
+  "cursor_expired",
+  "assistant_offline",
+]);
+
+/** A hub restart gap: the index epoch/capability is temporarily gone while the new slot comes up. The held list is
+ *  still valid and the read retries, instead of replacing it with an error (#45541). */
+export function isRestartGapError(e: unknown): boolean {
+  return e instanceof ApiError && RESTART_GAP_CODES.has(e.code ?? "");
+}
+
+/** The manager is not connected. A restart passes through this for a moment with the same code, so the read still
+ *  retries, but the error is shown at once: only a 409 says the manager is back and merely not ready (#45541). */
+export function isManagerOfflineError(e: unknown): boolean {
+  return e instanceof ApiError && e.code === "assistant_offline";
+}
+
 /** A coded business refusal is an answer, not evidence of a hub outage. `delivered: none` marks a plainly offline
  * computer where nothing went out. Original fields stay on ApiError for diagnostics, never interpolated here. */
 function businessFailureText(e: ApiError): string | undefined {
