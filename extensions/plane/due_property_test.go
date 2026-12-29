@@ -82,6 +82,14 @@ func planePropSummarizeDue(pages map[int][]workItem, pageCount int, args dueArgs
 	res := planePropDueResult{scanned: len(scanned), pagesScanned: scannedPages, hasMore: scannedPages < pageCount}
 	today := time.Date(now.UTC().Year(), now.UTC().Month(), now.UTC().Day(), 0, 0, 0, 0, time.UTC)
 	windowEnd := today.AddDate(0, 0, args.days)
+	closedState := func(item workItem) bool {
+		switch strings.ToLower(strings.TrimSpace(item.State.Group)) {
+		case "completed", "cancelled", "canceled":
+			return true
+		default:
+			return false
+		}
+	}
 	var scoped []propDueItem
 	for _, item := range scanned {
 		if args.priority != "all" && planePropPriorityNorm(item.item.Priority) != args.priority {
@@ -91,9 +99,10 @@ func planePropSummarizeDue(pages map[int][]workItem, pageCount int, args dueArgs
 	}
 	res.scoped = len(scoped)
 	for _, item := range scoped {
-		overdue := item.hasDate && item.date.Before(today)
-		isToday := item.hasDate && item.date.Equal(today)
-		upcoming := item.hasDate && args.days > 0 && !item.date.Before(today) && !item.date.After(windowEnd)
+		closed := closedState(item.item)
+		overdue := !closed && item.hasDate && item.date.Before(today)
+		isToday := !closed && item.hasDate && item.date.Equal(today)
+		upcoming := !closed && item.hasDate && args.days > 0 && !item.date.Before(today) && !item.date.After(windowEnd)
 		if overdue {
 			res.overdue++
 		}
@@ -109,9 +118,10 @@ func planePropSummarizeDue(pages map[int][]workItem, pageCount int, args dueArgs
 	}
 	var matched []propDueItem
 	for _, item := range scoped {
-		overdue := item.hasDate && item.date.Before(today)
-		isToday := item.hasDate && item.date.Equal(today)
-		upcoming := item.hasDate && args.days > 0 && !item.date.Before(today) && !item.date.After(windowEnd)
+		closed := closedState(item.item)
+		overdue := !closed && item.hasDate && item.date.Before(today)
+		isToday := !closed && item.hasDate && item.date.Equal(today)
+		upcoming := !closed && item.hasDate && args.days > 0 && !item.date.Before(today) && !item.date.After(windowEnd)
 		match := false
 		switch args.bucket {
 		case "all":
@@ -213,6 +223,13 @@ func TestPlaneDueToolPropertyBoundedAndDeterministic(t *testing.T) {
 			if i%19 == 0 {
 				item.Priority = "weird"
 			}
+			if i%11 == 0 {
+				if i%22 == 0 {
+					item.State.Group = "completed"
+				} else {
+					item.State.Group = "cancelled"
+				}
+			}
 			switch i % 7 {
 			case 0:
 				item.TargetDate = today.AddDate(0, 0, -(1 + i%3)).Format("2006-01-02")
@@ -295,12 +312,20 @@ func TestPlaneDueToolPropertyBoundedAndDeterministic(t *testing.T) {
 		if err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
+		headerMatch := regexp.MustCompile(`(?m)^Plane due \|.*\| showing: (\d+)\n`).FindStringSubmatch(out)
+		if headerMatch == nil {
+			t.Fatalf("seed %d missing header:\n%s", seed, out)
+		}
+		var emitted int
+		if _, err := fmt.Sscanf(headerMatch[1], "%d", &emitted); err != nil {
+			t.Fatalf("seed %d bad showing %q", seed, headerMatch[1])
+		}
 		expectedHeader := fmt.Sprintf("Plane due | bucket: %s | project: project-1 | priority: %s | work items scanned: %d | pages scanned: %d | has more pages: %s | scoped work items: %d | overdue: %d | due today: %d | upcoming within %d days: %d | no target date: %d | matched: %d | showing: %d\n",
-			bucket, priority, expected.scanned, expected.pagesScanned, yesNo(expected.hasMore), expected.scoped, expected.overdue, expected.today, days, expected.upcoming, expected.noDate, expected.matched, expected.shown)
+			bucket, priority, expected.scanned, expected.pagesScanned, yesNo(expected.hasMore), expected.scoped, expected.overdue, expected.today, days, expected.upcoming, expected.noDate, expected.matched, emitted)
 		if !strings.HasPrefix(out, expectedHeader) {
 			t.Fatalf("seed %d header mismatch\nexpected: %q\ngot:\n%s", seed, expectedHeader, out)
 		}
-		truncated := strings.Contains(out, dueTruncationNotice)
+		truncated := strings.Contains(out, "(output cap reached)")
 		var gotSeqs []int64
 		for _, match := range outputSeqs.FindAllStringSubmatch(out, -1) {
 			var seq int64
@@ -309,9 +334,15 @@ func TestPlaneDueToolPropertyBoundedAndDeterministic(t *testing.T) {
 			}
 			gotSeqs = append(gotSeqs, seq)
 		}
+		if len(gotSeqs) != emitted {
+			t.Fatalf("seed %d listed %d items but header showing %d", seed, len(gotSeqs), emitted)
+		}
 		if truncated {
-			if len(gotSeqs) > len(expected.shownSeqs) {
-				t.Fatalf("seed %d truncated output has more items than expected", seed)
+			if emitted >= expected.shown || emitted > len(expected.shownSeqs) {
+				t.Fatalf("seed %d cap emitted %d vs shown %d", seed, emitted, expected.shown)
+			}
+			if !strings.HasSuffix(out, fmt.Sprintf("Showing first %d of %d matched work items (output cap reached)\n", emitted, expected.matched)) {
+				t.Fatalf("seed %d missing cap notice:\n%s", seed, out)
 			}
 			for i := range gotSeqs {
 				if gotSeqs[i] != expected.shownSeqs[i] {
@@ -320,7 +351,7 @@ func TestPlaneDueToolPropertyBoundedAndDeterministic(t *testing.T) {
 			}
 			note("output_truncated")
 		} else {
-			if len(gotSeqs) != len(expected.shownSeqs) {
+			if emitted != expected.shown || len(gotSeqs) != len(expected.shownSeqs) {
 				t.Fatalf("seed %d shown seqs = %v, want %v", seed, gotSeqs, expected.shownSeqs)
 			}
 			for i := range gotSeqs {

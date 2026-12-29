@@ -74,56 +74,75 @@ func encodeViewState(st pageState) (string, error) {
 }
 
 // encodeStateBounded keeps the view state within the wire limit by dropping
-// optional draft and list fields when an action or crafted state grew past it.
+// optional fields in order: draft fields, History, Cursor, FocusFilter,
+// ShowMarkdown, ProjectName and Identifier. ProjectID is always preserved and
+// detail states keep ProjectID with WorkItemID so the next page request stays
+// valid; only when even the minimal identity state cannot fit does it fail.
 func encodeStateBounded(st pageState) (string, error) {
-	if raw, err := encodeViewState(st); err == nil {
-		return raw, nil
+	try := func(candidates ...pageState) (string, error) {
+		for _, candidate := range candidates {
+			if raw, err := encodeViewState(candidate); err == nil {
+				return raw, nil
+			}
+		}
+		return "", errors.New("page state exceeds wire limit")
 	}
 	clean := st
 	clean.Name, clean.Description, clean.TargetDate, clean.DraftID = "", "", "", ""
-	if raw, err := encodeViewState(clean); err == nil {
-		return raw, nil
+	if st.Mode == "items" {
+		clean.ShowMarkdown = false
 	}
 	switch st.Mode {
-	case "detail":
-		base := pageState{Mode: "detail", ProjectID: st.ProjectID, ProjectName: st.ProjectName, Identifier: st.Identifier,
-			WorkItemID: st.WorkItemID, Sequence: st.Sequence, FocusFilter: st.FocusFilter, ShowMarkdown: st.ShowMarkdown}
-		if raw, err := encodeViewState(base); err == nil {
-			return raw, nil
-		}
-		base.ProjectName, base.Identifier = "", ""
-		if raw, err := encodeViewState(base); err == nil {
-			return raw, nil
-		}
-		base.ShowMarkdown = false
-		if raw, err := encodeViewState(base); err == nil {
-			return raw, nil
-		}
-		base.Sequence, base.FocusFilter = 0, ""
-		if raw, err := encodeViewState(base); err == nil {
-			return raw, nil
-		}
-		if raw, err := encodeViewState(pageState{Mode: "detail"}); err == nil {
-			return raw, nil
-		}
 	case "items":
-		base := pageState{Mode: "items", ProjectID: st.ProjectID, FocusFilter: st.FocusFilter, Cursor: st.Cursor, History: st.History}
-		if raw, err := encodeViewState(base); err == nil {
-			return raw, nil
-		}
-		if raw, err := encodeViewState(pageState{Mode: "items"}); err == nil {
-			return raw, nil
-		}
+		dropHistory := clean
+		dropHistory.History = nil
+		dropCursor := dropHistory
+		dropCursor.Cursor = ""
+		dropFilter := dropCursor
+		dropFilter.FocusFilter = ""
+		dropNames := dropFilter
+		dropNames.ProjectName, dropNames.Identifier = "", ""
+		minimal := pageState{Mode: "items", ProjectID: st.ProjectID}
+		return try(st, clean, dropHistory, dropCursor, dropFilter, dropNames, minimal)
+	case "detail":
+		dropHistory := clean
+		dropHistory.History = nil
+		dropCursor := dropHistory
+		dropCursor.Cursor = ""
+		dropFocus := dropCursor
+		dropFocus.FocusFilter = ""
+		dropMarkdown := dropFocus
+		dropMarkdown.ShowMarkdown = false
+		dropNames := dropMarkdown
+		dropNames.ProjectName, dropNames.Identifier = "", ""
+		dropSequence := dropNames
+		dropSequence.Sequence = 0
+		minimal := pageState{Mode: "detail", ProjectID: st.ProjectID, WorkItemID: st.WorkItemID}
+		return try(st, clean, dropHistory, dropCursor, dropFocus, dropMarkdown, dropNames, dropSequence, minimal)
+	case "create", "review-create", "edit", "review-edit":
+		base := st
+		base.History, base.Cursor = nil, ""
+		base.FocusFilter, base.ShowMarkdown = "", false
+		base.ProjectName, base.Identifier = "", ""
+		draftLess := base
+		draftLess.Name, draftLess.Description, draftLess.TargetDate = "", "", ""
+		minimal := pageState{Mode: st.Mode, ProjectID: st.ProjectID, DraftID: st.DraftID}
+		return try(st, clean, base, draftLess, minimal)
+	default:
+		dropHistory := clean
+		dropHistory.History = nil
+		dropCursor := dropHistory
+		dropCursor.Cursor = ""
+		return try(st, clean, dropHistory, dropCursor, pageState{})
 	}
-	return "", errors.New("page state exceeds wire limit")
 }
 
+// encodeStateForView returns a bounded view state. If no state with the
+// required identity fits, it falls back to the empty root state instead of an
+// invalid state missing ProjectID.
 func encodeStateForView(st pageState) string {
 	if raw, err := encodeStateBounded(st); err == nil {
 		return raw
-	}
-	if st.Mode != "" {
-		return ext.EncodeState(pageState{Mode: st.Mode})
 	}
 	return ext.EncodeState(pageState{})
 }

@@ -973,3 +973,119 @@ func TestPlaneInvisibleOnlyNamesStayRenderable(t *testing.T) {
 		t.Fatalf("invisible draft name altered: %q", st.Name)
 	}
 }
+
+func TestPlaneFocusFilterExcludesCompletedAndCancelledOverdue(t *testing.T) {
+	planeClearProxyEnv(t)
+	items := []workItem{
+		planeDueTestItem("open-overdue", "Open overdue", 1, "high", "2026-12-28"),
+		planeDueTestItem("done-overdue", "Done overdue", 2, "high", "2026-12-28"),
+		planeDueTestItem("cancel-overdue", "Cancel overdue", 3, "high", "2026-12-28"),
+		planeDueTestItem("open-today", "Open today", 4, "high", "2026-12-29"),
+	}
+	items[1].State.Group = "completed"
+	items[2].State.Group = "cancelled"
+	f := newPlaneDueTestServer(t, map[int][]workItem{1: items}, 1)
+	a := f.app(planeFocusNow())
+	v, err := a.page(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6}}, pageState{Mode: "items", ProjectID: "project-1", ProjectName: "Reading", Identifier: "READ", FocusFilter: "overdue"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wire.CheckView(v); err != nil {
+		t.Fatal(err)
+	}
+	if keys := planeFocusRowKeys(&v.Sections[0]); len(keys) != 1 || keys[0] != "item-1" {
+		t.Fatalf("overdue rows = %v, want only open overdue item", keys)
+	}
+}
+
+func TestPlaneStateDegradationPreservesProjectIdentity(t *testing.T) {
+	planeClearProxyEnv(t)
+	f := newPlaneDueTestServer(t, map[int][]workItem{1: planeFocusItems()}, 1)
+	a := f.app(planeFocusNow())
+	r := &ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6}}
+
+	itemsView, err := a.page(t.Context(), r, pageState{Mode: "items", ProjectID: "project-1", ProjectName: strings.Repeat("N", wire.StateMost), Identifier: "READ", FocusFilter: "overdue"})
+	if err != nil {
+		t.Fatalf("items huge project name: %v", err)
+	}
+	if err := wire.CheckView(itemsView); err != nil {
+		t.Fatalf("items huge project name CheckView: %v", err)
+	}
+	if len(itemsView.State) > wire.StateMost {
+		t.Fatalf("items state exceeds StateMost: %d", len(itemsView.State))
+	}
+	itemsState := planeFocusDecodeState(t, itemsView.State)
+	if itemsState.Mode != "items" || itemsState.ProjectID != "project-1" {
+		t.Fatalf("items degraded state lost identity: %+v", itemsState)
+	}
+	if itemsState.ProjectName != "" || itemsState.FocusFilter != "" {
+		t.Fatalf("items degraded state kept oversized optional fields: %+v", itemsState)
+	}
+	if _, err := readState(&ext.UIRequest{UIParams: wire.UIParams{State: itemsView.State}}); err != nil {
+		t.Fatalf("degraded items state rejected by readState: %v", err)
+	}
+	nextItems, err := a.page(t.Context(), r, itemsState)
+	if err != nil || wire.CheckView(nextItems) != nil {
+		t.Fatalf("next items request after degradation: %v %v", err, wire.CheckView(nextItems))
+	}
+
+	detailBase := pageState{Mode: "detail", ProjectID: "project-1", ProjectName: strings.Repeat("N", wire.StateMost), Identifier: "READ", WorkItemID: "overdue-high", FocusFilter: "high", ShowMarkdown: true}
+	rawDetail, err := encodeStateBounded(detailBase)
+	if err != nil {
+		t.Fatalf("encodeStateBounded detail: %v", err)
+	}
+	detailState := planeFocusDecodeState(t, rawDetail)
+	if detailState.Mode != "detail" || detailState.ProjectID != "project-1" || detailState.WorkItemID != "overdue-high" {
+		t.Fatalf("detail degraded state lost identity: %+v", detailState)
+	}
+	if _, err := readState(&ext.UIRequest{UIParams: wire.UIParams{State: rawDetail}}); err != nil {
+		t.Fatalf("degraded detail state rejected by readState: %v", err)
+	}
+	nextDetail, err := a.page(t.Context(), r, detailState)
+	if err != nil || wire.CheckView(nextDetail) != nil {
+		t.Fatalf("next detail request after degradation: %v %v", err, wire.CheckView(nextDetail))
+	}
+
+	rawItems, err := encodeStateBounded(pageState{Mode: "items", ProjectID: "project-1", ProjectName: strings.Repeat("N", wire.StateMost), Identifier: "READ", History: []string{strings.Repeat("h", wire.StateMost)}, Cursor: strings.Repeat("c", wire.StateMost), FocusFilter: "overdue"})
+	if err != nil {
+		t.Fatalf("encodeStateBounded items hierarchy: %v", err)
+	}
+	hierItems := planeFocusDecodeState(t, rawItems)
+	if hierItems.Mode != "items" || hierItems.ProjectID != "project-1" || len(hierItems.History) != 0 || hierItems.Cursor != "" || hierItems.FocusFilter != "" || hierItems.ProjectName != "" {
+		t.Fatalf("items hierarchy wrong: %+v", hierItems)
+	}
+	rawHistory := pageState{Mode: "detail", ProjectID: "project-1", ProjectName: "Reading", Identifier: "READ", WorkItemID: "overdue-high", FocusFilter: "high", ShowMarkdown: true, History: []string{strings.Repeat("h", wire.StateMost)}}
+	encodedHistory, err := encodeStateBounded(rawHistory)
+	if err != nil {
+		t.Fatalf("encodeStateBounded detail history: %v", err)
+	}
+	hierDetail := planeFocusDecodeState(t, encodedHistory)
+	if hierDetail.ProjectID != "project-1" || hierDetail.WorkItemID != "overdue-high" || len(hierDetail.History) != 0 || !hierDetail.ShowMarkdown || hierDetail.FocusFilter != "high" {
+		t.Fatalf("detail history drop wrong: %+v", hierDetail)
+	}
+
+	// When even the minimal identity state cannot fit, the view falls back to
+	// the empty root state instead of an invalid state missing ProjectID.
+	hugeRoot, err := encodeStateBounded(pageState{Mode: "detail", ProjectID: strings.Repeat("p", wire.StateMost), WorkItemID: "item-1"})
+	if err == nil {
+		t.Fatalf("expected minimal oversized identity to fail, got %q", hugeRoot)
+	}
+	fallback := detailViewWithToken(r, pageState{Mode: "detail", ProjectID: strings.Repeat("p", wire.StateMost), WorkItemID: "overdue-high"}, planeFocusItems()[0], "", "")
+	if err := wire.CheckView(fallback); err != nil {
+		t.Fatalf("fallback detail CheckView: %v", err)
+	}
+	if fallback.State != "{}" {
+		t.Fatalf("fallback state = %q, want {}", fallback.State)
+	}
+	fallbackState := planeFocusDecodeState(t, fallback.State)
+	if fallbackState.Mode != "" || fallbackState.ProjectID != "" || fallbackState.WorkItemID != "" || len(fallbackState.History) != 0 {
+		t.Fatalf("fallback state decoded = %+v", fallbackState)
+	}
+	if _, err := readState(&ext.UIRequest{UIParams: wire.UIParams{State: fallback.State}}); err != nil {
+		t.Fatalf("empty root fallback rejected by readState: %v", err)
+	}
+	rootView, err := a.page(t.Context(), r, fallbackState)
+	if err != nil || wire.CheckView(rootView) != nil {
+		t.Fatalf("root page after fallback: %v %v", err, wire.CheckView(rootView))
+	}
+}

@@ -346,9 +346,9 @@ func TestPlaneRedactSecretsQuotedProxyBackslashAndShortCredentials(t *testing.T)
 	}
 
 	t.Setenv("HTTPS_PROXY", "http://u:pw@proxy.example:8080")
-	short := redactSecrets("proxy authentication failed for pw and user:u:pw@proxy.example:8080", token)
-	if strings.Contains(short, "pw") || !strings.Contains(short, "[REDACTED]") {
-		t.Fatalf("short proxy password leaked: %q", short)
+	short := redactSecrets("proxy authentication failed for pw and http://u:pw@proxy.example:8080", token)
+	if !strings.Contains(short, "for pw and") || !strings.Contains(short, "http://[REDACTED]@proxy.example:8080") {
+		t.Fatalf("short proxy password handling wrong: %q", short)
 	}
 	if normal := redactSecrets("pword http://example.com/path", token); normal != "pword http://example.com/path" {
 		t.Fatalf("short secret corrupted normal text: %q", normal)
@@ -500,5 +500,118 @@ func TestPlaneApprovalSummaryRedactsSecrets(t *testing.T) {
 	desc := out.(actionDescribeResult)
 	if strings.Contains(desc.Summary, testToken) || !strings.Contains(desc.Summary, "[REDACTED]") {
 		t.Fatalf("connector describe leaked token: %q", desc.Summary)
+	}
+}
+
+func TestPlaneRedactCombiningGraphemeJoinerAndProxyVariants(t *testing.T) {
+	planeClearProxyEnv(t)
+	token := "synthetic-token-abc123"
+	split := token[:5] + "\u034f" + token[5:]
+	if cleaned := cleanInlineText("a\u034fb"); cleaned != "ab" {
+		t.Fatalf("cleanInlineText kept U+034F: %q", cleaned)
+	}
+	out := redactSecrets("Title "+split, token)
+	if strings.Contains(out, token) || strings.Contains(out, "\u034f") || !strings.Contains(out, "[REDACTED]") {
+		t.Fatalf("U+034F split secret not redacted: %q", out)
+	}
+
+	t.Setenv("HTTPS_PROXY", "http://user:p@ss@proxy.example:8080")
+	for _, encoded := range []string{"user%3Ap%40ss", "user%3ap%40ss"} {
+		out := redactSecrets("proxy auth "+encoded+" failed", token)
+		if strings.Contains(strings.ToLower(out), strings.ToLower(encoded)) || !strings.Contains(out, "[REDACTED]") {
+			t.Fatalf("proxy raw userinfo variant %q leaked: %q", encoded, out)
+		}
+	}
+	t.Setenv("HTTPS_PROXY", "http://user:pa%25ss@proxy.example:8080")
+	for _, encoded := range []string{"user%3Apa%25ss", "user%3apa%25ss", "pa%25ss", "pa%2Fss"} {
+		text := "proxy auth " + encoded + " failed"
+		out := redactSecrets(text, token)
+		if encoded == "pa%2Fss" {
+			if out != text {
+				t.Fatalf("unexpected non-secret %q redacted: %q", encoded, out)
+			}
+			continue
+		}
+		if strings.Contains(strings.ToLower(out), strings.ToLower(encoded)) || !strings.Contains(out, "[REDACTED]") {
+			t.Fatalf("proxy encoded variant %q leaked: %q", encoded, out)
+		}
+	}
+}
+
+func TestPlaneRedactDottedCredentialsAndURLFirstLineAt(t *testing.T) {
+	planeClearProxyEnv(t)
+	token := "synthetic-token-abc123"
+	redacted := []string{
+		"Bearer sk_live_abc12345.xyz987654",
+		"Bearer Ab3dEf9h.Gh1jKl2m",
+		"Basic my_live_token_abcdefgh.xyzabcdefgh",
+	}
+	for _, text := range redacted {
+		out := redactSecrets(text, token)
+		if !strings.Contains(out, "[REDACTED]") {
+			t.Fatalf("dotted credential not redacted: %q -> %q", text, out)
+		}
+		for _, part := range []string{"sk_live_abc12345", "xyz987654", "Ab3dEf9h", "Gh1jKl2m", "my_live_token_abcdefgh"} {
+			if strings.Contains(out, part) {
+				t.Fatalf("dotted credential leaked %q: %q -> %q", part, text, out)
+			}
+		}
+	}
+	for _, text := range []string{
+		"Basic guide.md",
+		"Basic notes/plan.md",
+		"Basic archive.tar.gz",
+		"Basic documentation.tar.gz",
+		"Basic my_file.name",
+	} {
+		if out := redactSecrets(text, token); out != text {
+			t.Fatalf("ordinary filename changed: %q -> %q", text, out)
+		}
+	}
+	crossCases := map[string]string{
+		"https://user@host\nfoo@bar.com":           "https://[REDACTED]@host\nfoo@bar.com",
+		"https://user:pass@host:8080\nfoo@bar.com": "https://[REDACTED]@host:8080\nfoo@bar.com",
+		"https://user:secret\npass@host/x":         "https://[REDACTED]@host/x",
+		"https://user\n:pass@host/x":               "https://[REDACTED]@host/x",
+	}
+	for input, want := range crossCases {
+		if got := redactSecretsMultiline(input, token); got != want {
+			t.Fatalf("redactSecretsMultiline(%q) = %q, want %q", input, got, want)
+		}
+	}
+	for _, text := range []string{
+		"https://host:8080\nfoo@bar.com",
+		"https://example.com\nfoo@bar.com",
+	} {
+		if got := redactSecretsMultiline(text, token); got != text {
+			t.Fatalf("cross-line email false positive: %q -> %q", text, got)
+		}
+	}
+}
+
+func TestPlaneRedactProxyCredentialsApplyFiveByteThresholdToVariants(t *testing.T) {
+	planeClearProxyEnv(t)
+	token := "synthetic-token-abc123"
+	t.Setenv("HTTPS_PROXY", "http://user:pa\u200bss@proxy.example:8080")
+	for _, secret := range knownSecrets(token) {
+		if secret == "pass" {
+			t.Fatalf("de-formatted 4-byte proxy fragment registered as secret: %q", secret)
+		}
+	}
+	out := redactSecretsMultiline("please pass the test\nproxy http://user:pa\u200bss@proxy.example:8080 failed", token)
+	if !strings.Contains(out, "please pass the test") {
+		t.Fatalf("ordinary prose pass was redacted: %q", out)
+	}
+	if strings.Contains(out, "user:pa") || strings.Contains(out, "user:pass") || !strings.Contains(out, "http://[REDACTED]@proxy.example:8080") {
+		t.Fatalf("proxy URL userinfo not redacted: %q", out)
+	}
+	t.Setenv("HTTPS_PROXY", "http://u:pw@proxy.example:8080")
+	for _, secret := range knownSecrets(token) {
+		if secret == "pw" || secret == "u:pw" {
+			t.Fatalf("short proxy credential registered as secret: %q", secret)
+		}
+	}
+	if out := redactSecrets("the pw variable stays plain", token); out != "the pw variable stays plain" {
+		t.Fatalf("short proxy credential corrupted prose: %q", out)
 	}
 }

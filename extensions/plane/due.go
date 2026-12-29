@@ -47,15 +47,15 @@ func dueTodayDate(now time.Time) time.Time {
 }
 
 func dueIsOverdue(dt dueItem, now time.Time) bool {
-	return dt.hasDate && dt.date.Before(dueTodayDate(now))
+	return !workItemClosed(dt.item) && dt.hasDate && dt.date.Before(dueTodayDate(now))
 }
 
 func dueIsToday(dt dueItem, now time.Time) bool {
-	return dt.hasDate && dt.date.Equal(dueTodayDate(now))
+	return !workItemClosed(dt.item) && dt.hasDate && dt.date.Equal(dueTodayDate(now))
 }
 
 func dueIsUpcoming(dt dueItem, now time.Time, days int) bool {
-	if !dt.hasDate || days <= 0 {
+	if workItemClosed(dt.item) || !dt.hasDate || days <= 0 {
 		return false
 	}
 	today := dueTodayDate(now)
@@ -101,12 +101,18 @@ func priorityRank(value string) int {
 	}
 }
 
-func workItemCompleted(item workItem) bool {
-	return strings.EqualFold(strings.TrimSpace(item.State.Group), "completed")
+func workItemClosed(item workItem) bool {
+	switch strings.ToLower(strings.TrimSpace(item.State.Group)) {
+	case "completed", "cancelled", "canceled":
+		return true
+	default:
+		return false
+	}
 }
 
 // focusItemMatches applies the list page focus filter. High priority means
-// urgent or high; overdue means not completed and target_date before today.
+// urgent or high; overdue means not completed or cancelled and target_date
+// before today.
 func focusItemMatches(item workItem, filter string, now time.Time) bool {
 	switch filter {
 	case "":
@@ -115,7 +121,7 @@ func focusItemMatches(item workItem, filter string, now time.Time) bool {
 		p := normalizedPriority(item.Priority)
 		return p == "urgent" || p == "high"
 	case "overdue":
-		if workItemCompleted(item) {
+		if workItemClosed(item) {
 			return false
 		}
 		return dueIsOverdue(dueItemInfo(item), now)
@@ -271,66 +277,134 @@ func dueTitle(item workItem, token string) string {
 	return clipText(title, 500)
 }
 
+func dueHeaderLine(scan dueScan, args dueArgs, counts dueCounts, projectLabel string, showing int) string {
+	return fmt.Sprintf("Plane due | bucket: %s | project: %s | priority: %s | work items scanned: %d | pages scanned: %d | has more pages: %s | scoped work items: %d | overdue: %d | due today: %d | upcoming within %d days: %d | no target date: %d | matched: %d | showing: %d\n",
+		args.bucket, projectLabel, args.priority, counts.Scanned, scan.Pages, yesNo(scan.HasMore), counts.Scoped, counts.Overdue, counts.Today, args.days, counts.Upcoming, counts.NoDate, counts.Matched, showing)
+}
+
+func dueEmptyLine(args dueArgs) string {
+	return fmt.Sprintf("No work items match bucket %q in the scanned pages.\n", args.bucket)
+}
+
+func dueLimitFooter(args dueArgs, emitted, matched int) string {
+	if matched <= emitted {
+		return ""
+	}
+	if args.limit < maxDueLimit {
+		return fmt.Sprintf("Showing first %d of %d matched work items; raise limit to see more.\n", emitted, matched)
+	}
+	return fmt.Sprintf("Showing first %d of %d matched work items; narrow priority, bucket, or days to see more.\n", emitted, matched)
+}
+
+func dueCapNotice(emitted, matched int) string {
+	return fmt.Sprintf("Showing first %d of %d matched work items (output cap reached)\n", emitted, matched)
+}
+
+func dueItemReport(dt dueItem, now time.Time, args dueArgs, token string) string {
+	item := dt.item
+	var b strings.Builder
+	fmt.Fprintf(&b, "- Work item #%d: %s\n", item.SequenceID, dueTitle(item, token))
+	stateName := strings.TrimSpace(redactSecrets(item.State.Name, token))
+	if stateName == "" {
+		stateName = "none"
+	}
+	priority := strings.TrimSpace(redactSecrets(item.Priority, token))
+	if priority == "" {
+		priority = "none"
+	}
+	dueText := "none"
+	if dt.hasDate {
+		if cleaned := strings.TrimSpace(redactSecrets(item.TargetDate, token)); cleaned != "" {
+			dueText = cleaned
+		}
+	}
+	status := "later"
+	switch {
+	case !dt.hasDate:
+		status = "no target date"
+	case dueIsOverdue(dt, now):
+		status = "overdue"
+	case dueIsToday(dt, now):
+		status = "today"
+	case dueIsUpcoming(dt, now, args.days):
+		status = "upcoming"
+	}
+	id := strings.TrimSpace(redactSecrets(item.ID, token))
+	fmt.Fprintf(&b, "  ID: %s | state: %s | priority: %s | target date: %s | status: %s\n",
+		clipText(id, 128), clipText(stateName, 100), clipText(priority, 32), clipText(dueText, 64), status)
+	if desc := strings.TrimSpace(redactSecretsMultiline(itemDescription(item), token)); desc != "" {
+		flat := strings.Join(strings.Fields(desc), " ")
+		fmt.Fprintf(&b, "  Description: %s\n", clipText(flat, 500))
+	}
+	return b.String()
+}
+
 // formatDueReport renders only counts derived from the scanned pages and the
 // matched work items in deterministic order. Every untrusted field is
-// normalized and redacted before output and the result is bounded in both
-// characters and bytes with room for the trailing truncation notice.
+// normalized and redacted before output. Whole work items are assembled only
+// while they fit the budget left after reserving the worst-case header and
+// trailing notice; the header reports the real emitted count and output that
+// stops early says so explicitly.
 func formatDueReport(scan dueScan, args dueArgs, shown []dueItem, counts dueCounts, now time.Time, token string) string {
 	projectLabel := clipText(strings.TrimSpace(redactSecrets(args.projectID, token)), 128)
 	if projectLabel == "" {
 		projectLabel = "unknown"
 	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "Plane due | bucket: %s | project: %s | priority: %s | work items scanned: %d | pages scanned: %d | has more pages: %s | scoped work items: %d | overdue: %d | due today: %d | upcoming within %d days: %d | no target date: %d | matched: %d | showing: %d\n",
-		args.bucket, projectLabel, args.priority, counts.Scanned, scan.Pages, yesNo(scan.HasMore), counts.Scoped, counts.Overdue, counts.Today, args.days, counts.Upcoming, counts.NoDate, counts.Matched, counts.Shown)
-	if len(shown) == 0 {
-		fmt.Fprintf(&b, "No work items match bucket %q in the scanned pages.\n", args.bucket)
-		return clipOutput(b.String(), maxDueOutputRunes, maxDueOutputBytes)
+	maxShown := max(counts.Shown, len(shown))
+	maxMatched := max(counts.Matched, maxShown)
+	worstHeader := dueHeaderLine(scan, args, counts, projectLabel, maxShown)
+	tailRunes, tailBytes := 0, 0
+	considerTail := func(s string) {
+		if r := utf8.RuneCountInString(s); r > tailRunes {
+			tailRunes = r
+		}
+		if n := len(s); n > tailBytes {
+			tailBytes = n
+		}
 	}
-	for _, dt := range shown {
-		item := dt.item
-		fmt.Fprintf(&b, "- Work item #%d: %s\n", item.SequenceID, dueTitle(item, token))
-		stateName := strings.TrimSpace(redactSecrets(item.State.Name, token))
-		if stateName == "" {
-			stateName = "none"
-		}
-		priority := strings.TrimSpace(redactSecrets(item.Priority, token))
-		if priority == "" {
-			priority = "none"
-		}
-		dueText := "none"
-		if dt.hasDate {
-			if cleaned := strings.TrimSpace(redactSecrets(item.TargetDate, token)); cleaned != "" {
-				dueText = cleaned
+	considerTail(dueCapNotice(maxShown, maxMatched))
+	considerTail(dueLimitFooter(args, maxShown, maxMatched))
+	considerTail(dueEmptyLine(args))
+	bodyBudgetRunes := maxDueOutputRunes - utf8.RuneCountInString(worstHeader) - tailRunes
+	bodyBudgetBytes := maxDueOutputBytes - len(worstHeader) - tailBytes
+	if bodyBudgetRunes < 0 {
+		bodyBudgetRunes = 0
+	}
+	if bodyBudgetBytes < 0 {
+		bodyBudgetBytes = 0
+	}
+	var body strings.Builder
+	bodyRunes, bodyBytes := 0, 0
+	emitted := 0
+	capReached := false
+	if len(shown) > 0 {
+		for _, dt := range shown {
+			itemText := dueItemReport(dt, now, args, token)
+			itemRunes := utf8.RuneCountInString(itemText)
+			itemBytes := len(itemText)
+			if bodyRunes+itemRunes > bodyBudgetRunes || bodyBytes+itemBytes > bodyBudgetBytes {
+				capReached = true
+				break
 			}
-		}
-		status := "later"
-		switch {
-		case !dt.hasDate:
-			status = "no target date"
-		case dueIsOverdue(dt, now):
-			status = "overdue"
-		case dueIsToday(dt, now):
-			status = "today"
-		case dueIsUpcoming(dt, now, args.days):
-			status = "upcoming"
-		}
-		id := strings.TrimSpace(redactSecrets(item.ID, token))
-		fmt.Fprintf(&b, "  ID: %s | state: %s | priority: %s | target date: %s | status: %s\n",
-			clipText(id, 128), clipText(stateName, 100), clipText(priority, 32), clipText(dueText, 64), status)
-		if desc := strings.TrimSpace(redactSecretsMultiline(itemDescription(item), token)); desc != "" {
-			flat := strings.Join(strings.Fields(desc), " ")
-			fmt.Fprintf(&b, "  Description: %s\n", clipText(flat, 500))
+			body.WriteString(itemText)
+			bodyRunes += itemRunes
+			bodyBytes += itemBytes
+			emitted++
 		}
 	}
-	if counts.Matched > counts.Shown {
-		if args.limit < maxDueLimit {
-			fmt.Fprintf(&b, "Showing first %d of %d matched work items; raise limit to see more.\n", counts.Shown, counts.Matched)
-		} else {
-			fmt.Fprintf(&b, "Showing first %d of %d matched work items; narrow priority, bucket, or days to see more.\n", counts.Shown, counts.Matched)
-		}
+	var out strings.Builder
+	out.WriteString(dueHeaderLine(scan, args, counts, projectLabel, emitted))
+	if len(shown) == 0 {
+		out.WriteString(dueEmptyLine(args))
+		return out.String()
 	}
-	return clipOutput(b.String(), maxDueOutputRunes, maxDueOutputBytes)
+	out.WriteString(body.String())
+	if capReached {
+		out.WriteString(dueCapNotice(emitted, counts.Matched))
+	} else if counts.Matched > counts.Shown {
+		out.WriteString(dueLimitFooter(args, counts.Shown, counts.Matched))
+	}
+	return out.String()
 }
 
 // clipRunesBytes clips s to at most maxRunes runes and maxBytes UTF-8 bytes.

@@ -43,7 +43,7 @@ func isInvisibleFormat(r rune) bool {
 // so a credential split by removable characters cannot be reassembled and
 // leak after redaction.
 func isRemovableFormat(r rune) bool {
-	return unicode.IsControl(r) || isBiDiControl(r) || isInvisibleFormat(r) || unicode.Is(unicode.Cf, r)
+	return r == 0x034F || unicode.IsControl(r) || isBiDiControl(r) || isInvisibleFormat(r) || unicode.Is(unicode.Cf, r)
 }
 
 func isLineSeparator(r rune) bool {
@@ -125,58 +125,73 @@ func asciiWordAt(text string, i int, word string) bool {
 	return true
 }
 
+const minProxySecretBytes = 5
+
 func addSecretVariants(dst map[string]struct{}, s string) {
+	addSecretVariantsMin(dst, s, 0)
+}
+
+// addSecretVariantsMin registers s and its percent-encoded, quoted and
+// normalized variants only when each candidate is at least minBytes long.
+func addSecretVariantsMin(dst map[string]struct{}, s string, minBytes int) {
 	if s == "" {
 		return
 	}
-	if _, ok := dst[s]; ok {
+	if _, ok := dst[s]; ok && len(s) >= minBytes {
 		return
 	}
-	dst[s] = struct{}{}
-	if q := url.QueryEscape(s); q != "" {
-		dst[q] = struct{}{}
+	add := func(v string) {
+		if v == "" || len(v) < minBytes {
+			return
+		}
+		if minBytes > 0 {
+			if len(cleanInlineText(v)) < minBytes || len(cleanMultilineText(v)) < minBytes || len(string(flattenSecretRunes(v))) < minBytes {
+				return
+			}
+		}
+		dst[v] = struct{}{}
 	}
-	if p := url.PathEscape(s); p != "" {
-		dst[p] = struct{}{}
-	}
+	add(s)
+	add(url.QueryEscape(s))
+	add(url.PathEscape(s))
 	if quoted := strconv.Quote(s); len(quoted) >= 2 {
-		if inner := quoted[1 : len(quoted)-1]; inner != "" && inner != s {
-			dst[inner] = struct{}{}
+		if inner := quoted[1 : len(quoted)-1]; inner != s {
+			add(inner)
 		}
 	}
 	if cleaned := cleanInlineText(s); cleaned != "" && cleaned != s {
-		addSecretVariants(dst, cleaned)
+		addSecretVariantsMin(dst, cleaned, minBytes)
 	}
 	if cleaned := cleanMultilineText(s); cleaned != "" && cleaned != s {
-		addSecretVariants(dst, cleaned)
+		addSecretVariantsMin(dst, cleaned, minBytes)
 	}
 }
 
 // collectProxyURLSecrets extracts proxy credentials from raw even when the
-// proxy URL is malformed or omits a scheme, and adds long enough username and
-// password components separately so short common words are not replaced.
+// proxy URL is malformed or omits a scheme. Proxy user/pass raw strings and
+// every normalized variant must be at least 5 bytes so short common words and
+// de-formatted fragments such as "pass" from "pa\u200bss" are not replaced in
+// ordinary text.
 func collectProxyURLSecrets(dst map[string]struct{}, raw string) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return
 	}
+	addProxyParts := func(ui string) {
+		if ui == "" {
+			return
+		}
+		addSecretVariantsMin(dst, ui, minProxySecretBytes)
+		if uPart, pPart, ok := strings.Cut(ui, ":"); ok {
+			addSecretVariantsMin(dst, uPart, minProxySecretBytes)
+			addSecretVariantsMin(dst, pPart, minProxySecretBytes)
+		}
+	}
 	if u, err := url.Parse(raw); err == nil && u != nil && u.User != nil {
-		if rawUI := u.User.String(); rawUI != "" {
-			dst[rawUI] = struct{}{}
-			if uPart, pPart, ok := strings.Cut(rawUI, ":"); ok {
-				if len(uPart) >= 5 {
-					addSecretVariants(dst, uPart)
-				}
-				if pPart != "" {
-					addSecretVariants(dst, pPart)
-				}
-			}
-		}
-		if user := u.User.Username(); len(user) >= 5 {
-			addSecretVariants(dst, user)
-		}
-		if pass, ok := u.User.Password(); ok && pass != "" {
-			addSecretVariants(dst, pass)
+		addProxyParts(u.User.String())
+		addSecretVariantsMin(dst, u.User.Username(), minProxySecretBytes)
+		if pass, ok := u.User.Password(); ok {
+			addSecretVariantsMin(dst, pass, minProxySecretBytes)
 		}
 	}
 	rest := raw
@@ -187,18 +202,7 @@ func collectProxyURLSecrets(dst map[string]struct{}, raw string) {
 		rest = rest[:end]
 	}
 	if at := strings.LastIndexByte(rest, '@'); at > 0 {
-		auth := rest[:at]
-		if auth != "" {
-			dst[auth] = struct{}{}
-			if uPart, pPart, ok := strings.Cut(auth, ":"); ok {
-				if len(uPart) >= 5 {
-					addSecretVariants(dst, uPart)
-				}
-				if pPart != "" {
-					addSecretVariants(dst, pPart)
-				}
-			}
-		}
+		addProxyParts(rest[:at])
 	}
 }
 
@@ -511,7 +515,9 @@ func isTokenAllowedRune(r rune) bool {
 // looksLikeCredentialToken decides whether a token after a bare Bearer or
 // Basic keyword looks like a credential rather than ordinary prose or a file
 // name. A single dot or hyphen is never a strong credential signal, so
-// "Basic setup instructions" and "Basic guide.md" are left untouched.
+// "Basic setup instructions", "Basic guide.md" and "Basic notes/plan.md" are
+// left untouched, while dotted credentials with strong symbols or high-entropy
+// mixed characters are still redacted.
 func looksLikeCredentialToken(token string) bool {
 	if token == "" {
 		return false
@@ -520,8 +526,8 @@ func looksLikeCredentialToken(token string) bool {
 	if len(runes) < 4 {
 		return false
 	}
-	hasDigit, hasUpper, hasLower, hasStrong := false, false, false, false
-	hasDot, hasDash := false, false
+	hasDigit, hasUpper, hasLower, hasStrong, hasStrongNoSlash := false, false, false, false, false
+	hasDot := false
 	onlyDigits := true
 	onlyStrong := true
 	for _, r := range runes {
@@ -546,10 +552,13 @@ func looksLikeCredentialToken(token string) bool {
 				hasDot = true
 				onlyStrong = false
 			} else if r == '-' {
-				hasDash = true
 				onlyStrong = false
 			} else if isStrongTokenSymbol(r) {
 				hasStrong = true
+				onlyStrong = false
+				if r != '/' {
+					hasStrongNoSlash = true
+				}
 			}
 		}
 	}
@@ -560,28 +569,38 @@ func looksLikeCredentialToken(token string) bool {
 		return len(runes) >= 3
 	}
 	if hasDot {
-		// Only multi-segment JWT-like tokens with dots are credentials.
 		segments := strings.Split(token, ".")
-		if len(segments) >= 3 && len(token) >= 16 {
-			allOK := true
-			for _, seg := range segments {
-				if seg == "" {
-					allOK = false
-					break
-				}
-				for _, r := range seg {
-					if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_') {
-						allOK = false
-						break
-					}
-				}
-				if !allOK {
-					break
+		if len(segments) < 2 {
+			return false
+		}
+		allBase64ish := true
+		for _, seg := range segments {
+			if seg == "" {
+				return false
+			}
+			for _, r := range seg {
+				if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_') {
+					allBase64ish = false
 				}
 			}
-			if allOK {
-				return true
-			}
+		}
+		if len(segments) >= 3 && len(runes) >= 16 && allBase64ish && hasDigit && (hasUpper || hasStrongNoSlash) {
+			return true
+		}
+		if len(runes) < 8 {
+			return false
+		}
+		if hasStrongNoSlash && (hasDigit || hasUpper || (hasLower && len(runes) >= 16)) {
+			return true
+		}
+		if hasDigit && hasUpper {
+			return true
+		}
+		if hasUpper && hasLower && (hasDigit || hasStrongNoSlash || len(runes) >= 16) {
+			return true
+		}
+		if hasDigit && hasLower && len(runes) >= 16 {
+			return true
 		}
 		return false
 	}
@@ -594,11 +613,12 @@ func looksLikeCredentialToken(token string) bool {
 	if hasDigit && hasLower && len(runes) >= 8 {
 		return true
 	}
+	if hasStrong && (hasDigit || hasUpper) && len(runes) >= 8 {
+		return true
+	}
 	if len(runes) >= 16 {
 		return true
 	}
-	_ = hasStrong
-	_ = hasDash
 	return false
 }
 
@@ -695,13 +715,10 @@ func allASCIIDigits(s string) bool {
 
 func looksLikeHostPort(s string) bool {
 	host, port, ok := strings.Cut(s, ":")
-	if !ok || !allASCIIDigits(port) {
+	if !ok || host == "" || strings.Contains(host, "@") || !allASCIIDigits(port) {
 		return false
 	}
-	if host == "localhost" || strings.Contains(host, ".") {
-		return true
-	}
-	return false
+	return true
 }
 
 // validURLUserinfo reports whether the text before '@' is a non-empty
@@ -754,6 +771,10 @@ func findURLUserinfoSpans(text string) []redactSpan {
 			}
 			if r == '\n' {
 				if crossedNewline {
+					break
+				}
+				firstLine := text[start:j]
+				if strings.Contains(firstLine, "@") || looksLikeHostPort(firstLine) {
 					break
 				}
 				crossedNewline = true

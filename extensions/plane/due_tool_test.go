@@ -8,11 +8,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 type planeDueTestServer struct {
@@ -835,5 +837,217 @@ func TestPlaneWriteResultsAndReceiptsRedactServerEchoedSecrets(t *testing.T) {
 	}
 	if strings.Contains(string(raw), token) {
 		t.Fatalf("write receipts leaked secret: %s", raw)
+	}
+}
+
+func TestPlaneDueClosedStatesExcludedFromBuckets(t *testing.T) {
+	planeClearProxyEnv(t)
+	items := []workItem{
+		planeDueTestItem("open-overdue", "Open overdue", 1, "high", "2026-12-28"),
+		planeDueTestItem("done-overdue", "Done overdue", 2, "high", "2026-12-28"),
+		planeDueTestItem("cancel-overdue", "Cancel overdue", 3, "high", "2026-12-28"),
+		planeDueTestItem("open-today", "Open today", 4, "high", "2026-12-29"),
+		planeDueTestItem("done-today", "Done today", 5, "high", "2026-12-29"),
+		planeDueTestItem("cancel-today", "Cancel today", 6, "high", "2026-12-29"),
+		planeDueTestItem("open-upcoming", "Open upcoming", 7, "high", "2026-12-31"),
+		planeDueTestItem("done-upcoming", "Done upcoming", 8, "high", "2026-12-31"),
+		planeDueTestItem("cancel-upcoming", "Cancel upcoming", 9, "high", "2026-12-31"),
+		planeDueTestItem("done-undated", "Done undated", 10, "high", ""),
+	}
+	items[1].State.Group = "completed"
+	items[2].State.Group = "cancelled"
+	items[4].State.Group = "completed"
+	items[5].State.Group = "cancelled"
+	items[7].State.Group = "completed"
+	items[8].State.Group = "cancelled"
+	items[9].State.Group = "completed"
+	f := newPlaneDueTestServer(t, map[int][]workItem{1: items}, 1)
+	a := f.app(planeDueTestNow())
+	out, err := a.callTool(t.Context(), "plane_due", json.RawMessage(`{"project_id":"project-1","pages":1}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"work items scanned: 10 | pages scanned: 1 | has more pages: no | scoped work items: 10 | overdue: 1 | due today: 1 | upcoming within 7 days: 2 | no target date: 1 | matched: 10 | showing: 10\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("closed-state counts wrong, missing %q:\n%s", want, out)
+		}
+	}
+	bucketCases := []struct {
+		args string
+		ids  []string
+	}{
+		{`{"project_id":"project-1","bucket":"overdue","pages":1}`, []string{"open-overdue"}},
+		{`{"project_id":"project-1","bucket":"today","pages":1}`, []string{"open-today"}},
+		{`{"project_id":"project-1","bucket":"upcoming","pages":1}`, []string{"open-today", "open-upcoming"}},
+	}
+	for _, tc := range bucketCases {
+		out, err := a.callTool(t.Context(), "plane_due", json.RawMessage(tc.args))
+		if err != nil {
+			t.Fatalf("%s: %v", tc.args, err)
+		}
+		if got := strings.Count(out, "\n- Work item #"); got != len(tc.ids) {
+			t.Fatalf("%s listed %d items, want %d:\n%s", tc.args, got, len(tc.ids), out)
+		}
+		for _, id := range tc.ids {
+			if !strings.Contains(out, "ID: "+id+" ") {
+				t.Fatalf("%s missing open item %s:\n%s", tc.args, id, out)
+			}
+		}
+		for _, closed := range []string{"done-overdue", "cancel-overdue", "done-today", "cancel-today", "done-upcoming", "cancel-upcoming"} {
+			if strings.Contains(out, "ID: "+closed+" ") {
+				t.Fatalf("%s included closed item %s:\n%s", tc.args, closed, out)
+			}
+		}
+	}
+}
+
+func TestPlaneDueOutputCapReportsEmittedWholeItems(t *testing.T) {
+	planeClearProxyEnv(t)
+	now := planeDueTestNow()
+	args := dueArgs{bucket: "all", priority: "all", projectID: "project-1", days: 7, pages: 2, limit: 20}
+	mk := func(seq int64, title, desc string) dueItem {
+		item := planeDueTestItem(fmt.Sprintf("item-%d", seq), title, seq, "high", "2026-12-29")
+		item.DescriptionStripped = desc
+		return dueItemInfo(item)
+	}
+	full := func(seq int64) dueItem {
+		return mk(seq, strings.Repeat("字", 500), strings.Repeat("详", 500))
+	}
+	build := func(shown []dueItem, matched int) string {
+		scan := dueScan{Items: shown, Pages: 1}
+		counts := dueCounts{Scanned: len(shown), Scoped: len(shown), Today: len(shown), Upcoming: len(shown), Matched: matched, Shown: len(shown)}
+		return formatDueReport(scan, args, shown, counts, now, "")
+	}
+	showingRe := regexp.MustCompile(`\| showing: (\d+)\n`)
+	parseShowing := func(out string) int {
+		m := showingRe.FindStringSubmatch(out)
+		if m == nil {
+			t.Fatalf("missing showing header:\n%s", out)
+		}
+		n, err := strconv.Atoi(m[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	all := make([]dueItem, 0, 40)
+	for i := 1; i <= 40; i++ {
+		all = append(all, full(int64(i)))
+	}
+	out := build(all, len(all))
+	if !strings.Contains(out, "(output cap reached)") {
+		t.Fatalf("expected output cap notice:\n%s", out)
+	}
+	emitted := parseShowing(out)
+	if emitted <= 0 || emitted >= len(all) {
+		t.Fatalf("emitted = %d, want between 1 and %d", emitted, len(all)-1)
+	}
+	if got := strings.Count(out, "- Work item #"); got != emitted {
+		t.Fatalf("listed items = %d, want emitted %d", got, emitted)
+	}
+	if got := strings.Count(out, "\n  ID: "); got != emitted {
+		t.Fatalf("complete ID lines = %d, want %d", got, emitted)
+	}
+	if got := strings.Count(out, "\n  Description: "); got != emitted {
+		t.Fatalf("complete Description lines = %d, want %d", got, emitted)
+	}
+	if !strings.HasSuffix(out, fmt.Sprintf("Showing first %d of %d matched work items (output cap reached)\n", emitted, len(all))) {
+		t.Fatalf("cap notice mismatch:\n%s", out)
+	}
+	if utf8.RuneCountInString(out) > maxDueOutputRunes || len(out) > maxDueOutputBytes {
+		t.Fatalf("cap output bounds exceeded: runes=%d bytes=%d", utf8.RuneCountInString(out), len(out))
+	}
+	if strings.Contains(out, dueTruncationNotice) {
+		t.Fatal("cap output used mid-stream truncation notice")
+	}
+
+	// Precise whole-item boundary: base full items plus one variable item.
+	var base, maxV = emitted, -1
+	for v := 0; v <= 1000; v++ {
+		titleLen := min(v, 500)
+		descLen := v - titleLen
+		title := "V"
+		if titleLen > 0 {
+			title = strings.Repeat("题", titleLen)
+		}
+		shown := make([]dueItem, 0, base+1)
+		for i := 1; i <= base; i++ {
+			shown = append(shown, full(int64(i)))
+		}
+		shown = append(shown, mk(int64(base+1), title, strings.Repeat("详", descLen)))
+		vout := build(shown, len(shown))
+		if !strings.Contains(vout, "(output cap reached)") && strings.Count(vout, "- Work item #") == len(shown) && parseShowing(vout) == len(shown) {
+			maxV = v
+			continue
+		}
+		break
+	}
+	if maxV == 1000 {
+		t.Fatalf("variable item range did not reach boundary")
+	}
+	if maxV < 0 {
+		// Even the minimal variable item does not fit: exact item-count boundary.
+		baseOut := build(all[:base], base)
+		if strings.Contains(baseOut, "(output cap reached)") || parseShowing(baseOut) != base {
+			t.Fatalf("base full items should fit without cap:\n%s", baseOut)
+		}
+		extraOut := build(all[:base+1], base+1)
+		if !strings.Contains(extraOut, "(output cap reached)") || parseShowing(extraOut) != base {
+			t.Fatalf("minimal extra item should trigger cap:\n%s", extraOut)
+		}
+		return
+	}
+	fitV := func(v int) string {
+		titleLen := min(v, 500)
+		descLen := v - titleLen
+		title := "V"
+		if titleLen > 0 {
+			title = strings.Repeat("题", titleLen)
+		}
+		shown := make([]dueItem, 0, base+1)
+		for i := 1; i <= base; i++ {
+			shown = append(shown, full(int64(i)))
+		}
+		shown = append(shown, mk(int64(base+1), title, strings.Repeat("详", descLen)))
+		return build(shown, len(shown))
+	}
+	fits := fitV(maxV)
+	if strings.Contains(fits, "(output cap reached)") || parseShowing(fits) != base+1 || strings.Count(fits, "- Work item #") != base+1 {
+		t.Fatalf("boundary item at maxV should fit whole:\n%s", fits)
+	}
+	if utf8.RuneCountInString(fits) > maxDueOutputRunes || len(fits) > maxDueOutputBytes {
+		t.Fatalf("boundary output bounds exceeded: runes=%d bytes=%d", utf8.RuneCountInString(fits), len(fits))
+	}
+	over := fitV(maxV + 1)
+	if !strings.Contains(over, "(output cap reached)") || parseShowing(over) != base || strings.Count(over, "- Work item #") != base {
+		t.Fatalf("one more rune should drop the whole item:\n%s", over)
+	}
+	if !strings.HasSuffix(over, fmt.Sprintf("Showing first %d of %d matched work items (output cap reached)\n", base, base+1)) {
+		t.Fatalf("boundary cap notice wrong:\n%s", over)
+	}
+	if utf8.RuneCountInString(over) > maxDueOutputRunes || len(over) > maxDueOutputBytes {
+		t.Fatalf("over-boundary output bounds exceeded: runes=%d bytes=%d", utf8.RuneCountInString(over), len(over))
+	}
+
+	// Limit-truncated input that also hits the output cap reports the full
+	// matched total in the cap notice.
+	bigShown := make([]dueItem, 0, 50)
+	for i := 1; i <= 50; i++ {
+		bigShown = append(bigShown, full(int64(i)))
+	}
+	scan := dueScan{Items: bigShown, Pages: 1}
+	counts := dueCounts{Scanned: 50, Scoped: 50, Today: 50, Upcoming: 50, Matched: 60, Shown: 50}
+	limited := formatDueReport(scan, args, bigShown, counts, now, "")
+	limEmitted := parseShowing(limited)
+	if limEmitted <= 0 || limEmitted >= 50 {
+		t.Fatalf("limited emitted = %d", limEmitted)
+	}
+	if !strings.Contains(limited, "matched: 60 | showing: ") || !strings.HasSuffix(limited, fmt.Sprintf("Showing first %d of 60 matched work items (output cap reached)\n", limEmitted)) {
+		t.Fatalf("limited cap notice wrong:\n%s", limited)
+	}
+	if utf8.RuneCountInString(limited) > maxDueOutputRunes || len(limited) > maxDueOutputBytes {
+		t.Fatalf("limited output bounds exceeded: runes=%d bytes=%d", utf8.RuneCountInString(limited), len(limited))
 	}
 }
