@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/nwverse/persona/sdk/go/wire"
 	"pgregory.net/rapid"
 )
 
@@ -596,5 +597,301 @@ func TestRapidRedactSecretsInvariants(t *testing.T) {
 	}
 	if checked < minChecks {
 		t.Fatalf("anti-vacuity: checked=%d", checked)
+	}
+}
+
+func TestUpstreamErrorRedactsBefore200RuneCut(t *testing.T) {
+	const (
+		key         = "abc&tail_cut_secret_99"
+		leakedSlice = "tail_cut"
+	)
+	// Place key so "abc&tail_cut" sits inside the first 200 runes while "_secret_99"
+	// falls past rune 200: 156 + len("https://example.com/v1?api_key=") (31) = 187,
+	// so rune 200 lands right inside "_secret_99" after "abc&tail_cut".
+	urlPrefix := strings.Repeat("p", 156) + "https://example.com/v1?api_key=" + key
+	plainKeyPrefix := strings.Repeat("q", 192) + key
+
+	cases := []struct {
+		name        string
+		status      int
+		contentType string
+		body        string
+		wantSubstr  []string
+	}{
+		{
+			name:        "401 json nested error message straddling 200-rune cut",
+			status:      http.StatusUnauthorized,
+			contentType: "application/json",
+			body:        fmt.Sprintf(`{"error":{"message":%q}}`, urlPrefix),
+			wantSubstr:  []string{key, leakedSlice, "&tail_cut"},
+		},
+		{
+			name:        "500 plain text error straddling 200-rune cut",
+			status:      http.StatusInternalServerError,
+			contentType: "text/plain",
+			body:        urlPrefix,
+			wantSubstr:  []string{key, leakedSlice, "&tail_cut"},
+		},
+		{
+			name:        "403 json plain error string with opaque key straddling 200-rune cut",
+			status:      http.StatusForbidden,
+			contentType: "application/json",
+			body:        fmt.Sprintf(`{"error":%q}`, plainKeyPrefix),
+			wantSubstr:  []string{key, "abc&tail"},
+		},
+		{
+			name:        "200 json error envelope straddling 200-rune cut",
+			status:      http.StatusOK,
+			contentType: "application/json",
+			body:        fmt.Sprintf(`{"error":{"code":401,"message":%q}}`, urlPrefix),
+			wantSubstr:  []string{key, leakedSlice, "&tail_cut"},
+		},
+		{
+			name:        "200 html proxy page straddling 200-rune cut",
+			status:      http.StatusOK,
+			contentType: "text/html",
+			body:        "<html>" + strings.Repeat("p", 150) + "https://example.com/v1?api_key=" + key + "</html>",
+			wantSubstr:  []string{key, leakedSlice, "&tail_cut"},
+		},
+		{
+			name:        "401 json detail with query-escaped key straddling 200-rune cut",
+			status:      http.StatusUnauthorized,
+			contentType: "application/json",
+			body:        fmt.Sprintf(`{"detail":%q}`, strings.Repeat("r", 190)+url.QueryEscape(key)),
+			wantSubstr:  []string{url.QueryEscape(key), "abc%26ta"},
+		},
+	}
+
+	pl := newPlugin(settingsForm{}, key, "en", nil)
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.contentType != "" {
+					w.Header().Set("Content-Type", tc.contentType)
+				}
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+
+			// Skip HTML 200 for ASR (decode error does not echo HTML body); test all others on ASR.
+			if !(tc.status == http.StatusOK && tc.contentType == "text/html") {
+				_, asrErr := transcribeWAV(t.Context(), srv.Client(), srv.URL+"/asr", key, make([]byte, bytesPerSec/2), 0)
+				if asrErr == nil {
+					t.Fatal("expected transcribeWAV error")
+				}
+				for _, got := range []string{asrErr.Error(), pl.redactErrorWith(asrErr, key), pl.clientMessageWith(asrErr, key)} {
+					for _, forbidden := range tc.wantSubstr {
+						if strings.Contains(got, forbidden) {
+							t.Fatalf("ASR error leaked %q across 200-rune boundary: %q", forbidden, got)
+						}
+					}
+				}
+			}
+
+			ttsErr := synthesize(t.Context(), srv.Client(), srv.URL+"/tts", key, voiceStella, "hi", func(int, []byte) error { return nil })
+			if ttsErr == nil {
+				t.Fatal("expected synthesize error")
+			}
+			for _, got := range []string{ttsErr.Error(), pl.redactErrorWith(ttsErr, key), pl.clientMessageWith(ttsErr, key)} {
+				for _, forbidden := range tc.wantSubstr {
+					if strings.Contains(got, forbidden) {
+						t.Fatalf("TTS error leaked %q across 200-rune boundary: %q", forbidden, got)
+					}
+				}
+			}
+		})
+	}
+
+	t.Run("failure.msg URL userinfo straddling 200-rune cut does not leak password prefix", func(t *testing.T) {
+		f := &failure{
+			service: serviceTTS,
+			kind:    failNetwork,
+			msg:     strings.Repeat("u", 176) + "https://user:supersecretpass99@198.51.100.40/v1",
+		}
+		got := f.Error()
+		if strings.Contains(got, "supersec") {
+			t.Fatalf("failure.Error leaked truncated URL password prefix: %q", got)
+		}
+	})
+
+	t.Run("proxy env password straddling 200-rune cut is scrubbed before truncation", func(t *testing.T) {
+		const proxyPass = "pxHead&pxTailCut99"
+		proxyURL := (&url.URL{
+			Scheme: "http",
+			User:   url.UserPassword("proxyuser", proxyPass),
+			Host:   "127.0.0.1:8080",
+		}).String()
+		t.Setenv("HTTPS_PROXY", proxyURL)
+		msg := strings.Repeat("m", 156) + "https://example.com/v1?api_key=" + proxyPass
+		got := readErrorMessage(strings.NewReader(msg))
+		for _, forbidden := range []string{proxyPass, "pxHead", "pxTail"} {
+			if strings.Contains(got, forbidden) {
+				t.Fatalf("readErrorMessage leaked proxy env password %q across 200-rune boundary: %q", forbidden, got)
+			}
+		}
+	})
+}
+
+func TestUpstreamErrorClassifiesBeforeRedaction(t *testing.T) {
+	const (
+		key         = "abc&tail_cut_secret_99"
+		leakedSlice = "tail_cut"
+	)
+	// Keep the auth phrase inside the extracted message while the delimiter-bearing
+	// key straddles the 200-rune cutoff (len("Basic authentication failed: ") = 29,
+	// 29 + 127 + len("https://example.com/v1?api_key=") (31) = 187).
+	straddleAuthMsg := "Basic authentication failed: " + strings.Repeat("p", 127) + "https://example.com/v1?api_key=" + key
+
+	cases := []struct {
+		name        string
+		status      int
+		contentType string
+		body        string
+		testASR     bool
+		testTTS     bool
+		wantRedacts []string
+		forbid      []string
+	}{
+		{
+			name:        "400 json Basic authentication failed",
+			status:      http.StatusBadRequest,
+			contentType: "application/json",
+			body:        `{"error":{"message":"Basic authentication failed"}}`,
+			testASR:     true,
+			testTTS:     true,
+			wantRedacts: []string{"Basic [REDACTED] failed"},
+			forbid:      []string{"Basic authentication", key},
+		},
+		{
+			name:        "407 plain Bearer unauthorized",
+			status:      http.StatusProxyAuthRequired,
+			contentType: "text/plain",
+			body:        "Bearer unauthorized",
+			testASR:     true,
+			testTTS:     true,
+			wantRedacts: []string{"Bearer [REDACTED]"},
+			forbid:      []string{"Bearer unauthorized", key},
+		},
+		{
+			name:        "200 json error envelope Basic authentication failed",
+			status:      http.StatusOK,
+			contentType: "application/json",
+			body:        `{"error":{"message":"Basic authentication failed"}}`,
+			testASR:     true,
+			testTTS:     true,
+			wantRedacts: []string{"Basic [REDACTED] failed"},
+			forbid:      []string{"Basic authentication", key},
+		},
+		{
+			name:        "200 json missing text Bearer unauthorized",
+			status:      http.StatusOK,
+			contentType: "application/json",
+			body:        `{"message":"Bearer unauthorized"}`,
+			testASR:     true,
+			testTTS:     true,
+			wantRedacts: []string{"Bearer [REDACTED]"},
+			forbid:      []string{"Bearer unauthorized", key},
+		},
+		{
+			name:        "200 json error fallback errRaw Basic authentication failed",
+			status:      http.StatusOK,
+			contentType: "application/json",
+			body:        `{"error":{"detail":"Basic authentication failed"},"message":"   "}`,
+			testASR:     true,
+			testTTS:     false,
+			wantRedacts: []string{"Basic [REDACTED] failed"},
+			forbid:      []string{"Basic authentication", key},
+		},
+		{
+			name:        "200 plain text Bearer unauthorized on TTS",
+			status:      http.StatusOK,
+			contentType: "text/plain",
+			body:        "Bearer unauthorized",
+			testASR:     false,
+			testTTS:     true,
+			wantRedacts: []string{"Bearer [REDACTED]"},
+			forbid:      []string{"Bearer unauthorized", key},
+		},
+		{
+			name:        "400 json Basic authentication failed with straddling delimiter key",
+			status:      http.StatusBadRequest,
+			contentType: "application/json",
+			body:        fmt.Sprintf(`{"error":{"message":%q}}`, straddleAuthMsg),
+			testASR:     true,
+			testTTS:     true,
+			wantRedacts: []string{"Basic [REDACTED] failed"},
+			forbid:      []string{"Basic authentication", key, leakedSlice, "&tail_cut"},
+		},
+		{
+			name:        "200 json envelope Basic authentication failed with straddling delimiter key",
+			status:      http.StatusOK,
+			contentType: "application/json",
+			body:        fmt.Sprintf(`{"error":{"message":%q}}`, straddleAuthMsg),
+			testASR:     true,
+			testTTS:     true,
+			wantRedacts: []string{"Basic [REDACTED] failed"},
+			forbid:      []string{"Basic authentication", key, leakedSlice, "&tail_cut"},
+		},
+	}
+
+	pl := newPlugin(settingsForm{}, key, "en", nil)
+
+	checkErr := func(t *testing.T, label string, err error, wantRedacts, forbid []string) {
+		t.Helper()
+		if err == nil {
+			t.Fatalf("%s: expected error", label)
+		}
+		if got := kindOf(err); got != failForbidden {
+			t.Fatalf("%s: kindOf(err) = %q, want %q (err=%v)", label, got, failForbidden, err)
+		}
+		var f *failure
+		if !errors.As(err, &f) {
+			t.Fatalf("%s: expected *failure in chain: %v", label, err)
+		}
+		outputs := []string{f.msg, err.Error(), pl.redactErrorWith(err, key), pl.clientMessageWith(err, key)}
+		for _, out := range outputs {
+			for _, bad := range forbid {
+				if strings.Contains(out, bad) {
+					t.Fatalf("%s: output leaked %q: %q", label, bad, out)
+				}
+			}
+		}
+		rendered := err.Error()
+		for _, want := range wantRedacts {
+			if !strings.Contains(rendered, want) {
+				t.Fatalf("%s: expected redacted text %q in %q", label, want, rendered)
+			}
+		}
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.contentType != "" {
+					w.Header().Set("Content-Type", tc.contentType)
+				}
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+
+			if tc.testASR {
+				_, asrErr := transcribeWAV(t.Context(), srv.Client(), srv.URL+"/asr", key, make([]byte, bytesPerSec/2), 0)
+				checkErr(t, "ASR", asrErr, tc.wantRedacts, tc.forbid)
+				if code := transcriptionCode(asrErr); code != wire.TEUpstreamForbidden {
+					t.Fatalf("ASR transcriptionCode = %q, want %q", code, wire.TEUpstreamForbidden)
+				}
+			}
+			if tc.testTTS {
+				ttsErr := synthesize(t.Context(), srv.Client(), srv.URL+"/tts", key, voiceStella, "hi", func(int, []byte) error { return nil })
+				checkErr(t, "TTS", ttsErr, tc.wantRedacts, tc.forbid)
+				status, reason := speakStatus(ttsErr)
+				if status != http.StatusBadGateway || reason != "upstream_forbidden" {
+					t.Fatalf("TTS speakStatus = (%d, %q), want (%d, %q)", status, reason, http.StatusBadGateway, "upstream_forbidden")
+				}
+			}
+		})
 	}
 }

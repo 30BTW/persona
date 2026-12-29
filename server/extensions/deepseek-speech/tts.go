@@ -61,15 +61,15 @@ func synthesize(ctx context.Context, client *http.Client, endpoint, key, voice, 
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		msg := readErrorMessage(resp.Body)
+		kind, msg := readClassifiedErrorMessage(resp.StatusCode, resp.Body, key)
 		return scrubError(&failure{
 			service: serviceTTS,
-			kind:    classifyHTTP(resp.StatusCode, msg),
+			kind:    kind,
 			status:  resp.StatusCode,
 			msg:     msg,
 		}, key)
 	}
-	if err := checkTTSContentType(resp); err != nil {
+	if err := checkTTSContentType(resp, key); err != nil {
 		return scrubError(err, key)
 	}
 
@@ -118,7 +118,7 @@ func synthesize(ctx context.Context, client *http.Client, endpoint, key, voice, 
 // raw PCM audio (such as JSON error envelopes, proxy HTML pages, or compressed
 // audio streams) so they are never forwarded to speakers as static or accepted
 // as a healthy probe.
-func checkTTSContentType(resp *http.Response) error {
+func checkTTSContentType(resp *http.Response, tokens ...string) error {
 	raw := strings.TrimSpace(resp.Header.Get("Content-Type"))
 	if raw == "" {
 		return nil
@@ -139,13 +139,13 @@ func checkTTSContentType(resp *http.Response) error {
 	if mediaType == "application/json" || strings.HasSuffix(mediaType, "+json") ||
 		mediaType == "application/xml" || strings.HasSuffix(mediaType, "+xml") ||
 		strings.HasPrefix(mediaType, "text/") {
-		msg := readErrorMessage(resp.Body)
+		kind, msg := readClassifiedErrorMessage(resp.StatusCode, resp.Body, tokens...)
 		if msg == "" {
 			msg = fmt.Sprintf("unexpected %s response", mediaType)
 		}
 		return &failure{
 			service: serviceTTS,
-			kind:    classifyHTTP(resp.StatusCode, msg),
+			kind:    kind,
 			status:  resp.StatusCode,
 			msg:     msg,
 		}
