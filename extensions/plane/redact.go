@@ -523,7 +523,7 @@ func looksLikeCredentialToken(token string) bool {
 		return false
 	}
 	runes := []rune(token)
-	if len(runes) < 4 {
+	if len(runes) < 3 {
 		return false
 	}
 	hasDigit, hasUpper, hasLower, hasStrong, hasStrongNoSlash := false, false, false, false, false
@@ -555,7 +555,6 @@ func looksLikeCredentialToken(token string) bool {
 				onlyStrong = false
 			} else if isStrongTokenSymbol(r) {
 				hasStrong = true
-				onlyStrong = false
 				if r != '/' {
 					hasStrongNoSlash = true
 				}
@@ -567,6 +566,9 @@ func looksLikeCredentialToken(token string) bool {
 	}
 	if onlyStrong {
 		return len(runes) >= 3
+	}
+	if len(runes) < 4 {
+		return false
 	}
 	if hasDot {
 		segments := strings.Split(token, ".")

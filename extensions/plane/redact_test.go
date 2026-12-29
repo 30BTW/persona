@@ -615,3 +615,38 @@ func TestPlaneRedactProxyCredentialsApplyFiveByteThresholdToVariants(t *testing.
 		t.Fatalf("short proxy credential corrupted prose: %q", out)
 	}
 }
+
+func TestPlaneRedactPureStrongSymbolTokens(t *testing.T) {
+	planeClearProxyEnv(t)
+	token := "synthetic-token-abc123"
+	for _, tok := range []string{"===", "+++", "///", "___", "~~~", "+/=", "===="} {
+		if !looksLikeCredentialToken(tok) {
+			t.Fatalf("pure strong symbol token %q should be a credential", tok)
+		}
+		for _, prefix := range []string{"Bearer ", "Basic "} {
+			text := prefix + tok + " tail"
+			out := redactSecrets(text, token)
+			if out != prefix+"[REDACTED] tail" {
+				t.Fatalf("pure strong symbol credential %q not redacted whole: %q -> %q", tok, text, out)
+			}
+		}
+	}
+	for _, tok := range []string{"==", "++", "//", "__", "~~", "---", "...", "a=1", "setup", "guide.md", "notes/plan.md"} {
+		if looksLikeCredentialToken(tok) {
+			t.Fatalf("ordinary token %q should not be a credential", tok)
+		}
+	}
+	for _, text := range []string{
+		"Basic setup instructions",
+		"Basic guide.md",
+		"Basic notes/plan.md",
+		"Bearer == tail",
+		"Bearer --- tail",
+		"Basic ... tail",
+		"Basic a=1 tail",
+	} {
+		if out := redactSecrets(text, token); out != text {
+			t.Fatalf("ordinary prose or filename changed: %q -> %q", text, out)
+		}
+	}
+}
