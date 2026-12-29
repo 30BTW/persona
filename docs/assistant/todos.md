@@ -375,17 +375,18 @@ Unknown include values return `400 invalid_task_include`. Keep the same includes
 | --- | --- |
 | `notes`, `agents` | Required text and array. Empty values are `""` and `[]`. |
 | `after` | Required array of prerequisites that PATCH replaces, in stable order. It includes satisfied prerequisites so they can block again if reopened. Cancelled dependencies and separate explicit waits are excluded. An empty list is `[]`. |
-| `prerequisite_blockers` | Required array of prerequisites that still block work, including unmet acceptance requirements. An empty list is `[]`. |
+| `prerequisite_blockers` | Required array of unmet prerequisites of a piece whose parent has `require_accepted_after`. Every other task has `[]`, even with unfinished tasks in `after`, so read those tasks' own state. |
 | `require_accepted_after`, `dependencies_complete` | Required booleans, including explicit `false`. A reader with incomplete dependencies must refrain from starting dependent work or replacing the prerequisite list. |
 | `start_error`, `stage`, `stage_kind`, `pr_url`, `due_date` | Present when recorded. Only a previously stored date without a time supplies `due_date`. |
 | `thread`, `lineage` | A bound thread contains only `channel` and `chat_id`. Each continuation step carries `todo_id` and the applicable `continues` and `superseded_by` links. |
 
 Each agent contains `machine_id`, `session_id`, `title`, `cwd`, `linked_at` and, when present, `released_at`, `dismissed_at`
 and `start_error`. The same history and session permissions as the to-do list apply. Unresolved visibility returns
-`503`. The manager checks references against the reader's entire visible set before filtering or paging. A hidden
-prerequisite leaves `after` even if already satisfied. A hidden blocker stays as `""`. Either case or a failed dependency
-read makes `dependencies_complete` false. A prerequisite on another page remains visible. Keep using the summary's
-`part_of`, `done_by`, `done_reason` and `state_revision`.
+`503`. The manager checks an extension's references against every row it may see before filtering or paging. Without
+`owner_rows` those rows leave out standalone concerns and questions, which then count as hidden. Request both options
+before editing dependencies. A hidden prerequisite leaves `after` even if already satisfied. A hidden blocker stays as
+`""`. Either case or a failed dependency read makes `dependencies_complete` false. A prerequisite on another page
+remains visible. Keep using the summary's `part_of`, `done_by`, `done_reason` and `state_revision`.
 
 Planning pages stop at the requested limit (maximum 200) or 3 MiB of encoded rows, whichever comes first. A single
 oversized row fails the read with `413 too_large`. The hub applies the same budget after merging and stops at the
