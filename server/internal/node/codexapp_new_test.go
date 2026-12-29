@@ -228,7 +228,7 @@ func TestCodexAppSettingsFailureRetriesOnCreatedSession(t *testing.T) {
 		t.Fatalf("unconfirmed settings were reported as applied: %+v", s)
 	}
 	// The shared creation response and a node restart must keep setup intent on this native ID.
-	_, _ = n.creationResult(s, err, "", "creation", "incarnation")
+	_, _ = n.creationResultWithTodo(s, err, "", "creation", "incarnation", "")
 	var saved sessionState
 	if err := json.Unmarshal(persisted, &saved); err != nil {
 		t.Fatal(err)

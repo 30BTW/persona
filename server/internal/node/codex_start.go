@@ -473,22 +473,7 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 	}
 	n.bindPane(pane, id)
 	n.namePersonaTab(ctx, pane, id) // the tab was marked before the thread was known (personatab.go)
-	st := sessionState{Visitor: execution.Visitor, ModelSource: execution.Source, Pane: pane, Launcher: launcher, Cwd: cwd, StartedAt: began.UTC(), Model: execution.Model, ModelEffort: execution.Effort, CodexStartTier: execution.ServiceTier, DispatchReadonly: execution.EnforceReadonly, TaskInstructions: execution.TaskInstructions}
-	if dedicatedInstructions {
-		st.TaskInstructionChannel = "codex"
-	}
-	switch {
-	case codexModeIsReadOnly(mode):
-		st.AppMode, st.PlanThen = proto.ModePlan, proto.PlanAfterMode(execution.PlanThen)
-	case mode == proto.ModeBypass:
-		// Kept, so Clear Context restarts it the same way: the bypass flag is on Codex's command line
-		// (codexBypassArgv). Any other mode leaves the launcher's own permissions, so none is kept, as on a resume.
-		st.AppMode = mode
-	}
-	if legs, ok := engineHistoryOf(ctx); ok { // a switch from Claude Code starts it (engine_switch.go)
-		st.EngineHistory = legs
-	}
-	n.putAgentState(ctx, launch, id, st)
+	n.state.startCodex(ctx, id, n.resolveAlias, startPlaceOf(ctx, launch, pane, id), launcher, cwd, mode, execution, began, dedicatedInstructions)
 	n.bindReadonlyReports(reportToken, pane, id)
 	reportKeep = reportToken != "" && prepared == nil
 	_ = n.refreshHosts(ctx)

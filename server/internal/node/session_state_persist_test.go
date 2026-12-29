@@ -542,13 +542,17 @@ func TestStartWritesFollowTheScan(t *testing.T) {
 			}
 			late = func() { n.savePaneMove(pane, real, time.Now, found, fallback, left) }
 		}
+		asked := &proto.Session{SessionID: fallback}
 		writes := []func(){
-			func() { n.putAgentState(t.Context(), nil, fallback, start) },
+			func() { n.state.startTerminal(t.Context(), fallback, n.resolveAlias, startPlace{pane: pane}, start) },
 			func() {
 				_ = n.noteUnisolatedVisitorStart(map[string]bool{}, visitor, &proto.Session{SessionID: fallback}, nil, "omp")
 			},
 			func() { n.applySessionContentTaint(fallback, taint, false) },
 			func() { n.applySessionBoundaryConstraints(fallback, limit) },
+			func() { n.state.identifyStart(asked, n.resolveAlias, "op") },
+			func() { n.state.confirmCreation(asked, n.resolveAlias, "creation", "incarnation", "todo_1") },
+			func() { n.state.attachParent(asked, n.resolveAlias, sidB, "", "dispatch") },
 		}
 		at, written := rapid.IntRange(0, len(writes)-1).Draw(t, "scan at"), rapid.IntRange(0, len(writes)).Draw(t, "written after")
 		for i, write := range writes {
@@ -571,6 +575,9 @@ func TestStartWritesFollowTheScan(t *testing.T) {
 			if lost := loosened(w, got); len(lost) > 0 {
 				t.Fatalf("lost %v of %+v", lost, w)
 			}
+		}
+		if got.StartOpID != "op" || got.CreationID != "creation" || got.TodoCreationID != "todo_1" || got.ParentSessionID != sidB {
+			t.Fatalf("lost who asked for the start: %+v", got)
 		}
 		if got.Launcher != "omp" || taint.Active() && !got.ContentTaint.Active() || !reflect.DeepEqual(got, sent[real]) {
 			t.Fatalf("recorded %+v, sent %+v", got, sent[real])

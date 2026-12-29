@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/sessionhistory/historywire"
@@ -422,17 +423,21 @@ func TestStartFollowsTheSessionAScanFinds(t *testing.T) {
 					}
 				}}
 				params, _ := json.Marshal(map[string]any{"cwd": cwd, "launcher": kind, "agent_type": kind, "visitor": true, "boundary_constraints": limits,
-					"content_taint": &proto.ContentTaint{SourceClass: proto.TaintSourceWeb}})
-				_, err := n.handle(ctx, "session.start", params)
+					"content_taint": &proto.ContentTaint{SourceClass: proto.TaintSourceWeb}, "op_id": "op", "creation_id": "creation", "incarnation": "incarnation", "todo_creation_id": "todo_1", "is_subagent": true, "parent_session_id": sidB})
+				res, err := n.handle(ctx, "session.start", params)
 				mustNoErr(t, err)
+				if s := nodekit.StartResultSession(res, nil); s == nil || s.SessionID != real || n.launches[a.PaneID].ID != real {
+					t.Errorf("answered %+v, resumes %q, want %s", s, n.launches[a.PaneID].ID, real)
+				}
 				once.Do(func() { t.Error("no scan came between the start's writes") })
 				mustNoErr(t, n.refreshHosts(context.Background()))
 				st, _ := n.state.get(real)
-				if old, _ := n.state.get(fallback); old.Pane != "" {
-					t.Errorf("%s still names %s", fallback, old.Pane)
+				if old, _ := n.state.get(fallback); old.Pane != "" || old.StartOpID+old.CreationID+old.TodoCreationID+old.ParentSessionID != "" {
+					t.Errorf("%s still has %+v", fallback, old)
 				}
-				if st.Launcher != kind || st.Pane != a.PaneID || !n.isVisitorSession(real) || !n.sessionBoundaryConstraints(real).Equal(limits) || !n.hasSessionContentTaint(real) {
-					t.Errorf("%s: launcher %q in %q, visitor %v, limits %+v, taint %+v", real, st.Launcher, st.Pane, st.Visitor, st.BoundaryConstraints, st.ContentTaint)
+				if st.Launcher != kind || st.Pane != a.PaneID || !n.isVisitorSession(real) || !n.sessionBoundaryConstraints(real).Equal(limits) || !n.hasSessionContentTaint(real) ||
+					st.StartOpID != "op" || st.CreationID != "creation" || st.TodoCreationID != "todo_1" || st.ParentSessionID != sidB {
+					t.Errorf("%s: limits %+v, taint %+v, record %+v", real, st.BoundaryConstraints, st.ContentTaint, st)
 				}
 			})
 		}

@@ -675,32 +675,15 @@ func (o *claudeStart) Start(req *claudeStartRequest) (*proto.Session, error) {
 	}
 
 	n.notePaneStart(launcher) // not in the agent sandbox unless a managed launcher (agentsandbox.go)
-	st := sessionState{ModelSource: execution.Source, Pane: pane, Launcher: launcher, ConfigDir: execution.ConfigDir, Cwd: cwd, MCPPolicy: recordwire.CloneMCPPolicy(mcpPolicy), StartedAt: time.Now().UTC(), Model: execution.Model, ModelEffort: effort, ModelFingerprint: execution.Fingerprint,
-		PlanThen: planThen, DispatchReadonly: enforceReadonly, Visitor: visitor, AppMode: storedMode, AppModeExplicit: explicitMode, TaskInstructions: execution.TaskInstructions, TaskInstructionFile: instructionFile, TaskInstructionChannel: instructionChannel}
-	st.ExternalResume = resume != "" && !n.state.ownsLaunch(id)
-	if hasPrev && resume != "" {
-		if !prev.StartedAt.IsZero() { // a branch (fork.go) has none: it starts now
-			st.StartedAt = prev.StartedAt
-		}
-		st.Cwd = keepSpaceCwd(prev.Cwd, st.Cwd)
-		st.Ultracode = prev.Ultracode
-		// A switch to another launcher still waits for the next message (launcher_switch.go): a Resume on the launcher
-		// the agent ran on keeps it; the switch's own start leaves it for the switch to clear.
-		st.PendingSwitch = prev.PendingSwitch
-		st.EngineHistory = prev.EngineHistory   // the conversation's earlier stretches (engine_switch.go)
-		st.PendingHandoff = prev.PendingHandoff // a handoff still waiting for a message to go in front of (send.go)
-		st.FreshFork = prev.FreshFork           // a branch stays one until it has run (forkStarted), a failed start included
-	}
-	if legs, ok := engineHistoryOf(ctx); ok { // a switch from the other engine starts this one (engine_switch.go)
-		st.EngineHistory = legs
-	}
-	if resume != "" {
+	c := claudeStartFacts{effort: effort, mode: storedMode, planThen: planThen, instructionFile: instructionFile, instructionChannel: instructionChannel,
+		explicitMode: explicitMode, readonly: enforceReadonly, visitor: visitor, resumed: resume != "", policy: mcpPolicy, prev: prev}
+	if c.resumed {
 		if old := n.queuedModelOf(id); old != nil {
-			st.PendingModel = old.Failed(errQueuedModelGone.Error())
+			c.queued = old.Failed(errQueuedModelGone.Error())
 		}
 	}
-	n.putAgentState(ctx, launch, id, st)
-	if st.PendingModel != nil {
+	n.state.startClaude(ctx, id, n.resolveAlias, startPlaceOf(ctx, launch, pane, id), launcher, cwd, execution, c)
+	if c.queued != nil {
 		n.clearQueuedModelMemory(id)
 	}
 	n.noteModes(id, storedMode, effort) // shown before the first prompt writes them down

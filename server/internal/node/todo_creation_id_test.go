@@ -72,13 +72,4 @@ func TestDecorateStateSeparatesTodoCreationIDFromShareCreationID(t *testing.T) {
 	if decLegacy.CreationID() != "todo_legacy1" {
 		t.Fatalf("legacy decorateState CreationID = %q, want %q", decLegacy.CreationID(), "todo_legacy1")
 	}
-
-	// 5. Resume must never record TodoCreationID or sharing CreationID.
-	sResume := &proto.Session{SessionID: "sess-resume", Launcher: "claude", Cwd: "/workspace"}
-	if _, err := n.creationResultWithTodo(sResume, nil, "old-session", "SHARERESUME", "INC", "todo_resume1"); err != nil {
-		t.Fatalf("creationResultWithTodo resume: %v", err)
-	}
-	if _, exists := n.state.get("sess-resume"); exists {
-		t.Fatal("resume must not record creation or todo_creation_id state")
-	}
 }

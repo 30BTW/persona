@@ -605,7 +605,7 @@ func (n *Node) codexTakeoverPorts() codextakeover.TakeoverPorts {
 		ResumeCodex:     n.leafResumeCodex,
 		AgentPane:       n.leafAgentPane,
 		WaitTakeover:    n.waitCodexTakeover,
-		PutState:        n.leafPutState,
+		RecordTakeover:  n.state.takeOverCodex,
 		SessionFor:      n.leafSessionFor,
 
 		DefaultHome:   func() string { return n.codexHome() },
@@ -740,10 +740,6 @@ func (n *Node) leafResumeCodex(ctx context.Context, launch any, id string, st co
 func (n *Node) leafAgentPane(id string) (string, bool) {
 	a, ok := n.agent(id)
 	return a.PaneID, ok
-}
-
-func (n *Node) leafPutState(id string, st codextakeover.SessionState) {
-	n.state.put(id, sessionState{Launcher: st.Launcher, Cwd: st.Cwd, Pane: st.Pane})
 }
 
 func (n *Node) leafSessionFor(id string) *proto.Session {

@@ -9,11 +9,9 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// TestCommitPutStateKeepsLauncherCwdAndPane pins the W9-A4 split boundary:
-// after a successful takeover the engine must hand the complete SessionState
-// (launcher, cwd and pane) to PutState. The node leaf persists that whole
-// value; passing only the pane dropped the launcher and working directory.
-func TestCommitPutStateKeepsLauncherCwdAndPane(t *testing.T) {
+// TestCommitRecordsLauncherCwdAndPane pins that a successful takeover is recorded with its launcher, directory and pane;
+// passing only the pane dropped the launcher and working directory.
+func TestCommitRecordsLauncherCwdAndPane(t *testing.T) {
 	const (
 		id   = "sess-takeover-1"
 		cwd  = "/workspace/project"
@@ -28,8 +26,7 @@ func TestCommitPutStateKeepsLauncherCwdAndPane(t *testing.T) {
 	store := stubPlanStore{plan: plan}
 
 	var putCalls int
-	var gotID string
-	var gotState SessionState
+	var gotID, gotLauncher, gotCwd, gotPane string
 
 	p := TakeoverPorts{
 		Refusal: func(key string) error { return errors.New("refusal: " + key) },
@@ -60,10 +57,9 @@ func TestCommitPutStateKeepsLauncherCwdAndPane(t *testing.T) {
 		},
 		AgentPane:    func(string) (string, bool) { return pane, true },
 		WaitTakeover: func(context.Context, string, string) error { return nil },
-		PutState: func(id string, st SessionState) {
+		RecordTakeover: func(id, launcher, cwd, pane string) {
 			putCalls++
-			gotID = id
-			gotState = st
+			gotID, gotLauncher, gotCwd, gotPane = id, launcher, cwd, pane
 		},
 		SessionFor: func(string) *proto.Session { return &proto.Session{SessionID: id} },
 
@@ -79,19 +75,19 @@ func TestCommitPutStateKeepsLauncherCwdAndPane(t *testing.T) {
 		t.Fatal("Commit returned a nil session")
 	}
 	if putCalls != 1 {
-		t.Fatalf("PutState calls = %d, want exactly 1", putCalls)
+		t.Fatalf("RecordTakeover calls = %d, want exactly 1", putCalls)
 	}
 	if gotID != id {
-		t.Errorf("PutState id = %q, want %q", gotID, id)
+		t.Errorf("RecordTakeover id = %q, want %q", gotID, id)
 	}
-	if gotState.Launcher != "codex" {
-		t.Errorf("PutState Launcher = %q, want %q", gotState.Launcher, "codex")
+	if gotLauncher != "codex" {
+		t.Errorf("RecordTakeover Launcher = %q, want %q", gotLauncher, "codex")
 	}
-	if gotState.Cwd != cwd {
-		t.Errorf("PutState Cwd = %q, want plan.Cwd %q", gotState.Cwd, cwd)
+	if gotCwd != cwd {
+		t.Errorf("RecordTakeover Cwd = %q, want plan.Cwd %q", gotCwd, cwd)
 	}
-	if gotState.Pane != pane {
-		t.Errorf("PutState Pane = %q, want %q", gotState.Pane, pane)
+	if gotPane != pane {
+		t.Errorf("RecordTakeover Pane = %q, want %q", gotPane, pane)
 	}
 }
 

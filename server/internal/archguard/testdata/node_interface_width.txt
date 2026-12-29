@@ -9,7 +9,7 @@
 agentexec/modelpool.UpdatePorts                   85
 assistant.ReapDeps                                81
 agentexec/termhost/herdr.BackfillDeps             71
-agentexec/termhost/herdr.FollowDeps               61
+agentexec/termhost/herdr.FollowDeps               60
 agentexec/modelpool.TerminalPort                  61
 agentexec/claude.ModeReflowPort                   56
 agentexec/termhost/herdr.ResumeDeps               55

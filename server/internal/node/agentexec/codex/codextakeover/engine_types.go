@@ -151,7 +151,7 @@ type takeoverPorts struct {
 	ResumeCodex       func(ctx context.Context, launch any, id string, st SessionState, argv []string, prompt, ws, tabName string) error
 	AgentPane         func(id string) (pane string, ok bool)
 	WaitTakeover      func(ctx context.Context, id, pane string) error
-	PutState          func(id string, st SessionState)
+	RecordTakeover    func(id, launcher, cwd, pane string)
 	SessionFor        func(id string) *proto.Session
 
 	// DefaultHome and NodeHome for argv home canonicalization.
@@ -166,13 +166,11 @@ type takeoverPorts struct {
 	ColdFallbackSession func(id, thread, cwd, instanceID string) *proto.Session
 }
 
-// SessionState is the minimal resume state the engine persists; the node maps
-// it to its sessionState struct. It is an alias over an unexported struct so the
+// SessionState is what the engine resumes a thread with. It is an alias over an unexported struct so the
 // library adds no exported-field record.
 type SessionState = sessionState
 
 type sessionState struct {
 	Launcher string
 	Cwd      string
-	Pane     string
 }

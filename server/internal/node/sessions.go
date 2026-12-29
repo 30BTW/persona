@@ -1095,38 +1095,6 @@ func (n *Node) applySubagentState(s *proto.Session, parentSID, parentMID, origin
 	)
 }
 
-func (n *Node) recordStartSubagent(s *proto.Session, parentSID, parentMID, origin string) {
-	if s == nil || s.SessionID == "" {
-		return
-	}
-	if n.state != nil {
-		found := false
-		n.state.update(s.SessionID, func(st *sessionState) bool {
-			found = true
-			if st.IsSubagent && st.ParentSessionID == parentSID && st.ParentMachineID == parentMID && st.SubagentOrigin == origin {
-				return false
-			}
-			st.IsSubagent = true
-			st.ParentSessionID = parentSID
-			st.ParentMachineID = parentMID
-			st.SubagentOrigin = origin
-			return true
-		})
-		if !found {
-			n.state.put(s.SessionID, sessionState{
-				Launcher:        s.Launcher,
-				Cwd:             s.Cwd,
-				StartedAt:       time.Now().UTC(),
-				IsSubagent:      true,
-				ParentSessionID: parentSID,
-				ParentMachineID: parentMID,
-				SubagentOrigin:  origin,
-			})
-		}
-	}
-	n.applySubagentState(s, parentSID, parentMID, origin)
-}
-
 func snippet(s string) string {
 	return snippetLimit(s, 200)
 }

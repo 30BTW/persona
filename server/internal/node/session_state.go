@@ -16,11 +16,14 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude/desktop"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -582,6 +585,201 @@ func (s *stateFile) acceptReadonlyAssistant(id string, st acceptedStart, main bo
 		learned := originKnown && !v.OriginKnown
 		return cmp.Or(v.admit(st), record.SetIf(&v.RuntimeAssistant, true, true), record.SetIf(&v.IsMain, main, true), record.SetIf(&v.Origin, origin, learned),
 			record.SetIf(&v.OriginKnown, true, learned), record.SetIf(&v.StartedAt, now, v.StartedAt.IsZero()))
+	})
+}
+
+// reserveStart records an async start when it is answered: the model it asked for and the policy it will run with. Nothing
+// runs yet, so it names no pane.
+func (s *stateFile) reserveStart(id string, spec *startSpec, at time.Time, policy recordwire.MCPPolicy, taskHost string) {
+	e := spec.execution
+	v := sessionState{Launcher: spec.launcher, Cwd: spec.cwd, StartedAt: at, Model: e.Model, Visitor: e.Visitor, MCPPolicy: &policy}
+	if ts := e.taskSpace; ts != nil {
+		v.TaskID, v.WorkspaceHost, v.WorkspaceID, v.WorkspaceLabel = ts.task, taskHost, ts.id, ts.label
+	}
+	s.put(id, v)
+}
+
+// startPlace is where a terminal start put its Agent, as its host proved it before the record is written (startPlaceOf).
+type startPlace struct {
+	pane, taskHost   string
+	task             *taskSpace // nil without one
+	owner            *orcaTerminalOwner
+	backend, adopted bool                // adopted: the user's pane, not a tab the start opened
+	cleared          *sessionClearLaunch // the conversation Clear Context replaces, nil for none
+}
+
+// startTerminal records v, a start that has its pane, and returns the id the session has by then (current).
+func (s *stateFile) startTerminal(ctx context.Context, id string, current func(string) string, at startPlace, v sessionState) string {
+	previous, had := s.get(id)
+	v.Pane, v.OrcaTerminal, v.OrcaBackendWorkspace = at.pane, at.owner, at.backend
+	if ts := at.task; ts != nil {
+		v.TaskID, v.WorkspaceHost = ts.task, at.taskHost
+		same := had && previous.WorkspaceHost == v.WorkspaceHost && previous.TaskID == v.TaskID
+		v.WorkspaceID, v.WorkspaceLabel = record.TaskPlace(ts.current(), ts.label, previous.WorkspaceID, previous.WorkspaceLabel, ts.adopted, same)
+	}
+	if legs, ok := engineHistoryOf(ctx); ok { // a switch from another engine starts it (engine_switch.go)
+		v.EngineHistory = legs
+	}
+	if host.ParsePane(v.Pane).Kind == host.Herdr {
+		v.PersonaTab = !at.adopted || previous.PersonaTab && previous.Pane == v.Pane
+	}
+	v.inheritCleared(at.cleared)
+	return panes.WriteCurrent(id, current, func(id string) { s.put(id, v) })
+}
+
+// inheritCleared keeps the Agent's identity in Persona without copying conversational state or history.
+func (v *sessionState) inheritCleared(p *sessionClearLaunch) {
+	if p == nil {
+		return
+	}
+	old := p.previous
+	v.InheritedTitle, v.PersonaTab, v.DispatchReadonly = p.title, old.PersonaTab, v.DispatchReadonly || old.DispatchReadonly
+	v.BoundaryConstraints = proto.MergeBoundaryConstraints(v.BoundaryConstraints, old.BoundaryConstraints)
+	v.TaskID, v.WorkspaceID, v.WorkspaceHost, v.WorkspaceLabel = old.TaskID, old.WorkspaceID, old.WorkspaceHost, old.WorkspaceLabel
+	v.SideOf, v.IsSubagent = old.SideOf, old.IsSubagent
+	v.ParentSessionID, v.ParentMachineID, v.SubagentOrigin = old.ParentSessionID, old.ParentMachineID, old.SubagentOrigin
+}
+
+// claudeStartFacts is what a Claude start settled before it had a tab. prev is the record a resume goes on from, zero for none;
+// queued is the model pick the stop ended.
+type claudeStartFacts struct {
+	effort, mode, planThen, instructionFile, instructionChannel string
+	explicitMode, readonly, visitor, resumed                    bool
+	policy                                                      *recordwire.MCPPolicy
+	queued                                                      *recordwire.QueuedModel
+	prev                                                        sessionState
+}
+
+func (s *stateFile) startClaude(ctx context.Context, id string, current func(string) string, at startPlace, launcher, cwd string, e modelExecution, c claudeStartFacts) {
+	v := sessionState{ModelSource: e.Source, Launcher: launcher, ConfigDir: e.ConfigDir, Cwd: cwd, MCPPolicy: recordwire.CloneMCPPolicy(c.policy), StartedAt: time.Now().UTC(), Model: e.Model, ModelEffort: c.effort, ModelFingerprint: e.Fingerprint,
+		PlanThen: c.planThen, DispatchReadonly: c.readonly, Visitor: c.visitor, AppMode: c.mode, AppModeExplicit: c.explicitMode, TaskInstructions: e.TaskInstructions, TaskInstructionFile: c.instructionFile, TaskInstructionChannel: c.instructionChannel}
+	if prev := c.prev; c.resumed {
+		v.ExternalResume = !s.ownsLaunch(id)
+		if !prev.StartedAt.IsZero() { // a branch (fork.go) has none: it starts now
+			v.StartedAt = prev.StartedAt
+		}
+		v.Cwd, v.Ultracode, v.PendingModel = keepSpaceCwd(prev.Cwd, cwd), prev.Ultracode, c.queued
+		// A switch to another launcher still waits for the next message (launcher_switch.go): a Resume on the launcher
+		// the agent ran on keeps it; the switch's own start leaves it for the switch to clear.
+		v.PendingSwitch = prev.PendingSwitch
+		v.EngineHistory = prev.EngineHistory   // the conversation's earlier stretches (engine_switch.go)
+		v.PendingHandoff = prev.PendingHandoff // still waiting for a message to go in front of (send.go)
+		v.FreshFork = prev.FreshFork           // a branch stays one until it has run (forkStarted), a failed start included
+	}
+	s.startTerminal(ctx, id, current, at, v)
+}
+
+// codexStarted is what a Codex start and its waiting row say alike.
+func codexStarted(launcher, cwd, mode string, e modelExecution, began time.Time) sessionState {
+	v := sessionState{Launcher: launcher, Cwd: cwd, StartedAt: began.UTC(), Model: e.Model, ModelEffort: e.Effort, CodexStartTier: e.ServiceTier, DispatchReadonly: e.EnforceReadonly}
+	v.AppMode, v.PlanThen = codex.KeptStartMode(mode, e.PlanThen)
+	return v
+}
+
+// startCodex records a Codex start whose thread is known. dedicated: its task instructions have a channel of their own.
+func (s *stateFile) startCodex(ctx context.Context, id string, current func(string) string, at startPlace, launcher, cwd, mode string, e modelExecution, began time.Time, dedicated bool) {
+	v := codexStarted(launcher, cwd, mode, e, began)
+	v.Visitor, v.ModelSource, v.TaskInstructions = e.Visitor, e.Source, e.TaskInstructions
+	if dedicated {
+		v.TaskInstructionChannel = "codex"
+	}
+	s.startTerminal(ctx, id, current, at, v)
+}
+
+// startCodexWait records the waiting row of a Codex opened with no message, for its thread to take.
+func (s *stateFile) startCodexWait(id string, at startPlace, launcher, cwd, mode string, e modelExecution, began time.Time) {
+	v := codexStarted(launcher, cwd, mode, e, began)
+	v.Pane, v.OrcaBackendWorkspace = at.pane, at.backend
+	v.inheritCleared(at.cleared)
+	s.put(id, v)
+}
+
+// startWorkAgent records a pi, Cursor or Antigravity start; mode is the one its flags started it in.
+func (s *stateFile) startWorkAgent(ctx context.Context, id string, current func(string) string, at startPlace, launcher, cwd, model, effort, mode, title string, src modelhttp.Source) string {
+	v := sessionState{ModelSource: src, Launcher: launcher, Cwd: cwd, Model: model, ModelEffort: effort, AppMode: mode, StartTitle: title, StartedAt: time.Now().UTC()}
+	return s.startTerminal(ctx, id, current, at, v)
+}
+
+// startOtherAgent records a start the host found by itself. A resume stays in the space it was recorded in.
+func (s *stateFile) startOtherAgent(ctx context.Context, id string, current func(string) string, at startPlace, launcher, cwd, model, effort string, resumed bool) string {
+	v := sessionState{Launcher: launcher, Cwd: cwd, Model: model, ModelEffort: effort, StartedAt: time.Now().UTC(), ExternalResume: resumed && !s.ownsLaunch(id)}
+	if previous, _ := s.get(id); resumed {
+		v.Cwd = keepSpaceCwd(previous.Cwd, cwd)
+	}
+	return s.startTerminal(ctx, id, current, at, v)
+}
+
+// resumeCodex records what a Codex thread was resumed with, also when the start was not confirmed: it may be up by now.
+func (s *stateFile) resumeCodex(id, launcher, cwd, mode, pane string) {
+	s.updateOrCreate(id, sessionState{ExternalResume: !s.ownsLaunch(id)}, func(v *sessionState) bool {
+		v.Launcher, v.Cwd, v.AppMode, v.Pane = launcher, cwd, mode, pane
+		return true
+	})
+}
+
+// takeOverCodex records a thread another program ran, once its new terminal has it.
+func (s *stateFile) takeOverCodex(id, launcher, cwd, pane string) {
+	s.put(id, sessionState{Launcher: launcher, Cwd: cwd, Pane: pane})
+}
+
+// startAgyCompanion records the companion row of an Antigravity pane that runs as st says, in mode.
+func (s *stateFile) startAgyCompanion(id string, st herdr.BackfillState, mode string) {
+	s.put(id, sessionState{Launcher: st.Launcher, Cwd: st.Cwd, Model: st.Model, ModelEffort: st.ModelEffort, AppMode: mode, StartedAt: st.StartedAt})
+}
+
+// followRename has a title carried over by Clear Context follow a rename the Agent took; one that has none gets none.
+func (s *stateFile) followRename(id, title string) {
+	s.update(id, func(v *sessionState) bool { return record.SetIf(&v.InheritedTitle, title, v.InheritedTitle != "") })
+}
+
+// The operations below say of a session that has started who asked for it. They go to the id it has by then (current): a
+// scan may have named it since the start answered.
+
+// startedRow is the record of a started session that has none yet.
+func startedRow(started *proto.Session) sessionState {
+	return sessionState{Launcher: started.Launcher, Cwd: started.Cwd, StartedAt: time.Now().UTC()}
+}
+
+// identifyStart keeps the first op_id of a start, so start.status finds it after a node restart (#10674).
+func (s *stateFile) identifyStart(started *proto.Session, current func(string) string, opID string) {
+	if started == nil || started.SessionID == "" {
+		return
+	}
+	panes.WriteCurrent(started.SessionID, current, func(id string) {
+		s.updateOrCreate(id, startedRow(started), func(v *sessionState) bool { return record.SetIf(&v.StartOpID, opID, v.StartOpID == "") })
+	})
+}
+
+// confirmCreation records a sharing receipt, when it is whole, and the first to-do in one write. A receipt other than the
+// recorded one changes nothing: agreed is false. shown is the creation id to list, sent whether there was a way to send it.
+func (s *stateFile) confirmCreation(started *proto.Session, current func(string) string, creation, incarnation, todo string) (shown string, sent, agreed bool) {
+	if creation == "" || incarnation == "" {
+		creation, incarnation = "", ""
+	}
+	shown = cmp.Or(todo, legacyTodoCreationID(creation))
+	panes.WriteCurrent(started.SessionID, current, func(id string) {
+		agreed = true
+		s.updateOrCreate(id, startedRow(started), func(v *sessionState) bool {
+			if creation != "" {
+				if agreed = v.CreationID == "" || v.CreationID == creation && v.Incarnation == incarnation; !agreed {
+					return false
+				}
+				v.CreationID, v.Incarnation = creation, incarnation
+			}
+			v.TodoCreationID = cmp.Or(v.TodoCreationID, todo)
+			shown, sent = cmp.Or(v.TodoCreationID, legacyTodoCreationID(v.CreationID)), s.persist != nil
+			return true
+		})
+	})
+	return shown, sent, agreed
+}
+
+// attachParent records the Agent a session was started for.
+func (s *stateFile) attachParent(started *proto.Session, current func(string) string, parent, machine, origin string) {
+	panes.WriteCurrent(started.SessionID, current, func(id string) {
+		s.updateOrCreate(id, startedRow(started), func(v *sessionState) bool {
+			return cmp.Or(record.SetIf(&v.IsSubagent, true, true), record.SetIf(&v.ParentSessionID, parent, true), record.SetIf(&v.ParentMachineID, machine, true), record.SetIf(&v.SubagentOrigin, origin, true))
+		})
 	})
 }
 

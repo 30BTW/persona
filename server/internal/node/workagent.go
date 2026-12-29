@@ -27,6 +27,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/netdiag"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/screen"
@@ -383,7 +384,8 @@ func (n *Node) startWorkAgentWithConfig(ctx context.Context, launch host.Launche
 			return nil, fmt.Errorf("send first message: %w", err)
 		}
 	}
-	session := n.sessionFor(id, agent)
+	var session *proto.Session
+	panes.WriteCurrent(id, n.resolveAlias, func(id string) { session = n.sessionFor(id, agent) }) // the look may be the scan that names it
 	session.Agent = herdrName
 	if autoDegraded {
 		session.AutoDegraded = true
@@ -462,15 +464,12 @@ func (n *Node) noteWorkAgent(ctx context.Context, launch host.Launcher, pane, id
 	if len(startTitle) > 0 {
 		title = startTitle[0]
 	}
-	st := sessionState{ModelSource: sourceproxy.SafeIfSet(sourceproxy.SourceFrom(ctx)), Pane: pane, Launcher: launcher, Cwd: cwd, Model: model, ModelEffort: effort, AppMode: mode, StartTitle: title, StartedAt: time.Now().UTC()}
-	if legs, ok := engineHistoryOf(ctx); ok {
-		st.EngineHistory = legs
-	}
-	id = n.putAgentState(ctx, launch, id, st)
+	id = n.state.startWorkAgent(ctx, id, n.resolveAlias, startPlaceOf(ctx, launch, pane, id), launcher, cwd, model, effort, mode, title, sourceproxy.SafeIfSet(sourceproxy.SourceFrom(ctx)))
 	n.bindPane(pane, id)
 	n.namePersonaTab(ctx, pane, id) // the tab was marked before the session was known (personatab.go)
-	n.holdResume(ctx, launch, pane, id, agentLaunch{Agent: kind, Launcher: launcher, Model: model, Effort: effort, Mode: mode, ID: id})
-	return id
+	return panes.WriteCurrent(id, n.resolveAlias, func(id string) {
+		n.holdResume(ctx, launch, pane, id, agentLaunch{Agent: kind, Launcher: launcher, Model: model, Effort: effort, Mode: mode, ID: id})
+	})
 }
 
 // workAgentRegisterWait bounds how long a start waits for herdr to report the work agent in its pane. A slow Windows

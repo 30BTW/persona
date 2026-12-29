@@ -161,9 +161,11 @@ func (n *Node) followClaudeResumeMode(id, mode string, pick bool) {
 	herdr.FollowClaudeResumeMode(resumeBuildDeps{n: n}, id, mode, pick)
 }
 
-// noteAgyConversationMode is the Node binding for the core companion-state move.
+// noteAgyConversationMode records the companion row the core says is missing.
 func (n *Node) noteAgyConversationMode(paneSessionID, conversation, mode string) {
-	herdr.NoteAgyConversationMode(resumeBuildDeps{n: n}, paneSessionID, conversation, mode)
+	if id, st, ok := herdr.AgyCompanion(resumeBuildDeps{n: n}, paneSessionID, conversation, mode); ok {
+		n.state.startAgyCompanion(id, st, mode)
+	}
 }
 
 // resumeLocks is the per-pane report turn-taker; the body lives in the
@@ -432,16 +434,6 @@ func (d resumeBuildDeps) UpdateClaudeStoredMode(id, storedMode string) {
 			st.AppMode, st.AppModeExplicit, changed = storedMode, true, true
 		}
 		return changed
-	})
-}
-
-func (d resumeBuildDeps) PutAgyCompanion(convID string, st herdr.BackfillState, mode string) {
-	if d.n.state == nil {
-		return
-	}
-	d.n.state.put(convID, sessionState{
-		Launcher: st.Launcher, Cwd: st.Cwd, Model: st.Model, ModelEffort: st.ModelEffort,
-		AppMode: mode, StartedAt: st.StartedAt,
 	})
 }
 

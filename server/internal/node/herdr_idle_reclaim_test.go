@@ -265,18 +265,18 @@ func TestRetireAfterExitReportsClosed(t *testing.T) {
 
 // Persona-opened herdr panes are recorded as Persona's (a herdr restart may drop the persona_tab token); a pane
 // adopted with Run Agent Here is not, so it is never taken for one later.
-func TestPutAgentStatePersonaTabOwnership(t *testing.T) {
+func TestStartRecordsPersonaTabOwnership(t *testing.T) {
 	n, _, cwd := keptAgent(t)
 	launch, ok := n.hosts.Get(host.Herdr).(host.Launcher)
 	if !ok {
 		t.Fatal("herdr is no launcher")
 	}
-	n.putAgentState(t.Context(), launch, sidB, sessionState{Launcher: "claude", Cwd: cwd, Pane: "w1:p7"})
+	n.state.startOtherAgent(t.Context(), sidB, n.resolveAlias, startPlaceOf(t.Context(), launch, "w1:p7", sidB), "claude", cwd, "", "", false)
 	if st, _ := n.state.get(sidB); !st.PersonaTab {
 		t.Fatal("a pane Persona opened is not recorded as Persona's")
 	}
 	adopted := withAdoptedPane(t.Context(), &host.Created{}, nil)
-	n.putAgentState(adopted, launch, sidC, sessionState{Launcher: "claude", Cwd: cwd, Pane: "w1:p8"})
+	n.state.startOtherAgent(adopted, sidC, n.resolveAlias, startPlaceOf(adopted, launch, "w1:p8", sidC), "claude", cwd, "", "", false)
 	if st, _ := n.state.get(sidC); st.PersonaTab {
 		t.Fatal("an adopted pane is recorded as Persona's")
 	}
