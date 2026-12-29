@@ -9,8 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -31,16 +29,6 @@ var (
 	errUnavailable   = errors.New("Redmine could not be reached; try again later")
 	errNotFound      = errors.New("Redmine could not find that issue or project")
 	errRateLimited   = errors.New("Redmine rate limit reached; try again later")
-
-	redmineAPIKeyHeaderRe = regexp.MustCompile(`(?i)\bX-Redmine-API-Key\s*:\s*\S+`)
-	apiKeyHeaderRe        = regexp.MustCompile(`(?i)\bX-API-Key\s*:\s*\S+`)
-	authHeaderRe          = regexp.MustCompile(`(?i)\bAuthorization\s*:\s*\S+(?:\s+\S+)?`)
-	bearerSecretRe        = regexp.MustCompile(`(?i)\bBearer\s+\S+`)
-	basicSecretRe         = regexp.MustCompile(`(?i)\bBasic\s+\S+`)
-	querySecretRe         = regexp.MustCompile(`(?i)([?&](?:key|api_key|token|access_token|password|secret)=)[^&\s"'<>]+`)
-	urlCredentialsRe      = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)[^\s/@"']+(@)`)
-
-	urlSchemePrefixes = []string{"https", "http", "wss", "ws", "socks5h", "socks5"}
 )
 
 type client struct {
@@ -112,172 +100,6 @@ func containsASCIIFold(s, lowerASCII string) bool {
 		}
 	}
 	return false
-}
-
-// findURLScheme scans s by original byte offsets using ASCII-only case folding so
-// Unicode characters whose lowercase form expands UTF-8 byte length (e.g. U+023A)
-// can never shift slice indices out of bounds or into URL credentials.
-func findURLScheme(s string) (idx, schemeLen int) {
-	const sep = "://"
-	for off := 0; off < len(s); {
-		rel := strings.Index(s[off:], sep)
-		if rel < 0 {
-			return -1, 0
-		}
-		pos := off + rel
-		bestStart := -1
-		for _, p := range urlSchemePrefixes {
-			if pos < len(p) {
-				continue
-			}
-			start := pos - len(p)
-			if equalASCIIFold(s[start:pos], p) && (bestStart < 0 || start < bestStart) {
-				bestStart = start
-			}
-		}
-		if bestStart >= 0 {
-			return bestStart, pos + len(sep) - bestStart
-		}
-		off = pos + len(sep)
-	}
-	return -1, 0
-}
-
-func isURLStopByte(c byte) bool {
-	if c <= 0x20 || c == 0x7f {
-		return true
-	}
-	switch c {
-	case '"', '\'', '<', '>', '`':
-		return true
-	}
-	return false
-}
-
-func isTrailingURLPunct(c byte) bool {
-	switch c {
-	case ')', ']', ',', ';', ':':
-		return true
-	}
-	return false
-}
-
-// scrubURLs replaces any embedded URL (http/https/ws/wss/socks5/socks5h) in s
-// with its scheme and hostname only, stripping userinfo, path, query, and
-// fragment strictly by original byte offsets.
-func scrubURLs(s string) string {
-	var b strings.Builder
-	b.Grow(len(s))
-	i := 0
-	for i < len(s) {
-		if idx, schemeLen := findURLScheme(s[i:]); idx >= 0 {
-			b.WriteString(s[i : i+idx])
-			start := i + idx
-			end := start + schemeLen
-			for end < len(s) && !isURLStopByte(s[end]) {
-				end++
-			}
-			tok := s[start:end]
-			trailStart := len(tok)
-			for trailStart > schemeLen && isTrailingURLPunct(tok[trailStart-1]) {
-				trailStart--
-			}
-			rawURL, trail := tok[:trailStart], tok[trailStart:]
-			if u, err := url.Parse(rawURL); err == nil && u != nil && u.Hostname() != "" {
-				b.WriteString(strings.ToLower(u.Scheme))
-				b.WriteString("://")
-				host := u.Hostname()
-				if strings.Contains(host, ":") {
-					b.WriteByte('[')
-					b.WriteString(host)
-					b.WriteByte(']')
-				} else {
-					b.WriteString(host)
-				}
-			} else {
-				b.WriteString("[redacted-url]")
-			}
-			b.WriteString(trail)
-			i = end
-			continue
-		}
-		b.WriteString(s[i:])
-		break
-	}
-	return b.String()
-}
-
-func redactSecrets(text, token string) string {
-	if text == "" {
-		return ""
-	}
-	if token != "" {
-		text = strings.ReplaceAll(text, token, "[REDACTED]")
-		if escaped := url.QueryEscape(token); escaped != token {
-			text = strings.ReplaceAll(text, escaped, "[REDACTED]")
-		}
-	}
-	for _, envKey := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"} {
-		raw := strings.TrimSpace(os.Getenv(envKey))
-		if raw == "" {
-			continue
-		}
-		if u, err := url.Parse(raw); err == nil && u != nil && u.User != nil {
-			if userInfo := u.User.String(); userInfo != "" {
-				text = strings.ReplaceAll(text, userInfo, "[REDACTED]")
-			}
-			if pass, ok := u.User.Password(); ok && pass != "" {
-				text = strings.ReplaceAll(text, pass, "[REDACTED]")
-				if escaped := url.QueryEscape(pass); escaped != pass {
-					text = strings.ReplaceAll(text, escaped, "[REDACTED]")
-				}
-			}
-		}
-	}
-	text = scrubURLs(text)
-	text = urlCredentialsRe.ReplaceAllString(text, "${1}[REDACTED]${2}")
-	text = redmineAPIKeyHeaderRe.ReplaceAllString(text, "X-Redmine-API-Key: [REDACTED]")
-	text = apiKeyHeaderRe.ReplaceAllString(text, "X-API-Key: [REDACTED]")
-	text = authHeaderRe.ReplaceAllString(text, "Authorization: [REDACTED]")
-	text = bearerSecretRe.ReplaceAllString(text, "Bearer [REDACTED]")
-	text = basicSecretRe.ReplaceAllString(text, "Basic [REDACTED]")
-	text = querySecretRe.ReplaceAllString(text, "${1}[REDACTED]")
-	return sanitizeInline(text)
-}
-
-func redactError(err error, token string) string {
-	return redactSecrets(redactErrorDepth(err, token, 0), token)
-}
-
-func redactErrorDepth(err error, token string, depth int) string {
-	if err == nil {
-		return ""
-	}
-	if depth < 8 {
-		var ue *url.Error
-		if errors.As(err, &ue) {
-			host := ""
-			if u, perr := url.Parse(ue.URL); perr == nil && u != nil {
-				host = u.Hostname()
-			}
-			inner := redactErrorDepth(ue.Err, token, depth+1)
-			if host != "" {
-				return sanitizeInline(fmt.Sprintf("%s %s: %s", ue.Op, host, inner))
-			}
-			return sanitizeInline(fmt.Sprintf("%s: %s", ue.Op, inner))
-		}
-	}
-	return redactSecrets(err.Error(), token)
-}
-
-func sanitizeTransportError(ctx context.Context, err error, token string) error {
-	if errors.Is(err, context.Canceled) || (ctx != nil && errors.Is(ctx.Err(), context.Canceled)) {
-		return fmt.Errorf("%w: %w", errUnavailable, context.Canceled)
-	}
-	if errors.Is(err, context.DeadlineExceeded) || (ctx != nil && errors.Is(ctx.Err(), context.DeadlineExceeded)) {
-		return fmt.Errorf("%w: %w", errUnavailable, context.DeadlineExceeded)
-	}
-	return fmt.Errorf("%w: %s", errUnavailable, redactError(err, token))
 }
 
 func validAPIPath(path string) bool {

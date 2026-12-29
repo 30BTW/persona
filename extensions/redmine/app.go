@@ -29,6 +29,7 @@ type app struct {
 	gen      uint64
 	lastOK   time.Time
 	lastErr  error
+	now      func() time.Time
 }
 
 type hubNotifier interface{ Invalidate(string) error }
@@ -265,7 +266,8 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 	case "actions.list":
 		return toolsListResult{Tools: actionTools}, nil
 	case "actions.describe":
-		return describeAction(in.Name, in.Args)
+		cl, _, _, _ := a.snapshot()
+		return describeActionWithToken(in.Name, in.Args, clientToken(cl))
 	case "actions.do":
 		if err := validRequestID(in.RequestID); err != nil {
 			return nil, err

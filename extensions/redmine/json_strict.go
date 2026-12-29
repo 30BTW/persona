@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -138,127 +139,119 @@ func checkStrictJSONObject(raw []byte, maxBytes int, caseInsensitive, lowercaseK
 	}
 }
 
-func isBiDiControl(r rune) bool {
+func hexVal(b byte) (uint64, bool) {
 	switch {
-	case r == 0x061C, r == 0x200E, r == 0x200F:
-		return true
-	case r >= 0x202A && r <= 0x202E:
-		return true
-	case r >= 0x2066 && r <= 0x2069:
-		return true
+	case b >= '0' && b <= '9':
+		return uint64(b - '0'), true
+	case b >= 'a' && b <= 'f':
+		return uint64(b-'a') + 10, true
+	case b >= 'A' && b <= 'F':
+		return uint64(b-'A') + 10, true
 	default:
-		return false
+		return 0, false
 	}
 }
 
-func isLineSeparator(r rune) bool {
-	return r == '\u2028' || r == '\u2029'
-}
-
-// stripANSI removes ANSI CSI and OSC terminal escape sequences from untrusted text.
-func stripANSI(s string) string {
-	if !strings.ContainsRune(s, 0x1b) {
-		return s
+// hasUnpairedSurrogateEscape reports whether raw JSON bytes contain a lone
+// UTF-16 surrogate escape (for example \ud800) that encoding/json would
+// silently replace with U+FFFD.
+func hasUnpairedSurrogateEscape(raw []byte) bool {
+	parse := func(i int) (uint64, bool) {
+		if i+6 > len(raw) || raw[i] != '\\' || raw[i+1] != 'u' {
+			return 0, false
+		}
+		var v uint64
+		for j := i + 2; j < i+6; j++ {
+			h, ok := hexVal(raw[j])
+			if !ok {
+				return 0, false
+			}
+			v = v<<4 | h
+		}
+		return v, true
 	}
-	var b strings.Builder
-	b.Grow(len(s))
-	for i := 0; i < len(s); {
-		if s[i] != 0x1b {
-			b.WriteByte(s[i])
+	for i := 0; i < len(raw); {
+		if raw[i] != '\\' {
 			i++
 			continue
 		}
-		if i+1 >= len(s) {
-			break
+		if i+1 >= len(raw) {
+			return false
 		}
-		switch s[i+1] {
-		case '[':
+		if raw[i+1] != 'u' {
 			i += 2
-			for i < len(s) && (s[i] < 0x40 || s[i] > 0x7e) {
-				i++
-			}
-			if i < len(s) {
-				i++
-			}
-		case ']':
-			i += 2
-			for i < len(s) {
-				if s[i] == 0x07 {
-					i++
-					break
-				}
-				if s[i] == 0x1b && i+1 < len(s) && s[i+1] == '\\' {
-					i += 2
-					break
-				}
-				i++
-			}
-		default:
-			i += 2
+			continue
 		}
+		v, ok := parse(i)
+		if !ok {
+			return false
+		}
+		if v >= 0xD800 && v <= 0xDBFF {
+			next, ok := parse(i + 6)
+			if ok && next >= 0xDC00 && next <= 0xDFFF {
+				i += 12
+				continue
+			}
+			return true
+		}
+		if v >= 0xDC00 && v <= 0xDFFF {
+			return true
+		}
+		i += 6
 	}
-	return b.String()
+	return false
 }
 
-// sanitizeInline normalizes untrusted text for single-line UI labels, approval summaries, and confirmation dialogs.
-func sanitizeInline(s string) string {
-	s = stripANSI(s)
-	var b strings.Builder
-	b.Grow(len(s))
-	prevSpace := true
-	for i := 0; i < len(s); {
-		r, size := utf8.DecodeRuneInString(s[i:])
-		i += size
-		if r == utf8.RuneError && size == 1 {
-			continue
-		}
-		if isBiDiControl(r) {
-			continue
-		}
-		if unicode.IsSpace(r) || isLineSeparator(r) {
-			if !prevSpace {
-				b.WriteByte(' ')
-				prevSpace = true
-			}
-			continue
-		}
-		if unicode.IsControl(r) {
-			continue
-		}
-		b.WriteRune(r)
-		prevSpace = false
-	}
-	return strings.TrimSpace(b.String())
+// strictOptString records whether a JSON string field was present and rejects
+// null, non-string values and unpaired surrogate escapes instead of silently
+// decoding a zero value.
+type strictOptString struct {
+	set bool
+	val string
 }
 
-// sanitizeBody removes ANSI escapes, BiDi controls, and non-newline control characters from multiline untrusted text.
-func sanitizeBody(s string) string {
-	s = stripANSI(s)
-	s = strings.ReplaceAll(s, "\r\n", "\n")
-	s = strings.ReplaceAll(s, "\r", "\n")
-	var b strings.Builder
-	b.Grow(len(s))
-	for i := 0; i < len(s); {
-		r, size := utf8.DecodeRuneInString(s[i:])
-		i += size
-		if r == utf8.RuneError && size == 1 {
+func (s *strictOptString) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || trimmed[0] != '"' {
+		return errors.New("must be a string")
+	}
+	if !utf8.Valid(trimmed) || hasUnpairedSurrogateEscape(trimmed) {
+		return errors.New("must be valid UTF-8")
+	}
+	var v string
+	if err := json.Unmarshal(trimmed, &v); err != nil {
+		return errors.New("must be a string")
+	}
+	s.set, s.val = true, v
+	return nil
+}
+
+// strictOptInt records whether a JSON integer field was present and rejects
+// null, fractional numbers, exponents and non-numbers.
+type strictOptInt struct {
+	set bool
+	val int
+}
+
+func (o *strictOptInt) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || (trimmed[0] != '-' && (trimmed[0] < '0' || trimmed[0] > '9')) {
+		return errors.New("must be an integer")
+	}
+	for i, b := range trimmed {
+		if i == 0 && b == '-' {
 			continue
 		}
-		if isBiDiControl(r) {
-			continue
-		}
-		switch {
-		case r == '\n' || isLineSeparator(r):
-			b.WriteByte('\n')
-		case r == '\t':
-			b.WriteByte(' ')
-		case unicode.IsControl(r):
-			continue
-		default:
-			b.WriteRune(r)
+		if b < '0' || b > '9' {
+			return errors.New("must be an integer")
 		}
 	}
-	return b.String()
+	n, err := strconv.ParseInt(string(trimmed), 10, 64)
+	if err != nil || int64(int(n)) != n {
+		return errors.New("must be an integer")
+	}
+	o.set, o.val = true, int(n)
+	return nil
 }
 
 // parseAPIKey trims surrounding ordinary whitespace, treats whitespace-only
