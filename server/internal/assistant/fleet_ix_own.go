@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/cardanswer"
 	"github.com/nwverse/persona/server/internal/assistant/cardreceipt"
+	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook"
 	"github.com/nwverse/persona/server/internal/assistant/fleetview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -44,7 +45,7 @@ func (s *Service) answerQuestion(ctx context.Context, machine, session, id strin
 	if self != "" {
 		cardreceipt.StampAttribution(s.lang(ctx), cardreceipt.KindQuestion, actor, &r)
 	}
-	sent, err := s.resolveAttributed(ctx, ix, r, true, self != "")
+	sent, err := s.resolveAttributed(ctx, ix, r, true, self != "", cardbook.Handed{})
 	if err != nil {
 		if errors.Is(err, cardanswer.ErrNotPending) {
 			return false, false, nil

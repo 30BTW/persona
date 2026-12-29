@@ -2,6 +2,7 @@ package cardbook
 
 import (
 	"context"
+	"reflect"
 	"testing"
 	"time"
 
@@ -53,6 +54,43 @@ func TestAFailedTransferPutsBackOnlyWhatItMoved(t *testing.T) {
 	b.UndoTransfer(got)
 	wantAt(t, &b, "stays", "lead")
 	wantAt(t, &b, "replaced", "new lead")
+}
+
+// While the message for the new supervisor is being saved, the overdue tick finds it busy and pauses its hold. That is no
+// new stay: when the save fails the card goes back, or nobody would be told of it.
+func TestAFailedTransferIsPutBackFromABusySupervisor(t *testing.T) {
+	var b Book
+	c := put(&b, permission("ix"))
+	b.RouteAsk(c.ix, "todo", NewLadder("mac", nil, []string{"lead"}), start)
+	before := c.route.Snapshot()
+	failed := b.Transfer("next", start.Add(time.Minute), func(todo, _ string, _ proto.Interaction) string { return todo })
+	left := c.route.Since()
+	busy := &sessionList{state: map[string]string{"next": stateWorking}}
+	b.AdvanceOverdue(start.Add(2*time.Minute), NewHolds(time.Hour, time.Hour, 2), busy, func(string) bool { return false }, "", anyone)
+	if c.route.Since().Equal(left) {
+		t.Fatal("the hold was not paused")
+	}
+	b.UndoTransfer(failed)
+	if !reflect.DeepEqual(c.route.Snapshot(), before) {
+		t.Fatalf("put back as %+v, want %+v", c.route.Snapshot(), before)
+	}
+}
+
+// The card left and came back to the same supervisor while the first transfer was being saved: that later stay counts.
+func TestAFailedTransferKeepsALaterStayAtTheSamePlace(t *testing.T) {
+	var b Book
+	c := put(&b, permission("ix"))
+	b.RouteAsk(c.ix, "todo", NewLadder("mac", nil, []string{"lead"}), start)
+	to := func(target string, at time.Time) Transferred {
+		return b.Transfer(target, at, func(todo, _ string, _ proto.Interaction) string { return todo })
+	}
+	failed, later := to("next", start.Add(time.Minute)), start.Add(time.Hour)
+	to("other", start.Add(2*time.Minute))
+	to("next", later)
+	b.UndoTransfer(failed)
+	if held, _, ok := b.RungOf("ix", "next"); !ok || !held.Equal(later) {
+		t.Fatalf("held by next since %v (%v), want %v", held, ok, later)
+	}
 }
 
 func TestATakeoverIsPutBackOnlyWhereItLeftTheCard(t *testing.T) {

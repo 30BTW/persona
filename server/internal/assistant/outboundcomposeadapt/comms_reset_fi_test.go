@@ -375,7 +375,7 @@ func TestFI2IdentitySwitchManualEditAndStaleCallbackFence(t *testing.T) {
 	resolveIx.ExpiresAt = time.Now().Add(time.Hour)
 	card := cardbooktest.Pend(&port.cards, cardbooktest.Card{Ix: resolveIx, Prepared: cardbook.NewRetained(context.Background(), op, savedDurable, resolveIx.ExpiresAt)})
 	yes := true
-	if err := (approvaldurable.ResolveFlow{}).AnswerPrepared(port, context.Background(), card, proto.Resolution{Allow: &yes}, false, false, cardbooktest.Any); err != nil {
+	if err := (approvaldurable.ResolveFlow{}).AnswerPrepared(port, context.Background(), card, proto.Resolution{Allow: &yes}, false, false, cardbook.NewAnswerer("", cardbooktest.Any)); err != nil {
 		t.Fatalf("AnswerPrepared failed: %v", err)
 	}
 	select {

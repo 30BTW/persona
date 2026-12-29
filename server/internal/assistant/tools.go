@@ -2363,7 +2363,7 @@ func (s *Service) Action(ctx context.Context, a Action) (ActionResult, error) {
 		if !r.Cancel {
 			s.ownerHeard(card.SessionID())
 		}
-		err := s.resolveAnswer(ctx, a.InteractionID, r, true, nil, nil)
+		err := s.resolveAnswerAt(ctx, a.InteractionID, r, true, nil, nil, nil)
 		return ActionResult{OK: err == nil}, err
 	}
 	s.questions.mu.Lock()

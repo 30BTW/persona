@@ -32,35 +32,23 @@ func TestAgentPermissionNonOwnerRoutedAndSixClassesStillPush(t *testing.T) {
 	e.sessions("server", convs...)
 	e.f.setSessions("server", convs...)
 	now := time.Now().UTC()
-	unsupervised := proto.Interaction{
-		ID: "ix_perm_unsupervised", MachineID: "mac", SessionID: "standalone-agent",
-		Kind: proto.IxPermission, ToolName: "Bash", Summary: "git status",
-		CreatedAt: now, ExpiresAt: now.Add(time.Hour),
+	permission := func(id, machine, session, tool, summary string) proto.Interaction {
+		return proto.Interaction{ID: id, MachineID: machine, SessionID: session, Kind: proto.IxPermission, ToolName: tool, Summary: summary, CreatedAt: now, ExpiresAt: now.Add(time.Hour)}
 	}
+	unsupervised := permission("ix_perm_unsupervised", "mac", "standalone-agent", "Bash", "git status")
 	uDone := e.raise(unsupervised)
 	e.noticeWith("conv1", "interaction_id="+unsupervised.ID)
 	if !e.lastShown(unsupervised.ID).Delegating {
 		t.Fatal("unsupervised permission was not marked delegating")
 	}
-	mainOwn := proto.Interaction{
-		ID: "ix_perm_main_own", MachineID: "server", SessionID: "conv1",
-		Kind: proto.IxPermission, ToolName: "Read", Summary: "/tmp/report.md",
-		CreatedAt: now, ExpiresAt: now.Add(time.Hour),
-	}
+	mainOwn := permission("ix_perm_main_own", "server", "conv1", "Read", "/tmp/report.md")
 	mDone := e.raise(mainOwn)
 	waitFor(t, "main permission routed to independent reviewer", func() bool { return hasRelayFrom(e.s, "bg1", cardAgentPermission, "interaction_id="+mainOwn.ID) })
-	outward := proto.Interaction{
-		ID: "ix_perm_outward", MachineID: "mac", SessionID: "standalone-agent",
-		Kind: proto.IxPermission, ToolName: "Bash", Summary: "delete user records permanently",
-		CreatedAt: now, ExpiresAt: now.Add(time.Hour),
-	}
+	outward := permission("ix_perm_outward", "mac", "standalone-agent", "Bash", "delete user records permanently")
 	oDone := e.raise(outward)
 	waitFor(t, "six-class permission pushed to owner", func() bool { return e.pushesOf(outward.ID) == 1 })
-	secretIx := proto.Interaction{
-		ID: "ix_perm_secret", MachineID: "mac", SessionID: "standalone-agent",
-		Kind: proto.IxPermission, ToolName: "Bash", Summary: "enter password", Secret: true,
-		CreatedAt: now, ExpiresAt: now.Add(time.Hour),
-	}
+	secretIx := permission("ix_perm_secret", "mac", "standalone-agent", "Bash", "enter password")
+	secretIx.Secret = true
 	sDone := e.raise(secretIx)
 	waitFor(t, "secret permission pushed to owner", func() bool { return e.pushesOf(secretIx.ID) == 1 })
 	e.settle()
@@ -418,34 +406,16 @@ func TestAgentQuestionNonOwnerRoutedAndSixClassesStillPush(t *testing.T) {
 		return relayRouteDelivered(e.s, tq.ID, "lead1") || hasRelayFrom(e.s, "lead1", cardAgentQuestion, "interaction_id="+tq.ID)
 	})
 	releasedAtHold(t, e, tq, "lead1")
-	scr := proto.Interaction{
-		ID: "scr_auto_mode", MachineID: "mac", SessionID: "standalone-scr",
-		Kind: proto.IxScreen, CreatedAt: now, ExpiresAt: now.Add(time.Hour),
-		Dialog: &screen.Dialog{
-			Question: "Make auto mode your default permission mode?",
-			Rev:      "r1",
-			Options: []screen.Option{
-				{Key: "1", Label: "Yes, set auto mode", Keys: []string{"enter"}},
-				{Key: "2", Label: "No, keep manual mode", Keys: []string{"down", "enter"}},
-			},
-		},
+	dialog := func(id, session, question, yes, no string) proto.Interaction {
+		return proto.Interaction{ID: id, MachineID: "mac", SessionID: session, Kind: proto.IxScreen, CreatedAt: now, ExpiresAt: now.Add(time.Hour),
+			Dialog: &screen.Dialog{Question: question, Rev: "r1", Options: []screen.Option{{Key: "1", Label: yes, Keys: []string{"enter"}}, {Key: "2", Label: no, Keys: []string{"down", "enter"}}}}}
 	}
+	scr := dialog("scr_auto_mode", "standalone-scr", "Make auto mode your default permission mode?", "Yes, set auto mode", "No, keep manual mode")
 	scrDone := e.raise(scr)
 	waitFor(t, "unsupervised screen routed to main", func() bool {
 		return hasRelayFrom(e.s, "conv1", cardAgentQuestion, "interaction_id="+scr.ID) || relayRouteDelivered(e.s, scr.ID, "conv1")
 	})
-	trust := proto.Interaction{
-		ID: "scr_trust_folder", MachineID: "mac", SessionID: "standalone-trust",
-		Kind: proto.IxScreen, CreatedAt: now, ExpiresAt: now.Add(time.Hour),
-		Dialog: &screen.Dialog{
-			Question: "Quick safety check: Is this a project you trust?",
-			Rev:      "r2",
-			Options: []screen.Option{
-				{Key: "1", Label: "Yes, I trust this folder", Keys: []string{"enter"}},
-				{Key: "2", Label: "No, exit", Keys: []string{"down", "enter"}},
-			},
-		},
-	}
+	trust := dialog("scr_trust_folder", "standalone-trust", "Quick safety check: Is this a project you trust?", "Yes, I trust this folder", "No, exit")
 	trustDone := e.raise(trust)
 	waitFor(t, "folder trust screen pushed to owner", func() bool { return e.pushesOf(trust.ID) == 1 })
 	e.s.fleet.mu.Lock()

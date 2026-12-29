@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook"
+	"github.com/nwverse/persona/server/internal/assistant/platform"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -194,4 +196,22 @@ func Pause(t testing.TB, b *cardbook.Book, id string, sessions cardbook.Sessions
 	if out := b.Asked(asked.Asking(), "", nil, sessions, w); out.Err != nil || out.Show == nil {
 		t.Fatalf("the question did not pause %s: %+v", id, out)
 	}
+}
+
+// AtClaim is store, running run right before an answer to a card is claimed: a test can then change the card between the
+// check that lets a conversation answer and the claim. No card has a logical route in it.
+func AtClaim(store platform.Store, run func()) platform.Store { return atClaim{store, run} }
+
+type atClaim struct {
+	platform.Store
+	run func()
+}
+
+func (s atClaim) ConversationInteraction(context.Context, string) (*db.ConversationInteractionRoute, error) {
+	s.run()
+	return nil, nil
+}
+func (atClaim) FinishConversationInteraction(context.Context, string) error { return nil }
+func (atClaim) ReserveConversationInteraction(context.Context, proto.Interaction, string, string, string, string, int64) error {
+	return nil
 }

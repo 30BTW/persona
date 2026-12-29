@@ -372,11 +372,11 @@ func (r DecideResult) Notice() *TerminalNotice { return r.notice }
 // First is the status and answer that count instead, with secrets masked.
 func (r DecideResult) First() (status string, kept proto.Resolution) { return r.status, r.first }
 
-// Decide claims approval c for answer r by who. An end being published, and a question on its way, are waited for, so
+// Decide claims approval c for answer r of who. An end being published, and a question on its way, are waited for, so
 // the answer finds what they came to. refuse is why the owner may not execute anything now, nil when they may.
-func (b *Book) Decide(ctx context.Context, c *Card, r proto.Resolution, by string, matches func(proto.Interaction) bool, refuse error) DecideResult {
+func (b *Book) Decide(ctx context.Context, c *Card, r proto.Resolution, who Answerer, refuse error) DecideResult {
 	for {
-		out, wait := b.decide(c, r, by, matches, refuse)
+		out, wait := b.decide(c, r, who, refuse)
 		if wait == nil {
 			return out
 		}
@@ -388,7 +388,7 @@ func (b *Book) Decide(ctx context.Context, c *Card, r proto.Resolution, by strin
 	}
 }
 
-func (b *Book) decide(c *Card, r proto.Resolution, by string, matches func(proto.Interaction) bool, refuse error) (DecideResult, <-chan struct{}) {
+func (b *Book) decide(c *Card, r proto.Resolution, who Answerer, refuse error) (DecideResult, <-chan struct{}) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	a, ix := c.prepared, c.ix
@@ -398,7 +398,7 @@ func (b *Book) decide(c *Card, r proto.Resolution, by string, matches func(proto
 	switch {
 	case c.handedToOwner && r.AnsweredBy == proto.AnsweredByAssistant:
 		return no(cardanswer.ErrHandedToOwner)
-	case a == nil || !matches(ix):
+	case a == nil || !who.matches(ix):
 		return no(fmt.Errorf("interaction %s is %w", ix.ID, cardanswer.ErrNotPending))
 	case b.openPreparedLocked(c) == nil:
 		if a.terminal && c.resolved != nil {
@@ -421,10 +421,13 @@ func (b *Book) decide(c *Card, r proto.Resolution, by string, matches func(proto
 	if a.detachedWaitElapsedLocked(persistent, now) || a.clarifiedElapsedLocked(persistent, now) || a.oneShotElapsedLocked(ix.ExpiresAt, persistent, now) {
 		return DecideResult{deciding: DecideExpired, gen: a.decisionGen}, nil
 	}
+	if c.handedOnLocked(who) { // only while the card is open: a former supervisor hears how an ended one ended
+		return no(cardanswer.ErrHandedOn)
+	}
 	if refuse != nil {
 		return no(refuse)
 	}
-	c.claimLocked(r, by, false)
+	c.claimLocked(r, who.by, false)
 	a.terminal = true
 	a.stopTimersLocked()
 	return DecideResult{deciding: DecideWon, decision: Decision{card: c, op: a, ix: ix, clarified: a.clarified, caller: a.caller}}, nil

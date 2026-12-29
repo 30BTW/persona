@@ -94,7 +94,7 @@ func TestClarifiedApprovalConcurrentAllowClaimsOnce(t *testing.T) {
 	allow := true
 	first := make(chan error, 1)
 	go func() {
-		first <- resolveFlow.AnswerPrepared(resolvePortFor(ft.s), context.Background(), p, proto.Resolution{Allow: &allow}, false, false, preparedExpectationMatches(nil))
+		first <- resolveFlow.AnswerPrepared(resolvePortFor(ft.s), context.Background(), p, proto.Resolution{Allow: &allow}, false, false, cardbook.NewAnswerer("", cardbooktest.Any))
 	}()
 	select {
 	case <-started:
@@ -103,7 +103,7 @@ func TestClarifiedApprovalConcurrentAllowClaimsOnce(t *testing.T) {
 	}
 	second := make(chan error, 1)
 	go func() {
-		second <- resolveFlow.AnswerPrepared(resolvePortFor(ft.s), context.Background(), p, proto.Resolution{Allow: &allow}, false, false, preparedExpectationMatches(nil))
+		second <- resolveFlow.AnswerPrepared(resolvePortFor(ft.s), context.Background(), p, proto.Resolution{Allow: &allow}, false, false, cardbook.NewAnswerer("", cardbooktest.Any))
 	}()
 	select {
 	case err := <-second:
@@ -352,7 +352,7 @@ func TestClarifiedApprovalRejectsAttributedAndRememberedAllow(t *testing.T) {
 			allow := true
 			tc.r.Allow = &allow
 			p := cardbooktest.Pending(t, &ft.s.fleet.cards, "ix_attributed_"+tc.name)
-			err := resolveFlow.AnswerPrepared(resolvePortFor(ft.s), context.Background(), p, tc.r, false, false, preparedExpectationMatches(nil))
+			err := resolveFlow.AnswerPrepared(resolvePortFor(ft.s), context.Background(), p, tc.r, false, false, cardbook.NewAnswerer("", cardbooktest.Any))
 			if tc.name == "remembered" {
 				if err == nil || applies.Load() != 0 {
 					t.Fatalf("remembered Allow: err=%v applies=%d", err, applies.Load())
@@ -443,7 +443,7 @@ func TestRestoredOwnerClaimPreservesUncertainApply(t *testing.T) {
 	ft.s.approvals.Mu.Unlock()
 	p := cardbooktest.Pending(t, &ft.s.fleet.cards, ix.ID)
 	allow := true
-	if err := resolveFlow.AnswerPrepared(resolvePortFor(ft.s), context.Background(), p, proto.Resolution{Allow: &allow}, false, false, preparedExpectationMatches(nil)); err != nil {
+	if err := resolveFlow.AnswerPrepared(resolvePortFor(ft.s), context.Background(), p, proto.Resolution{Allow: &allow}, false, false, cardbook.NewAnswerer("", cardbooktest.Any)); err != nil {
 		t.Fatal(err)
 	}
 	if applies.Load() != 0 {

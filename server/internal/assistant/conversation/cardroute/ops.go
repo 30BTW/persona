@@ -1,10 +1,13 @@
 package cardroute
 
-import "time"
+import (
+	"reflect"
+	"time"
+)
 
 // Snapshot is the complete value of a route at one moment, including independent copies of its slices. It is what a
-// caller captures before a durable write that may fail; RestoreAt puts it back only when the same route instance still
-// sits at the rung the moved write left it on.
+// caller captures before and after a move whose durable write may fail; Restore puts the first back only while the route is
+// as the move left it.
 type Snapshot struct {
 	value Route
 }
@@ -21,14 +24,17 @@ func (r *Route) Snapshot() Snapshot {
 	return Snapshot{value: cp}
 }
 
-// RestoreAt restores the complete captured value onto r only when r is still the route at rung. It reports whether it
-// restored. The caller additionally proves r is the same route instance and the card is the same occurrence; a same-ID
-// newer card owns a different route and must never be touched.
-func (r *Route) RestoreAt(s Snapshot, rung string) bool {
-	if r == nil || r.At() != rung {
+// Restore puts the complete value before back onto r only when r is still exactly as left says: a new stay at the same
+// rung, a delivery or a reminder since then is kept. Only the hold clock may differ: a busy rung's is paused at any time
+// (PauseHold), which is no new stay. It reports whether it restored. The caller additionally proves r is the same route
+// instance and the card is the same occurrence; a same-ID newer card owns a different route and must never be touched.
+func (r *Route) Restore(before, left Snapshot) bool {
+	now := r.Snapshot()
+	now.value.since = left.value.since
+	if r == nil || !reflect.DeepEqual(now, left) {
 		return false
 	}
-	*r = s.value
+	*r = before.value
 	return true
 }
 

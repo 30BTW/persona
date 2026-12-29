@@ -574,7 +574,7 @@ func TestWithdrawMessageSendSettledTimeoutAndDBErrorPropagation(t *testing.T) {
 	// P1-8: an Allow that is still being carried out returns execution_in_progress promptly.
 	p := &flowPort{Base: h, durable: c}
 	card := p.register(ix, cardbook.NewPrepared(ctx, approvalops.Operation{}, false))
-	if res := p.cards.Decide(ctx, card, allow(), "", anyCard, nil); res.Deciding() != cardbook.DecideWon {
+	if res := p.cards.Decide(ctx, card, allow(), cardbook.NewAnswerer("", anyCard), nil); res.Deciding() != cardbook.DecideWon {
 		t.Fatal("the approval was not claimed")
 	}
 	out, err := c.WithdrawMessageSend(ctx, ix.ID, "m1", "s1", "obsolete", nil, &ix, nil, p, nil, nil)

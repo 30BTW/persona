@@ -61,6 +61,7 @@ var (
 	ErrNotPending         = errors.New("no longer pending")
 	ErrMissingField       = errors.New("a required interaction field is missing")
 	ErrHandedToOwner      = errors.New("this interaction was handed to the user")
+	ErrHandedOn           = errors.New("this interaction is no longer with you: it was handed on before your answer came in")
 	ErrInvalidElicitation = errors.New("elicitation requires action accept, decline or cancel")
 )
 

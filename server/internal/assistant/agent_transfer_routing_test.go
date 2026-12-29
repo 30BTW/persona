@@ -5,14 +5,17 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/cardanswer"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook"
 	"github.com/nwverse/persona/server/internal/assistant/task/orphans/orphantest"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/screen"
 )
 
 func transferPlannedTask(t *testing.T, s *Service, f *fakeHub, task Todo, destination string) {
@@ -184,6 +187,11 @@ func TestAgentTransferMovesDeliveredPendingCardsOnceAndKeepsOwnerEscalation(t *t
 				t.Fatal("the card does not wait with its first supervisor")
 			}
 			transferPlannedTask(t, e.s, e.f, todoNow(e.s, e.todo.ID), "conv1")
+			// lead1 was let through before the transfer, and its answer comes in only now.
+			_, late := e.s.answeredApproval(t.Context(), e.todo.ID, "lead1", ix, true, e.s.handedTo("lead1"), "late")
+			if pick := e.s.answeredScreen(t.Context(), e.todo.ID, "lead1", ix, screen.Option{Key: "1"}, "late"); !errors.Is(late, cardanswer.ErrHandedOn) || !errors.Is(pick, cardanswer.ErrHandedOn) {
+				t.Fatalf("the former supervisor's late answers: %v, %v", late, pick)
+			}
 			e.noticeWith("conv1", "interaction_id=delivered")
 			transferPlannedTask(t, e.s, e.f, todoNow(e.s, e.todo.ID), "conv1")
 			e.settle()

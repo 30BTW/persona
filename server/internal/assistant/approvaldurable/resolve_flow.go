@@ -63,15 +63,15 @@ type resolveFlow struct{}
 type ResolveFlow = resolveFlow
 
 // AnswerPrepared claims an approval for answer r, rechecks and applies it through its operation, and tells what came
-// of it. Clarification, a proxy's answer or a remembered grant is never an Allow. matches says whether a card is the
-// one answered; standing that a standing authorization answers.
+// of it. Clarification, a proxy's answer or a remembered grant is never an Allow. who also says which card is
+// the one answered; standing that a standing authorization answers.
 func (f ResolveFlow) AnswerPrepared(p ResolvePort, ctx context.Context, card *cardbook.Card,
-	r proto.Resolution, remember, standing bool, matches func(proto.Interaction) bool) error {
+	r proto.Resolution, remember, standing bool, who cardbook.Answerer) error {
 	cards := p.Cards()
 	// A caller that is gone for good cannot execute this card. Retire it before validating fields, so a delayed cleanup
 	// never turns its stale Allow into a 502.
-	if cards.CallerGone(card, matches) {
-		if f.EndCtx(p, ctx, card, cardbook.NewEnding("cancelled", "caller_gone", "The caller stopped waiting; nothing was executed.").WhenCallerGone(matches)) {
+	if cards.CallerGone(card, who.Matches) {
+		if f.EndCtx(p, ctx, card, cardbook.NewEnding("cancelled", "caller_gone", "The caller stopped waiting; nothing was executed.").WhenCallerGone(who.Matches)) {
 			if notice := cards.Notice(card); notice != nil {
 				return p.TerminalError(*notice) // what a concurrent click would replay
 			}
@@ -108,7 +108,7 @@ func (f ResolveFlow) AnswerPrepared(p ResolvePort, ctx context.Context, card *ca
 	if r.UserAllowed() && p.Hello(ctx).Assistant.DRQuarantine {
 		refuse = ErrDRQuarantined
 	}
-	res := cards.Decide(ctx, card, r, textfmt.CmpOr(cardanswer.EndedBy("", &r), db.EndedBy(ctx)), matches, refuse)
+	res := cards.Decide(ctx, card, r, who, refuse)
 	switch res.Deciding() {
 	case cardbook.DecideNot:
 		return res.Err()

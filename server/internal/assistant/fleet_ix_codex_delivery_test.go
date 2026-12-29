@@ -228,7 +228,7 @@ func TestAttributedAnswerDelivery(t *testing.T) {
 						if tc.name == "failed" {
 							node.err = &rpc.Error{Code: proto.CodexAnswerGone}
 						}
-						sent, err := ft.s.resolveAttributed(t.Context(), ix, r, false, true)
+						sent, err := ft.s.resolveAttributed(t.Context(), ix, r, false, true, cardbook.Handed{})
 						if queued && !errors.Is(err, errCodexAnswerQueued) || !queued && (err != nil || sent != (tc.want == 2)) {
 							t.Fatalf("sent=%t err=%v", sent, err)
 						}

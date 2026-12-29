@@ -5,11 +5,14 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/cardanswer"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
 	"github.com/nwverse/persona/server/internal/assistant/inturn"
@@ -267,27 +270,59 @@ func TestIntermediateAgentAnswersOnItsA2ATask(t *testing.T) {
 	}
 }
 
-// M1: the owner's own card is any rung's to deny, never to allow; one off its chain can do neither.
+// M1: the owner's own card is any rung's to deny, never to allow; one off its chain can do neither. moved hands the card
+// on as the answer is claimed, and another conversation becomes the main one: such a denial still counts, an answer that
+// came of having the card, or of being the main conversation, does not.
 func TestChainRungDeniesButNeverAllowsTheOwnersOwnCard(t *testing.T) {
-	s := custodyWorld(t)
-	ix := chainPermission("ix_owner", "by-research")
-	ix.OwnerProposal = true
-	p := pendingCard(s, ix)
-	ctx := context.Background()
-	for _, tc := range []struct {
-		self  string
-		allow bool
-	}{{"research", true}, {"main", true}, {"loner", false}} {
-		if _, err := s.answerApprovalCard(ctx, tc.self, ix, &tc.allow, "no"); err == nil {
-			t.Fatalf("%s answered allow=%v on the owner's own card", tc.self, tc.allow)
-		}
-	}
-	deny := false
-	if _, err := s.answerApprovalCard(ctx, "research", ix, &deny, "not now"); err != nil {
-		t.Fatalf("the dispatching conversation could not deny the owner's own card: %v", err)
-	}
-	if got := cardbooktest.Answer(t, &s.fleet.cards, p); got.Allow == nil || *got.Allow {
-		t.Fatalf("the agent got %+v, want a denial", got)
+	for name, tc := range map[string]struct {
+		self                                         string
+		owners, question, prepared, allow, moved, ok bool
+	}{
+		"dispatcher allows":               {self: "research", owners: true, allow: true},
+		"main allows":                     {self: "main", owners: true, allow: true},
+		"outsider denies":                 {self: "loner", owners: true},
+		"dispatcher denies":               {self: "research", owners: true, ok: true},
+		"dispatcher denies, moved":        {self: "research", owners: true, moved: true, ok: true},
+		"agent's own card allowed, moved": {self: "research", allow: true, moved: true},
+		"internal question, moved":        {self: "research", question: true, moved: true},
+		"former main allows":              {self: "main", allow: true, moved: true},
+		"former main allows, prepared":    {self: "main", prepared: true, allow: true, moved: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, ix := custodyWorld(t), chainPermission("ix_owner", "by-research")
+			ix.OwnerProposal = tc.owners
+			if tc.question {
+				ix.Kind, ix.ToolName, ix.ToolInput = proto.IxQuestion, "ask_user", json.RawMessage(`{"decision_scope":"internal"}`)
+				ix.Questions = []proto.Question{{Question: "Which shard?", Options: []proto.QuestionOption{{Label: "All"}, {Label: "One"}}}}
+			}
+			var op *cardbook.Prepared
+			if tc.prepared {
+				op = cardbook.NewPrepared(t.Context(), approvalops.Operation{}, false)
+			}
+			p := pendCard(s, cardbooktest.Card{Ix: ix, Prepared: op, Route: cardbooktest.HeldBy("", "server", nil, []string{"research"}, time.Now())})
+			st := cardbooktest.AtClaim(&memStore{}, func() {
+				if tc.moved {
+					setSettings(t, s, func(v *Settings) { v.Main = "writing" })
+					if !cardbooktest.Move(&s.fleet.cards, ix.ID, "writing", "server") {
+						t.Error("the card was not handed on")
+					}
+				}
+			})
+			s.setStore(func() Store { return st })
+			setSettings(t, s, func(v *Settings) { v.Main = "main" })
+			var err error
+			if !tc.question {
+				_, err = s.answerApprovalCard(t.Context(), tc.self, ix, &tc.allow, "no")
+			} else {
+				_, err = runJSON(t, s, tc.self, "interaction_answer", map[string]any{"machine": "box", "session_id": ix.SessionID, "interaction_id": ix.ID, "answers": map[string]string{"Which shard?": "All"}})
+			}
+			if (err == nil) != tc.ok || errors.Is(err, cardanswer.ErrHandedOn) != (tc.moved && !tc.ok) || s.fleet.cards.IsCurrent(p) == tc.ok {
+				t.Fatalf("answered: %v, still pending %v, want ok %v", err, s.fleet.cards.IsCurrent(p), tc.ok)
+			}
+			if tc.ok && *cardbooktest.Answer(t, &s.fleet.cards, p).Allow {
+				t.Fatal("the agent got an Allow, want a denial")
+			}
+		})
 	}
 }
 

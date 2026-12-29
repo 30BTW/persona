@@ -188,9 +188,9 @@ type transferred struct {
 }
 
 type routeUndo struct {
-	card   *Card
-	route  *cardroute.Route
-	before cardroute.Snapshot
+	card         *Card
+	route        *cardroute.Route
+	before, left cardroute.Snapshot
 }
 
 // Transferred are the cards a change of supervisor moved; UndoTransfer puts them back when it could not be saved.
@@ -214,20 +214,21 @@ func (b *Book) Transfer(target string, now time.Time, moves func(todo, from stri
 		if todo == "" {
 			continue
 		}
-		out.undo = append(out.undo, routeUndo{card: c, route: r, before: r.Snapshot()})
+		before := r.Snapshot()
 		r.Retarget(target, todo, now)
+		out.undo = append(out.undo, routeUndo{card: c, route: r, before: before, left: r.Snapshot()})
 		out.Moves = append(out.Moves, RouteMove{Ix: c.ix, Todo: r.Todo(), From: from, To: target})
 	}
 	return out
 }
 
-// UndoTransfer puts back each route t moved, while the same card is still on the same route where t left it.
+// UndoTransfer puts back each route t moved, while the same card is on the same route and nothing happened to it since.
 func (b *Book) UndoTransfer(t Transferred) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for _, u := range t.undo {
 		if b.isCurrentLocked(u.card) && u.card.route == u.route {
-			u.route.RestoreAt(u.before, t.to)
+			u.route.Restore(u.before, u.left)
 		}
 	}
 }

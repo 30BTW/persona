@@ -462,7 +462,7 @@ func TestEndingASessionsCardsLeavesANewerCardUnderTheSameID(t *testing.T) {
 				allow := proto.Resolution{Allow: proto.Bool(true)}
 				if !ft.s.fleet.cards.IsApproval(newer) {
 					claimAnswer(t, ft.s, ix.ID, allow, false)
-				} else if got := ft.s.fleet.cards.Decide(t.Context(), newer, allow, "", cardbooktest.Any, nil); got.Deciding() != cardbook.DecideWon {
+				} else if got := ft.s.fleet.cards.Decide(t.Context(), newer, allow, cardbook.NewAnswerer("", cardbooktest.Any), nil); got.Deciding() != cardbook.DecideWon {
 					t.Errorf("the newer approval cannot be answered: %v", got.Deciding())
 				}
 			})

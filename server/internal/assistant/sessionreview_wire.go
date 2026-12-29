@@ -177,7 +177,7 @@ func (h sessionReviewHost) PublishSoon() { h.s.publishSoon() }
 
 func (h sessionReviewHost) ResolveAnswer(ctx context.Context, id string, r proto.Resolution,
 	approver *assistantwire.HandoffApprover) error {
-	return h.s.resolveAnswer(ctx, id, r, true, nil, approver)
+	return h.s.resolveAnswerAt(ctx, id, r, true, nil, approver, nil)
 }
 
 func (h sessionReviewHost) ReviewChange(ctx context.Context, machine string, cwd string) (*proto.GitReview, string, error) {

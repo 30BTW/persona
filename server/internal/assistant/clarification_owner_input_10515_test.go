@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -64,7 +65,7 @@ func TestClarificationIsOwnerInputNotApprovalAndFreshAllowRunsOnce10515(t *testi
 	allow := true
 	// A remembered/proxy grant is not the fresh owner decision and cannot consume the card.
 	p := cardbooktest.Pending(t, &ft.s.fleet.cards, "ix_owner_input_question_10515")
-	if err := resolveFlow.AnswerPrepared(resolvePortFor(ft.s), context.Background(), p, proto.Resolution{Allow: &allow, Remembered: true}, false, false, preparedExpectationMatches(nil)); err == nil {
+	if err := resolveFlow.AnswerPrepared(resolvePortFor(ft.s), context.Background(), p, proto.Resolution{Allow: &allow, Remembered: true}, false, false, cardbook.NewAnswerer("", cardbooktest.Any)); err == nil {
 		t.Error("a remembered grant was accepted as fresh owner authorization")
 	}
 	if applies.Load() != 0 {
@@ -114,7 +115,7 @@ func TestAttributedClarificationAnswerCannotAuthorizeApply10515(t *testing.T) {
 	awaitPreparedTest(t, done)
 	allow := true
 	p := cardbooktest.Pending(t, &ft.s.fleet.cards, "ix_proxy_question_10515")
-	if err := resolveFlow.AnswerPrepared(resolvePortFor(ft.s), context.Background(), p, proto.Resolution{Allow: &allow, AnsweredBy: proto.AnsweredByAssistant}, false, false, preparedExpectationMatches(nil)); err != nil {
+	if err := resolveFlow.AnswerPrepared(resolvePortFor(ft.s), context.Background(), p, proto.Resolution{Allow: &allow, AnsweredBy: proto.AnsweredByAssistant}, false, false, cardbook.NewAnswerer("", cardbooktest.Any)); err != nil {
 		t.Fatalf("attributed answer was not handled as a non-owner answer: %v", err)
 	}
 	if applies.Load() != 0 {

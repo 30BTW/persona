@@ -145,7 +145,7 @@ type Taken struct {
 	card  *Card
 	route *cardroute.Route
 	from  cardroute.Snapshot
-	to    string
+	left  cardroute.Snapshot
 }
 
 // TakeOver moves the card that message w carried to a gone conversation, on computer machine, to r. A card moved by
@@ -183,16 +183,17 @@ func (b *Book) TakeOver(w Wake, card proto.Interaction, machine string, r Review
 	if at == w.to && b.wokenLocked(w, now) == nil {
 		return TakeoverMoot, r, Taken{}
 	}
-	taken := Taken{card: c, route: c.route, from: c.route.Snapshot(), to: r.to}
+	taken := Taken{card: c, route: c.route, from: c.route.Snapshot()}
 	c.moveLocked(r)
+	taken.left = c.route.Snapshot()
 	return TakeoverQueue, r, taken
 }
 
-// PutBack returns a card TakeOver moved to where it was, while it is the same card and still where TakeOver put it.
+// PutBack returns a card TakeOver moved to where it was, while it is the same card and nothing happened to it since.
 func (b *Book) PutBack(t Taken) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.isCurrentLocked(t.card) && t.card.route == t.route {
-		t.route.RestoreAt(t.from, t.to)
+		t.route.Restore(t.from, t.left)
 	}
 }

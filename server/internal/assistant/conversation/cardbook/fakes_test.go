@@ -81,6 +81,8 @@ func put(b *Book, ix proto.Interaction) *Card {
 
 func anyone(proto.Interaction) bool { return true }
 
+func mainIs(id string) func() string { return func() string { return id } }
+
 func allow(yes bool) proto.Resolution { return proto.Resolution{Allow: &yes} }
 
 func answer(b *Book, id string, r proto.Resolution) Answered {

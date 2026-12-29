@@ -960,16 +960,13 @@ type interactionExpectation struct {
 	createdAt          *time.Time
 	occurrence         *proto.Interaction
 	supervisorDecision bool
+	handed             cardbook.Handed
 	beforeRelease      func()
 }
 
-// preparedExpectationMatches adapts a nil-safe occurrence expectation to the
-// resolve flow's matcher: nil accepts the current occurrence.
-func preparedExpectationMatches(e *interactionExpectation) func(proto.Interaction) bool {
-	if e == nil {
-		return func(proto.Interaction) bool { return true }
-	}
-	return e.matches
+// handedTo is self as the conversation a card was handed to. Which one is main is read as last published.
+func (s *Service) handedTo(self string) cardbook.Handed {
+	return cardbook.HandedTo(self, func() string { v, _ := s.cachedSettingsRead(); return v.Main })
 }
 
 func (e *interactionExpectation) matches(ix proto.Interaction) bool {
@@ -989,7 +986,7 @@ func (s *Service) resolveRememberedOccurrence(ix proto.Interaction, r proto.Reso
 }
 
 func (s *Service) resolveWithStanding(id string, r proto.Resolution, remember bool, authorization *standingResolution) error {
-	return s.resolveAnswer(context.Background(), id, r, remember, authorization, nil)
+	return s.resolveAnswerAt(context.Background(), id, r, remember, authorization, nil, nil)
 }
 
 // resolveApproved is resolve for an app's answer the hub relayed, with the device it vouched may approve a hand-off
@@ -1041,11 +1038,6 @@ func (s *Service) resolveApprovedAt(ctx context.Context, id string, r proto.Reso
 	return err
 }
 
-func (s *Service) resolveAnswer(ctx context.Context, id string, r proto.Resolution, remember bool, authorization *standingResolution,
-	approver *assistantwire.HandoffApprover) error {
-	return s.resolveAnswerAt(ctx, id, r, remember, authorization, approver, nil)
-}
-
 func (s *Service) resolveAnswerAt(ctx context.Context, id string, r proto.Resolution, remember bool, authorization *standingResolution,
 	approver *assistantwire.HandoffApprover, expected *interactionExpectation) error {
 	if ownerSettingsCardID(id) {
@@ -1079,8 +1071,10 @@ func (s *Service) resolveActiveAnswer(ctx context.Context, id string, r proto.Re
 		questionSourceFacts = q.sourceFacts
 	}
 	s.questions.mu.Unlock()
-	who := cardbook.NewAnswerer(by, expected.matches).On(approver).Knowing(questionSourceFacts).Standing(authorization != nil).
-		Supervising(expected != nil && expected.supervisorDecision).Saving(durableQuestion)
+	who := cardbook.NewAnswerer(by, expected.matches).On(approver).Knowing(questionSourceFacts).Standing(authorization != nil).Saving(durableQuestion)
+	if expected != nil {
+		who = who.Supervising(expected.supervisorDecision).Reviewing(expected.handed)
+	}
 	got := s.fleet.cards.Answer(ctx, id, r, who, cardSessions{s}, nativeCardStore{s})
 	p, ix := got.Card(), got.Interaction()
 	switch got.Outcome() {
@@ -1092,7 +1086,7 @@ func (s *Service) resolveActiveAnswer(ctx context.Context, id string, r proto.Re
 		if err := cardanswer.ValidateDecision(ix, r); err != nil {
 			return err
 		}
-		return resolveFlow.AnswerPrepared(resolvePortFor(s), ctx, p, r, remember, authorization != nil, expected.matches)
+		return resolveFlow.AnswerPrepared(resolvePortFor(s), ctx, p, r, remember, authorization != nil, who)
 	case cardbook.AnswerSaving:
 		if retry, err := got.Wait(); retry {
 			return errOwnerActionConflict

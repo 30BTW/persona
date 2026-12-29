@@ -189,7 +189,7 @@ func TestChannelRunIsNotHeldByANoWaitQuestion(t *testing.T) {
 	ending := func(ix proto.Interaction) func(*Service) { // its answer is being carried out
 		return func(s *Service) {
 			firstWait(ix)(s)
-			if got := s.fleet.cards.Decide(context.Background(), cardbooktest.Pending(t, &s.fleet.cards, ix.ID), proto.Resolution{Allow: proto.Bool(true)}, "", cardbooktest.Any, nil); got.Deciding() != cardbook.DecideWon {
+			if got := s.fleet.cards.Decide(context.Background(), cardbooktest.Pending(t, &s.fleet.cards, ix.ID), proto.Resolution{Allow: proto.Bool(true)}, cardbook.NewAnswerer("", cardbooktest.Any), nil); got.Deciding() != cardbook.DecideWon {
 				t.Fatalf("the answer to %s did not win: %v", ix.ID, got.Err())
 			}
 		}

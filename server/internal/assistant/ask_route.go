@@ -868,13 +868,13 @@ func (e *interactionExpectation) attribute() {
 		e.beforeRelease = nil
 	}
 }
-func (s *Service) resolveAttributed(ctx context.Context, ix proto.Interaction, r proto.Resolution, remember, steer bool) (bool, error) {
+func (s *Service) resolveAttributed(ctx context.Context, ix proto.Interaction, r proto.Resolution, remember, steer bool, handed cardbook.Handed) (bool, error) {
 	// A standalone receipt can start a turn. Keep manager-only decisions local.
 	if ix.ToolName == workCardTool && !workResolutionSends(ix, r) {
 		r.ReceiptMessage, r.AttachReceipt = "", false
 	}
 	resolve := func(beforeRelease func()) error {
-		expected := &interactionExpectation{occurrence: &ix, supervisorDecision: r.Allow != nil || r.Approve != nil, beforeRelease: beforeRelease}
+		expected := &interactionExpectation{occurrence: &ix, supervisorDecision: r.Allow != nil || r.Approve != nil, handed: handed, beforeRelease: beforeRelease}
 		return s.resolveAnswerAt(context.Background(), ix.ID, r, remember, nil, nil, expected)
 	}
 	if steer && r.ReceiptMessage != "" {
@@ -923,10 +923,10 @@ func (s *Service) sessionPlanStateLocked(machine, sid string) (bool, string) {
 }
 
 // answeredApproval records a supervisor decision; its result reports whether the attribution reached the runtime.
-func (s *Service) answeredApproval(ctx context.Context, todo, self string, ix proto.Interaction, allow bool, reason string) (bool, error) {
+func (s *Service) answeredApproval(ctx context.Context, todo, self string, ix proto.Interaction, allow bool, handed cardbook.Handed, reason string) (bool, error) {
 	actor := s.cardAnswerActor(ctx, ix, self)
 	r := cardreceipt.ApprovalForMode(s.lang(ctx), ix.Kind == proto.IxPlan, actor, allow, s.planApprovalMode(ix), reason, autonomy.SanitizeSupervisorApprovalReason(reason))
-	sent, err := s.resolveAttributed(ctx, ix, r, false, allow)
+	sent, err := s.resolveAttributed(ctx, ix, r, false, allow, handed)
 	if err != nil {
 		return false, err
 	}
@@ -960,7 +960,7 @@ func (s *Service) answeredApproval(ctx context.Context, todo, self string, ix pr
 // answeredScreen picks option o of terminal dialog ix of task todo for its supervisor, conversation self, as
 func (s *Service) answeredScreen(ctx context.Context, todo, self string, ix proto.Interaction, o screen.Option, reason string) error {
 	r := proto.Resolution{Option: o.Key, AnsweredBy: proto.AnsweredByAssistant, Reason: reason}
-	if err := s.resolveRemembered(ix.ID, r, false); err != nil {
+	if err := s.resolveAnswerAt(context.Background(), ix.ID, r, false, nil, nil, &interactionExpectation{handed: s.handedTo(self)}); err != nil {
 		return err
 	}
 	s.workEvent(ix.MachineID, ix.SessionID, "ask_supervisor_answered", map[string]any{"by": self, "todo": todo, "card": ix.ID, "kind": ix.Kind, "option": o.Key})

@@ -33,12 +33,24 @@ var (
 	errStandingLocal = fmt.Errorf("standing authorizations require a hook-waited card")
 )
 
+// Handed is the conversation a card was handed to, which answers it. The zero Handed is nobody: the answer does not rest
+// on having been handed the card.
+type Handed struct {
+	to   string
+	main func() string
+}
+
+// HandedTo is conversation to. main reads which conversation is the main one now, which answers every card. It is called
+// under Book's lock as the answer is claimed: it must wait on no store and must not call Book.
+func HandedTo(to string, main func() string) Handed { return Handed{to: to, main: main} }
+
 // Answerer is who answers a card, and which occurrence of it they saw.
 type Answerer struct {
 	by         string
 	approver   *assistantwire.HandoffApprover
 	standing   bool
 	supervisor bool
+	handed     Handed
 	facts      string
 	saves      func(proto.Interaction) bool
 	matches    func(proto.Interaction) bool
@@ -60,6 +72,13 @@ func (a Answerer) Standing(on bool) Answerer { a.standing = on; return a }
 
 // Supervising answers as the supervisor of the agent that asked.
 func (a Answerer) Supervising(on bool) Answerer { a.supervisor = on; return a }
+
+// Reviewing answers as the conversation the card was handed to. The card must still be its to answer when the answer is
+// claimed: it can be handed on in between.
+func (a Answerer) Reviewing(h Handed) Answerer { a.handed = h; return a }
+
+// Matches reports whether ix is the occurrence answered.
+func (a Answerer) Matches(ix proto.Interaction) bool { return a.matches(ix) }
 
 // Knowing gives the source facts an outgoing message is checked against.
 func (a Answerer) Knowing(facts string) Answerer { a.facts = facts; return a }
@@ -147,6 +166,20 @@ func (c *Card) admitLocked(ctx context.Context, r proto.Resolution, who Answerer
 		return cardpolicy.ErrOnlyTheirAnswer
 	}
 	return nil
+}
+
+// handedOnLocked reports whether card c, which still takes an answer, left the reviewer who answers it. One that has its
+// answer, claimed or on its way to Codex, says so instead; one Codex could not take for a draft or a dialog is open again.
+func (c *Card) handedOnLocked(who Answerer) bool {
+	if who.handed.to == "" || c.claimed {
+		return false
+	}
+	switch c.answerDelivery.Code() {
+	case proto.AnswerQueued, proto.AnswerUnconfirmed, proto.CodexAnswerGone:
+		return false
+	}
+	_, may := c.route.AnswersFrom(who.handed.to, who.handed.main() == who.handed.to)
+	return !may
 }
 
 func (c *Card) validateLocked(ctx context.Context, r proto.Resolution, who Answerer) error {
@@ -237,6 +270,9 @@ func (b *Book) Answer(ctx context.Context, id string, r proto.Resolution, who An
 	}
 	if err := c.validateLocked(ctx, r, who); err != nil {
 		return refused(err)
+	}
+	if c.handedOnLocked(who) {
+		return refused(cardanswer.ErrHandedOn)
 	}
 	if !c.claimed && c.ix.ToolName == proto.SecretHandoffTool && reflect.ValueOf(r).IsZero() {
 		deny := false // a vouched-for device's legacy empty hand-off answer is a decline

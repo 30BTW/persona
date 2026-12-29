@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/cardanswer"
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/cardreceipt"
+	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook"
 	"github.com/nwverse/persona/server/internal/assistant/kbtools"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/devicecontrol"
@@ -207,7 +208,7 @@ func (s *Service) toolInteractionAnswer(ctx context.Context, self string, args j
 			}
 			resolution := proto.Resolution{Answers: answers, AnsweredBy: proto.AnsweredByAssistant, Reason: a.Reason}
 			cardreceipt.StampAttribution(s.lang(ctx), cardreceipt.KindQuestion, actor, &resolution)
-			sent, err := s.resolveAttributed(ctx, ix, resolution, false, true)
+			sent, err := s.resolveAttributed(ctx, ix, resolution, false, true, s.handedTo(self))
 			if err != nil {
 				return "", err
 			}
@@ -360,8 +361,9 @@ func (s *Service) answerApprovalCard(ctx context.Context, self string, ix proto.
 			routed = false
 		}
 	}
-	if !routed && allow != nil && !*allow && s.chainDeclines(ctx, ix, self) {
-		routed = true // M1: any rung of its chain may deny the owner's own card; only the owner allows it
+	handed := s.handedTo(self)
+	if allow != nil && !*allow && s.chainDeclines(ctx, ix, self) {
+		routed, handed = true, cardbook.Handed{} // M1: any rung of its chain may deny the owner's own card, wherever it waits; only the owner allows it
 	}
 	if !routed {
 		return "", fmt.Errorf("interaction %s is a %s (approval) that was not handed to you as its task's supervisor: only the user can answer it in the app", ix.ID, ix.Kind)
@@ -389,7 +391,7 @@ func (s *Service) answerApprovalCard(ctx context.Context, self string, ix proto.
 		}
 	}
 	reason = clip(oneLine(reason), 120)
-	attributionSent, err := s.answeredApproval(ctx, todo, self, ix, *allow, reason)
+	attributionSent, err := s.answeredApproval(ctx, todo, self, ix, *allow, handed, reason)
 	if err != nil {
 		if errors.Is(err, cardanswer.ErrNotPending) {
 			return "", interactionEnded(ix.ID, s.endedStatus(ctx, ix.ID, err))

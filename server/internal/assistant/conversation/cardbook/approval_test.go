@@ -11,14 +11,16 @@ import (
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/cardanswer"
+	"github.com/nwverse/persona/server/internal/assistant/codexq"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/screen"
 	"pgregory.net/rapid"
 )
 
 func usual(approvalops.Operation, string) string { return "ended" }
 
 func decide(b *Book, c *Card) DecideResult {
-	return b.Decide(context.Background(), c, allow(true), "device", anyone, nil)
+	return b.Decide(context.Background(), c, allow(true), NewAnswerer("device", anyone), nil)
 }
 
 // Expiry, a disconnect and the owner's answer all go through one claim, so an approval never gets two ends.
@@ -112,7 +114,7 @@ func TestAQuestionOnItsWayIsWaitedFor(t *testing.T) {
 	}
 	gone, cancel := context.WithCancel(context.Background())
 	cancel()
-	if res := b.Decide(gone, c, allow(true), "device", anyone, nil); !errors.Is(res.Err(), context.Canceled) {
+	if res := b.Decide(gone, c, allow(true), NewAnswerer("device", anyone), nil); !errors.Is(res.Err(), context.Canceled) {
 		t.Errorf("answer: %v", res.Err())
 	}
 	if _, err := b.Ask(gone, "ix", NewQuestion("q2", "and?", ""), nil); !errors.Is(err, context.Canceled) {
@@ -204,8 +206,163 @@ func TestAnAssistantCannotAnswerWhatIsTheOwners(t *testing.T) {
 	}
 	r := allow(true)
 	r.AnsweredBy = proto.AnsweredByAssistant
-	if res := b.Decide(context.Background(), c, r, "", anyone, nil); !errors.Is(res.Err(), cardanswer.ErrHandedToOwner) {
+	if res := b.Decide(context.Background(), c, r, NewAnswerer("", anyone), nil); !errors.Is(res.Err(), cardanswer.ErrHandedToOwner) {
 		t.Fatalf("decide = %v", res.Err())
+	}
+}
+
+// A card can be handed on after a supervisor was let through and before its answer is claimed: the answer is then no
+// longer its to give. Who answers without having been handed the card, as a chain's rung that denies, is not asked.
+func TestOnlyWhoStillHasTheCardAnswersIt(t *testing.T) {
+	for name, claim := range map[string]func(*Book, *Card, Answerer) error{
+		"card": func(b *Book, _ *Card, who Answerer) error {
+			return b.Answer(context.Background(), "ix", allow(true), who, &sessionList{}, &nativeStore{}).Err()
+		},
+		"approval": func(b *Book, c *Card, who Answerer) error {
+			return b.Decide(context.Background(), c, allow(true), who, nil).Err()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			raise := func() (*Book, *Card) {
+				b := new(Book)
+				var c *Card
+				if name == "approval" {
+					c = putApproval(b, permission("ix"), context.Background(), approvalops.Operation{})
+				} else {
+					c = put(b, permission("ix"))
+				}
+				b.RouteAsk(c.ix, "todo", NewLadder("mac", nil, []string{"lead"}), start)
+				b.Transfer("next", start, func(todo, _ string, _ proto.Interaction) string { return todo })
+				return b, c
+			}
+			as := NewAnswerer("", anyone)
+			b, c := raise()
+			if err := claim(b, c, as.Reviewing(HandedTo("lead", mainIs("main")))); !errors.Is(err, cardanswer.ErrHandedOn) {
+				t.Fatalf("the former supervisor: %v", err)
+			}
+			if v, ok := b.View("ix"); !ok || v.Claimed() {
+				t.Fatal("the refused answer changed the card")
+			}
+			if err := claim(b, c, as.Reviewing(HandedTo("next", mainIs("main")))); err != nil {
+				t.Fatalf("the new supervisor: %v", err)
+			}
+			for who, may := range map[string]Answerer{"the main conversation": as.Reviewing(HandedTo("main", mainIs("main"))), "a rung that was not handed it": as} {
+				b, c := raise()
+				if err := claim(b, c, may); err != nil {
+					t.Errorf("%s: %v", who, err)
+				}
+			}
+			// The main conversation was let through as such, and another took its place before the claim.
+			main := "main"
+			former := as.Reviewing(HandedTo("main", func() string { return main }))
+			b, c = raise()
+			main = "new main"
+			if err := claim(b, c, former); !errors.Is(err, cardanswer.ErrHandedOn) {
+				t.Fatalf("the former main conversation: %v", err)
+			}
+			if err := claim(b, c, as.Reviewing(HandedTo("new main", func() string { return main }))); err != nil {
+				t.Fatalf("the new main conversation: %v", err)
+			}
+		})
+	}
+}
+
+// A card that ended before a former supervisor's answer came in tells how it ended, not that it was handed on.
+func TestAFormerSupervisorHearsHowTheCardEnded(t *testing.T) {
+	past := permission("ix")
+	past.ExpiresAt = time.Now().Add(-time.Minute)
+	queued := codexQuestion("ix")
+	queued.CanQueueAnswer = true
+	pick := proto.Resolution{Answers: map[string]string{"which?": "a"}}
+	decided := func(want Deciding) func(*testing.T, *Book, *Card, Answerer) {
+		return func(t *testing.T, b *Book, c *Card, who Answerer) {
+			if got := b.Answer(context.Background(), "ix", allow(true), who, &sessionList{}, &nativeStore{}); b.IsCurrent(c) && got.Outcome() != AnswerPrepared {
+				t.Fatalf("answer = %v, %v", got.Outcome(), got.Err())
+			}
+			if got := b.Decide(context.Background(), c, allow(true), who, nil); got.Deciding() != want {
+				t.Fatalf("decide = %v, %v, want %v", got.Deciding(), got.Err(), want)
+			}
+		}
+	}
+	for name, tc := range map[string]struct {
+		put  func(*Book) *Card
+		end  func(*Book, *Card)
+		hear func(*testing.T, *Book, *Card, Answerer)
+	}{
+		"its time was up, though its timer is late": {
+			func(b *Book) *Card {
+				return b.Register(NewDraft(past, start).Prepared(NewPrepared(context.Background(), approvalops.Operation{}, true)), nil).Card()
+			}, func(*Book, *Card) {}, decided(DecideExpired)},
+		"cancelled": {
+			func(b *Book) *Card {
+				return putApproval(b, permission("ix"), context.Background(), approvalops.Operation{})
+			},
+			func(b *Book, c *Card) {
+				b.EndPrepared(context.Background(), c, NewEnding("cancelled", "", ""), usual)
+				b.Deliver(c, proto.Resolution{Cancel: true})
+			}, decided(DecideOver)},
+		"out of the book": {
+			func(b *Book) *Card {
+				return putApproval(b, permission("ix"), context.Background(), approvalops.Operation{})
+			},
+			func(b *Book, c *Card) { b.Take(c) }, decided(DecideOver)},
+		"answered": {
+			func(b *Book) *Card { return put(b, permission("ix")) },
+			func(b *Book, _ *Card) { answer(b, "ix", allow(false)) },
+			func(t *testing.T, b *Book, _ *Card, who Answerer) {
+				got := b.Answer(context.Background(), "ix", allow(true), who, &sessionList{}, &nativeStore{})
+				if first, _ := got.First(); got.Outcome() != AnswerSecond || first.Allow == nil || *first.Allow {
+					t.Fatalf("answer = %v, %v, first %+v", got.Outcome(), got.Err(), first)
+				}
+			}},
+		"its answer waits for Codex": {
+			func(b *Book) *Card { return putNative(t, b, queued) },
+			func(b *Book, _ *Card) { answer(b, "ix", pick) },
+			func(t *testing.T, b *Book, _ *Card, who Answerer) {
+				if got := b.Answer(context.Background(), "ix", pick, who, &sessionList{}, &nativeStore{}); !errors.Is(got.Err(), codexq.ErrQueued) {
+					t.Fatalf("answer = %v, %v", got.Outcome(), got.Err())
+				}
+			}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := new(Book)
+			c := tc.put(b)
+			b.RouteAsk(b.Interaction(c), "todo", NewLadder("mac", nil, []string{"lead"}), start)
+			b.Transfer("next", start, func(todo, _ string, _ proto.Interaction) string { return todo })
+			tc.end(b, c)
+			tc.hear(t, b, c, NewAnswerer("", anyone).Reviewing(HandedTo("lead", mainIs("main"))))
+		})
+	}
+}
+
+// An answer Codex could not take for a draft or a dialog may be given again, by who has the card then.
+func TestAnAnswerSentBackIsGivenAgainOnlyByWhoHasTheCard(t *testing.T) {
+	pick := proto.Resolution{Answers: map[string]string{"which?": "a"}}
+	for code, open := range map[string]bool{screen.InputDraft: true, screen.DialogOpen: true, proto.AnswerUnconfirmed: false} {
+		t.Run(code, func(t *testing.T) {
+			b, ix := new(Book), codexQuestion("ix")
+			ix.CanQueueAnswer = true
+			c := putNative(t, b, ix)
+			b.RouteAsk(ix, "todo", NewLadder("mac", nil, []string{"lead"}), start)
+			give := func(who string) Answered {
+				return b.Answer(context.Background(), "ix", pick, NewAnswerer("", anyone).Reviewing(HandedTo(who, mainIs("main"))), &sessionList{}, &nativeStore{})
+			}
+			if got := give("lead"); got.Outcome() != AnswerQueued || !got.Deliver() {
+				t.Fatalf("first answer = %v, %v", got.Outcome(), got.Err())
+			}
+			b.NoteDeliveryStopped(context.Background(), c, code, &nativeStore{})
+			b.Transfer("next", start, func(todo, _ string, _ proto.Interaction) string { return todo })
+			want := cardanswer.ErrHandedOn
+			if !open {
+				want = codexq.ErrUnconfirmed
+			}
+			if got := give("lead"); !errors.Is(got.Err(), want) {
+				t.Fatalf("the former supervisor = %v, %v, want %v", got.Outcome(), got.Err(), want)
+			}
+			if got := give("next"); got.Deliver() != open {
+				t.Fatalf("the new supervisor = %v, %v, want delivered %v", got.Outcome(), got.Err(), open)
+			}
+		})
 	}
 }
 
@@ -218,7 +375,7 @@ func TestAWithdrawalKeepsEveryoneElseOff(t *testing.T) {
 	}
 	gone, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	if res := b.Decide(gone, c, allow(true), "device", anyone, nil); res.Deciding() != DecideNot {
+	if res := b.Decide(gone, c, allow(true), NewAnswerer("device", anyone), nil); res.Deciding() != DecideNot {
 		t.Fatalf("answered while it was being withdrawn: %v", res.Deciding())
 	}
 	b.KeepAsked(held)
