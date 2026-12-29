@@ -352585,6 +352585,29 @@
           }
         }
       }
+    },
+    "Daily intake and strength training now live in Health Home. Activity and trends remain here for now; checkup reports, health chats and Health Memory stay on this page.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Daily intake and strength training now live in Health Home. Activity and trends remain here for now; checkup reports, health chats and Health Memory stay on this page."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每日摄入与力量训练现已移至“健康”首页。活动与趋势暂仍保留在本页；体检报告、健康会话和健康记忆也继续留在本页。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "毎日の摂取と筋力トレーニングは「健康」ホームに移動しました。アクティビティと推移は当面このページに残ります。健康診断レポート、健康チャット、ヘルスメモリもこのページに残ります。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

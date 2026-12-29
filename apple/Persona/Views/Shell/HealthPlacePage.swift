@@ -65,7 +65,7 @@ struct HealthPlacePage: View {
             extensionHomeView
         case .legacy:
             if let page {
-                legacyPageView(page)
+                legacyPageView(page, besideExtensionHome: false)
             } else {
                 HealthReadOnlyHistoryView(showsDisabledBanner: true, showsCompanionSections: true)
             }
@@ -103,7 +103,7 @@ struct HealthPlacePage: View {
                 extensionHomePage
             case .workspace:
                 if let page {
-                    legacyPageView(page)
+                    legacyPageView(page, besideExtensionHome: true)
                 } else {
                     extensionHomePage
                 }
@@ -133,7 +133,7 @@ struct HealthPlacePage: View {
         )
     }
 
-    private func legacyPageView(_ page: ModuleShellPlace) -> some View {
+    private func legacyPageView(_ page: ModuleShellPlace, besideExtensionHome: Bool) -> some View {
         let multi = model.managerRoster?.isMulti == true
         return page.page(PersonaHostApp.ShellContext(
             disabled: shell?.starting == true || failed != nil,
@@ -144,7 +144,8 @@ struct HealthPlacePage: View {
             send: { text, images in hand(SpaceStartAsk(text: text, images: images, space: Session.healthSpace)) },
             failed: failed,
             resend: { if let m = failed { hand(SpaceStartAsk(text: m.text, images: m.images, space: Session.healthSpace, resending: m)) } },
-            delete: { deleteFailedStart(failed, in: model) }))
+            delete: { deleteFailedStart(failed, in: model) },
+            besideExtensionHome: besideExtensionHome))
     }
 
     private func tabTitle(_ tab: HealthPlaceRouteTab) -> String {

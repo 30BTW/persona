@@ -256,6 +256,28 @@ struct HealthPlaceRoutingTests {
         )) == .readOnlyHistory)
     }
 
+    /// The legacy dashboard keeps every section unless the host explicitly offers the extension home
+    /// as a sibling tab. The pure filter removes only today's intake and strength in that workspace;
+    /// direct sidebar/drawer/iPad openings pass the default `false` and keep the full page (#41753 P1).
+    @Test func dashboardSectionsHideOnlyWhenTheExtensionHomeTabBesideThem() {
+        let all: [HealthItemsModel.SectionID] = [.today, .activity, .trends, .strength]
+        #expect(HealthView.visibleDashboardSections(all, besideExtensionHome: false) == all)
+        #expect(HealthView.visibleDashboardSections(all, besideExtensionHome: true) == [.activity, .trends])
+        #expect(HealthView.visibleDashboardSections([.activity, .trends], besideExtensionHome: true)
+                == [.activity, .trends])
+
+        // The host context defaults to a direct page with no extension-home tab beside it.
+        let context = PersonaHostApp.ShellContext(
+            disabled: false,
+            launcher: .constant(nil),
+            launcherModel: .constant(nil),
+            mode: .constant(""),
+            effort: .constant(""),
+            send: { _, _ in }
+        )
+        #expect(context.besideExtensionHome == false)
+    }
+
     @Test func extensionHomeProbeUsesDefaultManagerWhenSecondaryManagerIsSelected() async {
         let hub = FakeHub()
         var fetchedWithManagerHeader: String? = "unset"
