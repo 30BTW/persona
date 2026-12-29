@@ -41,7 +41,7 @@ func ShellCLICommand(ctx context.Context, shell, command string, args []string, 
 }
 
 // powerShellRestoreManagedEnv restores managed process environment variables passed via JSON.
-const powerShellRestoreManagedEnv = `if ($env:PERSONA_PWSH_RESTORE_ENV) { $personaRestore = $env:PERSONA_PWSH_RESTORE_ENV | ConvertFrom-Json -AsHashtable; foreach ($personaKey in $personaRestore.Keys) { [Environment]::SetEnvironmentVariable($personaKey, $personaRestore[$personaKey], 'Process') }; Remove-Item Env:PERSONA_PWSH_RESTORE_ENV }; `
+const powerShellRestoreManagedEnv = `if ($env:PERSONA_PWSH_RESTORE_ENV) { $personaRestore = $env:PERSONA_PWSH_RESTORE_ENV | ConvertFrom-Json -AsHashtable; foreach ($personaKey in $personaRestore.Keys) { if ($null -eq $personaRestore[$personaKey]) { Remove-Item -LiteralPath ('Env:' + $personaKey) -ErrorAction SilentlyContinue } else { [Environment]::SetEnvironmentVariable($personaKey, $personaRestore[$personaKey], 'Process') } }; Remove-Item Env:PERSONA_PWSH_RESTORE_ENV }; `
 
 // PowerShellProcessScript wraps command so PowerShell propagates exit codes and stderr cleanly.
 func PowerShellProcessScript(command string) string {
@@ -74,7 +74,7 @@ func PowerShellStartScript(path, command, prelude string, unsetNames []string) s
 		"$personaSavedEnvironment = @{}; foreach ($personaKey in @(" + strings.Join(quoted, ",") + ")) { $personaSavedEnvironment[$personaKey] = [Environment]::GetEnvironmentVariable($personaKey) }\n" +
 		"$global:LASTEXITCODE = 0\ntry {\n" + prelude + command +
 		"\n} catch { [Console]::Error.WriteLine($_.ToString()); if ($_.Exception -is [System.Management.Automation.CommandNotFoundException]) { [Console]::Error.WriteLine('pwsh: ' + $_.TargetObject + ': command not found') }; $global:LASTEXITCODE = 1 } finally {\n" +
-		"foreach ($personaKey in $personaSavedEnvironment.Keys) { [Environment]::SetEnvironmentVariable($personaKey, $personaSavedEnvironment[$personaKey], 'Process') }\n" +
+		"foreach ($personaKey in $personaSavedEnvironment.Keys) { if ($null -eq $personaSavedEnvironment[$personaKey]) { Remove-Item -LiteralPath ('Env:' + $personaKey) -ErrorAction SilentlyContinue } else { [Environment]::SetEnvironmentVariable($personaKey, $personaSavedEnvironment[$personaKey], 'Process') } }\n" +
 		"[Console]::Out.WriteLine(" + PowerShellQuote("__PERSONA_START_EXIT__:"+filepath.Base(path)+":") + " + $LASTEXITCODE)\n}\n"
 }
 
@@ -88,8 +88,12 @@ func LocalEnvironment(name, value, command string) string {
 
 // LocalUnset prepends an environment unset statement to command.
 func LocalUnset(name, command string) string {
-	if runtime.GOOS == "windows" {
-		return "[Environment]::SetEnvironmentVariable(" + PowerShellQuote(name) + ", $null, 'Process'); " + command
+	return localUnsetForOS(runtime.GOOS, name, command)
+}
+
+func localUnsetForOS(goos, name, command string) string {
+	if goos == "windows" {
+		return "Remove-Item -LiteralPath " + PowerShellQuote("Env:"+name) + " -ErrorAction SilentlyContinue; " + command
 	}
 	return "unset " + name + "; " + command
 }

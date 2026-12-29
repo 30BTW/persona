@@ -3,8 +3,11 @@ package hostproc
 import (
 	"context"
 	"errors"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -97,5 +100,87 @@ func TestPowerShellCommandBuilders(t *testing.T) {
 		func(p string) (string, error) { return p, nil },
 		func(context.Context) error { return wantErr }); !errors.Is(err, wantErr) {
 		t.Fatalf("guard reload error = %v, want %v", err, wantErr)
+	}
+}
+
+func TestLocalUnsetByOS(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		goos string
+		want string
+	}{
+		{"windows", "windows", "Remove-Item -LiteralPath 'Env:CLAUDE_CONFIG_DIR' -ErrorAction SilentlyContinue; claude"},
+		{"linux", "linux", "unset CLAUDE_CONFIG_DIR; claude"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := localUnsetForOS(tc.goos, "CLAUDE_CONFIG_DIR", "claude"); got != tc.want {
+				t.Fatalf("localUnsetForOS(%q, %q, %q) = %q, want %q", tc.goos, "CLAUDE_CONFIG_DIR", "claude", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestPowerShellRestoreNullUnsetsEnvironmentVariables(t *testing.T) {
+	script := PowerShellStartScript(filepath.Join(t.TempDir(), "start-1.ps1"), "claude --version", "", []string{"FOO"})
+	for _, tc := range []struct {
+		name string
+		text string
+		want string
+	}{
+		{
+			name: "PowerShellStartScript",
+			text: script,
+			want: "if ($null -eq $personaSavedEnvironment[$personaKey]) { Remove-Item -LiteralPath ('Env:' + $personaKey) -ErrorAction SilentlyContinue } else { [Environment]::SetEnvironmentVariable($personaKey, $personaSavedEnvironment[$personaKey], 'Process') }",
+		},
+		{
+			name: "powerShellRestoreManagedEnv",
+			text: powerShellRestoreManagedEnv,
+			want: "if ($null -eq $personaRestore[$personaKey]) { Remove-Item -LiteralPath ('Env:' + $personaKey) -ErrorAction SilentlyContinue } else { [Environment]::SetEnvironmentVariable($personaKey, $personaRestore[$personaKey], 'Process') }",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if !strings.Contains(tc.text, tc.want) {
+				t.Fatalf("%s missing %q in %q", tc.name, tc.want, tc.text)
+			}
+		})
+	}
+}
+
+func TestPowerShellLocalUnsetChildProcessEnvironment(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows PowerShell test")
+	}
+	pwsh, err := exec.LookPath("pwsh")
+	if err != nil {
+		t.Skip("pwsh not installed")
+	}
+	const key = "CLAUDE_CONFIG_DIR"
+	checkScript := LocalUnset(key, "if ([Environment]::GetEnvironmentVariables().Contains('"+key+"')) { [Console]::Out.WriteLine('PRESENT'); exit 2 } else { [Console]::Out.WriteLine('ABSENT') }")
+	baseEnv := make([]string, 0, len(os.Environ()))
+	for _, entry := range os.Environ() {
+		name, _, ok := strings.Cut(entry, "=")
+		if ok && strings.EqualFold(name, key) {
+			continue
+		}
+		baseEnv = append(baseEnv, entry)
+	}
+	for _, tc := range []struct {
+		name string
+		env  []string
+	}{
+		{"initially_unset", baseEnv},
+		{"initially_set", append(append([]string(nil), baseEnv...), key+"=persona-test-original")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := exec.Command(pwsh, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", checkScript)
+			cmd.Env = tc.env
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("pwsh exited with error: %v\noutput: %s", err, string(out))
+			}
+			if got := strings.TrimSpace(string(out)); got != "ABSENT" {
+				t.Fatalf("expected %s to be absent after LocalUnset, got %q", key, got)
+			}
+		})
 	}
 }
