@@ -48,6 +48,8 @@ import {
   DEVICES_VIEW_MODE,
   projectDevicesActions,
 } from "./machines/devices-actions-placements";
+import { NAVIGATION_PIN_TO_SIDEBAR, projectPagePin } from "./page-pin-placements";
+import { PinPageButton } from "./PinPageButton";
 import { MachineMetricsSummary } from "./machines/MachineMetricsSummary";
 import { DEVICE_LOAD_FOOTNOTE_CLASS, MACHINES_HEADER_CLASS, MachineStatusBadgeAtom } from "./machines-atoms";
 import { AlertChips } from "./machines/MachineAlertChips";
@@ -109,6 +111,10 @@ export function Machines({ onToggleSidebar }: { onToggleSidebar: () => void }) {
   const narrow = useMedia(NARROW);
   const devicesPlacement = useMemo(
     () => projectDevicesActions(publicPlacements, narrow ? "compact" : "regular"),
+    [publicPlacements, narrow],
+  );
+  const pagePinPlacement = useMemo(
+    () => projectPagePin(publicPlacements, narrow ? "compact" : "regular"),
     [publicPlacements, narrow],
   );
   const addVis = devicesPlacement.visibility[DEVICES_ADD_COMPUTER];
@@ -283,6 +289,7 @@ export function Machines({ onToggleSidebar }: { onToggleSidebar: () => void }) {
         <IconButton icon="sidebar" label={t("machines.sidebar")} onClick={onToggleSidebar} className="lg:hidden" />
         <h1 className="text-[14px] font-semibold text-ink">{t("machines.title")}</h1>
         <div className="flex-1" />
+        {pagePinPlacement.showPin && <PinPageButton pageKey="machines" data-ui-placement={NAVIGATION_PIN_TO_SIDEBAR} />}
         {machines.length > 0 && canAdd && add}
         {machines.length > 0 && canAdd && addVis === "more" && (
           <>

@@ -1295,7 +1295,7 @@ class RegionBudgetTests(unittest.TestCase):
         data = (ROOT / budgets.PATH).read_bytes()
         table = budgets.parse(data)
         # Compare every row and independently pin the current manifest size.
-        self.assertEqual(len(table.regions), 71)
+        self.assertEqual(len(table.regions), 72)
         self.assertEqual(sorted(table.regions), sorted(row["region"] for row in json.loads(data)["regions"]))
         self.assertIsNone(budgets.parse(None).budget_for("core/x", "web:compact"))
 

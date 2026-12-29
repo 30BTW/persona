@@ -233,6 +233,12 @@ func navigationRegionDecls() []regionDecl {
 			},
 		},
 		{
+			id: "core/navigation.page-pin", domain: "navigation", countRule: CountRuleNone,
+			entries: []entryDecl{
+				webEntry("core/navigation.pin-to-sidebar", hidden),
+			},
+		},
+		{
 			id: MobileTabBar, domain: "navigation", countRule: CountRuleProtectedTotal, globalLimit: limitPtr(4),
 			entries: []entryDecl{
 				webEntry(PhoneMessages, hidden).recAt("ios:compact", hidden, "ios"),

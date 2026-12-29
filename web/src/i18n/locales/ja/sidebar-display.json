@@ -16,5 +16,9 @@
   "reset": "デフォルトに戻す",
   "row_reset_done": "行の表示オプションをデフォルトに戻しました",
   "nav_reset_done": "ナビゲーション表示をデフォルトに戻しました",
-  "undo": "元に戻す"
+  "undo": "元に戻す",
+  "pin_to_sidebar": "サイドバーに固定",
+  "unpin_from_sidebar": "サイドバーの固定を解除",
+  "pinned_to_sidebar": "サイドバーに固定しました",
+  "unpinned_from_sidebar": "サイドバーの固定を解除しました"
 }

@@ -68,6 +68,8 @@ import { clearShownTaskAgents, useTaskPaneLayout } from "./tasks-session-layout"
 import { prefetchTaskDetail, taskRowHover, TaskRowHoverHost } from "./TaskRowHover";
 import { TasksViewSwitcher, type TasksViewMode } from "./TasksViewSwitcher";
 import { projectTasksBoardToolbar, TASKS_BOARD_FIND } from "./tasks-board-toolbar-placements";
+import { NAVIGATION_PIN_TO_SIDEBAR, projectPagePin } from "../page-pin-placements";
+import { PinPageButton } from "../PinPageButton";
 import "./tasks-core.css";
 
 export interface TasksBasicPageProps {
@@ -120,6 +122,10 @@ export function TasksBasicPage({ selectedId, manager: routeManager, standalone, 
   const publicPlacements = usePublicUIPlacements();
   const boardPlacement = useMemo(
     () => projectTasksBoardToolbar(publicPlacements, narrow ? "compact" : "regular"),
+    [publicPlacements, narrow],
+  );
+  const pagePinPlacement = useMemo(
+    () => projectPagePin(publicPlacements, narrow ? "compact" : "regular"),
     [publicPlacements, narrow],
   );
   const isMultiManager = multiManager(roster);
@@ -784,6 +790,9 @@ export function TasksBasicPage({ selectedId, manager: routeManager, standalone, 
           <div className="flex shrink-0 items-center gap-1">
             {hasWorkspaceSlot && !kernelUnavailable && (
               <TasksViewSwitcher mode="basic" onChange={chooseViewMode} />
+            )}
+            {pagePinPlacement.showPin && (
+              <PinPageButton pageKey="tasks" size={26} iconSize={14} data-ui-placement={NAVIGATION_PIN_TO_SIDEBAR} />
             )}
             {/* refreshes the Core tasks list */}
             <IconButton icon="retry" size={26} iconSize={14} label={t("tasks-core.refresh")} onClick={refreshList} />

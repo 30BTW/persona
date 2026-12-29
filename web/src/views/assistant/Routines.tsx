@@ -52,6 +52,8 @@ import {
   SCHEDULES_SKIP_NEXT,
   type RoutineRowActionID,
 } from "./schedules-automation-placements";
+import { NAVIGATION_PIN_TO_SIDEBAR, projectPagePin } from "../page-pin-placements";
+import { PinPageButton } from "../PinPageButton";
 import { t } from "../../i18n";
 
 // Loaded on first open so the ~40 KB task editor stays off Routines' initial chunk.
@@ -195,6 +197,10 @@ function RoutinesPage({
   );
   const attentionPlacement = useMemo(
     () => projectRoutinesAttention(publicPlacements, formFactor),
+    [publicPlacements, formFactor],
+  );
+  const pagePinPlacement = useMemo(
+    () => projectPagePin(publicPlacements, formFactor),
     [publicPlacements, formFactor],
   );
   const newRoutineVis = toolbarPlacement.visibility[SCHEDULES_NEW_ROUTINE];
@@ -581,6 +587,7 @@ function RoutinesPage({
         <IconButton icon="sidebar" label={t("assistant-routines.sidebar")} onClick={onToggleSidebar} className="lg:hidden" />
         {rpgIcons && <rpgIcons.RpgRoleIcon role="courier" size={24} decorative />}
         <h1 className="min-w-0 flex-1 truncate text-[14px] font-semibold text-ink">{t("assistant-routines.title")}</h1>
+        {pagePinPlacement.showPin && <PinPageButton pageKey="routines" data-ui-placement={NAVIGATION_PIN_TO_SIDEBAR} />}
         {/* host-owned page refresh control */}
         <IconButton
           icon="retry"

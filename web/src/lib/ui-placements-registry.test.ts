@@ -33,6 +33,7 @@ import { devicesActionsPlacementBinding } from "../views/machines/devices-action
 import { messagesWorkspaceToolbarPlacementBinding } from "../views/messages/messages-workspace-placements";
 import { meetingAutoJoinPlacementBinding } from "../views/settings/integrations/meeting-auto-join-placements";
 import { overviewHeaderPlacementBinding } from "../views/overview-header-placements";
+import { pagePinPlacementBinding } from "../views/page-pin-placements";
 import { mobileTabBarPlacementBinding } from "../views/phone-tab-bar-placements";
 import { fileBrowserToolbarPlacementBinding } from "../views/session/files/file-browser-toolbar-placements";
 import { filePreviewToolbarPlacementBinding } from "../views/session/files/file-preview-toolbar-placements";
@@ -178,6 +179,12 @@ const boundHosts: Readonly<Record<string, { region: string; entries: Readonly<Re
   "core/navigation.sidebar-header:web/src/views/shell/navigation/SidebarDerived.tsx": sidebarHeaderPlacementBinding,
   "core/navigation.sidebar-header:web/src/views/SidebarFullscreenButton.tsx": sidebarHeaderPlacementBinding,
   "core/navigation.sidebar-header:web/src/views/shell/navigation/SidebarRail.tsx": sidebarHeaderPlacementBinding,
+  "core/navigation.page-pin:web/src/views/PinPageButton.tsx": pagePinPlacementBinding,
+  "core/navigation.page-pin:web/src/views/assistant/Routines.tsx": pagePinPlacementBinding,
+  "core/navigation.page-pin:web/src/views/knowledge/KBList.tsx": pagePinPlacementBinding,
+  "core/navigation.page-pin:web/src/views/inbox/Inbox.tsx": pagePinPlacementBinding,
+  "core/navigation.page-pin:web/src/views/tasks/TasksBasicPage.tsx": pagePinPlacementBinding,
+  "core/navigation.page-pin:web/src/views/Machines.tsx": pagePinPlacementBinding,
   "core/overview.header:web/src/views/Home.tsx": overviewHeaderPlacementBinding,
   "core/overview.header:web/src/views/extensions/OverviewArrange.tsx": overviewHeaderPlacementBinding,
   "core/projects.spaces-actions:web/src/views/SpaceMenu.tsx": projectsSpacesActionsPlacementBinding,

@@ -24,7 +24,9 @@ import {
 import { moduleKBKindAt } from "../../core/module-host";
 import { href, navigate } from "../../lib/router";
 import { onHubEvent } from "../../lib/store";
+import { usePublicUIPlacements } from "../../lib/ui-placements-client";
 import { useFixedPlacements } from "../../lib/ui-placements-fixed";
+import { NARROW, useMedia } from "../../lib/viewport";
 import { Button, Collapse, cx, Dialog, EASE, IconButton, Loading, Menu, Spinner, toast } from "../../ui/atoms";
 import { contextMenuProps } from "../../ui/context-menu";
 import type { MenuAt } from "../../ui/menu-model";
@@ -45,6 +47,8 @@ import {
 import { useProjectWorkspace } from "../../lib/project-workspace";
 import { Badges, Card, importedNotesLabel, KBIcon, KIND_ICON, Marked, onPlainClick, SectionTitle, Tile, TonePill } from "./KBParts";
 import { knowledgeToolbarPlacementBinding } from "./knowledge-toolbar-placements";
+import { NAVIGATION_PIN_TO_SIDEBAR, projectPagePin } from "../page-pin-placements";
+import { PinPageButton } from "../PinPageButton";
 import { t } from "../../i18n";
 
 /** Rows drawn at once in a section; more on "Show more" (people run to thousands). */
@@ -107,6 +111,12 @@ export function ListPane({
 
   // ── search ──
   const placed = useFixedPlacements(knowledgeToolbarPlacementBinding);
+  const publicPlacements = usePublicUIPlacements();
+  const narrow = useMedia(NARROW);
+  const pagePinPlacement = useMemo(
+    () => projectPagePin(publicPlacements, narrow ? "compact" : "regular"),
+    [publicPlacements, narrow],
+  );
   const [typed, setQuery] = useState("");
   const query = placed["core/knowledge.search"] ? typed : "";
   const [found, setFound] = useState<{ q: string; results: KBResult[] } | null>(null);
@@ -285,6 +295,7 @@ export function ListPane({
       <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-3 sm:px-4">
         <IconButton icon="sidebar" label={t("knowledge-kblist.sidebar")} onClick={onToggleSidebar} className="lg:hidden" />
         <h1 elementtiming="persona-kb-heading" className="flex-1 truncate text-[14px] font-semibold text-ink">{t("knowledge-kblist.title")}</h1>
+        {pagePinPlacement.showPin && <PinPageButton pageKey="kb" data-ui-placement={NAVIGATION_PIN_TO_SIDEBAR} />}
         <Button tone="secondary" icon="branch" title={t("knowledge-kblist.map_title")} onClick={() => navigate({ name: "kb", kind: "map" })}>
           {t("knowledge-kblist.map")}
         </Button>

@@ -12564,6 +12564,64 @@
       ]
     },
     {
+      "region_id": "core/navigation.page-pin",
+      "domain": "navigation",
+      "count_rule": "none",
+      "scopes": {
+        "web:compact": {
+          "released": {
+            "count_rule": "none",
+            "order": [
+              "core/navigation.pin-to-sidebar"
+            ]
+          },
+          "recommended": {
+            "count_rule": "none",
+            "order": [
+              "core/navigation.pin-to-sidebar"
+            ]
+          }
+        },
+        "web:regular": {
+          "released": {
+            "count_rule": "none",
+            "order": [
+              "core/navigation.pin-to-sidebar"
+            ]
+          },
+          "recommended": {
+            "count_rule": "none",
+            "order": [
+              "core/navigation.pin-to-sidebar"
+            ]
+          }
+        }
+      },
+      "entries": [
+        {
+          "id": "core/navigation.pin-to-sidebar",
+          "scopes": {
+            "web:compact": {
+              "released": {
+                "visibility": "hidden"
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "web:regular": {
+              "released": {
+                "visibility": "hidden"
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
       "region_id": "core/navigation.mobile-tab-bar",
       "domain": "navigation",
       "count_rule": "protected_total",

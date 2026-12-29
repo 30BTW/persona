@@ -42,6 +42,8 @@ import {
   INBOX_SELECTION_ACTIONS,
   projectInboxListToolbar,
 } from "./inbox-list-toolbar-placements";
+import { NAVIGATION_PIN_TO_SIDEBAR, projectPagePin } from "../page-pin-placements";
+import { PinPageButton } from "../PinPageButton";
 
 const BackgroundActivity = lazyDialog(() => import("../chat/BackgroundActivity").then((m) => m.default));
 // The History tab: a chunk of its own, fetched when it is opened
@@ -81,6 +83,10 @@ export function Inbox({ id, manager, view: tab, focus, onToggleSidebar }: { id?:
   const narrow = useMedia(NARROW);
   const toolbarPlacement = useMemo(
     () => projectInboxListToolbar(publicPlacements, narrow ? "compact" : "regular"),
+    [publicPlacements, narrow],
+  );
+  const pagePinPlacement = useMemo(
+    () => projectPagePin(publicPlacements, narrow ? "compact" : "regular"),
     [publicPlacements, narrow],
   );
   // the History tab: never with an item open (an item's address is the list's)
@@ -250,6 +256,7 @@ export function Inbox({ id, manager, view: tab, focus, onToggleSidebar }: { id?:
                 {mailbox &&
                   // starts the mailbox compose workflow
                   <IconButton icon="compose" label={accounts.length ? t("inbox-inbox.compose") : t("inbox-inbox.compose_no_account")} onClick={() => setComposing(true)} disabled={!accounts.length} />}
+                {pagePinPlacement.showPin && <PinPageButton pageKey="inbox" data-ui-placement={NAVIGATION_PIN_TO_SIDEBAR} />}
                 {/* refreshes Inbox and the currently selected scope */}
                 <IconButton icon="retry" label={t("inbox-inbox.refresh")} onClick={() => {
                   void refreshInbox();

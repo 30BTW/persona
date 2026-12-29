@@ -16,9 +16,14 @@ vi.hoisted(() => {
 });
 
 const toastMock = vi.hoisted(() => vi.fn());
+const placementsMock = vi.hoisted(() => ({ value: undefined as import("../../lib/ui-placements-client").PublicPlacements | undefined }));
 vi.mock("../../ui/atoms", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../ui/atoms")>();
   return { ...actual, toast: toastMock };
+});
+vi.mock("../../lib/ui-placements-client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../lib/ui-placements-client")>();
+  return { ...actual, usePublicUIPlacements: () => placementsMock.value };
 });
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -54,6 +59,7 @@ beforeEach(() => {
   resetManagerChoice();
   setToken("routine-test");
   toastMock.mockClear();
+  placementsMock.value = undefined;
   calls = [];
   callHeaders = [];
   notificationsReply = undefined;
@@ -1129,5 +1135,40 @@ describe("running a routine now reports failures in plain language", () => {
     expect(message).toContain("Could not start the run");
     expect(message).not.toMatch(/HTTP\s*\d{3}/);
     expect(message).not.toContain("req-run-1");
+  });
+
+  it("mounts PinPageButton to the left of the header refresh button when core/navigation.pin-to-sidebar is pinned", async () => {
+    tasksReply = () => json({ tasks: [task] });
+    runsReply = () => json({ runs: [] });
+    await render();
+    // Hidden by default in Step 1.
+    expect(host.querySelector('[data-testid="pin-page-btn-routines"]')).toBeNull();
+
+    placementsMock.value = {
+      layout: {
+        owner: { kind: "hub_public", hub_scope: "default", manager_id: "assistant" as never },
+        revision: "r1" as never,
+        baseline: [],
+        overrides: [],
+      },
+      recommendation: { digest: "d1", baseline: [] },
+      effective: [{
+        scope: "web:regular" as never,
+        region_id: "core/navigation.page-pin" as never,
+        entries: [{
+          id: "core/navigation.pin-to-sidebar" as never,
+          visibility: "pinned",
+          binding: { hosts: ["web"] },
+        }],
+      }],
+    };
+    await render();
+
+    const header = host.querySelector("header")!;
+    const buttons = [...header.querySelectorAll<HTMLButtonElement>("button")];
+    const pinIdx = buttons.findIndex((b) => b.dataset.testid === "pin-page-btn-routines");
+    const refreshIdx = buttons.findIndex((b) => b.getAttribute("aria-label") === t("assistant-routines.refresh"));
+    expect(pinIdx).toBeGreaterThanOrEqual(0);
+    expect(refreshIdx).toBeGreaterThan(pinIdx);
   });
 });

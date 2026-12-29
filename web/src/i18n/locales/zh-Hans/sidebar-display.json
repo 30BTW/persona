@@ -16,5 +16,9 @@
   "reset": "恢复默认",
   "row_reset_done": "对话行显示选项已恢复默认",
   "nav_reset_done": "导航显示项已恢复默认",
-  "undo": "撤销"
+  "undo": "撤销",
+  "pin_to_sidebar": "固定到侧边栏",
+  "unpin_from_sidebar": "从侧边栏取消固定",
+  "pinned_to_sidebar": "已固定到侧边栏",
+  "unpinned_from_sidebar": "已从侧边栏取消固定"
 }
