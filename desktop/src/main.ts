@@ -4,8 +4,9 @@ import { HubSwitcher, applyKnownHubEntries, extractHubsHandoff, savedHubRoutes, 
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { BaseWindow, WebContentsView, BrowserWindow, Menu, app, desktopCapturer, dialog, nativeTheme, net, protocol, screen, shell, powerMonitor, powerSaveBlocker, Notification } from "electron";
+import type { Session, WebContents } from "electron";
 import { parseDeepLink, parseHubAddress, inHub, allowHubPermission } from "./urls.js";
-import { AdminWindow, keepNavigation, openNewWindowLink } from "./hub-links.js";
+import { AdminWindow, bindImagePreviewCleanup, ImagePreviewWindow, keepNavigation, openNewWindowLink, type HubLinkTargets } from "./hub-links.js";
 import type { HubAddress } from "./urls.js";
 import { appPairingURL } from "./pairing.js";
 import { parseConnectInput, usesViaPairing, withInitialToken } from "./connect-input.js";
@@ -615,28 +616,24 @@ function navigateFromDeepLink(raw: string): void {
   mainWindow?.show();
 }
 
-/** `openAdmin`: the Assistant window sends Hub Admin to its own window (hub-links.ts, #16992); the admin window has none. */
-function secureHubWindow(window: BrowserWindow, openAdmin?: (url: string) => void, owner: HubAddress | undefined = hub): void {
+const previewContents = new WeakSet<WebContents>();
+
+/** The Assistant view can delegate new-window links to its two auxiliary windows. */
+function secureHubWindow(window: BrowserWindow, openAdmin?: (url: string) => void, owner: HubAddress | undefined = hub, openPreview?: (url: string) => void): void {
   const contents = window.webContents;
   const targets = { admin: openAdmin, browser: (url: string) => { void shell.openExternal(url); } };
   contents.setWindowOpenHandler(details => {
     if (isSandboxedWindowOpen(details)) return { action: "deny" };
     const { url } = details;
-    openNewWindowLink(owner, url, { ...targets, here: page => { void window.loadURL(page); } });
+    openNewWindowLink(owner, url, { ...targets, preview: openPreview, here: page => { void window.loadURL(page); } });
     return { action: "deny" };
   });
-  contents.on("will-navigate", (event, url) => {
-    if (!keepNavigation(owner, url, targets)) event.preventDefault();
+  secureHubNavigation(contents, owner, targets);
+  contents.session.setPermissionRequestHandler((sender, permission, callback, details) => {
+    callback(!previewContents.has(sender) && allowHubPermission(owner, permission, details.isMainFrame, details.requestingUrl));
   });
-  contents.on("will-redirect", (event, url) => {
-    if (!keepNavigation(owner, url, targets)) event.preventDefault();
-  });
-  contents.on("will-attach-webview", event => event.preventDefault());
-  contents.session.setPermissionRequestHandler((_contents, permission, callback, details) => {
-    callback(allowHubPermission(owner, permission, details.isMainFrame, details.requestingUrl));
-  });
-  contents.session.setPermissionCheckHandler((_contents, permission, _origin, details) =>
-    allowHubPermission(owner, permission, details.isMainFrame, details.requestingUrl));
+  contents.session.setPermissionCheckHandler((sender, permission, _origin, details) =>
+    !(sender && previewContents.has(sender)) && allowHubPermission(owner, permission, details.isMainFrame, details.requestingUrl));
   // Sharing the screen (display-capture.ts, #21411): the hub's own top document, inside a click, gets the primary
   // screen (with the system's sound on Windows); macOS 15+ asks with the system's picker instead.
   contents.session.setDisplayMediaRequestHandler((request, callback) => {
@@ -687,6 +684,45 @@ function createAdminWindow(owner: HubAddress | undefined): BrowserWindow {
     if (!quitting && !admin.isDestroyed()) admin.show();
   });
   return admin;
+}
+
+function secureHubNavigation(contents: WebContents, owner: HubAddress | undefined, targets: HubLinkTargets): void {
+  contents.on("will-navigate", (event, url) => {
+    if (!keepNavigation(owner, url, targets)) event.preventDefault();
+  });
+  contents.on("will-redirect", (event, url) => {
+    if (!keepNavigation(owner, url, targets)) event.preventDefault();
+  });
+  contents.on("will-attach-webview", event => event.preventDefault());
+}
+
+/** Preview shares the initiating view's cookies and TLS pin, but has no Desktop bridge or popup targets. */
+function createImagePreviewWindow(owner: HubAddress, session: Session): BrowserWindow {
+  const preview = new BrowserWindow({
+    ...DEFAULT_WINDOW,
+    show: false,
+    title: "Persona",
+    autoHideMenuBar: true,
+    backgroundColor: windowBackground(),
+    webPreferences: {
+      session,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+      devTools: !app.isPackaged,
+      nodeIntegrationInWorker: false,
+      nodeIntegrationInSubFrames: false,
+      webviewTag: false,
+    },
+  });
+  const contents = preview.webContents;
+  previewContents.add(contents);
+  secureHubNavigation(contents, owner, { browser: () => {} });
+  contents.setWindowOpenHandler(() => ({ action: "deny" }));
+  contents.on("render-process-gone", () => { if (!preview.isDestroyed()) preview.destroy(); });
+  return preview;
 }
 
 // A different hub needs a new window and its own persistent session, not navigation of the old window.
@@ -873,9 +909,15 @@ async function createHubView(owner: HubAddress, route: SavedHubRoute | undefined
       void current.webContents.executeJavaScript("({title: document.title, text: document.body.innerText.slice(0, 500), html: document.body.innerHTML.slice(0, 500)})").then(value => log(value));
     });
   }
-  // Hub Admin opens beside this window, never in it; it closes with this window, whose hub it belongs to.
   const admin = new AdminWindow(() => createAdminWindow(owner));
-  secureHubWindow(current, url => { admin.open(url); }, owner);
+  const preview = new ImagePreviewWindow(() => createImagePreviewWindow(owner, hubSession));
+  bindImagePreviewCleanup(current, preview);
+  secureHubWindow(current, url => { admin.open(url); }, owner, url => {
+    if (current === mainWindow && !quitting && !current.isDestroyed() && current.isVisible() &&
+        !current.webContents.isLoadingMainFrame() && inHub(owner, current.webContents.getURL())) {
+      preview.open(url);
+    }
+  });
   if (process.platform === "darwin") {
     installFileMenu(current, () => mainWindow === current ? hub : undefined, desktopStrings, { Menu, shell, dialog }, entries, undefined, host);
   }
@@ -951,7 +993,11 @@ async function createHubView(owner: HubAddress, route: SavedHubRoute | undefined
       }
       view.setVisible(active);
       htmlSandbox.setForeground(active);
-      if (!active) { current.emit("desktop-background"); return; }
+      if (!active) {
+        preview.close();
+        current.emit("desktop-background");
+        return;
+      }
       claimShellState();
       refreshSurfaces(sharedSurfaceStyle);
       layoutHubViews();
@@ -1070,6 +1116,7 @@ async function createHubView(owner: HubAddress, route: SavedHubRoute | undefined
     pendingDeepLink = undefined;
   });
   current.webContents.on("render-process-gone", () => {
+    preview.close();
     kept.crashed = true;
     initialIsland = EMPTY_ISLAND;
     if (ownsShellState()) {
@@ -1093,6 +1140,7 @@ async function createHubView(owner: HubAddress, route: SavedHubRoute | undefined
     sessionOwners.release(hubSession, sessionOwner);
     htmlSandbox.dispose();
     admin.close();
+    preview.close();
     if (mainWindow === current) mainWindow = undefined;
     if (ownsShellState()) {
       shellOwners.delete(kept.key);

@@ -23,12 +23,15 @@ export interface HubLinkTargets {
   readonly browser: (url: string) => void;
 }
 
-/** A link the page asks to open in a new window (`target="_blank"`, `window.open`). A page of the hub gets no new
- *  Electron window of its own: it loads in this window (`here`), except Hub Admin, which goes to its own window so the
- *  Assistant window keeps its page. Another HTTP(S) address goes to the system browser, anything else nowhere. */
-export function openNewWindowLink(hub: HubAddress | undefined, url: string, to: HubLinkTargets & { readonly here: (url: string) => void }): void {
+/** New-window links stay here unless the Assistant has an auxiliary window for Hub Admin or the exact Hub `/file`
+ *  route. Other HTTP(S) addresses go to the system browser; other schemes go nowhere. */
+export function openNewWindowLink(hub: HubAddress | undefined, url: string, to: HubLinkTargets & {
+  readonly here: (url: string) => void;
+  readonly preview?: ((url: string) => void) | undefined;
+}): void {
   if (hub && inHub(hub, url)) {
     if (to.admin && isHubAdmin(hub, url)) to.admin(url);
+    else if (to.preview && new URL(url).pathname === `${hub.url.pathname}file`) to.preview(url);
     else to.here(url);
     return;
   }
@@ -144,5 +147,70 @@ export class AdminWindow<W extends AdminWindowLike> {
     this.#pendingUrl = undefined;
     this.#loadSeq++;
     if (open) this.#safeDestroy(open);
+  }
+}
+
+interface ImagePreviewOwner {
+  on(event: "close", listener: () => void): unknown;
+  readonly webContents: {
+    on(event: "did-start-navigation", listener: (details: { isMainFrame: boolean; isSameDocument: boolean }) => void): unknown;
+  };
+}
+
+/** A preview belongs to the visible top-level document, not the retained Hub session. */
+export function bindImagePreviewCleanup(owner: ImagePreviewOwner, preview: { close(): void }): void {
+  owner.webContents.on("did-start-navigation", details => {
+    if (details.isMainFrame && !details.isSameDocument) preview.close();
+  });
+  // Close-to-tray prevents destruction, so the owner may never emit "closed".
+  owner.on("close", () => preview.close());
+}
+
+/** One file preview per Assistant view. Only the latest load can show or close it. */
+export class ImagePreviewWindow<W extends AdminWindowLike> {
+  #window: W | undefined;
+  #request: { readonly url: string } | undefined;
+
+  constructor(private readonly create: () => W) {}
+
+  open(url: string): void {
+    let window = this.#window;
+    if (!window || window.isDestroyed() || window.webContents.isDestroyed?.()) {
+      this.close();
+      window = this.create();
+      this.#window = window;
+      const created = window;
+      created.once("closed", () => {
+        if (this.#window === created) {
+          this.#window = undefined;
+          this.#request = undefined;
+        }
+      });
+    }
+    if (this.#request?.url === url) {
+      if (window.isVisible()) window.focus();
+      return;
+    }
+    const request = { url };
+    this.#request = request;
+    void this.#load(window, request);
+  }
+
+  async #load(window: W, request: { readonly url: string }): Promise<void> {
+    try {
+      await window.loadURL(request.url);
+      if (this.#request !== request || window.isDestroyed()) return;
+      window.show();
+      if (!window.isDestroyed()) window.focus();
+    } catch {
+      if (this.#request === request) this.close();
+    }
+  }
+
+  close(): void {
+    const window = this.#window;
+    this.#window = undefined;
+    this.#request = undefined;
+    if (window && !window.isDestroyed()) window.destroy();
   }
 }
