@@ -398,6 +398,12 @@ function buildRequestInput(req, rollup, caseName) {
     });
     return input;
   }
+  if (caseName === 'core_main_scope_verify_ask' && req.id === 'r1') {
+    raw.origin = MAIN;
+    raw.supervision = { supervisor: MAIN, state: '', updated_at: AT };
+    raw.ask = { outcome: 'verify', verdict: 'Please verify', asked_at: AT };
+    return input;
+  }
   switch (req.phase) {
     case 'active':
       raw.supervision = needsUser();
@@ -509,7 +515,7 @@ function observe(state, caseName) {
     }
     for (const session of entry.traySessions) traySessions.push(session);
   }
-  const mainRows = assistantTrayRows(mainTodoRaws, traySessions, mainItems, {}, [], MANAGER, GROUP, MAIN, '', NOW);
+  const mainRows = assistantTrayRows(mainTodoRaws, traySessions, mainItems, {}, [], MANAGER, GROUP, MAIN, MAIN, NOW);
   const d1Rows = assistantTrayRows(allTodoRaws, traySessions, [], {}, [], MANAGER, GROUP, D1, MAIN, NOW);
 
   const allBadgeEnvelopes = [];
@@ -1074,4 +1080,170 @@ test('a home role_pipeline task held for briefing or superseded is not counted',
     const row = rows.find((candidate) => candidate.id === id);
     assert.equal(Boolean(row && row.bucket === 'needs' && row.uncounted === false), false);
   }
+});
+
+test('the main tray replay passes MAIN so non-direct main rows are routed out of it', () => {
+  const state = {
+    order: ['r1'],
+    requests: {
+      r1: {
+        id: 'r1', owner: 'main', phase: 'active', visibility: 'visible', slot: 'main_tray',
+        cardless: false, bot_home: false, quiet_task: false, server_known: true,
+      },
+    },
+    rollup: 'none',
+    generation: 1,
+    applied_generation: 1,
+    pending_reads: [],
+    client_view: { r1: 'active' },
+  };
+  const got = observe(state, 'core_main_scope_verify_ask');
+  assert.equal(got.requests.r1.listed, false);
+  assert.equal(got.requests.r1.total_count, 0);
+  assert.equal(got.requests.r1.counts.main_tray, 0);
+  assert.equal(got.surface_totals.main_tray, 0);
+});
+
+test('a child with a live Agent question is carried by a visible waiting parent', () => {
+  const parent = activeTodo('parent');
+  const child = testTodo('child', {
+    origin: D1,
+    part_of: 'parent',
+    agents: [{ machine_id: MACHINE, session_id: 's_child', linked_at: AT }],
+  });
+  const ask = new TrayRequest(MACHINE, 's_child', 'ask-child', 'Choose one', NOW, true);
+  const rows = assistantTrayRows([parent, child], [], [], {}, [ask], MANAGER, GROUP, D1, MAIN, NOW);
+  assert.equal(rows.some((row) => row.id === 'child'), false);
+  const parentRow = rows.find((row) => row.id === 'parent');
+  assert.ok(parentRow && parentRow.bucket === 'needs' && parentRow.uncounted === false);
+  assert.equal(needsTrayCount(rows), 1);
+});
+
+test('a child with an authoritative needs-you view or Core phase is carried by a visible waiting parent', () => {
+  const variants = [
+    { view: { phase: 'needs_you', section: 'needs_you', reason: 'agent_asks', rank: 0 } },
+    { phase: 'needs_you', needs: { kind: 'verify' } },
+  ];
+  for (const extra of variants) {
+    const parent = activeTodo('parent');
+    const child = testTodo('child', {
+      origin: D1,
+      part_of: 'parent',
+      agents: [{ machine_id: MACHINE, session_id: 's_child', linked_at: AT }],
+      ...extra,
+    });
+    const session = sessionRow('s_child', { state: 'needs_you' });
+    const rows = assistantTrayRows([parent, child], [session], [], {}, [], MANAGER, GROUP, D1, MAIN, NOW);
+    assert.equal(rows.some((row) => row.id === 'child'), false, JSON.stringify(extra));
+    const parentRow = rows.find((row) => row.id === 'parent');
+    assert.ok(parentRow && parentRow.bucket === 'needs' && parentRow.uncounted === false);
+    assert.equal(needsTrayCount(rows), 1);
+  }
+});
+
+test('a parent visible only through a needs-you view or Core phase carries its child', () => {
+  const variants = [
+    { view: { phase: 'needs_you', section: 'needs_you', reason: 'agent_asks', rank: 0 } },
+    { phase: 'needs_you', needs: { kind: 'question' } },
+  ];
+  for (const extra of variants) {
+    const parent = testTodo('parent', {
+      origin: MAIN,
+      agents: [{ machine_id: MACHINE, session_id: 's_parent', linked_at: AT }],
+      ...extra,
+    });
+    const child = activeTodo('child', { origin: MAIN, part_of: 'parent' });
+    const session = sessionRow('s_parent', { state: 'needs_you' });
+    const rows = assistantTrayRows([parent, child], [session], [], {}, [], MANAGER, GROUP, MAIN, MAIN, NOW);
+    assert.equal(rows.some((row) => row.id === 'child'), false, JSON.stringify(extra));
+    const parentRow = rows.find((row) => row.id === 'parent');
+    assert.ok(parentRow && parentRow.bucket === 'needs' && parentRow.uncounted === false, JSON.stringify(extra));
+    assert.equal(needsTrayCount(rows), 1);
+  }
+});
+
+test('a child with only a held delivery approval is carried by a visible waiting parent', () => {
+  const parent = activeTodo('parent');
+  const child = testTodo('child', {
+    origin: D1,
+    part_of: 'parent',
+    delivery: { state: 'pr', unblock: 'user' },
+  });
+  const rows = assistantTrayRows([parent, child], [], [], {}, [], MANAGER, GROUP, D1, MAIN, NOW);
+  assert.equal(rows.some((row) => row.id === 'child'), false);
+  const parentRow = rows.find((row) => row.id === 'parent');
+  assert.ok(parentRow && parentRow.bucket === 'needs' && parentRow.uncounted === false);
+  assert.equal(needsTrayCount(rows), 1);
+});
+
+test('a home-less Core pipeline with a needs_you phase and owner-request kind counts on the tray', () => {
+  const kinds = ['decision', 'verify', 'retry', 'signin', 'steps_proposed', 'duplicate', 'question', 'plan', 'tool', 'secret', 'form', 'terminal'];
+  for (const kind of kinds) {
+    const id = 'core-pipeline-' + kind;
+    const raw = testTodo(id, {
+      origin: '',
+      phase: 'needs_you',
+      needs: { kind },
+      role_pipeline: pipelineSummary({ attention_state: 'owner_action_required', owner_action_required: true }),
+    });
+    assert.equal(rolePipelineDockOwnsCount(new TodoWorkspaceItem(raw, MANAGER), false), false, kind);
+    const rows = assistantTrayRows([raw], [], [], {}, [], MANAGER, GROUP, MAIN, MAIN, NOW);
+    const row = rows.find((candidate) => candidate.id === id);
+    assert.ok(row && row.bucket === 'needs' && row.uncounted === false, kind);
+    assert.equal(needsTrayCount(rows), 1, kind);
+  }
+  const working = testTodo('core-pipeline-working', {
+    origin: '',
+    phase: 'working',
+    role_pipeline: pipelineSummary({ attention_state: 'owner_action_required', owner_action_required: true }),
+  });
+  assert.equal(rolePipelineDockOwnsCount(new TodoWorkspaceItem(working, MANAGER), false), true);
+});
+
+test('quiet tasks keep independent delivery approvals counted', () => {
+  const projections = [
+    { view: { phase: 'needs_you', section: 'needs_you', reason: 'agent_asks', rank: 0 } },
+    { phase: 'pending_review' },
+  ];
+  for (const state of ['pr', 'merged', 'off']) {
+    for (const [index, projection] of projections.entries()) {
+      const id = `quiet-delivery-${state}-${index}`;
+      const raw = testTodo(id, {
+        origin: D1,
+        quiet: true,
+        ...projection,
+        supervision: { supervisor: MAIN, state: 'user_check', updated_at: AT, reviews: [{ at: AT, verdict: 'needs_user' }] },
+        delivery: { state, unblock: 'user' },
+      });
+      const rows = assistantTrayRows([raw], [], [], {}, [], MANAGER, GROUP, D1, MAIN, NOW);
+      const row = rows.find((candidate) => candidate.id === id);
+      assert.ok(row && row.bucket === 'needs' && row.uncounted === false, id);
+      assert.equal(needsTrayCount(rows), 1, id);
+    }
+  }
+  const quietDecision = testTodo('quiet-decision', {
+    origin: D1,
+    quiet: true,
+    supervision: needsUser(),
+    ask: { outcome: 'decide', verdict: 'Choose', asked_at: AT, question: 'Choose one' },
+  });
+  const quietRows = assistantTrayRows([quietDecision], [], [], {}, [], MANAGER, GROUP, D1, MAIN, NOW);
+  const quietRow = quietRows.find((candidate) => candidate.id === 'quiet-decision');
+  assert.ok(quietRow && quietRow.bucket === 'needs' && quietRow.uncounted === true);
+  assert.equal(needsTrayCount(quietRows), 0);
+});
+
+test('a quiet parent with an independent held delivery carries its child and counts once', () => {
+  const parent = testTodo('parent', {
+    origin: D1,
+    quiet: true,
+    supervision: { supervisor: MAIN, state: 'user_check', updated_at: AT, reviews: [{ at: AT, verdict: 'needs_user' }] },
+    delivery: { state: 'pr', unblock: 'user' },
+  });
+  const child = activeTodo('child', { part_of: 'parent' });
+  const rows = assistantTrayRows([parent, child], [], [], {}, [], MANAGER, GROUP, D1, MAIN, NOW);
+  assert.equal(rows.some((row) => row.id === 'child'), false);
+  const parentRow = rows.find((row) => row.id === 'parent');
+  assert.ok(parentRow && parentRow.bucket === 'needs' && parentRow.uncounted === false);
+  assert.equal(needsTrayCount(rows), 1);
 });

@@ -158,17 +158,24 @@ export function rolePipelineNeedsOwner(todo: TodoWorkspaceItem): boolean {
   return true;
 }
 
+function hubNeedsYouSection(todo: TodoWorkspaceItem): boolean | undefined {
+  if (wireObjectPresent(todo.data(), 'view')) return todo.hubView?.section === 'needs_you';
+  if (['idle', 'working', 'waiting', 'needs_you', 'pending_review', 'done', 'cancelled'].includes(todo.phase)) {
+    return todo.phase === 'needs_you';
+  }
+  return undefined;
+}
+
 function rolePipelineHasTrayTaskRequest(todo: TodoWorkspaceItem): boolean {
   if (todoHeldDelivery(todo)) return true;
   if (todo.quiet || heldForBriefing(todo) || todo.isDone() || !!todo.cancelledAt ||
     decisionDismissed(todo) || activeDecisionLater(todo) || recheckDecision(todo)) return false;
-  if (todo.hubView?.section === 'needs_you') return true;
-  if (!todo.hubView) {
-    const outcome = Wire.text(todo.ask, 'outcome');
-    const ask = !!Wire.text(todo.ask, 'verdict') && !!Wire.text(todo.ask, 'asked_at');
-    return ask && outcome === 'decide';
-  }
-  return false;
+  const section = hubNeedsYouSection(todo);
+  if (section === true) return true;
+  if (section === false) return false;
+  const outcome = Wire.text(todo.ask, 'outcome');
+  const ask = !!Wire.text(todo.ask, 'verdict') && !!Wire.text(todo.ask, 'asked_at');
+  return ask && outcome === 'decide';
 }
 
 export function rolePipelineDockOwnsCount(todo: TodoWorkspaceItem, hasLiveAsk: boolean = false): boolean {
@@ -187,6 +194,23 @@ function todoHasOpenDecision(todo: TodoWorkspaceItem): boolean {
   return ask || ['needs_user', 'user_check'].includes(review) || (!todo.failedStartSuperseded && rolePipelineNeedsOwner(todo));
 }
 
+function liveAgentQuestion(todo: TodoWorkspaceItem, home: Map<string,string>, asking: Map<string,number>): boolean {
+  for (const agent of todo.activeAgents()) {
+    const key = pair(agent.machineId, agent.sessionId);
+    if (home.get(key) === todo.id && asking.has(key)) return true;
+  }
+  return false;
+}
+
+function ownerWaitEligible(todo: TodoWorkspaceItem, home: Map<string,string>, asking: Map<string,number>): boolean {
+  if (todo.isDone() || !!todo.cancelledAt || todo.failedStartSuperseded === true) return false;
+  if (todoHeldDelivery(todo)) return true;
+  if (isParkedTask(todo)) return false;
+  if (decisionDismissed(todo) || activeDecisionLater(todo) || heldForBriefing(todo) || recheckDecision(todo)) return false;
+  if (todoHasOpenDecision(todo) || liveAgentQuestion(todo, home, asking)) return true;
+  return hubNeedsYouSection(todo) === true;
+}
+
 function todoDirectDecision(todo: TodoWorkspaceItem, review: string, ask: boolean, outcome: string): boolean {
   return !todo.isDone() && (['user_check', 'needs_user'].includes(review) ||
     ask && (!!Wire.text(todo.ask, 'question') || (Array.isArray(todo.ask['options']) && (todo.ask['options'] as Object[]).length > 0) ||
@@ -194,10 +218,12 @@ function todoDirectDecision(todo: TodoWorkspaceItem, review: string, ask: boolea
 }
 
 function canCarryParent(parent: TodoWorkspaceItem, includedById: Map<string, TodoWorkspaceItem>, conversation: string, main: string,
-  isMain: boolean): boolean {
-  if (parent.isDone() || !!parent.cancelledAt || isParkedTask(parent) || parent.quiet) return false;
-  if (!todoHasOpenDecision(parent) && !todoHeldDelivery(parent)) return false;
-  if (rolePipelineDockOwnsCount(parent, false)) return false;
+  isMain: boolean, home: Map<string,string>, asking: Map<string,number>): boolean {
+  if (parent.isDone() || !!parent.cancelledAt || isParkedTask(parent)) return false;
+  if (parent.quiet && !todoHeldDelivery(parent)) return false;
+  if (!ownerWaitEligible(parent, home, asking)) return false;
+  const liveAsk = liveAgentQuestion(parent, home, asking);
+  if (rolePipelineDockOwnsCount(parent, liveAsk)) return false;
   const inCurrentOrMain = includedById.has(parent.id) || (!isMain && !!main && parent.origin === main);
   if (!inCurrentOrMain) return false;
   const review = Wire.text(parent.supervision, 'state');
@@ -207,17 +233,18 @@ function canCarryParent(parent: TodoWorkspaceItem, includedById: Map<string, Tod
   const pipeline = rolePipelineNeedsOwner(parent);
   const canWait = heldForBriefing(parent) && parent.hubView?.section === 'can_wait';
   const held = todoHeldDelivery(parent);
+  const needsYou = hubNeedsYouSection(parent) === true;
   const failed = !!parent.startError;
   const mainConv = isMain ? conversation : main;
-  const mainRoutesOut = failed ? parent.origin !== mainConv : (!held && !direct && !pipeline && !canWait);
+  const mainRoutesOut = failed ? parent.origin !== mainConv : (!held && !direct && !pipeline && !canWait && !liveAsk && !needsYou);
   if ((isMain || (!isMain && !!main && parent.origin === main)) && mainRoutesOut) return false;
   return true;
 }
 
 function visibleWaitingParentId(step: TodoWorkspaceItem, byId: Map<string, TodoWorkspaceItem>, includedById: Map<string, TodoWorkspaceItem>,
-  conversation: string, main: string, isMain: boolean): string {
+  conversation: string, main: string, isMain: boolean, home: Map<string,string>, asking: Map<string,number>): string {
   if (!step.partOf || step.partOf === step.id || step.id.startsWith('todo_od_') || step.isDone()) return '';
-  if (!todoHasOpenDecision(step)) return '';
+  if (!ownerWaitEligible(step, home, asking)) return '';
   const seen = new Set<string>();
   seen.add(step.id);
   let root: string = '';
@@ -227,7 +254,7 @@ function visibleWaitingParentId(step: TodoWorkspaceItem, byId: Map<string, TodoW
     const parent = byId.get(id);
     if (!parent) break;
     if (parent.isDone()) break;
-    if (canCarryParent(parent, includedById, conversation, main, isMain)) root = id;
+    if (canCarryParent(parent, includedById, conversation, main, isMain, home, asking)) root = id;
     if (id.startsWith('todo_od_')) break;
     id = parent.partOf;
   }
@@ -496,7 +523,7 @@ export function assistantTrayRows(directory:Fields[], sessions:ResourceRow[], it
   }
   for (const todo of included) {
     const active=todo.isDone() ? [] : todo.activeAgents(), own=active.filter((a:TodoWorkspaceAgent) => home.get(pair(a.machineId,a.sessionId))===todo.id);
-    if (visibleWaitingParentId(todo,todosById,includedById,conversation,main,isMain)) {
+    if (visibleWaitingParentId(todo,todosById,includedById,conversation,main,isMain,home,asking)) {
       for (const agent of active) folded.add(pair(agent.machineId,agent.sessionId));
       continue;
     }
@@ -549,7 +576,8 @@ export function assistantTrayRows(directory:Fields[], sessions:ResourceRow[], it
     else if (legacyWaits || held || decide || pipelineTray || canWaitListed) {
       // These entries belong to Needs You in a regular conversation. Its main supervisor only shows direct decisions,
       // its own failed starts, and cardless pipeline owner actions.
-      const mainRoutesOut=failed ? todo.origin!==conversation : (!held && !directDecision && !pipelineTray && !canWaitListed);
+      const needsYouSection=hubNeedsYouSection(todo) === true;
+      const mainRoutesOut=failed ? todo.origin!==conversation : (!held && !directDecision && !pipelineTray && !canWaitListed && !needsYouSection);
       if (isMain && mainRoutesOut) {
         for (const agent of active) folded.add(pair(agent.machineId,agent.sessionId));
         continue;
@@ -563,7 +591,7 @@ export function assistantTrayRows(directory:Fields[], sessions:ResourceRow[], it
     const raw=Wire.parse(todo.raw), resource=ResourceRow.from(raw,'todo'); resource.manager=manager; resource.group=group;
     const linked:ResourceRow[]=[]; for(const a of active) { const row=lookup.get(pair(a.machineId,a.sessionId)); if(row) linked.push(row); }
     const row=new TaskTrayRow('todo',todo.id,bucket,held ? 'needs_you' : status,todo.title,taskNote(todo,linked),raw,resource);
-    if (bucket === 'needs') row.uncounted = canWaitListed || quiet || dockOwned;
+    if (bucket === 'needs') row.uncounted = canWaitListed || (quiet && !held) || dockOwned;
     row.agentCount=active.length;
     if (row.status === 'needs_you') {
       const request = requests.filter((req:TrayRequest) => !req.delegating && active.some((agent:TodoWorkspaceAgent) =>
