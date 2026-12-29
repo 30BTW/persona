@@ -1,6 +1,8 @@
 package kb
 
 import (
+	"cmp"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/mail"
@@ -18,7 +20,29 @@ var (
 	ErrPersonIdentityMissing         = errors.New("kb_update people initialization requires valid stable_identity handles")
 	ErrPersonIdentityUnavailable     = errors.New("kb_update cannot bind identities without the hub identity key")
 	ErrHandleConflictsExistingPerson = errors.New("kb_update stable_identity conflicts with an existing person's binding")
+	ErrProjectExists                 = errors.New("Project already exists")
+	ErrProjectCreateOpIDRequired     = errors.New("kb_update: project create=true requires op_id")
 )
+
+// ProjectExistsError reports that a create-only project write found an existing
+// project at the canonical slug and left it unchanged.
+type ProjectExistsError struct {
+	slug string
+	name string
+}
+
+func (e *ProjectExistsError) Slug() string  { return e.slug }
+func (e *ProjectExistsError) Name() string  { return e.name }
+func (e *ProjectExistsError) Error() string { return ErrProjectExists.Error() }
+func (e *ProjectExistsError) Unwrap() error { return ErrProjectExists }
+
+func projectExistsErrorFromFields(slug string, fields map[string]json.RawMessage) *ProjectExistsError {
+	var name string
+	if raw := fields["name"]; raw != nil {
+		_ = json.Unmarshal(raw, &name)
+	}
+	return &ProjectExistsError{slug: slug, name: cmp.Or(strings.TrimSpace(name), slug)}
+}
 
 var stablePhone = lazyre.New(`^\+?(?:[0-9]+|\([0-9]+\))(?:[ .-]?(?:[0-9]+|\([0-9]+\)))*$`)
 var stableGitHub = lazyre.New(`^[a-zA-Z0-9]([a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?$`)
@@ -29,6 +53,51 @@ func (u UserUpdate) createsEntity() bool {
 	return u.Create != nil && *u.Create
 }
 
+func projectCreateOpIDValid(opID string) bool {
+	trimmed := strings.TrimSpace(opID)
+	return trimmed != "" && trimmed == opID && !strings.ContainsAny(opID, "\r\n\x00")
+}
+
+func validateProjectCreate(u UserUpdate) error {
+	if !projectCreateOpIDValid(u.OpID) {
+		return ErrProjectCreateOpIDRequired
+	}
+	if u.MergeInto != "" || u.Unmerge {
+		return errors.New("kb_update: project create=true cannot be combined with merge_into or unmerge")
+	}
+	if u.Log != "" || u.Source != "" || u.Summary != "" || u.Refresh || u.RepublishSummary ||
+		u.AckTimelineThrough != nil || u.AckTimelineHash != "" || len(u.RetireMemory) > 0 {
+		return errors.New("kb_update: project create=true cannot be combined with log, summary, refresh, or timeline operations")
+	}
+	if u.Chats != nil || u.People != nil || u.Projects != nil ||
+		u.RemoveChats != nil || u.RemovePeople != nil || u.RemoveProjects != nil || u.RemoveAliases != nil ||
+		u.AllowChats != nil || u.AllowPeople != nil || u.AllowProjects != nil || u.LockLists != nil {
+		return errors.New("kb_update: project create=true cannot be combined with cross-entity links or removals")
+	}
+	if u.Parent != nil || u.Milestones != nil || u.Milestone != nil {
+		return errors.New("kb_update: project create=true cannot be combined with parent or milestone edits")
+	}
+	if u.ProjectMode != nil || u.SummaryPolicy != nil || u.SourceURLs != nil {
+		return errors.New("kb_update: project create=true cannot be combined with project_mode, summary_policy, or source_urls")
+	}
+	if u.ExpectedPinned != nil || u.Profile != nil || u.CommunicationStyle != nil {
+		return errors.New("kb_update: project create=true does not accept non-project fields")
+	}
+	if u.Kind != "" && u.Kind != "short" && u.Kind != "long" {
+		return fmt.Errorf("kb_update: invalid project_kind %q", u.Kind)
+	}
+	if u.Status != "" && u.Status != "active" && u.Status != "paused" && u.Status != "done" && u.Status != "ignored" {
+		return fmt.Errorf("kb_update: invalid project status %q", u.Status)
+	}
+	if u.Importance != "" && !importanceRe.MatchString(u.Importance) {
+		return fmt.Errorf("kb_update: invalid importance %q", u.Importance)
+	}
+	if u.Relevance != nil && (*u.Relevance < 0 || *u.Relevance > 100) {
+		return errors.New("kb_update: relevance must be between 0 and 100")
+	}
+	return nil
+}
+
 func validateEntityInit(kind, id string, u UserUpdate) error {
 	if len(u.StableIdentity) != 0 && (kind != KindPerson || !u.createsEntity()) {
 		return errors.New("stable_identity requires create=true for people")
@@ -36,11 +105,14 @@ func validateEntityInit(kind, id string, u UserUpdate) error {
 	if !u.createsEntity() {
 		return nil
 	}
-	if kind != KindPerson && kind != KindTopic {
-		return errors.New("create=true applies to people and topics only")
+	if kind != KindProject && kind != KindPerson && kind != KindTopic {
+		return errors.New("create=true applies to projects, people and topics only")
 	}
 	if id == "" || id != Slug(id) || id != SafeID(id) {
 		return ErrFuzzyRefused
+	}
+	if kind == KindProject {
+		return validateProjectCreate(u)
 	}
 	return nil
 }

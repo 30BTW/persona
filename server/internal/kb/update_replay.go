@@ -49,6 +49,7 @@ type opReplayEntry struct {
 type replayProjectTarget struct {
 	Slug               string       `json:"slug"`
 	MustExist          bool         `json:"must_exist,omitempty"`
+	CreateOnly         bool         `json:"create_only,omitempty"`
 	AppendSlug         string       `json:"append_slug,omitempty"`
 	Parent             *string      `json:"parent,omitempty"`
 	MilestoneID        string       `json:"milestone_id,omitempty"`
@@ -73,6 +74,123 @@ var opReplayErrorCodes = map[string]error{
 	"identity_missing":       ErrPersonIdentityMissing,
 	"identity_unavailable":   ErrPersonIdentityUnavailable,
 	"identity_conflict":      ErrHandleConflictsExistingPerson,
+	"project_exists":         ErrProjectExists,
+	"kb_op_id_reused":        ErrReplayPayloadConflict,
+}
+
+const (
+	createMarkerNone = iota
+	createMarkerMatched
+	createMarkerPayloadConflict
+)
+
+func markProjectCreateOp(fields map[string]json.RawMessage, opID, payloadSum string) error {
+	if opID == "" {
+		return ErrProjectCreateOpIDRequired
+	}
+	operations, err := replayMetadataOperations(fields)
+	if err != nil {
+		return err
+	}
+	opSum := opIDReceiptSum(opID)
+	operations[opSum+":"+replayPrimary] = true
+	if payloadSum != "" {
+		operations[opSum+":create:"+payloadSum] = true
+	}
+	fields[replayMetadataKey], _ = json.Marshal(operations)
+	return nil
+}
+
+func matchProjectCreateMarker(fields map[string]json.RawMessage, opID, payloadSum string, requirePayload bool) (int, error) {
+	if opID == "" || fields[replayMetadataKey] == nil {
+		return createMarkerNone, nil
+	}
+	operations, err := replayMetadataOperations(fields)
+	if err != nil {
+		return createMarkerNone, err
+	}
+	opSum := opIDReceiptSum(opID)
+	createPrefix := opSum + ":create:"
+	createKey := createPrefix + payloadSum
+	hasCreateKey := false
+	for key, ok := range operations {
+		if !ok {
+			continue
+		}
+		if strings.HasPrefix(key, createPrefix) {
+			hasCreateKey = true
+			if key != createKey {
+				return createMarkerPayloadConflict, nil
+			}
+		}
+	}
+	if hasCreateKey {
+		return createMarkerMatched, nil
+	}
+	if operations[opSum+":"+replayPrimary] || operations[opSum] {
+		if requirePayload {
+			return createMarkerPayloadConflict, nil
+		}
+		return createMarkerMatched, nil
+	}
+	return createMarkerNone, nil
+}
+
+func (e *Engine) hasProjectCreateMarker(slug, opID string) (bool, error) {
+	if slug == "" || SafeID(slug) != slug || opID == "" {
+		return false, nil
+	}
+	var fields map[string]json.RawMessage
+	found, err := readRegularJSONStrict(e.Store.entityPath(KindProject, slug), &fields)
+	if err != nil || !found || fields[replayMetadataKey] == nil {
+		return false, err
+	}
+	operations, err := replayMetadataOperations(fields)
+	if err != nil {
+		return false, err
+	}
+	prefix := opIDReceiptSum(opID) + ":create:"
+	for key, ok := range operations {
+		if ok && strings.HasPrefix(key, prefix) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (e *Engine) checkProjectCreateTarget(id, opID, payload string) (bool, error) {
+	var fields map[string]json.RawMessage
+	found, err := readRegularJSONStrict(e.Store.entityPath(KindProject, id), &fields)
+	if err != nil {
+		return false, err
+	}
+	if !found {
+		return false, nil
+	}
+	match, err := matchProjectCreateMarker(fields, opID, payload, true)
+	if err != nil {
+		return false, err
+	}
+	switch match {
+	case createMarkerMatched:
+		return true, nil
+	case createMarkerPayloadConflict:
+		return false, ErrReplayPayloadConflict
+	default:
+		return false, projectExistsErrorFromFields(id, fields)
+	}
+}
+
+func (e *Engine) replayProjectExistsError(receipt opReplayEntry) error {
+	slug := receipt.Result
+	if slug == "" && receipt.ProjectTarget != nil {
+		slug = receipt.ProjectTarget.Slug
+	}
+	name := slug
+	if p, ok := e.Store.Project(slug); ok && strings.TrimSpace(p.Name) != "" {
+		name = p.Name
+	}
+	return &ProjectExistsError{slug: slug, name: name}
 }
 
 type opReplayError struct {
@@ -233,6 +351,10 @@ func replayEmptyLists(out []string, path string, value reflect.Value) []string {
 }
 
 func (e *Engine) replayUserUpdate(kind, id string, update UserUpdate) (string, error) {
+	projectCreate := kind == KindProject && update.createsEntity()
+	if projectCreate && !projectCreateOpIDValid(update.OpID) {
+		return "", ErrProjectCreateOpIDRequired
+	}
 	payload, err := replayPayload(kind, id, update)
 	if err != nil {
 		return "", err
@@ -271,6 +393,9 @@ func (e *Engine) replayUserUpdate(kind, id string, update UserUpdate) (string, e
 			return "", ErrReplayPayloadConflict
 		}
 		if receipt.Completed {
+			if receipt.ErrorCode == "project_exists" {
+				return "", e.replayProjectExistsError(receipt)
+			}
 			return receipt.Result, receipt.replayError()
 		}
 		if !receipt.hasReplayBindings(kind, update) {
@@ -278,6 +403,14 @@ func (e *Engine) replayUserUpdate(kind, id string, update UserUpdate) (string, e
 		}
 		if kind == KindProject && update.Create != nil && !*update.Create && !receipt.ProjectTarget.MustExist {
 			return "", ErrReplayCorruptReceipt
+		}
+		if projectCreate {
+			if !receipt.ProjectTarget.CreateOnly || receipt.ProjectTarget.MustExist || receipt.ProjectTarget.Slug != id {
+				return "", ErrReplayCorruptReceipt
+			}
+			if err := validateEntityInit(kind, id, update); err != nil {
+				return "", err
+			}
 		}
 		// Upgrade a prior writer's pending redirect before attempting any
 		// further work. Older readers ignore AppendSlug on version 3.
@@ -288,18 +421,50 @@ func (e *Engine) replayUserUpdate(kind, id string, update UserUpdate) (string, e
 			}
 		}
 	} else {
-		if err := e.pinExistingProject(kind, id, &update); err != nil {
-			return "", err
-		}
-		receipt.Version, receipt.Payload = opReplayVersion, payload
-		if kind == KindProject {
-			receipt.ProjectTarget, updateErr = e.bindReplayProject(id, update)
-		} else {
-			receipt.ProjectLinks = e.bindReplayProjectLinks(update)
-		}
-		if updateErr == nil {
+		if projectCreate {
+			if err := validateEntityInit(kind, id, update); err != nil {
+				return "", err
+			}
+			recovered, err := e.checkProjectCreateTarget(id, update.OpID, payload)
+			if err != nil {
+				return "", err
+			}
+			receipt.Version, receipt.Payload = opReplayVersion, payload
+			receipt.ProjectTarget = &replayProjectTarget{Slug: id, CreateOnly: true}
+			if recovered {
+				receipt.Completed, receipt.Result = true, id
+				if err := saveOpReplay(path, receipt); err != nil {
+					return "", fmt.Errorf("save op_id result: %w", err)
+				}
+				if p, ok := e.Store.Project(id); ok {
+					e.index(KindProject, p.Slug, p.Name, p.Tagging, p.OneLine, p.Updated)
+				}
+				return id, nil
+			}
 			if err := e.Store.saveInitialReplay(path, kind, id, update.Summary, &receipt); err != nil {
 				return "", fmt.Errorf("reserve op_id: %w", err)
+			}
+		} else {
+			if err := e.pinExistingProject(kind, id, &update); err != nil {
+				return "", err
+			}
+			receipt.Version, receipt.Payload = opReplayVersion, payload
+			if kind == KindProject {
+				receipt.ProjectTarget, updateErr = e.bindReplayProject(id, update)
+				if updateErr == nil && receipt.ProjectTarget != nil {
+					if hasCreate, herr := e.hasProjectCreateMarker(receipt.ProjectTarget.Slug, update.OpID); herr != nil {
+						return "", herr
+					} else if hasCreate {
+						return "", ErrReplayPayloadConflict
+					}
+				}
+			} else {
+				receipt.ProjectLinks = e.bindReplayProjectLinks(update)
+			}
+			if updateErr == nil {
+				if err := e.Store.saveInitialReplay(path, kind, id, update.Summary, &receipt); err != nil {
+					return "", fmt.Errorf("reserve op_id: %w", err)
+				}
 			}
 		}
 	}
@@ -308,6 +473,7 @@ func (e *Engine) replayUserUpdate(kind, id string, update UserUpdate) (string, e
 		recoverLog := exists && kind == KindProject && receipt.ProjectTarget.MustExist && update.projectLogOnly()
 		update.replayReceipt = &receipt
 		update.projectTarget = receipt.ProjectTarget
+		update.replayPayload = payload
 		if target := receipt.ProjectTarget; target != nil {
 			update.Parent, update.Milestones = target.Parent, target.Milestones
 			if recoverLog && target.AppendSlug != "" {
@@ -317,7 +483,24 @@ func (e *Engine) replayUserUpdate(kind, id string, update UserUpdate) (string, e
 		if links := receipt.ProjectLinks; links != nil {
 			update.Projects, update.RemoveProjects, update.AllowProjects = links.Add, links.Remove, links.Allow
 		}
-		update.replayPrimaryApplied, updateErr = e.Store.primaryReplayApplied(kind, id, update)
+		if projectCreate {
+			var fields map[string]json.RawMessage
+			found, ferr := readRegularJSONStrict(e.Store.entityPath(KindProject, id), &fields)
+			if ferr != nil {
+				updateErr = ferr
+			} else if found {
+				match, merr := matchProjectCreateMarker(fields, update.OpID, payload, false)
+				if merr != nil {
+					updateErr = merr
+				} else if match == createMarkerMatched {
+					update.replayPrimaryApplied = true
+				} else if match == createMarkerPayloadConflict {
+					updateErr = ErrReplayPayloadConflict
+				}
+			}
+		} else {
+			update.replayPrimaryApplied, updateErr = e.Store.primaryReplayApplied(kind, id, update)
+		}
 		if recoverLog && updateErr == nil && !update.replayPrimaryApplied {
 			target, err := e.Store.pendingAppendTarget(update)
 			if err != nil {
@@ -343,6 +526,13 @@ func (e *Engine) replayUserUpdate(kind, id string, update UserUpdate) (string, e
 			}
 		}
 	}
+	if !exists && projectCreate {
+		var existsErr *ProjectExistsError
+		if errors.As(updateErr, &existsErr) {
+			_ = os.Remove(path)
+			return "", updateErr
+		}
+	}
 	if isReplayIOError(updateErr) {
 		return result, updateErr
 	}
@@ -352,6 +542,10 @@ func (e *Engine) replayUserUpdate(kind, id string, update UserUpdate) (string, e
 		receipt.Version = opReplayVersion
 	}
 	if updateErr != nil {
+		var existsErr *ProjectExistsError
+		if errors.As(updateErr, &existsErr) {
+			receipt.Result = existsErr.Slug()
+		}
 		receipt.Error = updateErr.Error()
 		receipt.ErrorCode = opReplayErrorCode(updateErr)
 	}
@@ -612,8 +806,18 @@ func (receipt opReplayEntry) hasReplayBindings(kind string, update UserUpdate) b
 	}
 	target := receipt.ProjectTarget
 	removing := update.Milestone != nil && update.Milestone.Remove
-	return target != nil && target.Slug != "" && SafeID(target.Slug) == target.Slug &&
-		(target.Parent != nil) == (update.Parent != nil) &&
+	createOnly := update.createsEntity()
+	if target == nil || target.Slug == "" || SafeID(target.Slug) != target.Slug {
+		return false
+	}
+	if target.CreateOnly != createOnly {
+		return false
+	}
+	if createOnly {
+		return !target.MustExist && target.AppendSlug == "" && target.Parent == nil &&
+			target.Milestones == nil && target.MilestoneID == "" && target.RemovedMilestoneID == ""
+	}
+	return (target.Parent != nil) == (update.Parent != nil) &&
 		(target.Parent == nil || SafeID(*target.Parent) == *target.Parent) &&
 		(target.Milestones != nil) == (update.Milestones != nil) &&
 		(target.MilestoneID != "") == replayCreatesMilestone(update) &&

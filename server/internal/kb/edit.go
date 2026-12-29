@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/nwverse/persona/server/internal/kbwire"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -94,6 +95,163 @@ func (s *Store) putEntityWithWhat(kind, id string, v any, t *Tagging, manual boo
 func (s *Store) putEntityOverlay(kind, id string, v any, t *Tagging, manual bool, overlay func(incoming, current map[string]json.RawMessage), replay ...replayMetadataEdit) (err error) {
 	_, err = s.putEntityOverlayWithWhat(kind, id, v, t, manual, "metadata", overlay, replay...)
 	return err
+}
+
+// createProjectEntity writes a brand-new project meta.json under metaMu without replacing an
+// existing file, stamping the create operation marker into the same metadata payload. If the
+// file already carries this op_id's create marker, it recognizes the prior first write and
+// leaves the current metadata untouched.
+func (s *Store) createProjectEntity(p *Project, opID, payloadSum string) (created bool, err error) {
+	if s.readOnly {
+		return false, ErrReadOnly
+	}
+	s.metaMu.Lock()
+	defer func() {
+		s.metaMu.Unlock()
+		if err == nil && created {
+			s.notify(KindProject, p.Slug, "metadata")
+		}
+	}()
+	path := s.entityPath(KindProject, p.Slug)
+	current := map[string]json.RawMessage{}
+	exists, err := readRegularJSONStrict(path, &current)
+	if err != nil {
+		return false, err
+	}
+	if exists {
+		match, merr := matchProjectCreateMarker(current, opID, payloadSum, false)
+		if merr != nil {
+			return false, merr
+		}
+		switch match {
+		case createMarkerMatched:
+			raw, _ := json.Marshal(current)
+			restoreWrittenEntity(raw, p)
+			p.Persisted = true
+			return false, nil
+		case createMarkerPayloadConflict:
+			return false, ErrReplayPayloadConflict
+		default:
+			return false, projectExistsErrorFromFields(p.Slug, current)
+		}
+	}
+	incoming := protectedEntity(p, &p.Tagging, current, true)
+	if err := markProjectCreateOp(incoming, opID, payloadSum); err != nil {
+		return false, err
+	}
+	after, err := json.Marshal(incoming)
+	if err != nil {
+		return false, err
+	}
+	if err := writeJSONExclusive(path, incoming); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			existing := map[string]json.RawMessage{}
+			found, rerr := readRegularJSONStrict(path, &existing)
+			if rerr != nil {
+				return false, rerr
+			}
+			if found {
+				match, merr := matchProjectCreateMarker(existing, opID, payloadSum, false)
+				if merr != nil {
+					return false, merr
+				}
+				switch match {
+				case createMarkerMatched:
+					raw, _ := json.Marshal(existing)
+					restoreWrittenEntity(raw, p)
+					p.Persisted = true
+					return false, nil
+				case createMarkerPayloadConflict:
+					return false, ErrReplayPayloadConflict
+				default:
+					return false, projectExistsErrorFromFields(p.Slug, existing)
+				}
+			}
+		}
+		return false, err
+	}
+	s.bumpMutationVersion()
+	s.bumpCountsVersion()
+	restoreWrittenEntity(after, p)
+	p.Persisted = true
+	created = true
+	return true, nil
+}
+
+func writeJSONExclusive(p string, v any) error {
+	raw, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFileExclusive(p, append(raw, '\n'))
+}
+
+// writeFileExclusive creates p with data without replacing an existing file. It stages a synced
+// temporary file in the same directory and links it into place so a crash mid-write never leaves
+// a partial file and an existing target fails with fs.ErrExist.
+func writeFileExclusive(p string, data []byte) error {
+	dir := filepath.Dir(p)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, filepath.Base(p)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	defer func() { _ = os.Remove(tmp) }()
+	if err := f.Chmod(0o600); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Link(tmp, p); err != nil {
+		if errors.Is(err, errors.ErrUnsupported) {
+			return writeFileCreateExcl(p, data)
+		}
+		return err
+	}
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
+	}
+	return nil
+}
+
+func writeFileCreateExcl(p string, data []byte) error {
+	f, err := os.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		_ = os.Remove(p)
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		_ = os.Remove(p)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(p)
+		return err
+	}
+	if d, err := os.Open(filepath.Dir(p)); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
+	}
+	return nil
 }
 
 func (s *Store) putEntityOverlayWithWhat(kind, id string, v any, t *Tagging, manual bool, what string, overlay func(incoming, current map[string]json.RawMessage), replay ...replayMetadataEdit) (written bool, err error) {

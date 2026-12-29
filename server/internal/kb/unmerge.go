@@ -70,6 +70,7 @@ type UserUpdate struct {
 	replayReceipt        *opReplayEntry
 	replayTree           treeEdit
 	replayPrimaryApplied bool
+	replayPayload        string
 }
 
 // ApplyUser is Apply, or Unmerge when u asks for it.
@@ -118,6 +119,9 @@ func (e *Engine) applyUser(kind, id string, u UserUpdate, ownerRetain bool) (str
 	retain := ownerRetain && !u.LocalOnly
 	u.retainSummary = retain
 	if u.RepublishSummary {
+		if u.createsEntity() {
+			return "", errors.New("kb_update: project create=true cannot be combined with republish_summary")
+		}
 		if !ownerRetain {
 			return "", ErrNotOwner
 		}
@@ -183,6 +187,9 @@ func (e *Engine) applyUserLocked(kind, id string, u UserUpdate) (string, error) 
 	}
 	if u.OpID != "" && (u.Unmerge || u.MergeInto != "") {
 		return "", errors.New("kb_update: merge and unmerge do not accept op_id")
+	}
+	if u.Unmerge && u.createsEntity() {
+		return "", errors.New("kb_update: create=true cannot be combined with unmerge")
 	}
 	if u.ExpectedPinned != nil && (kind != KindRecording || u.Pinned == nil) {
 		return "", fmt.Errorf("expected_pinned requires a recording pinned update")

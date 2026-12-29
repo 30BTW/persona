@@ -5,12 +5,14 @@ import (
 	"errors"
 	"math"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/deeplink"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/kbwire"
@@ -313,15 +315,38 @@ func (s *Component) routes() {
 		}
 		// Anyone but the owner (an extension's token): a merge or unmerge it makes waits for the rewrite cooldown.
 		u.NotOwner = !s.full(r)
+		projectCreate := r.PathValue("kind") == kb.KindProject && u.Create != nil && *u.Create
 		ignored := kb.UserUnsupported(r.PathValue("kind"), u) // not applied: said, not dropped silently
 		var undo *kb.UserUpdate
-		if r.PathValue("kind") == kb.KindProject {
+		if r.PathValue("kind") == kb.KindProject && !projectCreate {
 			undo = e.TreeUndo(r.PathValue("id"), u)
 		}
 		id, err := e.ApplyUser(r.PathValue("kind"), r.PathValue("id"), u)
 		var treeErr *kb.TreeError
 		if errors.As(err, &treeErr) {
 			apierr.WriteCode(w, http.StatusBadRequest, treeErr.Code, i18n.Err("assistant-kb_routes."+treeErr.Code))
+			return
+		}
+		var existsErr *kb.ProjectExistsError
+		if errors.As(err, &existsErr) {
+			if e.ArchiveHidden(kb.KindProject, existsErr.Slug()) ||
+				((!s.full(r) || strings.TrimSpace(r.Header.Get(assistantwire.ExtensionHeader)) != "") &&
+					kbEntityHiddenForGrant(e, s.host.ExtensionGrant(r.Context(), r.Header.Get(assistantwire.ExtensionHeader)), kb.KindProject, existsErr.Slug())) {
+				apierr.Write(w, http.StatusNotFound, kb.ErrNotFound)
+				return
+			}
+			body := apierr.CodeBody(w, http.StatusConflict, "kb_project_exists", kb.ErrProjectExists)
+			body["existing"] = map[string]any{
+				"kind": kb.KindProject,
+				"id":   existsErr.Slug(),
+				"name": existsErr.Name(),
+				"href": deeplink.KnowledgeEntry(kb.KindProject, existsErr.Slug()),
+			}
+			apierr.WriteBody(w, http.StatusConflict, body)
+			return
+		}
+		if errors.Is(err, kb.ErrReplayPayloadConflict) {
+			apierr.WriteCode(w, http.StatusConflict, "kb_op_id_reused", err)
 			return
 		}
 		if errors.Is(err, kb.ErrNotFound) {
@@ -332,6 +357,13 @@ func (s *Component) routes() {
 			return
 		} else if err != nil {
 			apierr.Write(w, http.StatusBadRequest, err)
+			return
+		}
+		if projectCreate {
+			w.Header().Set("Location", "/api/v1/kb/projects/"+url.PathEscape(id))
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": id})
 			return
 		}
 		out := map[string]any{"id": id}

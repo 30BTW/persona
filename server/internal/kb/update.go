@@ -791,7 +791,9 @@ func (e *Engine) applyUserFields(kind, id string, uu UserUpdate) (string, error)
 	u.Profile = nil
 	var tree treeEdit
 	if kind == KindProject {
-		if !uu.replayPrimaryApplied {
+		if uu.createsEntity() {
+			u.Name = oneLine(uu.Name)
+		} else if !uu.replayPrimaryApplied {
 			if err := e.projectSourceUpdate(id, &uu); err != nil {
 				return "", err
 			}
@@ -861,6 +863,40 @@ func (e *Engine) apply(kind, id string, uu UserUpdate, le linkEdit, writer strin
 	}
 	switch kind {
 	case KindProject:
+		if uu.createsEntity() {
+			if uu.replayPrimaryApplied {
+				if p, ok := e.Store.Project(id); ok {
+					e.index(KindProject, p.Slug, p.Name, p.Tagging, p.OneLine, p.Updated)
+				}
+				return id, nil
+			}
+			p := &Project{Slug: id, Name: cmp.Or(u.Name, id), Kind: "short", Status: "active", Created: now, Updated: now}
+			if u.Kind == "short" || u.Kind == "long" {
+				p.Kind = u.Kind
+			}
+			if u.Status == "active" || u.Status == "paused" || u.Status == "done" || u.Status == "ignored" {
+				p.Status = u.Status
+			}
+			if u.Goal != "" {
+				p.Goal = oneLine(u.Goal)
+			}
+			if u.MyRole != "" {
+				p.MyRole = oneLine(u.MyRole)
+			}
+			if u.Note != "" {
+				p.Note = oneLine(u.Note)
+			}
+			tagUpdate(u, &p.Tagging)
+			applySensitiveCategories(uu.SensitiveCategories, &p.Tagging)
+			protectUpdate(u, &p.Tagging, le)
+			p.Aliases = addUnique(p.Aliases, u.Aliases...)
+			p.Dirs = addUnique(p.Dirs, u.Dirs...)
+			if _, err := e.Store.createProjectEntity(p, uu.OpID, uu.replayPayload); err != nil {
+				return "", err
+			}
+			e.index(KindProject, p.Slug, p.Name, p.Tagging, p.OneLine, p.Updated)
+			return p.Slug, nil
+		}
 		if u.MergeInto != "" {
 			from, into := e.Store.Project(id)
 			if !into {
