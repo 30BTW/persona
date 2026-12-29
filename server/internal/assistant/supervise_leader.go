@@ -491,10 +491,7 @@ func (s *Service) leadersChange(ctx context.Context, cfg Settings, in []string) 
 		}
 		priorEnded := convpins.PriorEndedAt(before, list, func(id string) (time.Time, bool) {
 			d, known, ok := s.directionSnapshot(ctx, id)
-			if ok && known && d.EndedAt != nil {
-				return *d.EndedAt, true
-			}
-			return time.Time{}, false
+			return convpins.DerefTime(d.EndedAt), ok && known && d.EndedAt != nil
 		})
 		if _, err := s.updateProfile(ctx, func(v *Settings, write settings.ProfileEdit) error {
 			if !sameLeaders(v.Leaders, before) {
@@ -511,14 +508,18 @@ func (s *Service) leadersChange(ctx context.Context, cfg Settings, in []string) 
 			return "", err
 		}
 		// Removing a lead ends its direction: its open tasks go to main's supervision.
+		cctx := context.WithoutCancel(ctx)
 		handed := 0
 		for _, id := range before {
 			if !slices.Contains(list, id) {
 				s.preserveDirectionTitle(ctx, id)
-				handed += s.handBackDirectionTasks(context.WithoutCancel(ctx), id)
+				handed += s.handBackDirectionTasks(cctx, id)
 			}
 		}
-		convpins.ClaimAddedLeaders(context.WithoutCancel(ctx), before, list, priorEnded, short, s.directionTodoOps())
+		convpins.PromoteAddedLeaders(cctx, before, list, priorEnded, func(ctx context.Context, id string) (time.Time, error) {
+			_, prev, err := s.recordPromotedDirection(ctx, id, s.directionMachine(ctx, s.settings(ctx), id), "", "")
+			return prev, err
+		}, short, s.directionTodoOps())
 		s.settingsChanged(ctx)
 		out := fmt.Sprintf("assistant.leaders is %q: a manually started Agent the owner explicitly puts under one keeps its ordinary "+
 			"supervision there. A direction lead supervises its own task_plan work, including failed starts, retry and review; "+

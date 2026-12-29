@@ -344,7 +344,7 @@ func (s *Service) directionTodoOps() convpins.DirectionTodoOps {
 			return err
 		},
 		s.logf,
-	).WithAfterClaim(func(ctx context.Context, dirID string, claimed []string) {
+	).WithSyncWriters(func() { s.todos.writing.Lock(); s.todos.writing.Unlock() }).WithAfterClaim(func(ctx context.Context, dirID string, claimed []string) {
 		cfg, lists := s.settings(ctx), machineSessions{}
 		convpins.SuperviseClaimedDirectionTasks(ctx, dirID, claimed,
 			s.runtimeWithoutSupervisionPolicy(ctx, s.directionMachine(ctx, cfg, dirID), dirID),

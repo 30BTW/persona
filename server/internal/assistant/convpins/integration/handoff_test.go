@@ -32,13 +32,15 @@ import (
 // so end-to-end direction handoff integration tests run both with and without Postgres.
 type memTodoStore struct {
 	g.CompositeStore
-	tmu       sync.Mutex
-	todos     map[string]db.TodoRow
-	agents    []db.TodoAgentRow
-	sups      map[string]db.TodoSupervisionRow
-	feeds     []db.FeedRow
-	afterEdit func(id string, e db.TodoEdit)
-	onSetting func(key string) error
+	tmu             sync.Mutex
+	todos           map[string]db.TodoRow
+	agents          []db.TodoAgentRow
+	sups            map[string]db.TodoSupervisionRow
+	feeds           []db.FeedRow
+	afterEdit       func(id string, e db.TodoEdit)
+	beforeCreate    func(t db.TodoRow)
+	afterPutSetting func(key string)
+	onSetting       func(key string) error
 }
 
 func newMemTodoStore() *memTodoStore {
@@ -60,10 +62,30 @@ func (m *memTodoStore) Setting(ctx context.Context, key string, out any) (bool, 
 	return m.CompositeStore.Setting(ctx, key, out)
 }
 func (m *memTodoStore) PutSetting(ctx context.Context, key string, v any) error {
-	return m.CompositeStore.PutSetting(ctx, key, v)
+	if err := m.CompositeStore.PutSetting(ctx, key, v); err != nil {
+		return err
+	}
+	m.tmu.Lock()
+	hook := m.afterPutSetting
+	m.tmu.Unlock()
+	if hook != nil {
+		hook(key)
+	}
+	return nil
 }
 func (m *memTodoStore) PutSettings(ctx context.Context, values map[string]any) error {
-	return m.CompositeStore.PutSettings(ctx, values)
+	if err := m.CompositeStore.PutSettings(ctx, values); err != nil {
+		return err
+	}
+	m.tmu.Lock()
+	hook := m.afterPutSetting
+	m.tmu.Unlock()
+	if hook != nil {
+		for k := range values {
+			hook(k)
+		}
+	}
+	return nil
 }
 func (m *memTodoStore) SettingWithRevision(ctx context.Context, key string, out any) (int64, bool, error) {
 	return m.CompositeStore.SettingWithRevision(ctx, key, out)
@@ -144,6 +166,12 @@ func (m *memTodoStore) ListTodoSources(context.Context) (map[string]db.TodoSourc
 	return map[string]db.TodoSource{}, nil
 }
 func (m *memTodoStore) CreateTodo(_ context.Context, t db.TodoRow) error {
+	m.tmu.Lock()
+	hook := m.beforeCreate
+	m.tmu.Unlock()
+	if hook != nil {
+		hook(t)
+	}
 	m.tmu.Lock()
 	defer m.tmu.Unlock()
 	m.todos[t.ID] = t

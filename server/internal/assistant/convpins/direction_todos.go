@@ -23,6 +23,7 @@ type DirectionTodoOps struct {
 	clearable      func(string) []string
 	stillClear     func(string, string) bool
 	editDirChecked func(context.Context, string, db.TodoEdit, func() error) error
+	syncWriters    func()
 	afterClaim     func(context.Context, string, []string)
 	logf           func(string, ...any)
 }
@@ -46,6 +47,13 @@ func NewDirectionTodoOps(
 		editDirChecked: editDirChecked,
 		logf:           logf,
 	}
+}
+
+// WithSyncWriters attaches a barrier invoked before snapshotting claim candidates during a live promotion
+// (loaded == false) so in-flight to-do creations that checked isLeader before promotion commit to memory first.
+func (o DirectionTodoOps) WithSyncWriters(fn func()) DirectionTodoOps {
+	o.syncWriters = fn
+	return o
 }
 
 // WithAfterClaim attaches an optional post-claim hook invoked with the direction id and claimed to-do IDs.
@@ -148,6 +156,9 @@ func ClaimPromotedDirectionTodos(ctx context.Context, id, shortID string, previo
 		if err := ops.ensureLoaded(ctx); err != nil {
 			ops.logf("direction %s promoted: open to-dos could not be read: %v", shortID, err)
 			return 0
+		}
+		if ops.syncWriters != nil {
+			ops.syncWriters()
 		}
 	}
 	var endedNS, promotedNS int64
@@ -365,6 +376,31 @@ func SuperviseClaimedDirectionTasks(
 			continue
 		}
 		watch(ctx, tid)
+	}
+}
+
+// PromoteAddedLeaders records each leader newly added in next relative to before and claims its open unassigned to-dos.
+func PromoteAddedLeaders(
+	ctx context.Context,
+	before, next []string,
+	priorEnded map[string]time.Time,
+	record func(context.Context, string) (time.Time, error),
+	shortID func(string) string,
+	ops DirectionTodoOps,
+) {
+	for _, id := range next {
+		if slicesContains(before, id) {
+			continue
+		}
+		prev := priorEnded[id]
+		if record != nil {
+			if p, err := record(ctx, id); err != nil {
+				ops.logf("direction %s promoted: record direction: %v", shortID(id), err)
+			} else if !p.IsZero() {
+				prev = p
+			}
+		}
+		ClaimPromotedDirectionTodos(ctx, id, shortID(id), prev, time.Time{}, false, ops)
 	}
 }
 
