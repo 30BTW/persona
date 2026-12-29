@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -337,70 +338,66 @@ func TestUploadIntoFolder(t *testing.T) {
 	}
 }
 
-// The caller stops waiting for the chunk, but the node still owns its write.
-// Deferred cleanup must send abort with a live context and must never send end.
+// Cancelling the request mid-chunk immediately unblocks the HTTP handler with 499 without waiting
+// for either the in-flight chunk or a slow abort RPC, while bounded abort cleanup runs with a live
+// context and neither a second chunk nor file.upload.end is sent.
 func TestUploadCancelledDuringChunkAborts(t *testing.T) {
 	f := &uploadNode{}
 	entered, release, settled := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	aborted := make(chan error, 1)
+	abortEntered, abortRelease, abortDone := make(chan struct{}), make(chan struct{}), make(chan error, 1)
 	_, _, mux := uploadHubHandler(t, func(ctx context.Context, method string, params json.RawMessage) (any, error) {
-		if method == "file.upload.chunk" {
+		switch method {
+		case "file.upload.chunk":
 			close(entered)
 			<-release
 			defer close(settled)
+		case "file.upload.abort":
+			close(abortEntered)
+			<-abortRelease
+			out, err := f.handle(ctx, method, params)
+			abortDone <- ctx.Err()
+			return out, err
 		}
-		out, err := f.handle(ctx, method, params)
-		if method == "file.upload.abort" {
-			aborted <- ctx.Err()
-		}
-		return out, err
+		return f.handle(ctx, method, params)
 	})
-	t.Cleanup(func() {
+	closeOnce := func(ch chan struct{}) {
 		select {
-		case <-release:
+		case <-ch:
 		default:
-			close(release)
+			close(ch)
 		}
-	})
+	}
+	t.Cleanup(func() { closeOnce(release); closeOnce(abortRelease) })
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	req := httptest.NewRequest("POST", "/api/v1/machines/m1/files?name=cancelled.bin", bytes.NewReader([]byte("data"))).WithContext(ctx)
-	rec := httptest.NewRecorder()
-	done := make(chan struct{})
+	req := httptest.NewRequest("POST", "/api/v1/machines/m1/files?name=cancelled.bin", bytes.NewReader(bytes.Repeat([]byte("a"), proto.UploadChunkBytes+16))).WithContext(ctx)
+	rec, done := httptest.NewRecorder(), make(chan struct{})
 	go func() { mux.ServeHTTP(rec, req); close(done) }()
-	wait := func(ch <-chan struct{}) {
+	wait := func(ch <-chan struct{}, what string) {
 		t.Helper()
 		select {
 		case <-ch:
 		case <-time.After(5 * time.Second):
-			t.Fatal("canceled upload did not settle")
+			t.Fatalf("timed out waiting for %s", what)
 		}
 	}
-	wait(entered)
+	wait(entered, "chunk entry")
 	cancel()
-	select {
-	case err := <-aborted:
-		if err != nil {
-			t.Fatalf("abort inherited cancellation: %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("no abort while chunk was outstanding")
+	wait(done, "cancelled HTTP handler") // must not wait on chunk or slow abort
+	if rec.Code != statusClientClosedRequest {
+		t.Fatalf("status = %d, want %d", rec.Code, statusClientClosedRequest)
 	}
-	wait(done)
-	if rec.Code == http.StatusOK {
-		t.Fatal("canceled HTTP upload succeeded")
+	wait(abortEntered, "abort call")
+	closeOnce(abortRelease)
+	if err := <-abortDone; err != nil {
+		t.Fatalf("abort inherited cancellation: %v", err)
 	}
-	close(release)
-	wait(settled)
+	closeOnce(release)
+	wait(settled, "chunk settle")
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if !f.aborted {
-		t.Fatal("canceled upload was not aborted")
-	}
-	for _, method := range f.calls {
-		if method == "file.upload.end" {
-			t.Fatal("canceled upload was finalized")
-		}
+	if !f.aborted || len(f.offsets) != 1 || slices.Contains(f.calls, "file.upload.end") {
+		t.Fatalf("aborted=%v offsets=%v calls=%v", f.aborted, f.offsets, f.calls)
 	}
 }
 

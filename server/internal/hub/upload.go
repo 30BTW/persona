@@ -3,13 +3,11 @@ package hub
 import (
 	"context"
 	"errors"
-	"fmt"
-	"io"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/hub/files/uploadstream"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/nodeproto"
@@ -75,9 +73,9 @@ func (h *Hub) uploadFile(w http.ResponseWriter, r *http.Request, m *Machine) {
 	}
 	ctx := r.Context()
 	step := func(method string, params, out any) error {
-		c, cancel := context.WithTimeout(ctx, time.Minute)
-		defer cancel()
-		return m.call(c, method, params, out)
+		return uploadstream.Step(ctx, 0, func(c context.Context) error {
+			return m.call(c, method, params, out)
+		})
 	}
 	var begin struct {
 		UploadID  string `json:"upload_id"`
@@ -109,7 +107,7 @@ func (h *Hub) uploadFile(w http.ResponseWriter, r *http.Request, m *Machine) {
 		beginParams["dir"] = m.cfg.InboxDir // "": the node's default
 	}
 	err := step("file.upload.begin", beginParams, &begin)
-	if err != nil && dest == proto.UploadDestAttachment && unknownUploadDest(err) {
+	if err != nil && ctx.Err() == nil && dest == proto.UploadDestAttachment && unknownUploadDest(err) {
 		// A node from before dest=attachment refuses it: the temp directory, as before (one that ignores dest opened
 		// it there already).
 		delete(beginParams, "dest")
@@ -128,46 +126,31 @@ func (h *Hub) uploadFile(w http.ResponseWriter, r *http.Request, m *Machine) {
 		callErr(w, r, err)
 		return
 	}
-	outdated := func() {
-		writeCode(w, http.StatusConflict, proto.CodeNodeOutdated, i18n.T(h.requestLang(r), "hub-upload.outdated", i18n.Args{"name": m.name()}), nil)
+	abortUpload := func() {
+		uploadstream.Abort(ctx, 0, func(c context.Context) error {
+			return m.call(c, "file.upload.abort", map[string]any{"upload_id": begin.UploadID}, nil)
+		})
 	}
 	if (dest == proto.UploadDestDir || dest == proto.UploadDestInbox) && begin.Dest != dest || begin.HealthDir != space { // an old node ignored dest (or health_dir) and opened it elsewhere
-		c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		_ = m.call(c, "file.upload.abort", map[string]any{"upload_id": begin.UploadID}, nil)
-		cancel()
-		outdated()
+		abortUpload()
+		writeCode(w, http.StatusConflict, proto.CodeNodeOutdated, i18n.T(h.requestLang(r), "hub-upload.outdated", i18n.Args{"name": m.name()}), nil)
 		return
 	}
 	done := false
 	defer func() {
-		if !done { // not ctx: it is cancelled when the app gives up, which is when this matters most
-			c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			_ = m.call(c, "file.upload.abort", map[string]any{"upload_id": begin.UploadID}, nil)
+		if !done {
+			abortUpload()
 		}
 	}()
 	body := http.MaxBytesReader(w, r.Body, size)
-	buf := make([]byte, proto.UploadChunkBytes)
-	var off int64
-	for {
-		n, err := io.ReadFull(body, buf)
-		if n > 0 {
-			if cerr := step("file.upload.chunk", map[string]any{"upload_id": begin.UploadID, "offset": off, "data": buf[:n]}, nil); cerr != nil {
-				callErr(w, r, cerr)
-				return
-			}
-			off += int64(n)
-		}
-		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-			break
-		}
-		if err != nil {
+	if _, err := uploadstream.StreamChunks(ctx, w, body, size, proto.UploadChunkBytes, func(_ context.Context, off int64, chunk []byte) error {
+		return step("file.upload.chunk", map[string]any{"upload_id": begin.UploadID, "offset": off, "data": chunk}, nil)
+	}); err != nil {
+		if uploadstream.IsBodyReadError(err) {
 			writeErr(w, http.StatusBadRequest, err)
 			return
 		}
-	}
-	if off != size {
-		writeErr(w, http.StatusBadRequest, fmt.Errorf("upload cut short: %d of %d bytes", off, size))
+		callErr(w, r, err)
 		return
 	}
 	var out proto.UploadedFile
