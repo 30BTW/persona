@@ -517,3 +517,41 @@ def for_apps(defs: dict[str, Def]) -> dict[str, Def]:
             if defs[r].side:
                 raise SchemaError(f"{d.name} refers to {r}, which is {defs[r].side}-side: the apps do not have it")
     return apps
+
+
+def for_apple(defs: dict[str, Def], roots: tuple[str, ...] | list[str]) -> dict[str, Def]:
+    """The subset of app-side definitions reachable from Apple's declared consumer roots.
+
+    Preserves the original definition order while skipping Hub/Web-only RPC/manifest definitions that have zero
+    references across Apple production code and tests. Fails loudly on an unknown root so typos never silently drop
+    types."""
+    missing = [r for r in roots if r not in defs]
+    if missing:
+        raise SchemaError(f"Apple extension manifest lists unknown definitions: {', '.join(missing)}")
+
+    def refs(t: TypeRef):
+        while t is not None:
+            if t.ref:
+                yield t.ref
+            t = t.of
+
+    reachable: set[str] = set(roots)
+    queue = list(roots)
+    while queue:
+        d = defs[queue.pop()]
+        deps: list[str] = []
+        for f in d.fields:
+            ft = legacy_type_ref(f.legacy_type) if f.legacy_type else f.type
+            deps.extend(refs(ft))
+        for jt in d.json_types:
+            deps.extend(refs(jt))
+        deps.extend(d.variants)
+        if d.keyed:
+            deps.append(d.keyed)
+        if d.extra and d.union:
+            deps.append(d.union)
+        for dep in deps:
+            if dep in defs and dep not in reachable:
+                reachable.add(dep)
+                queue.append(dep)
+    return {name: d for name, d in defs.items() if name in reachable}

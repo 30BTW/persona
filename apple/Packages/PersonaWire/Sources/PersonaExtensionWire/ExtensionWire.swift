@@ -27,89 +27,89 @@ public nonisolated enum ExtensionActivationEvent {
     public static let all = ["on_startup", "on_call", "on_http"]
 }
 
-public nonisolated struct ExtensionManifest: Codable, Hashable, Sendable {
-    public var manifestVersion: Int
-    public var id: String
-    public var name: String
-    public var version: String
-    public var description: String?
-    public var publisher: String?
-    public var homepage: String?
+public struct ExtensionManifest: Codable, Hashable, Sendable {
+    @LossyDefault public var manifestVersion: Int
+    @DefaultEmpty public var id: String
+    @DefaultEmpty public var name: String
+    @DefaultEmpty public var version: String
+    @LossyOptional public var description: String?
+    @LossyOptional public var publisher: String?
+    @LossyOptional public var homepage: String?
     /// Source-only square PNG artwork: 256–4096 pixels, at most 2 MiB. Catalog entry icon carries this path; strip it
     /// from packaged and runtime manifests for compatibility.
-    public var icon: String?
+    @LossyOptional public var icon: String?
     /// Open category ids for the capability catalog, in primary-first order. Omit to classify by contributions.
-    public var categories: [String]?
+    @LossyOptional public var categories: [String]?
     /// What the market shows and searches (docs "Extension market"): at most 16, each 1 to 24 characters. Packages
     /// and indexes carry the manifest without them (hubs before tags refuse an unknown field); the index entry
     /// carries them instead.
-    public var tags: [String]?
+    @LossyOptional public var tags: [String]?
     /// Client platforms this extension's UI supports. Omitted means all platforms.
-    public var clients: [String]?
-    public var engines: ExtensionEngines?
-    public var runtime: ExtensionRuntime?
-    public var node: ExtensionNodeRuntime?
-    public var activationEvents: [String]?
-    public var contributes: ExtensionContributes?
+    @LossyOptional public var clients: [String]?
+    @LossyOptional public var engines: ExtensionEngines?
+    @LossyOptional public var runtime: ExtensionRuntime?
+    @LossyOptional public var node: ExtensionNodeRuntime?
+    @LossyOptional public var activationEvents: [String]?
+    @LossyOptional public var contributes: ExtensionContributes?
     /// Extension-local scopes for conversation intents. IDs must be unique; UI and quick prompt references must
     /// belong to this installation.
-    public var conversationScopes: [ExtensionConversationScope]?
+    @LossyOptional public var conversationScopes: [ExtensionConversationScope]?
     /// Contributions ("<point>/<id>") that start switched off: at install, and at an upgrade the ones the version
     /// before did not have (docs "Contribution switches"). Not a connector or a channel bound to one (their switch is
     /// the connector's). Hubs before it refuse the manifest.
-    public var offByDefault: [String]?
+    @LossyOptional public var offByDefault: [String]?
     /// Extensions it needs installed and on (docs "Dependencies"): while one is missing, off or too old it waits in
     /// needs_setup.
-    public var depends: [ExtensionDependency]?
-    public var exports: ExtensionExports?
+    @LossyOptional public var depends: [ExtensionDependency]?
+    @LossyOptional public var exports: ExtensionExports?
     /// An extension pack (docs "Extension packs"): installing it installs these. A pack has no runtime and no
     /// contributes of its own.
-    public var extensionPack: [ExtensionPackMember]?
+    @LossyOptional public var extensionPack: [ExtensionPackMember]?
     /// The configuration's JSON Schema, in the settings-form subset (docs "Configuration: the form subset"). Capable
     /// clients draw declared entry lists after opting in; other clients receive compatibility projections.
-    public var configuration: JSONValue?
-    public var secrets: [ExtensionSecretSpec]?
-    public var setupGuide: ExtensionSetupGuideSpec?
+    @LossyOptional public var configuration: JSONValue?
+    @LossyOptional public var secrets: [ExtensionSecretSpec]?
+    @LossyOptional public var setupGuide: ExtensionSetupGuideSpec?
     /// The program checks a change of its settings or secrets before the hub saves it (settings.check).
-    public var settingsCheck: Bool?
-    public var permissions: ExtensionPermissions?
+    @LossyOptional public var settingsCheck: Bool?
+    @LossyOptional public var permissions: ExtensionPermissions?
     /// Command-line programs the hub installs into the extension's own directory and puts first on its PATH (docs
     /// "Command-line programs (tools)", #4507). Installing them is a permission. Hubs before them refuse the
     /// manifest.
-    public var tools: [ExtensionToolSpec]?
-    public var auth: ExtensionAuthSpec?
-    public var upgrade: ExtensionUpgradeSpec?
+    @LossyOptional public var tools: [ExtensionToolSpec]?
+    @LossyOptional public var auth: ExtensionAuthSpec?
+    @LossyOptional public var upgrade: ExtensionUpgradeSpec?
 
     public init(manifestVersion: Int = 0, id: String = "", name: String = "", version: String = "", description: String? = nil, publisher: String? = nil, homepage: String? = nil, icon: String? = nil, categories: [String]? = nil, tags: [String]? = nil, clients: [String]? = nil, engines: ExtensionEngines? = nil, runtime: ExtensionRuntime? = nil, node: ExtensionNodeRuntime? = nil, activationEvents: [String]? = nil, contributes: ExtensionContributes? = nil, conversationScopes: [ExtensionConversationScope]? = nil, offByDefault: [String]? = nil, depends: [ExtensionDependency]? = nil, exports: ExtensionExports? = nil, extensionPack: [ExtensionPackMember]? = nil, configuration: JSONValue? = nil, secrets: [ExtensionSecretSpec]? = nil, setupGuide: ExtensionSetupGuideSpec? = nil, settingsCheck: Bool? = nil, permissions: ExtensionPermissions? = nil, tools: [ExtensionToolSpec]? = nil, auth: ExtensionAuthSpec? = nil, upgrade: ExtensionUpgradeSpec? = nil) {
-        self.manifestVersion = manifestVersion
-        self.id = id
-        self.name = name
-        self.version = version
-        self.description = description
-        self.publisher = publisher
-        self.homepage = homepage
-        self.icon = icon
-        self.categories = categories
-        self.tags = tags
-        self.clients = clients
-        self.engines = engines
-        self.runtime = runtime
-        self.node = node
-        self.activationEvents = activationEvents
-        self.contributes = contributes
-        self.conversationScopes = conversationScopes
-        self.offByDefault = offByDefault
-        self.depends = depends
-        self.exports = exports
-        self.extensionPack = extensionPack
-        self.configuration = configuration
-        self.secrets = secrets
-        self.setupGuide = setupGuide
-        self.settingsCheck = settingsCheck
-        self.permissions = permissions
-        self.tools = tools
-        self.auth = auth
-        self.upgrade = upgrade
+        self._manifestVersion = LossyDefault(wrappedValue: manifestVersion)
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._name = DefaultEmpty(wrappedValue: name)
+        self._version = DefaultEmpty(wrappedValue: version)
+        self._description = LossyOptional(wrappedValue: description)
+        self._publisher = LossyOptional(wrappedValue: publisher)
+        self._homepage = LossyOptional(wrappedValue: homepage)
+        self._icon = LossyOptional(wrappedValue: icon)
+        self._categories = LossyOptional(wrappedValue: categories)
+        self._tags = LossyOptional(wrappedValue: tags)
+        self._clients = LossyOptional(wrappedValue: clients)
+        self._engines = LossyOptional(wrappedValue: engines)
+        self._runtime = LossyOptional(wrappedValue: runtime)
+        self._node = LossyOptional(wrappedValue: node)
+        self._activationEvents = LossyOptional(wrappedValue: activationEvents)
+        self._contributes = LossyOptional(wrappedValue: contributes)
+        self._conversationScopes = LossyOptional(wrappedValue: conversationScopes)
+        self._offByDefault = LossyOptional(wrappedValue: offByDefault)
+        self._depends = LossyOptional(wrappedValue: depends)
+        self._exports = LossyOptional(wrappedValue: exports)
+        self._extensionPack = LossyOptional(wrappedValue: extensionPack)
+        self._configuration = LossyOptional(wrappedValue: configuration)
+        self._secrets = LossyOptional(wrappedValue: secrets)
+        self._setupGuide = LossyOptional(wrappedValue: setupGuide)
+        self._settingsCheck = LossyOptional(wrappedValue: settingsCheck)
+        self._permissions = LossyOptional(wrappedValue: permissions)
+        self._tools = LossyOptional(wrappedValue: tools)
+        self._auth = LossyOptional(wrappedValue: auth)
+        self._upgrade = LossyOptional(wrappedValue: upgrade)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -143,174 +143,82 @@ public nonisolated struct ExtensionManifest: Codable, Hashable, Sendable {
         case auth
         case upgrade
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.manifestVersion = (try? c.decodeIfPresent(Int.self, forKey: .manifestVersion)) ?? 0
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        self.version = (try? c.decodeIfPresent(String.self, forKey: .version)) ?? ""
-        self.description = try? c.decodeIfPresent(String.self, forKey: .description)
-        self.publisher = try? c.decodeIfPresent(String.self, forKey: .publisher)
-        self.homepage = try? c.decodeIfPresent(String.self, forKey: .homepage)
-        self.icon = try? c.decodeIfPresent(String.self, forKey: .icon)
-        self.categories = try? c.decodeIfPresent([String].self, forKey: .categories)
-        self.tags = try? c.decodeIfPresent([String].self, forKey: .tags)
-        self.clients = try? c.decodeIfPresent([String].self, forKey: .clients)
-        self.engines = try? c.decodeIfPresent(ExtensionEngines.self, forKey: .engines)
-        self.runtime = try? c.decodeIfPresent(ExtensionRuntime.self, forKey: .runtime)
-        self.node = try? c.decodeIfPresent(ExtensionNodeRuntime.self, forKey: .node)
-        self.activationEvents = try? c.decodeIfPresent([String].self, forKey: .activationEvents)
-        self.contributes = try? c.decodeIfPresent(ExtensionContributes.self, forKey: .contributes)
-        self.conversationScopes = try? c.decodeIfPresent([ExtensionConversationScope].self, forKey: .conversationScopes)
-        self.offByDefault = try? c.decodeIfPresent([String].self, forKey: .offByDefault)
-        self.depends = try? c.decodeIfPresent([ExtensionDependency].self, forKey: .depends)
-        self.exports = try? c.decodeIfPresent(ExtensionExports.self, forKey: .exports)
-        self.extensionPack = try? c.decodeIfPresent([ExtensionPackMember].self, forKey: .extensionPack)
-        self.configuration = try? c.decodeIfPresent(JSONValue.self, forKey: .configuration)
-        self.secrets = try? c.decodeIfPresent([ExtensionSecretSpec].self, forKey: .secrets)
-        self.setupGuide = try? c.decodeIfPresent(ExtensionSetupGuideSpec.self, forKey: .setupGuide)
-        self.settingsCheck = try? c.decodeIfPresent(Bool.self, forKey: .settingsCheck)
-        self.permissions = try? c.decodeIfPresent(ExtensionPermissions.self, forKey: .permissions)
-        self.tools = try? c.decodeIfPresent([ExtensionToolSpec].self, forKey: .tools)
-        self.auth = try? c.decodeIfPresent(ExtensionAuthSpec.self, forKey: .auth)
-        self.upgrade = try? c.decodeIfPresent(ExtensionUpgradeSpec.self, forKey: .upgrade)
-    }
 }
 
 /// One command-line program. Exactly one of archive and npm.
-public nonisolated struct ExtensionToolSpec: Codable, Hashable, Sendable {
+public struct ExtensionToolSpec: Codable, Hashable, Sendable {
     /// The command put on PATH.
-    public var name: String
-    public var title: String?
+    @DefaultEmpty public var name: String
+    @LossyOptional public var title: String?
     /// What is installed, for people.
-    public var version: String
+    @DefaultEmpty public var version: String
     /// Other tools of the manifest installed (and on PATH) first.
-    public var requires: [String]?
-    public var check: ExtensionToolCheck?
+    @LossyOptional public var requires: [String]?
+    @LossyOptional public var check: ExtensionToolCheck?
     /// By <GOOS>-<GOARCH>.
-    public var archive: [String: ExtensionToolArchive]?
-    public var npm: ExtensionToolNPM?
+    @LossyOptional public var archive: [String: ExtensionToolArchive]?
+    @LossyOptional public var npm: ExtensionToolNPM?
 
     public init(name: String = "", title: String? = nil, version: String = "", requires: [String]? = nil, check: ExtensionToolCheck? = nil, archive: [String: ExtensionToolArchive]? = nil, npm: ExtensionToolNPM? = nil) {
-        self.name = name
-        self.title = title
-        self.version = version
-        self.requires = requires
-        self.check = check
-        self.archive = archive
-        self.npm = npm
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case name
-        case title
-        case version
-        case requires
-        case check
-        case archive
-        case npm
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        self.title = try? c.decodeIfPresent(String.self, forKey: .title)
-        self.version = (try? c.decodeIfPresent(String.self, forKey: .version)) ?? ""
-        self.requires = try? c.decodeIfPresent([String].self, forKey: .requires)
-        self.check = try? c.decodeIfPresent(ExtensionToolCheck.self, forKey: .check)
-        self.archive = try? c.decodeIfPresent([String: ExtensionToolArchive].self, forKey: .archive)
-        self.npm = try? c.decodeIfPresent(ExtensionToolNPM.self, forKey: .npm)
+        self._name = DefaultEmpty(wrappedValue: name)
+        self._title = LossyOptional(wrappedValue: title)
+        self._version = DefaultEmpty(wrappedValue: version)
+        self._requires = LossyOptional(wrappedValue: requires)
+        self._check = LossyOptional(wrappedValue: check)
+        self._archive = LossyOptional(wrappedValue: archive)
+        self._npm = LossyOptional(wrappedValue: npm)
     }
 }
 
 /// A copy on the hub's PATH (outside the home directory) is used instead of installing one when <name> <args> prints
 /// a version (the first x.y.z) of at least min_version.
-public nonisolated struct ExtensionToolCheck: Codable, Hashable, Sendable {
+public struct ExtensionToolCheck: Codable, Hashable, Sendable {
     /// Default --version.
-    public var args: [String]?
-    public var minVersion: String?
+    @LossyOptional public var args: [String]?
+    @LossyOptional public var minVersion: String?
 
     public init(args: [String]? = nil, minVersion: String? = nil) {
-        self.args = args
-        self.minVersion = minVersion
+        self._args = LossyOptional(wrappedValue: args)
+        self._minVersion = LossyOptional(wrappedValue: minVersion)
     }
 
     enum CodingKeys: String, CodingKey {
         case args
         case minVersion = "min_version"
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.args = try? c.decodeIfPresent([String].self, forKey: .args)
-        self.minVersion = try? c.decodeIfPresent(String.self, forKey: .minVersion)
-    }
 }
 
 /// A download: a .tar.gz, .tgz or .zip with the program at path, or the program itself.
-public nonisolated struct ExtensionToolArchive: Codable, Hashable, Sendable {
-    public var url: String
-    public var sha256: String
-    public var path: String?
-    public var mirrors: [String]?
+public struct ExtensionToolArchive: Codable, Hashable, Sendable {
+    @DefaultEmpty public var url: String
+    @DefaultEmpty public var sha256: String
+    @LossyOptional public var path: String?
+    @LossyOptional public var mirrors: [String]?
 
     public init(url: String = "", sha256: String = "", path: String? = nil, mirrors: [String]? = nil) {
-        self.url = url
-        self.sha256 = sha256
-        self.path = path
-        self.mirrors = mirrors
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case url
-        case sha256
-        case path
-        case mirrors
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.url = (try? c.decodeIfPresent(String.self, forKey: .url)) ?? ""
-        self.sha256 = (try? c.decodeIfPresent(String.self, forKey: .sha256)) ?? ""
-        self.path = try? c.decodeIfPresent(String.self, forKey: .path)
-        self.mirrors = try? c.decodeIfPresent([String].self, forKey: .mirrors)
+        self._url = DefaultEmpty(wrappedValue: url)
+        self._sha256 = DefaultEmpty(wrappedValue: sha256)
+        self._path = LossyOptional(wrappedValue: path)
+        self._mirrors = LossyOptional(wrappedValue: mirrors)
     }
 }
 
 /// An npm package unpacked as published: no install scripts, no dependencies (a bundled package).
-public nonisolated struct ExtensionToolNPM: Codable, Hashable, Sendable {
-    public var package: String
-    public var version: String
-    public var integrity: String
+public struct ExtensionToolNPM: Codable, Hashable, Sendable {
+    @DefaultEmpty public var package: String
+    @DefaultEmpty public var version: String
+    @DefaultEmpty public var integrity: String
     /// Default https://registry.npmjs.org.
-    public var registry: String?
+    @LossyOptional public var registry: String?
     /// The key of package.json's bin; default the tool's name.
-    public var bin: String?
+    @LossyOptional public var bin: String?
 
     public init(package: String = "", version: String = "", integrity: String = "", registry: String? = nil, bin: String? = nil) {
-        self.package = package
-        self.version = version
-        self.integrity = integrity
-        self.registry = registry
-        self.bin = bin
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case package
-        case version
-        case integrity
-        case registry
-        case bin
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.package = (try? c.decodeIfPresent(String.self, forKey: .package)) ?? ""
-        self.version = (try? c.decodeIfPresent(String.self, forKey: .version)) ?? ""
-        self.integrity = (try? c.decodeIfPresent(String.self, forKey: .integrity)) ?? ""
-        self.registry = try? c.decodeIfPresent(String.self, forKey: .registry)
-        self.bin = try? c.decodeIfPresent(String.self, forKey: .bin)
+        self._package = DefaultEmpty(wrappedValue: package)
+        self._version = DefaultEmpty(wrappedValue: version)
+        self._integrity = DefaultEmpty(wrappedValue: integrity)
+        self._registry = LossyOptional(wrappedValue: registry)
+        self._bin = LossyOptional(wrappedValue: bin)
     }
 }
 
@@ -353,59 +261,44 @@ public nonisolated enum ExtensionAuthMode: Codable, Hashable, Sendable {
 }
 
 /// The extension signs in: its program answers auth.status, auth.step and auth.logout (docs "Sign-in (auth)").
-public nonisolated struct ExtensionAuthSpec: Codable, Hashable, Sendable {
-    public var title: String
-    public var description: String?
+public struct ExtensionAuthSpec: Codable, Hashable, Sendable {
+    @DefaultEmpty public var title: String
+    @LossyOptional public var description: String?
     /// An extension_page (plugin_page) ui contribution: its own sign-in page for apps that do not know auth; apps
     /// that do leave it out of its pages.
-    public var page: String?
+    @LossyOptional public var page: String?
     /// Sign-in flows the extension supports; absent means ["steps"].
-    public var flows: [ExtensionAuthMode]?
+    @LossyOptional public var flows: [ExtensionAuthMode]?
 
     public init(title: String = "", description: String? = nil, page: String? = nil, flows: [ExtensionAuthMode]? = nil) {
-        self.title = title
-        self.description = description
-        self.page = page
-        self.flows = flows
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case title
-        case description
-        case page
-        case flows
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
-        self.description = try? c.decodeIfPresent(String.self, forKey: .description)
-        self.page = try? c.decodeIfPresent(String.self, forKey: .page)
-        self.flows = try? c.decodeIfPresent([ExtensionAuthMode].self, forKey: .flows)
+        self._title = DefaultEmpty(wrappedValue: title)
+        self._description = LossyOptional(wrappedValue: description)
+        self._page = LossyOptional(wrappedValue: page)
+        self._flows = LossyOptional(wrappedValue: flows)
     }
 }
 
 /// What the extension asks of the hub around an automatic upgrade (docs "Backup before an upgrade"). The hub
 /// snapshots the data directory before every automatic upgrade whether or not this is there. Hubs before it refuse
 /// the manifest.
-public nonisolated struct ExtensionUpgradeSpec: Codable, Hashable, Sendable {
+public struct ExtensionUpgradeSpec: Codable, Hashable, Sendable {
     /// auto (the default): the upgrade goes ahead when the snapshot fails; required: no snapshot, no upgrade.
-    public var backup: String?
+    @LossyOptional public var backup: String?
     /// Before the snapshot the hub calls upgrade.prepare on the installed version's program; an error stops the
     /// upgrade.
-    public var prepare: Bool?
+    @LossyOptional public var prepare: Bool?
     /// Once the new version is up the hub calls its upgrade.health; an error rolls the upgrade back and restores the
     /// snapshot.
-    public var healthCheck: Bool?
+    @LossyOptional public var healthCheck: Bool?
     /// Declares a persistent writer whose package replacement needs a fresh drain receipt bound to the running
     /// instance and manifest revision. Storage, connector, channel and node declarations imply the same requirement.
-    public var writerDrain: Bool?
+    @LossyOptional public var writerDrain: Bool?
 
     public init(backup: String? = nil, prepare: Bool? = nil, healthCheck: Bool? = nil, writerDrain: Bool? = nil) {
-        self.backup = backup
-        self.prepare = prepare
-        self.healthCheck = healthCheck
-        self.writerDrain = writerDrain
+        self._backup = LossyOptional(wrappedValue: backup)
+        self._prepare = LossyOptional(wrappedValue: prepare)
+        self._healthCheck = LossyOptional(wrappedValue: healthCheck)
+        self._writerDrain = LossyOptional(wrappedValue: writerDrain)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -414,127 +307,75 @@ public nonisolated struct ExtensionUpgradeSpec: Codable, Hashable, Sendable {
         case healthCheck = "health_check"
         case writerDrain = "writer_drain"
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.backup = try? c.decodeIfPresent(String.self, forKey: .backup)
-        self.prepare = try? c.decodeIfPresent(Bool.self, forKey: .prepare)
-        self.healthCheck = try? c.decodeIfPresent(Bool.self, forKey: .healthCheck)
-        self.writerDrain = try? c.decodeIfPresent(Bool.self, forKey: .writerDrain)
-    }
 }
 
-public nonisolated struct ExtensionDependency: Codable, Hashable, Sendable {
-    public var id: String
+public struct ExtensionDependency: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
     /// A range of its versions: >=1.2.0, <2.0.0, or both with a space between.
-    public var version: String?
+    @LossyOptional public var version: String?
 
     public init(id: String = "", version: String? = nil) {
-        self.id = id
-        self.version = version
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case version
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.version = try? c.decodeIfPresent(String.self, forKey: .version)
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._version = LossyOptional(wrappedValue: version)
     }
 }
 
 /// Extension points it opens to other extensions: they contribute under contributes["<this id>.<point id>"] and
 /// depend on it.
-public nonisolated struct ExtensionExports: Codable, Hashable, Sendable {
-    public var extensionPoints: [ExtensionExportedPoint]
+public struct ExtensionExports: Codable, Hashable, Sendable {
+    @DefaultEmpty public var extensionPoints: [ExtensionExportedPoint]
 
     public init(extensionPoints: [ExtensionExportedPoint] = []) {
-        self.extensionPoints = extensionPoints
+        self._extensionPoints = DefaultEmpty(wrappedValue: extensionPoints)
     }
 
     enum CodingKeys: String, CodingKey {
         case extensionPoints = "extension_points"
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.extensionPoints = (try? c.decodeIfPresent([ExtensionExportedPoint].self, forKey: .extensionPoints)) ?? []
-    }
 }
 
-public nonisolated struct ExtensionExportedPoint: Codable, Hashable, Sendable {
-    public var id: String
-    public var version: Int
-    public var description: String?
+public struct ExtensionExportedPoint: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
+    @LossyDefault public var version: Int
+    @LossyOptional public var description: String?
     /// Each contribution's JSON Schema, in the configuration's subset (docs "Configuration: the form subset"); id is
     /// always there and required.
-    public var schema: JSONValue?
+    @LossyOptional public var schema: JSONValue?
 
     public init(id: String = "", version: Int = 0, description: String? = nil, schema: JSONValue? = nil) {
-        self.id = id
-        self.version = version
-        self.description = description
-        self.schema = schema
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case version
-        case description
-        case schema
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.version = (try? c.decodeIfPresent(Int.self, forKey: .version)) ?? 0
-        self.description = try? c.decodeIfPresent(String.self, forKey: .description)
-        self.schema = try? c.decodeIfPresent(JSONValue.self, forKey: .schema)
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._version = LossyDefault(wrappedValue: version)
+        self._description = LossyOptional(wrappedValue: description)
+        self._schema = LossyOptional(wrappedValue: schema)
     }
 }
 
-public nonisolated struct ExtensionPackMember: Codable, Hashable, Sendable {
-    public var id: String
+public struct ExtensionPackMember: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
     /// The address of the market it comes from (github:owner/repo, https://…), as the hub registered it; empty: the
     /// pack's own market, else the first registered market that has it.
-    public var market: String?
+    @LossyOptional public var market: String?
     /// A range of its versions, as in depends.
-    public var version: String?
+    @LossyOptional public var version: String?
 
     public init(id: String = "", market: String? = nil, version: String? = nil) {
-        self.id = id
-        self.market = market
-        self.version = version
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case market
-        case version
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.market = try? c.decodeIfPresent(String.self, forKey: .market)
-        self.version = try? c.decodeIfPresent(String.self, forKey: .version)
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._market = LossyOptional(wrappedValue: market)
+        self._version = LossyOptional(wrappedValue: version)
     }
 }
 
 /// What the extension runs on. extension_protocol is plugin_protocol's new name; a hub reads either.
-public nonisolated struct ExtensionEngines: Codable, Hashable, Sendable {
+public struct ExtensionEngines: Codable, Hashable, Sendable {
     /// A range of hub build numbers (">=202611050000 <202701010000").
-    public var persona: String?
-    public var extensionProtocol: Int?
-    public var pluginProtocol: Int?
+    @LossyOptional public var persona: String?
+    @LossyOptional public var extensionProtocol: Int?
+    @LossyOptional public var pluginProtocol: Int?
 
     public init(persona: String? = nil, extensionProtocol: Int? = nil, pluginProtocol: Int? = nil) {
-        self.persona = persona
-        self.extensionProtocol = extensionProtocol
-        self.pluginProtocol = pluginProtocol
+        self._persona = LossyOptional(wrappedValue: persona)
+        self._extensionProtocol = LossyOptional(wrappedValue: extensionProtocol)
+        self._pluginProtocol = LossyOptional(wrappedValue: pluginProtocol)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -542,139 +383,87 @@ public nonisolated struct ExtensionEngines: Codable, Hashable, Sendable {
         case extensionProtocol = "extension_protocol"
         case pluginProtocol = "plugin_protocol"
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.persona = try? c.decodeIfPresent(String.self, forKey: .persona)
-        self.extensionProtocol = try? c.decodeIfPresent(Int.self, forKey: .extensionProtocol)
-        self.pluginProtocol = try? c.decodeIfPresent(Int.self, forKey: .pluginProtocol)
-    }
 }
 
-public nonisolated struct ExtensionRuntime: Codable, Hashable, Sendable {
+public struct ExtensionRuntime: Codable, Hashable, Sendable {
     /// Default process preserves executable packages. deno requires a self-contained source bundle and verified
     /// independent Linux isolation.
-    public var mode: String?
-    public var source: ExtensionSourceRuntime?
-    public var command: JSONValue?
-    public var args: [String]?
-    public var env: [String: String]?
-    public var rpc: String?
-    public var http: Bool?
-    public var resources: ExtensionResources?
+    @LossyOptional public var mode: String?
+    @LossyOptional public var source: ExtensionSourceRuntime?
+    @LossyOptional public var command: JSONValue?
+    @LossyOptional public var args: [String]?
+    @LossyOptional public var env: [String: String]?
+    @LossyOptional public var rpc: String?
+    @LossyOptional public var http: Bool?
+    @LossyOptional public var resources: ExtensionResources?
 
     public init(mode: String? = nil, source: ExtensionSourceRuntime? = nil, command: JSONValue? = nil, args: [String]? = nil, env: [String: String]? = nil, rpc: String? = nil, http: Bool? = nil, resources: ExtensionResources? = nil) {
-        self.mode = mode
-        self.source = source
-        self.command = command
-        self.args = args
-        self.env = env
-        self.rpc = rpc
-        self.http = http
-        self.resources = resources
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case mode
-        case source
-        case command
-        case args
-        case env
-        case rpc
-        case http
-        case resources
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.mode = try? c.decodeIfPresent(String.self, forKey: .mode)
-        self.source = try? c.decodeIfPresent(ExtensionSourceRuntime.self, forKey: .source)
-        self.command = try? c.decodeIfPresent(JSONValue.self, forKey: .command)
-        self.args = try? c.decodeIfPresent([String].self, forKey: .args)
-        self.env = try? c.decodeIfPresent([String: String].self, forKey: .env)
-        self.rpc = try? c.decodeIfPresent(String.self, forKey: .rpc)
-        self.http = try? c.decodeIfPresent(Bool.self, forKey: .http)
-        self.resources = try? c.decodeIfPresent(ExtensionResources.self, forKey: .resources)
+        self._mode = LossyOptional(wrappedValue: mode)
+        self._source = LossyOptional(wrappedValue: source)
+        self._command = LossyOptional(wrappedValue: command)
+        self._args = LossyOptional(wrappedValue: args)
+        self._env = LossyOptional(wrappedValue: env)
+        self._rpc = LossyOptional(wrappedValue: rpc)
+        self._http = LossyOptional(wrappedValue: http)
+        self._resources = LossyOptional(wrappedValue: resources)
     }
 }
 
 /// entry is offline build input only; bundle is the signed self-contained artifact, verified again on each start. No
 /// runtime dependency resolution.
-public nonisolated struct ExtensionSourceRuntime: Codable, Hashable, Sendable {
-    public var entry: String
-    public var bundle: String
-    public var sha256: String
+public struct ExtensionSourceRuntime: Codable, Hashable, Sendable {
+    @DefaultEmpty public var entry: String
+    @DefaultEmpty public var bundle: String
+    @DefaultEmpty public var sha256: String
 
     public init(entry: String = "", bundle: String = "", sha256: String = "") {
-        self.entry = entry
-        self.bundle = bundle
-        self.sha256 = sha256
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case entry
-        case bundle
-        case sha256
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.entry = (try? c.decodeIfPresent(String.self, forKey: .entry)) ?? ""
-        self.bundle = (try? c.decodeIfPresent(String.self, forKey: .bundle)) ?? ""
-        self.sha256 = (try? c.decodeIfPresent(String.self, forKey: .sha256)) ?? ""
+        self._entry = DefaultEmpty(wrappedValue: entry)
+        self._bundle = DefaultEmpty(wrappedValue: bundle)
+        self._sha256 = DefaultEmpty(wrappedValue: sha256)
     }
 }
 
 /// The most a program may use when the hub runs it in a sandbox (docs/extensions/extensions.md "Sandbox"): memory in
 /// MB, CPU in percent of one core. Unset: 1024 MB, 100%.
-public nonisolated struct ExtensionResources: Codable, Hashable, Sendable {
-    public var memoryMb: Int?
-    public var cpuPercent: Int?
+public struct ExtensionResources: Codable, Hashable, Sendable {
+    @LossyOptional public var memoryMb: Int?
+    @LossyOptional public var cpuPercent: Int?
 
     public init(memoryMb: Int? = nil, cpuPercent: Int? = nil) {
-        self.memoryMb = memoryMb
-        self.cpuPercent = cpuPercent
+        self._memoryMb = LossyOptional(wrappedValue: memoryMb)
+        self._cpuPercent = LossyOptional(wrappedValue: cpuPercent)
     }
 
     enum CodingKeys: String, CodingKey {
         case memoryMb = "memory_mb"
         case cpuPercent = "cpu_percent"
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.memoryMb = try? c.decodeIfPresent(Int.self, forKey: .memoryMb)
-        self.cpuPercent = try? c.decodeIfPresent(Int.self, forKey: .cpuPercent)
-    }
 }
-
-/// A path in the package, or one per platform ({"linux-amd64": "bin/x"}).
-public typealias ExtensionCommand = JSONValue
 
 /// The extension's program on computers (docs/extensions/extensions.md "Programs running on computers"): one per
 /// platform (darwin-* / linux-*), on the machines picked in the configuration field `machines` (an array of format
 /// machine, x-os the programs' systems).
-public nonisolated struct ExtensionNodeRuntime: Codable, Hashable, Sendable {
-    public var command: JSONValue
-    public var args: [String]?
-    public var env: [String: String]?
-    public var machines: String
-    public var rpc: String?
-    public var http: Bool?
-    public var keepRunning: String?
-    public var secrets: [String]?
-    public var permissions: ExtensionNodePermissions?
+public struct ExtensionNodeRuntime: Codable, Hashable, Sendable {
+    @LossyDefault public var command: JSONValue
+    @LossyOptional public var args: [String]?
+    @LossyOptional public var env: [String: String]?
+    @DefaultEmpty public var machines: String
+    @LossyOptional public var rpc: String?
+    @LossyOptional public var http: Bool?
+    @LossyOptional public var keepRunning: String?
+    @LossyOptional public var secrets: [String]?
+    @LossyOptional public var permissions: ExtensionNodePermissions?
 
     public init(command: JSONValue = .null, args: [String]? = nil, env: [String: String]? = nil, machines: String = "", rpc: String? = nil, http: Bool? = nil, keepRunning: String? = nil, secrets: [String]? = nil, permissions: ExtensionNodePermissions? = nil) {
-        self.command = command
-        self.args = args
-        self.env = env
-        self.machines = machines
-        self.rpc = rpc
-        self.http = http
-        self.keepRunning = keepRunning
-        self.secrets = secrets
-        self.permissions = permissions
+        self._command = LossyDefault(wrappedValue: command)
+        self._args = LossyOptional(wrappedValue: args)
+        self._env = LossyOptional(wrappedValue: env)
+        self._machines = DefaultEmpty(wrappedValue: machines)
+        self._rpc = LossyOptional(wrappedValue: rpc)
+        self._http = LossyOptional(wrappedValue: http)
+        self._keepRunning = LossyOptional(wrappedValue: keepRunning)
+        self._secrets = LossyOptional(wrappedValue: secrets)
+        self._permissions = LossyOptional(wrappedValue: permissions)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -688,32 +477,19 @@ public nonisolated struct ExtensionNodeRuntime: Codable, Hashable, Sendable {
         case secrets
         case permissions
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.command = (try? c.decodeIfPresent(JSONValue.self, forKey: .command)) ?? .null
-        self.args = try? c.decodeIfPresent([String].self, forKey: .args)
-        self.env = try? c.decodeIfPresent([String: String].self, forKey: .env)
-        self.machines = (try? c.decodeIfPresent(String.self, forKey: .machines)) ?? ""
-        self.rpc = try? c.decodeIfPresent(String.self, forKey: .rpc)
-        self.http = try? c.decodeIfPresent(Bool.self, forKey: .http)
-        self.keepRunning = try? c.decodeIfPresent(String.self, forKey: .keepRunning)
-        self.secrets = try? c.decodeIfPresent([String].self, forKey: .secrets)
-        self.permissions = try? c.decodeIfPresent(ExtensionNodePermissions.self, forKey: .permissions)
-    }
 }
 
 /// What the program on computers asks for there: hosts it reaches, files outside its data directory, or macOS's
 /// privacy permissions.
-public nonisolated struct ExtensionNodePermissions: Codable, Hashable, Sendable {
-    public var network: [String]?
-    public var files: Bool?
-    public var macosPrivacy: Bool?
+public struct ExtensionNodePermissions: Codable, Hashable, Sendable {
+    @LossyOptional public var network: [String]?
+    @LossyOptional public var files: Bool?
+    @LossyOptional public var macosPrivacy: Bool?
 
     public init(network: [String]? = nil, files: Bool? = nil, macosPrivacy: Bool? = nil) {
-        self.network = network
-        self.files = files
-        self.macosPrivacy = macosPrivacy
+        self._network = LossyOptional(wrappedValue: network)
+        self._files = LossyOptional(wrappedValue: files)
+        self._macosPrivacy = LossyOptional(wrappedValue: macosPrivacy)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -721,93 +497,54 @@ public nonisolated struct ExtensionNodePermissions: Codable, Hashable, Sendable 
         case files
         case macosPrivacy = "macos_privacy"
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.network = try? c.decodeIfPresent([String].self, forKey: .network)
-        self.files = try? c.decodeIfPresent(Bool.self, forKey: .files)
-        self.macosPrivacy = try? c.decodeIfPresent(Bool.self, forKey: .macosPrivacy)
-    }
 }
 
-public nonisolated struct ExtensionSecretSpec: Codable, Hashable, Sendable {
-    public var name: String
-    public var title: String
-    public var description: String?
+public struct ExtensionSecretSpec: Codable, Hashable, Sendable {
+    @DefaultEmpty public var name: String
+    @DefaultEmpty public var title: String
+    @LossyOptional public var description: String?
     /// Optional settings section, using the same vocabulary as configuration fields. An empty string is equivalent to
     /// omission.
-    public var section: String?
-    public var required: Bool?
+    @LossyOptional public var section: String?
+    @LossyOptional public var required: Bool?
     /// last4: once set, the settings show its last four characters.
-    public var hint: JSONValue?
+    @LossyOptional public var hint: JSONValue?
 
     public init(name: String = "", title: String = "", description: String? = nil, section: String? = nil, required: Bool? = nil, hint: JSONValue? = nil) {
-        self.name = name
-        self.title = title
-        self.description = description
-        self.section = section
-        self.required = required
-        self.hint = hint
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case name
-        case title
-        case description
-        case section
-        case required
-        case hint
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
-        self.description = try? c.decodeIfPresent(String.self, forKey: .description)
-        self.section = try? c.decodeIfPresent(String.self, forKey: .section)
-        self.required = try? c.decodeIfPresent(Bool.self, forKey: .required)
-        self.hint = try? c.decodeIfPresent(JSONValue.self, forKey: .hint)
+        self._name = DefaultEmpty(wrappedValue: name)
+        self._title = DefaultEmpty(wrappedValue: title)
+        self._description = LossyOptional(wrappedValue: description)
+        self._section = LossyOptional(wrappedValue: section)
+        self._required = LossyOptional(wrappedValue: required)
+        self._hint = LossyOptional(wrappedValue: hint)
     }
 }
 
 /// Plain-text instructions for setting up the extension, in the order its author declares.
-public nonisolated struct ExtensionSetupGuideSpec: Codable, Hashable, Sendable {
-    public var title: String
-    public var summary: String?
-    public var steps: [ExtensionSetupGuideStep]
+public struct ExtensionSetupGuideSpec: Codable, Hashable, Sendable {
+    @DefaultEmpty public var title: String
+    @LossyOptional public var summary: String?
+    @DefaultEmpty public var steps: [ExtensionSetupGuideStep]
 
     public init(title: String = "", summary: String? = nil, steps: [ExtensionSetupGuideStep] = []) {
-        self.title = title
-        self.summary = summary
-        self.steps = steps
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case title
-        case summary
-        case steps
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
-        self.summary = try? c.decodeIfPresent(String.self, forKey: .summary)
-        self.steps = (try? c.decodeIfPresent([ExtensionSetupGuideStep].self, forKey: .steps)) ?? []
+        self._title = DefaultEmpty(wrappedValue: title)
+        self._summary = LossyOptional(wrappedValue: summary)
+        self._steps = DefaultEmpty(wrappedValue: steps)
     }
 }
 
-public nonisolated struct ExtensionSetupGuideStep: Codable, Hashable, Sendable {
-    public var title: String
-    public var description: String?
+public struct ExtensionSetupGuideStep: Codable, Hashable, Sendable {
+    @DefaultEmpty public var title: String
+    @LossyOptional public var description: String?
     /// An absolute HTTPS link with a host and no credentials, whitespace, or backslashes.
-    public var url: String?
-    public var linkLabel: String?
+    @LossyOptional public var url: String?
+    @LossyOptional public var linkLabel: String?
 
     public init(title: String = "", description: String? = nil, url: String? = nil, linkLabel: String? = nil) {
-        self.title = title
-        self.description = description
-        self.url = url
-        self.linkLabel = linkLabel
+        self._title = DefaultEmpty(wrappedValue: title)
+        self._description = LossyOptional(wrappedValue: description)
+        self._url = LossyOptional(wrappedValue: url)
+        self._linkLabel = LossyOptional(wrappedValue: linkLabel)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -816,66 +553,58 @@ public nonisolated struct ExtensionSetupGuideStep: Codable, Hashable, Sendable {
         case url
         case linkLabel = "link_label"
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
-        self.description = try? c.decodeIfPresent(String.self, forKey: .description)
-        self.url = try? c.decodeIfPresent(String.self, forKey: .url)
-        self.linkLabel = try? c.decodeIfPresent(String.self, forKey: .linkLabel)
-    }
 }
 
 /// A closed vocabulary: a permission the hub does not know fails the install.
-public nonisolated struct ExtensionPermissions: Codable, Hashable, Sendable {
-    public var browser: ExtensionBrowserPermission?
-    public var network: [String]?
+public struct ExtensionPermissions: Codable, Hashable, Sendable {
+    @LossyOptional public var browser: ExtensionBrowserPermission?
+    @LossyOptional public var network: [String]?
     /// The old way: the hub's full token. With hub scopes, the scopes win.
-    public var hubApi: Bool?
+    @LossyOptional public var hubApi: Bool?
     /// The scopes of the hub's API it calls: its token opens their routes only.
-    public var hub: [String]?
-    public var launcherKeys: Bool?
+    @LossyOptional public var hub: [String]?
+    @LossyOptional public var launcherKeys: Bool?
     /// It asks the hub for the GitHub token of a computer's gh login (the one the user picks for the GitHub
     /// connector), held in its memory only.
-    public var ghLogin: Bool?
+    @LossyOptional public var ghLogin: Bool?
     /// It reads the account list of the account-pool gateways in the hub's usage sources (usage.gateway_accounts):
     /// accounts, status and quota windows, never a key.
-    public var usageGateways: Bool?
+    @LossyOptional public var usageGateways: Bool?
     /// Its program is an agent runtime that connects to this machine's node; in a sandbox it gets a socket in its run
     /// directory (PERSONA_RUNTIME_SOCKET) that leads to the node's runtime.sock only. Needs runtime.
-    public var agentRuntimes: Bool?
+    @LossyOptional public var agentRuntimes: Bool?
     /// The routine sends its local date and language to this extension and may include its facts and report sections
     /// in the briefing.
-    public var routineFacts: Bool?
+    @LossyOptional public var routineFacts: Bool?
     /// The manager asks this extension over its local HTTP socket to stream decoded meeting audio into the meeting
     /// recording capture port, and supplies per-meeting endpoints when requested. Needed by
     /// contributes.meeting_audio.
-    public var meetingAudio: Bool?
+    @LossyOptional public var meetingAudio: Bool?
     /// It receives the error and crash reports of the hub and the user's devices, scrubbed (no message text, tokens,
     /// user names, machine names or IP addresses). Needed by contributes.error_reports.
-    public var errorReports: Bool?
-    public var storage: ExtensionStoragePermission?
-    public var secrets: ExtensionSecretsPermission?
+    @LossyOptional public var errorReports: Bool?
+    @LossyOptional public var storage: ExtensionStoragePermission?
+    @LossyOptional public var secrets: ExtensionSecretsPermission?
     /// It is handed the authorization links the user's Agents stop at (only links its contributes.auth_relay names,
     /// printed by the Agent's own command) to complete them with the account it is signed in with. Needed by
     /// contributes.auth_relay.
-    public var authRelay: Bool?
+    @LossyOptional public var authRelay: Bool?
 
     public init(browser: ExtensionBrowserPermission? = nil, network: [String]? = nil, hubApi: Bool? = nil, hub: [String]? = nil, launcherKeys: Bool? = nil, ghLogin: Bool? = nil, usageGateways: Bool? = nil, agentRuntimes: Bool? = nil, routineFacts: Bool? = nil, meetingAudio: Bool? = nil, errorReports: Bool? = nil, storage: ExtensionStoragePermission? = nil, secrets: ExtensionSecretsPermission? = nil, authRelay: Bool? = nil) {
-        self.browser = browser
-        self.network = network
-        self.hubApi = hubApi
-        self.hub = hub
-        self.launcherKeys = launcherKeys
-        self.ghLogin = ghLogin
-        self.usageGateways = usageGateways
-        self.agentRuntimes = agentRuntimes
-        self.routineFacts = routineFacts
-        self.meetingAudio = meetingAudio
-        self.errorReports = errorReports
-        self.storage = storage
-        self.secrets = secrets
-        self.authRelay = authRelay
+        self._browser = LossyOptional(wrappedValue: browser)
+        self._network = LossyOptional(wrappedValue: network)
+        self._hubApi = LossyOptional(wrappedValue: hubApi)
+        self._hub = LossyOptional(wrappedValue: hub)
+        self._launcherKeys = LossyOptional(wrappedValue: launcherKeys)
+        self._ghLogin = LossyOptional(wrappedValue: ghLogin)
+        self._usageGateways = LossyOptional(wrappedValue: usageGateways)
+        self._agentRuntimes = LossyOptional(wrappedValue: agentRuntimes)
+        self._routineFacts = LossyOptional(wrappedValue: routineFacts)
+        self._meetingAudio = LossyOptional(wrappedValue: meetingAudio)
+        self._errorReports = LossyOptional(wrappedValue: errorReports)
+        self._storage = LossyOptional(wrappedValue: storage)
+        self._secrets = LossyOptional(wrappedValue: secrets)
+        self._authRelay = LossyOptional(wrappedValue: authRelay)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -894,62 +623,26 @@ public nonisolated struct ExtensionPermissions: Codable, Hashable, Sendable {
         case secrets
         case authRelay = "auth_relay"
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.browser = try? c.decodeIfPresent(ExtensionBrowserPermission.self, forKey: .browser)
-        self.network = try? c.decodeIfPresent([String].self, forKey: .network)
-        self.hubApi = try? c.decodeIfPresent(Bool.self, forKey: .hubApi)
-        self.hub = try? c.decodeIfPresent([String].self, forKey: .hub)
-        self.launcherKeys = try? c.decodeIfPresent(Bool.self, forKey: .launcherKeys)
-        self.ghLogin = try? c.decodeIfPresent(Bool.self, forKey: .ghLogin)
-        self.usageGateways = try? c.decodeIfPresent(Bool.self, forKey: .usageGateways)
-        self.agentRuntimes = try? c.decodeIfPresent(Bool.self, forKey: .agentRuntimes)
-        self.routineFacts = try? c.decodeIfPresent(Bool.self, forKey: .routineFacts)
-        self.meetingAudio = try? c.decodeIfPresent(Bool.self, forKey: .meetingAudio)
-        self.errorReports = try? c.decodeIfPresent(Bool.self, forKey: .errorReports)
-        self.storage = try? c.decodeIfPresent(ExtensionStoragePermission.self, forKey: .storage)
-        self.secrets = try? c.decodeIfPresent(ExtensionSecretsPermission.self, forKey: .secrets)
-        self.authRelay = try? c.decodeIfPresent(Bool.self, forKey: .authRelay)
-    }
 }
 
 /// Sites the extension may open with browser.run. Exact HTTPS origins only: no user information, path, query,
 /// fragment or host wildcard. Hubs normalize the scheme and host to lowercase, drop a trailing slash and the default
 /// port 443. This does not grant network access to the extension's own program.
-public nonisolated struct ExtensionBrowserPermission: Codable, Hashable, Sendable {
-    public var sites: [String]
+public struct ExtensionBrowserPermission: Codable, Hashable, Sendable {
+    @DefaultEmpty public var sites: [String]
 
     public init(sites: [String] = []) {
-        self.sites = sites
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case sites
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.sites = (try? c.decodeIfPresent([String].self, forKey: .sites)) ?? []
+        self._sites = DefaultEmpty(wrappedValue: sites)
     }
 }
 
 /// Read, write and delete only these exact installation-owned secret names. No wildcards, user-supplied credentials
 /// or business storage access.
-public nonisolated struct ExtensionSecretsPermission: Codable, Hashable, Sendable {
-    public var keys: [String]
+public struct ExtensionSecretsPermission: Codable, Hashable, Sendable {
+    @DefaultEmpty public var keys: [String]
 
     public init(keys: [String] = []) {
-        self.keys = keys
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case keys
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.keys = (try? c.decodeIfPresent([String].self, forKey: .keys)) ?? []
+        self._keys = DefaultEmpty(wrappedValue: keys)
     }
 }
 
@@ -957,36 +650,19 @@ public nonisolated struct ExtensionSecretsPermission: Codable, Hashable, Sendabl
 /// collections and, separately, logical KV keys or literal prefixes ending in *. No filesystem, SQL, hub or network
 /// access. CAS and transactions use existing RPC limits and host quotas. Queue and blob methods additionally require
 /// their flags; records never imply KV access.
-public nonisolated struct ExtensionStoragePermission: Codable, Hashable, Sendable {
-    public var keys: [String]?
-    public var patterns: [String]?
-    public var records: [String]?
-    public var queues: Bool?
-    public var blobs: Bool?
+public struct ExtensionStoragePermission: Codable, Hashable, Sendable {
+    @LossyOptional public var keys: [String]?
+    @LossyOptional public var patterns: [String]?
+    @LossyOptional public var records: [String]?
+    @LossyOptional public var queues: Bool?
+    @LossyOptional public var blobs: Bool?
 
     public init(keys: [String]? = nil, patterns: [String]? = nil, records: [String]? = nil, queues: Bool? = nil, blobs: Bool? = nil) {
-        self.keys = keys
-        self.patterns = patterns
-        self.records = records
-        self.queues = queues
-        self.blobs = blobs
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case keys
-        case patterns
-        case records
-        case queues
-        case blobs
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.keys = try? c.decodeIfPresent([String].self, forKey: .keys)
-        self.patterns = try? c.decodeIfPresent([String].self, forKey: .patterns)
-        self.records = try? c.decodeIfPresent([String].self, forKey: .records)
-        self.queues = try? c.decodeIfPresent(Bool.self, forKey: .queues)
-        self.blobs = try? c.decodeIfPresent(Bool.self, forKey: .blobs)
+        self._keys = LossyOptional(wrappedValue: keys)
+        self._patterns = LossyOptional(wrappedValue: patterns)
+        self._records = LossyOptional(wrappedValue: records)
+        self._queues = LossyOptional(wrappedValue: queues)
+        self._blobs = LossyOptional(wrappedValue: blobs)
     }
 }
 
@@ -1270,56 +946,37 @@ public nonisolated struct ExtensionContributes: Codable, Hashable, Sendable {
 /// skills. With source data (docs "Assistant content from the data directory"): a directory of the extension's data
 /// directory whose subdirectories with a SKILL.md are skills its program writes (Markdown files only, 256 KB and 32
 /// skills per extension).
-public nonisolated struct ExtensionSkillItem: Codable, Hashable, Sendable {
-    public var id: String
+public struct ExtensionSkillItem: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
     /// What the extension's contributions list calls it; the id when absent.
-    public var title: String?
+    @LossyOptional public var title: String?
     /// The directory, relative to the package (or to the data directory with source data).
-    public var dir: String
-    public var source: String?
+    @DefaultEmpty public var dir: String
+    @LossyOptional public var source: String?
     /// Programs the skill runs, by name (docs "Programs in a skill", #16265): each one package path per
     /// darwin-<arch>, linux-<arch> or windows-<arch>. The assistant's computer gets only its own platform's, at
     /// bin/<name> in the skill (bin/<name>.exe on Windows). At most 2; not with source data. Hubs before them refuse
     /// the manifest.
-    public var programs: [String: [String: String]]?
+    @LossyOptional public var programs: [String: [String: String]]?
     /// The Agents Persona starts on every computer get the skill too, in their plugin beside the built-in skills
     /// (docs "Skills for Agents on every computer", #16265); without it, only the assistant does. Part of what the
     /// owner agrees to. Takes effect only for a package from the official market or one under extension dev. Not with
     /// source data. Hubs before it refuse the manifest.
-    public var agents: Bool?
+    @LossyOptional public var agents: Bool?
 
     public init(id: String = "", title: String? = nil, dir: String = "", source: String? = nil, programs: [String: [String: String]]? = nil, agents: Bool? = nil) {
-        self.id = id
-        self.title = title
-        self.dir = dir
-        self.source = source
-        self.programs = programs
-        self.agents = agents
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case title
-        case dir
-        case source
-        case programs
-        case agents
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.title = try? c.decodeIfPresent(String.self, forKey: .title)
-        self.dir = (try? c.decodeIfPresent(String.self, forKey: .dir)) ?? ""
-        self.source = try? c.decodeIfPresent(String.self, forKey: .source)
-        self.programs = try? c.decodeIfPresent([String: [String: String]].self, forKey: .programs)
-        self.agents = try? c.decodeIfPresent(Bool.self, forKey: .agents)
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._title = LossyOptional(wrappedValue: title)
+        self._dir = DefaultEmpty(wrappedValue: dir)
+        self._source = LossyOptional(wrappedValue: source)
+        self._programs = LossyOptional(wrappedValue: programs)
+        self._agents = LossyOptional(wrappedValue: agents)
     }
 }
 
 /// Identifies one web_shells contribution within its extension.
 /// It encodes as the bare string.
-public nonisolated struct ExtensionWebShellID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
+public nonisolated struct ExtensionWebShellID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible, LossyDefaultValue {
     public let rawValue: String
 
     public init(rawValue: String) {
@@ -1340,46 +997,33 @@ public nonisolated struct ExtensionWebShellID: RawRepresentable, Codable, Hashab
         var c = encoder.singleValueContainer()
         try c.encode(rawValue)
     }
+
+    public static var lossyDefault: Self { Self("") }
 }
 
 /// A static Web/Desktop frontend bundle (docs "Web shells", #15396): a package directory containing index.html and
 /// static assets, served on the hub origin only when the user explicitly selects it, with a guaranteed ?shell=builtin
 /// fallback.
-public nonisolated struct ExtensionWebShellItem: Codable, Hashable, Sendable {
-    public var id: ExtensionWebShellID
+public struct ExtensionWebShellItem: Codable, Hashable, Sendable {
+    @LossyDefault public var id: ExtensionWebShellID
     /// Display name shown in Settings › Appearance.
-    public var name: String
+    @DefaultEmpty public var name: String
     /// Short summary of the layout or workflow this shell provides.
-    public var description: String?
+    @LossyOptional public var description: String?
     /// Directory inside the package containing index.html and static assets.
-    public var dir: String
+    @DefaultEmpty public var dir: String
 
     public init(id: ExtensionWebShellID = ExtensionWebShellID(""), name: String = "", description: String? = nil, dir: String = "") {
-        self.id = id
-        self.name = name
-        self.description = description
-        self.dir = dir
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case name
-        case description
-        case dir
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(ExtensionWebShellID.self, forKey: .id)) ?? ExtensionWebShellID("")
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        self.description = try? c.decodeIfPresent(String.self, forKey: .description)
-        self.dir = (try? c.decodeIfPresent(String.self, forKey: .dir)) ?? ""
+        self._id = LossyDefault(wrappedValue: id)
+        self._name = DefaultEmpty(wrappedValue: name)
+        self._description = LossyOptional(wrappedValue: description)
+        self._dir = DefaultEmpty(wrappedValue: dir)
     }
 }
 
 /// Identifies one web_surfaces contribution within its extension.
 /// It encodes as the bare string.
-public nonisolated struct ExtensionWebSurfaceID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
+public nonisolated struct ExtensionWebSurfaceID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible, LossyDefaultValue {
     public let rawValue: String
 
     public init(rawValue: String) {
@@ -1400,36 +1044,23 @@ public nonisolated struct ExtensionWebSurfaceID: RawRepresentable, Codable, Hash
         var c = encoder.singleValueContainer()
         try c.encode(rawValue)
     }
+
+    public static var lossyDefault: Self { Self("") }
 }
 
 /// A read-only Web surface for the credential-free HTML runtime. Settings v2 must be enabled on the owning manager.
-public nonisolated struct ExtensionWebSurfaceItem: Codable, Hashable, Sendable {
-    public var id: ExtensionWebSurfaceID
-    public var name: String
-    public var description: String?
+public struct ExtensionWebSurfaceItem: Codable, Hashable, Sendable {
+    @LossyDefault public var id: ExtensionWebSurfaceID
+    @DefaultEmpty public var name: String
+    @LossyOptional public var description: String?
     /// A package-relative directory of local files, including index.html.
-    public var dir: String
+    @DefaultEmpty public var dir: String
 
     public init(id: ExtensionWebSurfaceID = ExtensionWebSurfaceID(""), name: String = "", description: String? = nil, dir: String = "") {
-        self.id = id
-        self.name = name
-        self.description = description
-        self.dir = dir
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case name
-        case description
-        case dir
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(ExtensionWebSurfaceID.self, forKey: .id)) ?? ExtensionWebSurfaceID("")
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        self.description = try? c.decodeIfPresent(String.self, forKey: .description)
-        self.dir = (try? c.decodeIfPresent(String.self, forKey: .dir)) ?? ""
+        self._id = LossyDefault(wrappedValue: id)
+        self._name = DefaultEmpty(wrappedValue: name)
+        self._description = LossyOptional(wrappedValue: description)
+        self._dir = DefaultEmpty(wrappedValue: dir)
     }
 }
 
@@ -1454,32 +1085,32 @@ public nonisolated enum ExtensionPromptKind {
 /// CLAUDE.md), quick (a template the apps offer in the message box), project_context (a directory of the data
 /// directory whose <project slug>.md files go into a new Agent's project background) or inbox_context (a .md of the
 /// data directory added to the Inbox's triage and draft prompts).
-public nonisolated struct ExtensionPromptItem: Codable, Hashable, Sendable {
-    public var id: String
-    public var kind: String
-    public var source: String?
+public struct ExtensionPromptItem: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
+    @DefaultEmpty public var kind: String
+    @LossyOptional public var source: String?
     /// instructions: the .md file (with source data: at most 6 KB, adopted at most once a day); inbox_context: the
     /// .md file (1 KB used).
-    public var file: String?
+    @LossyOptional public var file: String?
     /// project_context: the directory of <project slug>.md files (1.5 KB of each used).
-    public var dir: String?
+    @LossyOptional public var dir: String?
     /// inbox_context: a text file of sentences, one a line, a draft must not repeat word for word (64 KB used); only
     /// checked, never in a prompt.
-    public var neverQuote: String?
+    @LossyOptional public var neverQuote: String?
     /// quick: what the apps show.
-    public var title: String?
+    @LossyOptional public var title: String?
     /// quick: what goes into the message box.
-    public var text: String?
+    @LossyOptional public var text: String?
 
     public init(id: String = "", kind: String = "", source: String? = nil, file: String? = nil, dir: String? = nil, neverQuote: String? = nil, title: String? = nil, text: String? = nil) {
-        self.id = id
-        self.kind = kind
-        self.source = source
-        self.file = file
-        self.dir = dir
-        self.neverQuote = neverQuote
-        self.title = title
-        self.text = text
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._kind = DefaultEmpty(wrappedValue: kind)
+        self._source = LossyOptional(wrappedValue: source)
+        self._file = LossyOptional(wrappedValue: file)
+        self._dir = LossyOptional(wrappedValue: dir)
+        self._neverQuote = LossyOptional(wrappedValue: neverQuote)
+        self._title = LossyOptional(wrappedValue: title)
+        self._text = LossyOptional(wrappedValue: text)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -1492,108 +1123,64 @@ public nonisolated struct ExtensionPromptItem: Codable, Hashable, Sendable {
         case title
         case text
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.kind = (try? c.decodeIfPresent(String.self, forKey: .kind)) ?? ""
-        self.source = try? c.decodeIfPresent(String.self, forKey: .source)
-        self.file = try? c.decodeIfPresent(String.self, forKey: .file)
-        self.dir = try? c.decodeIfPresent(String.self, forKey: .dir)
-        self.neverQuote = try? c.decodeIfPresent(String.self, forKey: .neverQuote)
-        self.title = try? c.decodeIfPresent(String.self, forKey: .title)
-        self.text = try? c.decodeIfPresent(String.self, forKey: .text)
-    }
 }
 
 /// A scheme's role colors, #RRGGBB: accent (required), positive, caution, danger, ai.
-public nonisolated struct ExtensionThemeColors: Codable, Hashable, Sendable {
-    public var accent: String
-    public var positive: String?
-    public var caution: String?
-    public var danger: String?
-    public var ai: String?
+public struct ExtensionThemeColors: Codable, Hashable, Sendable, LossyDefaultValue {
+    @DefaultEmpty public var accent: String
+    @LossyOptional public var positive: String?
+    @LossyOptional public var caution: String?
+    @LossyOptional public var danger: String?
+    @LossyOptional public var ai: String?
 
     public init(accent: String = "", positive: String? = nil, caution: String? = nil, danger: String? = nil, ai: String? = nil) {
-        self.accent = accent
-        self.positive = positive
-        self.caution = caution
-        self.danger = danger
-        self.ai = ai
+        self._accent = DefaultEmpty(wrappedValue: accent)
+        self._positive = LossyOptional(wrappedValue: positive)
+        self._caution = LossyOptional(wrappedValue: caution)
+        self._danger = LossyOptional(wrappedValue: danger)
+        self._ai = LossyOptional(wrappedValue: ai)
     }
 
-    enum CodingKeys: String, CodingKey {
-        case accent
-        case positive
-        case caution
-        case danger
-        case ai
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.accent = (try? c.decodeIfPresent(String.self, forKey: .accent)) ?? ""
-        self.positive = try? c.decodeIfPresent(String.self, forKey: .positive)
-        self.caution = try? c.decodeIfPresent(String.self, forKey: .caution)
-        self.danger = try? c.decodeIfPresent(String.self, forKey: .danger)
-        self.ai = try? c.decodeIfPresent(String.self, forKey: .ai)
-    }
+    public static var lossyDefault: Self { Self() }
 }
 
 /// A theme with role colors for light and dark. Themes declaring static content tokens are offered only in Settings
 /// v2.
-public nonisolated struct ExtensionThemeItem: Codable, Hashable, Sendable {
-    public var id: String
-    public var name: String
-    public var light: ExtensionThemeColors
-    public var dark: ExtensionThemeColors
-    public var tokens: ExtensionThemeTokens?
+public struct ExtensionThemeItem: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
+    @DefaultEmpty public var name: String
+    @LossyDefault public var light: ExtensionThemeColors
+    @LossyDefault public var dark: ExtensionThemeColors
+    @LossyOptional public var tokens: ExtensionThemeTokens?
 
     public init(id: String = "", name: String = "", light: ExtensionThemeColors = ExtensionThemeColors(), dark: ExtensionThemeColors = ExtensionThemeColors(), tokens: ExtensionThemeTokens? = nil) {
-        self.id = id
-        self.name = name
-        self.light = light
-        self.dark = dark
-        self.tokens = tokens
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case name
-        case light
-        case dark
-        case tokens
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        self.light = (try? c.decodeIfPresent(ExtensionThemeColors.self, forKey: .light)) ?? ExtensionThemeColors()
-        self.dark = (try? c.decodeIfPresent(ExtensionThemeColors.self, forKey: .dark)) ?? ExtensionThemeColors()
-        self.tokens = try? c.decodeIfPresent(ExtensionThemeTokens.self, forKey: .tokens)
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._name = DefaultEmpty(wrappedValue: name)
+        self._light = LossyDefault(wrappedValue: light)
+        self._dark = LossyDefault(wrappedValue: dark)
+        self._tokens = LossyOptional(wrappedValue: tokens)
     }
 }
 
 /// Settings v2 tokens for ordinary content and message bubbles. Persona owns the appearance and placement of approval
 /// cards, identity chrome, and recovery controls.
-public nonisolated struct ExtensionThemeTokens: Codable, Hashable, Sendable {
-    public var colors: ExtensionThemeTokenColors?
-    public var radii: ExtensionThemeTokenRadii?
-    public var shadow: String?
-    public var borderStrength: String?
-    public var density: String?
-    public var typography: String?
-    public var bubbleStyle: String?
+public struct ExtensionThemeTokens: Codable, Hashable, Sendable {
+    @LossyOptional public var colors: ExtensionThemeTokenColors?
+    @LossyOptional public var radii: ExtensionThemeTokenRadii?
+    @LossyOptional public var shadow: String?
+    @LossyOptional public var borderStrength: String?
+    @LossyOptional public var density: String?
+    @LossyOptional public var typography: String?
+    @LossyOptional public var bubbleStyle: String?
 
     public init(colors: ExtensionThemeTokenColors? = nil, radii: ExtensionThemeTokenRadii? = nil, shadow: String? = nil, borderStrength: String? = nil, density: String? = nil, typography: String? = nil, bubbleStyle: String? = nil) {
-        self.colors = colors
-        self.radii = radii
-        self.shadow = shadow
-        self.borderStrength = borderStrength
-        self.density = density
-        self.typography = typography
-        self.bubbleStyle = bubbleStyle
+        self._colors = LossyOptional(wrappedValue: colors)
+        self._radii = LossyOptional(wrappedValue: radii)
+        self._shadow = LossyOptional(wrappedValue: shadow)
+        self._borderStrength = LossyOptional(wrappedValue: borderStrength)
+        self._density = LossyOptional(wrappedValue: density)
+        self._typography = LossyOptional(wrappedValue: typography)
+        self._bubbleStyle = LossyOptional(wrappedValue: bubbleStyle)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -1605,72 +1192,41 @@ public nonisolated struct ExtensionThemeTokens: Codable, Hashable, Sendable {
         case typography
         case bubbleStyle = "bubble_style"
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.colors = try? c.decodeIfPresent(ExtensionThemeTokenColors.self, forKey: .colors)
-        self.radii = try? c.decodeIfPresent(ExtensionThemeTokenRadii.self, forKey: .radii)
-        self.shadow = try? c.decodeIfPresent(String.self, forKey: .shadow)
-        self.borderStrength = try? c.decodeIfPresent(String.self, forKey: .borderStrength)
-        self.density = try? c.decodeIfPresent(String.self, forKey: .density)
-        self.typography = try? c.decodeIfPresent(String.self, forKey: .typography)
-        self.bubbleStyle = try? c.decodeIfPresent(String.self, forKey: .bubbleStyle)
-    }
 }
 
-public nonisolated struct ExtensionThemeTokenColors: Codable, Hashable, Sendable {
-    public var light: ExtensionThemeTokenPalette
-    public var dark: ExtensionThemeTokenPalette
+public struct ExtensionThemeTokenColors: Codable, Hashable, Sendable {
+    @LossyDefault public var light: ExtensionThemeTokenPalette
+    @LossyDefault public var dark: ExtensionThemeTokenPalette
 
     public init(light: ExtensionThemeTokenPalette = ExtensionThemeTokenPalette(), dark: ExtensionThemeTokenPalette = ExtensionThemeTokenPalette()) {
-        self.light = light
-        self.dark = dark
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case light
-        case dark
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.light = (try? c.decodeIfPresent(ExtensionThemeTokenPalette.self, forKey: .light)) ?? ExtensionThemeTokenPalette()
-        self.dark = (try? c.decodeIfPresent(ExtensionThemeTokenPalette.self, forKey: .dark)) ?? ExtensionThemeTokenPalette()
+        self._light = LossyDefault(wrappedValue: light)
+        self._dark = LossyDefault(wrappedValue: dark)
     }
 }
 
-public nonisolated struct ExtensionThemeTokenPalette: Codable, Hashable, Sendable {
-    public var content: ExtensionThemeTextSurface
-    public var bubble: ExtensionThemeTextSurface?
+public struct ExtensionThemeTokenPalette: Codable, Hashable, Sendable, LossyDefaultValue {
+    @LossyDefault public var content: ExtensionThemeTextSurface
+    @LossyOptional public var bubble: ExtensionThemeTextSurface?
 
     public init(content: ExtensionThemeTextSurface = ExtensionThemeTextSurface(), bubble: ExtensionThemeTextSurface? = nil) {
-        self.content = content
-        self.bubble = bubble
+        self._content = LossyDefault(wrappedValue: content)
+        self._bubble = LossyOptional(wrappedValue: bubble)
     }
 
-    enum CodingKeys: String, CodingKey {
-        case content
-        case bubble
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.content = (try? c.decodeIfPresent(ExtensionThemeTextSurface.self, forKey: .content)) ?? ExtensionThemeTextSurface()
-        self.bubble = try? c.decodeIfPresent(ExtensionThemeTextSurface.self, forKey: .bubble)
-    }
+    public static var lossyDefault: Self { Self() }
 }
 
 /// An opaque surface and its text colors. The hub requires each text color to have at least 4.5:1 contrast against
 /// this surface.
-public nonisolated struct ExtensionThemeTextSurface: Codable, Hashable, Sendable {
-    public var surface: String
-    public var text: String
-    public var mutedText: String?
+public struct ExtensionThemeTextSurface: Codable, Hashable, Sendable, LossyDefaultValue {
+    @DefaultEmpty public var surface: String
+    @DefaultEmpty public var text: String
+    @LossyOptional public var mutedText: String?
 
     public init(surface: String = "", text: String = "", mutedText: String? = nil) {
-        self.surface = surface
-        self.text = text
-        self.mutedText = mutedText
+        self._surface = DefaultEmpty(wrappedValue: surface)
+        self._text = DefaultEmpty(wrappedValue: text)
+        self._mutedText = LossyOptional(wrappedValue: mutedText)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -1679,33 +1235,17 @@ public nonisolated struct ExtensionThemeTextSurface: Codable, Hashable, Sendable
         case mutedText = "muted_text"
     }
 
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.surface = (try? c.decodeIfPresent(String.self, forKey: .surface)) ?? ""
-        self.text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
-        self.mutedText = try? c.decodeIfPresent(String.self, forKey: .mutedText)
-    }
+    public static var lossyDefault: Self { Self() }
 }
 
 /// Panel and message-bubble corner radii in logical pixels.
-public nonisolated struct ExtensionThemeTokenRadii: Codable, Hashable, Sendable {
-    public var panel: Int
-    public var bubble: Int
+public struct ExtensionThemeTokenRadii: Codable, Hashable, Sendable {
+    @LossyDefault public var panel: Int
+    @LossyDefault public var bubble: Int
 
     public init(panel: Int = 0, bubble: Int = 0) {
-        self.panel = panel
-        self.bubble = bubble
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case panel
-        case bubble
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.panel = (try? c.decodeIfPresent(Int.self, forKey: .panel)) ?? 0
-        self.bubble = (try? c.decodeIfPresent(Int.self, forKey: .bubble)) ?? 0
+        self._panel = LossyDefault(wrappedValue: panel)
+        self._bubble = LossyDefault(wrappedValue: bubble)
     }
 }
 
@@ -1776,76 +1316,52 @@ public nonisolated struct ExtensionLookTexts: Codable, Hashable, Sendable {
 }
 
 /// The face on dark backgrounds; what it leaves out is the light one's.
-public nonisolated struct ExtensionLookAvatarDark: Codable, Hashable, Sendable {
+public struct ExtensionLookAvatarDark: Codable, Hashable, Sendable {
     /// Side in pixels → a square PNG of the package.
-    public var sizes: [String: String]?
+    @LossyOptional public var sizes: [String: String]?
     /// An SVG of the package (the hub cleans it).
-    public var svg: String?
+    @LossyOptional public var svg: String?
 
     public init(sizes: [String: String]? = nil, svg: String? = nil) {
-        self.sizes = sizes
-        self.svg = svg
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case sizes
-        case svg
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.sizes = try? c.decodeIfPresent([String: String].self, forKey: .sizes)
-        self.svg = try? c.decodeIfPresent(String.self, forKey: .svg)
+        self._sizes = LossyOptional(wrappedValue: sizes)
+        self._svg = LossyOptional(wrappedValue: svg)
     }
 }
 
 /// The face: square PNGs by their side in pixels (16 to 1024, at least one), an SVG, and the same for dark mode.
-public nonisolated struct ExtensionLookAvatar: Codable, Hashable, Sendable {
+public struct ExtensionLookAvatar: Codable, Hashable, Sendable, LossyDefaultValue {
     /// Side in pixels → a square PNG of the package.
-    public var sizes: [String: String]
+    @DefaultEmpty public var sizes: [String: String]
     /// An SVG of the package (the hub cleans it: no scripts, nothing from outside it).
-    public var svg: String?
+    @LossyOptional public var svg: String?
     /// The share of the circle what matters stays inside.
-    public var safe: Double?
-    public var dark: ExtensionLookAvatarDark?
+    @LossyOptional public var safe: Double?
+    @LossyOptional public var dark: ExtensionLookAvatarDark?
 
     public init(sizes: [String: String] = [:], svg: String? = nil, safe: Double? = nil, dark: ExtensionLookAvatarDark? = nil) {
-        self.sizes = sizes
-        self.svg = svg
-        self.safe = safe
-        self.dark = dark
+        self._sizes = DefaultEmpty(wrappedValue: sizes)
+        self._svg = LossyOptional(wrappedValue: svg)
+        self._safe = LossyOptional(wrappedValue: safe)
+        self._dark = LossyOptional(wrappedValue: dark)
     }
 
-    enum CodingKeys: String, CodingKey {
-        case sizes
-        case svg
-        case safe
-        case dark
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.sizes = (try? c.decodeIfPresent([String: String].self, forKey: .sizes)) ?? [:]
-        self.svg = try? c.decodeIfPresent(String.self, forKey: .svg)
-        self.safe = try? c.decodeIfPresent(Double.self, forKey: .safe)
-        self.dark = try? c.decodeIfPresent(ExtensionLookAvatarDark.self, forKey: .dark)
-    }
+    public static var lossyDefault: Self { Self() }
 }
 
 /// An appearance's colors, #RRGGBB (docs/apple/persona.md "Color scheme", the apps' PersonaPalette).
-public nonisolated struct ExtensionLookPalette: Codable, Hashable, Sendable {
-    public var primary: String?
-    public var secondary: String?
-    public var accent: String?
-    public var bubble: String?
-    public var bubbleText: String?
+public struct ExtensionLookPalette: Codable, Hashable, Sendable {
+    @LossyOptional public var primary: String?
+    @LossyOptional public var secondary: String?
+    @LossyOptional public var accent: String?
+    @LossyOptional public var bubble: String?
+    @LossyOptional public var bubbleText: String?
 
     public init(primary: String? = nil, secondary: String? = nil, accent: String? = nil, bubble: String? = nil, bubbleText: String? = nil) {
-        self.primary = primary
-        self.secondary = secondary
-        self.accent = accent
-        self.bubble = bubble
-        self.bubbleText = bubbleText
+        self._primary = LossyOptional(wrappedValue: primary)
+        self._secondary = LossyOptional(wrappedValue: secondary)
+        self._accent = LossyOptional(wrappedValue: accent)
+        self._bubble = LossyOptional(wrappedValue: bubble)
+        self._bubbleText = LossyOptional(wrappedValue: bubbleText)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -1855,74 +1371,45 @@ public nonisolated struct ExtensionLookPalette: Codable, Hashable, Sendable {
         case bubble
         case bubbleText = "bubble_text"
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.primary = try? c.decodeIfPresent(String.self, forKey: .primary)
-        self.secondary = try? c.decodeIfPresent(String.self, forKey: .secondary)
-        self.accent = try? c.decodeIfPresent(String.self, forKey: .accent)
-        self.bubble = try? c.decodeIfPresent(String.self, forKey: .bubble)
-        self.bubbleText = try? c.decodeIfPresent(String.self, forKey: .bubbleText)
-    }
 }
 
-public nonisolated struct ExtensionLookColors: Codable, Hashable, Sendable {
-    public var light: ExtensionLookPalette?
-    public var dark: ExtensionLookPalette?
+public struct ExtensionLookColors: Codable, Hashable, Sendable {
+    @LossyOptional public var light: ExtensionLookPalette?
+    @LossyOptional public var dark: ExtensionLookPalette?
 
     public init(light: ExtensionLookPalette? = nil, dark: ExtensionLookPalette? = nil) {
-        self.light = light
-        self.dark = dark
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case light
-        case dark
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.light = try? c.decodeIfPresent(ExtensionLookPalette.self, forKey: .light)
-        self.dark = try? c.decodeIfPresent(ExtensionLookPalette.self, forKey: .dark)
+        self._light = LossyOptional(wrappedValue: light)
+        self._dark = LossyOptional(wrappedValue: dark)
     }
 }
 
-public nonisolated struct ExtensionLookDotState: Codable, Hashable, Sendable {
+public struct ExtensionLookDotState: Codable, Hashable, Sendable, LossyDefaultValue {
     /// An APNG (or a still PNG) of the package.
-    public var file: String
-    public var fps: Double?
+    @DefaultEmpty public var file: String
+    @LossyOptional public var fps: Double?
 
     public init(file: String = "", fps: Double? = nil) {
-        self.file = file
-        self.fps = fps
+        self._file = DefaultEmpty(wrappedValue: file)
+        self._fps = LossyOptional(wrappedValue: fps)
     }
 
-    enum CodingKeys: String, CodingKey {
-        case file
-        case fps
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.file = (try? c.decodeIfPresent(String.self, forKey: .file)) ?? ""
-        self.fps = try? c.decodeIfPresent(Double.self, forKey: .fps)
-    }
+    public static var lossyDefault: Self { Self() }
 }
 
 /// The dot's states; idle is required.
-public nonisolated struct ExtensionLookDotStates: Codable, Hashable, Sendable {
-    public var idle: ExtensionLookDotState
-    public var thinking: ExtensionLookDotState?
-    public var working: ExtensionLookDotState?
-    public var needsYou: ExtensionLookDotState?
-    public var offline: ExtensionLookDotState?
+public struct ExtensionLookDotStates: Codable, Hashable, Sendable, LossyDefaultValue {
+    @LossyDefault public var idle: ExtensionLookDotState
+    @LossyOptional public var thinking: ExtensionLookDotState?
+    @LossyOptional public var working: ExtensionLookDotState?
+    @LossyOptional public var needsYou: ExtensionLookDotState?
+    @LossyOptional public var offline: ExtensionLookDotState?
 
     public init(idle: ExtensionLookDotState = ExtensionLookDotState(), thinking: ExtensionLookDotState? = nil, working: ExtensionLookDotState? = nil, needsYou: ExtensionLookDotState? = nil, offline: ExtensionLookDotState? = nil) {
-        self.idle = idle
-        self.thinking = thinking
-        self.working = working
-        self.needsYou = needsYou
-        self.offline = offline
+        self._idle = LossyDefault(wrappedValue: idle)
+        self._thinking = LossyOptional(wrappedValue: thinking)
+        self._working = LossyOptional(wrappedValue: working)
+        self._needsYou = LossyOptional(wrappedValue: needsYou)
+        self._offline = LossyOptional(wrappedValue: offline)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -1933,62 +1420,44 @@ public nonisolated struct ExtensionLookDotStates: Codable, Hashable, Sendable {
         case offline
     }
 
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.idle = (try? c.decodeIfPresent(ExtensionLookDotState.self, forKey: .idle)) ?? ExtensionLookDotState()
-        self.thinking = try? c.decodeIfPresent(ExtensionLookDotState.self, forKey: .thinking)
-        self.working = try? c.decodeIfPresent(ExtensionLookDotState.self, forKey: .working)
-        self.needsYou = try? c.decodeIfPresent(ExtensionLookDotState.self, forKey: .needsYou)
-        self.offline = try? c.decodeIfPresent(ExtensionLookDotState.self, forKey: .offline)
-    }
+    public static var lossyDefault: Self { Self() }
 }
 
 /// The animated dot in the Persona tab's top bar; without it the hub takes the largest avatar PNG as idle.
-public nonisolated struct ExtensionLookDot: Codable, Hashable, Sendable {
+public struct ExtensionLookDot: Codable, Hashable, Sendable {
     /// The frames' side in pixels.
-    public var size: Int?
-    public var states: ExtensionLookDotStates
+    @LossyOptional public var size: Int?
+    @LossyDefault public var states: ExtensionLookDotStates
 
     public init(size: Int? = nil, states: ExtensionLookDotStates = ExtensionLookDotStates()) {
-        self.size = size
-        self.states = states
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case size
-        case states
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.size = try? c.decodeIfPresent(Int.self, forKey: .size)
-        self.states = (try? c.decodeIfPresent(ExtensionLookDotStates.self, forKey: .states)) ?? ExtensionLookDotStates()
+        self._size = LossyOptional(wrappedValue: size)
+        self._states = LossyDefault(wrappedValue: states)
     }
 }
 
 /// A look (docs/extensions/extensions.md "Avatars"): Persona's name, face, colors and dot, served as a persona
 /// package. app_icon_fallback is the built-in icon used where only the app's own icons can be shown.
-public nonisolated struct ExtensionLookItem: Codable, Hashable, Sendable {
-    public var id: String
-    public var name: String
-    public var names: ExtensionLookTexts?
-    public var subtitle: String?
-    public var subtitles: ExtensionLookTexts?
-    public var avatar: ExtensionLookAvatar
-    public var colors: ExtensionLookColors?
-    public var dot: ExtensionLookDot?
-    public var appIconFallback: String
+public struct ExtensionLookItem: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
+    @DefaultEmpty public var name: String
+    @LossyOptional public var names: ExtensionLookTexts?
+    @LossyOptional public var subtitle: String?
+    @LossyOptional public var subtitles: ExtensionLookTexts?
+    @LossyDefault public var avatar: ExtensionLookAvatar
+    @LossyOptional public var colors: ExtensionLookColors?
+    @LossyOptional public var dot: ExtensionLookDot?
+    @DefaultEmpty public var appIconFallback: String
 
     public init(id: String = "", name: String = "", names: ExtensionLookTexts? = nil, subtitle: String? = nil, subtitles: ExtensionLookTexts? = nil, avatar: ExtensionLookAvatar = ExtensionLookAvatar(), colors: ExtensionLookColors? = nil, dot: ExtensionLookDot? = nil, appIconFallback: String = "") {
-        self.id = id
-        self.name = name
-        self.names = names
-        self.subtitle = subtitle
-        self.subtitles = subtitles
-        self.avatar = avatar
-        self.colors = colors
-        self.dot = dot
-        self.appIconFallback = appIconFallback
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._name = DefaultEmpty(wrappedValue: name)
+        self._names = LossyOptional(wrappedValue: names)
+        self._subtitle = LossyOptional(wrappedValue: subtitle)
+        self._subtitles = LossyOptional(wrappedValue: subtitles)
+        self._avatar = LossyDefault(wrappedValue: avatar)
+        self._colors = LossyOptional(wrappedValue: colors)
+        self._dot = LossyOptional(wrappedValue: dot)
+        self._appIconFallback = DefaultEmpty(wrappedValue: appIconFallback)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -2002,108 +1471,54 @@ public nonisolated struct ExtensionLookItem: Codable, Hashable, Sendable {
         case dot
         case appIconFallback = "app_icon_fallback"
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        self.names = try? c.decodeIfPresent(ExtensionLookTexts.self, forKey: .names)
-        self.subtitle = try? c.decodeIfPresent(String.self, forKey: .subtitle)
-        self.subtitles = try? c.decodeIfPresent(ExtensionLookTexts.self, forKey: .subtitles)
-        self.avatar = (try? c.decodeIfPresent(ExtensionLookAvatar.self, forKey: .avatar)) ?? ExtensionLookAvatar()
-        self.colors = try? c.decodeIfPresent(ExtensionLookColors.self, forKey: .colors)
-        self.dot = try? c.decodeIfPresent(ExtensionLookDot.self, forKey: .dot)
-        self.appIconFallback = (try? c.decodeIfPresent(String.self, forKey: .appIconFallback)) ?? ""
-    }
 }
 
 /// A template of an inbox source's triage rules (triage_rules): settings offer it.
-public nonisolated struct ExtensionTriageTemplateItem: Codable, Hashable, Sendable {
-    public var id: String
-    public var title: String
-    public var text: String
+public struct ExtensionTriageTemplateItem: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
+    @DefaultEmpty public var title: String
+    @DefaultEmpty public var text: String
 
     public init(id: String = "", title: String = "", text: String = "") {
-        self.id = id
-        self.title = title
-        self.text = text
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case title
-        case text
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
-        self.text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._title = DefaultEmpty(wrappedValue: title)
+        self._text = DefaultEmpty(wrappedValue: text)
     }
 }
 
 /// Authorization links it completes for the user's Agents (auth_relay.complete): links on these hosts and paths,
 /// https only. Needs the program to speak the protocol and permissions.auth_relay.
-public nonisolated struct ExtensionAuthRelayItem: Codable, Hashable, Sendable {
-    public var id: String
+public struct ExtensionAuthRelayItem: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
     /// What it completes, in a few words (shown in the extension's details).
-    public var name: String?
+    @LossyOptional public var name: String?
     /// The pages' exact host names.
-    public var hosts: [String]
+    @DefaultEmpty public var hosts: [String]
     /// The pages' exact paths (a trailing / is ignored).
-    public var paths: [String]
+    @DefaultEmpty public var paths: [String]
 
     public init(id: String = "", name: String? = nil, hosts: [String] = [], paths: [String] = []) {
-        self.id = id
-        self.name = name
-        self.hosts = hosts
-        self.paths = paths
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case name
-        case hosts
-        case paths
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.name = try? c.decodeIfPresent(String.self, forKey: .name)
-        self.hosts = (try? c.decodeIfPresent([String].self, forKey: .hosts)) ?? []
-        self.paths = (try? c.decodeIfPresent([String].self, forKey: .paths)) ?? []
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._name = LossyOptional(wrappedValue: name)
+        self._hosts = DefaultEmpty(wrappedValue: hosts)
+        self._paths = DefaultEmpty(wrappedValue: paths)
     }
 }
 
 /// Secret values it supplies for references of its schemes (op://vault/item/field): the manager calls
 /// secrets.describe and secrets.resolve when a setting holds such a reference or the user approves handing one to an
 /// Agent run. Needs the program to speak the protocol. A scheme another installed extension claims fails the install.
-public nonisolated struct ExtensionSecretProviderItem: Codable, Hashable, Sendable {
-    public var id: String
+public struct ExtensionSecretProviderItem: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
     /// Whose secrets these are, in a few words (1Password): the settings say From <name>.
-    public var name: String
+    @DefaultEmpty public var name: String
     /// The reference schemes it resolves, without :// (op).
-    public var schemes: [String]
+    @DefaultEmpty public var schemes: [String]
 
     public init(id: String = "", name: String = "", schemes: [String] = []) {
-        self.id = id
-        self.name = name
-        self.schemes = schemes
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case name
-        case schemes
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        self.schemes = (try? c.decodeIfPresent([String].self, forKey: .schemes)) ?? []
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._name = DefaultEmpty(wrappedValue: name)
+        self._schemes = DefaultEmpty(wrappedValue: schemes)
     }
 }
 
@@ -2112,37 +1527,24 @@ public nonisolated struct ExtensionSecretProviderItem: Codable, Hashable, Sendab
 /// (protocol.schema.json) for that app and the hub never reads or sends its secret. The install's permission summary
 /// says that Persona gives it the authorization codes and refresh tokens of the accounts the user connects; a kind
 /// added on upgrade asks again. Needs the program to speak the protocol.
-public nonisolated struct ExtensionLarkTokenProviderItem: Codable, Hashable, Sendable {
-    public var id: ExtensionLarkTokenContributionID
+public struct ExtensionLarkTokenProviderItem: Codable, Hashable, Sendable {
+    @LossyDefault public var id: ExtensionLarkTokenContributionID
     /// Whose tokens these are, in a few words: the bot's settings list it by this name.
-    public var name: String
+    @DefaultEmpty public var name: String
     /// The clouds whose apps it supplies tokens for: feishu (Feishu and private deployments) and lark (Lark).
-    public var kinds: [ExtensionLarkTokenKind]
+    @DefaultEmpty public var kinds: [ExtensionLarkTokenKind]
 
     public init(id: ExtensionLarkTokenContributionID = ExtensionLarkTokenContributionID(""), name: String = "", kinds: [ExtensionLarkTokenKind] = []) {
-        self.id = id
-        self.name = name
-        self.kinds = kinds
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case name
-        case kinds
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(ExtensionLarkTokenContributionID.self, forKey: .id)) ?? ExtensionLarkTokenContributionID("")
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        self.kinds = (try? c.decodeIfPresent([ExtensionLarkTokenKind].self, forKey: .kinds)) ?? []
+        self._id = LossyDefault(wrappedValue: id)
+        self._name = DefaultEmpty(wrappedValue: name)
+        self._kinds = DefaultEmpty(wrappedValue: kinds)
     }
 }
 
 /// Identifies one lark_token_providers contribution within its extension; a setting names it <extension
 /// id>/<contribution id>.
 /// It encodes as the bare string.
-public nonisolated struct ExtensionLarkTokenContributionID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
+public nonisolated struct ExtensionLarkTokenContributionID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible, LossyDefaultValue {
     public let rawValue: String
 
     public init(rawValue: String) {
@@ -2163,6 +1565,8 @@ public nonisolated struct ExtensionLarkTokenContributionID: RawRepresentable, Co
         var c = encoder.singleValueContainer()
         try c.encode(rawValue)
     }
+
+    public static var lossyDefault: Self { Self("") }
 }
 
 /// A cloud a lark_token_providers contribution supplies tokens for: feishu (Feishu, and an app on a private
@@ -2207,31 +1611,31 @@ public nonisolated enum ExtensionLarkTokenKind: Codable, Hashable, Sendable {
 /// there: the manager asks the program (repo.parse, repo.check, repo.link, repo.describe; repository.schema.json) and
 /// re-checks every answer. Needs the program to speak the protocol. A host another installed extension claims, on or
 /// off, fails the install, and so does one host in two items.
-public nonisolated struct ExtensionRepositoryProviderItem: Codable, Hashable, Sendable {
-    public var id: String
+public struct ExtensionRepositoryProviderItem: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
     /// What the source is called (Acme Code): the catalog and a to-do's repositories show it. Not only spaces, no
     /// control characters.
-    public var name: String
+    @DefaultEmpty public var name: String
     /// The exact host names whose addresses it reads (code.example.com): lowercase, no scheme, port, path or
     /// wildcard, not an IP address. The hosts the built-in GitHub and GitLab read are only for the extensions github
     /// and gitlab, from the official market (the hub checks its signature). config:<field> is the host of the https
     /// address the user writes in configuration field <field> (format uri, no default, also in permissions.network):
     /// one that is reserved or that another extension claims is not saved, and changing the address deletes the
     /// extension's secrets and switches it off until the user turns it on again. Hubs before it refuse the manifest.
-    public var hosts: [String]
+    @DefaultEmpty public var hosts: [String]
     /// What it calls the link kinds it names (each at most once; the others keep their usual words). Only relabels:
     /// the kinds stay issue and pull_request.
-    public var linkKinds: [ExtensionRepositoryLinkLabel]?
+    @LossyOptional public var linkKinds: [ExtensionRepositoryLinkLabel]?
     /// What else the program answers (#11584): pr_status, the state of a pull request for delivery checks
     /// (repo.pr_status). Without it the manager reads repo.describe's state. Each at most once.
-    public var capabilities: [String]?
+    @LossyOptional public var capabilities: [String]?
 
     public init(id: String = "", name: String = "", hosts: [String] = [], linkKinds: [ExtensionRepositoryLinkLabel]? = nil, capabilities: [String]? = nil) {
-        self.id = id
-        self.name = name
-        self.hosts = hosts
-        self.linkKinds = linkKinds
-        self.capabilities = capabilities
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._name = DefaultEmpty(wrappedValue: name)
+        self._hosts = DefaultEmpty(wrappedValue: hosts)
+        self._linkKinds = LossyOptional(wrappedValue: linkKinds)
+        self._capabilities = LossyOptional(wrappedValue: capabilities)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -2241,20 +1645,11 @@ public nonisolated struct ExtensionRepositoryProviderItem: Codable, Hashable, Se
         case linkKinds = "link_kinds"
         case capabilities
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        self.hosts = (try? c.decodeIfPresent([String].self, forKey: .hosts)) ?? []
-        self.linkKinds = try? c.decodeIfPresent([ExtensionRepositoryLinkLabel].self, forKey: .linkKinds)
-        self.capabilities = try? c.decodeIfPresent([String].self, forKey: .capabilities)
-    }
 }
 
 /// Identifies one deployment_verifiers contribution within its extension.
 /// It encodes as the bare string.
-public nonisolated struct ExtensionDeploymentVerifierContributionID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
+public nonisolated struct ExtensionDeploymentVerifierContributionID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible, LossyDefaultValue {
     public let rawValue: String
 
     public init(rawValue: String) {
@@ -2275,54 +1670,39 @@ public nonisolated struct ExtensionDeploymentVerifierContributionID: RawRepresen
         var c = encoder.singleValueContainer()
         try c.encode(rawValue)
     }
+
+    public static var lossyDefault: Self { Self("") }
 }
 
 /// A read-only external deployment verifier for the declared environments and hosts or repositories: the manager asks
 /// the program (deploy.check; deployment.schema.json) and re-checks every answer. Needs the program to speak the
 /// protocol. Reserved environment local_hub is refused, and any (environment, repository) or (environment, host) pair
 /// already claimed by another installed extension or item fails validation.
-public nonisolated struct ExtensionDeploymentVerifierItem: Codable, Hashable, Sendable {
-    public var id: ExtensionDeploymentVerifierContributionID
+public struct ExtensionDeploymentVerifierItem: Codable, Hashable, Sendable {
+    @LossyDefault public var id: ExtensionDeploymentVerifierContributionID
     /// Display name for this deployment verifier (1 to 80 characters, not only spaces, no control characters).
-    public var name: String
+    @DefaultEmpty public var name: String
     /// The deployment environments this verifier checks (1 to 16 distinct identifiers; local_hub is reserved).
-    public var environments: [String]
+    @DefaultEmpty public var environments: [String]
     /// Exact lowercase repository host names this verifier covers (1 to 16; not an IP address). At least one of hosts
     /// or repositories is required.
-    public var hosts: [String]?
+    @LossyOptional public var hosts: [String]?
     /// Exact canonical repositories (<host>/<path>) this verifier covers (1 to 64). At least one of hosts or
     /// repositories is required.
-    public var repositories: [String]?
+    @LossyOptional public var repositories: [String]?
 
     public init(id: ExtensionDeploymentVerifierContributionID = ExtensionDeploymentVerifierContributionID(""), name: String = "", environments: [String] = [], hosts: [String]? = nil, repositories: [String]? = nil) {
-        self.id = id
-        self.name = name
-        self.environments = environments
-        self.hosts = hosts
-        self.repositories = repositories
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case name
-        case environments
-        case hosts
-        case repositories
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(ExtensionDeploymentVerifierContributionID.self, forKey: .id)) ?? ExtensionDeploymentVerifierContributionID("")
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        self.environments = (try? c.decodeIfPresent([String].self, forKey: .environments)) ?? []
-        self.hosts = try? c.decodeIfPresent([String].self, forKey: .hosts)
-        self.repositories = try? c.decodeIfPresent([String].self, forKey: .repositories)
+        self._id = LossyDefault(wrappedValue: id)
+        self._name = DefaultEmpty(wrappedValue: name)
+        self._environments = DefaultEmpty(wrappedValue: environments)
+        self._hosts = LossyOptional(wrappedValue: hosts)
+        self._repositories = LossyOptional(wrappedValue: repositories)
     }
 }
 
 /// Identifies one text_lookup dictionary within its extension.
 /// It encodes as the bare string.
-public nonisolated struct ExtensionTextLookupContributionID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
+public nonisolated struct ExtensionTextLookupContributionID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible, LossyDefaultValue {
     public let rawValue: String
 
     public init(rawValue: String) {
@@ -2343,41 +1723,30 @@ public nonisolated struct ExtensionTextLookupContributionID: RawRepresentable, C
         var c = encoder.singleValueContainer()
         try c.encode(rawValue)
     }
+
+    public static var lossyDefault: Self { Self("") }
 }
 
 /// A dictionary the apps ask for the meaning of a word the user taps (text_lookup.state, text_lookup.lookup,
 /// text_lookup.save, text_lookup.remove). Needs the program to speak the protocol. Only English (languages ["en"])
 /// for now.
-public nonisolated struct ExtensionTextLookupItem: Codable, Hashable, Sendable {
-    public var id: ExtensionTextLookupContributionID
+public struct ExtensionTextLookupItem: Codable, Hashable, Sendable {
+    @LossyDefault public var id: ExtensionTextLookupContributionID
     /// What the dictionary is called, in a few words.
-    public var name: String?
+    @LossyOptional public var name: String?
     /// The languages it looks up. Only "en" is accepted for now; omitted means ["en"].
-    public var languages: [String]?
+    @LossyOptional public var languages: [String]?
 
     public init(id: ExtensionTextLookupContributionID = ExtensionTextLookupContributionID(""), name: String? = nil, languages: [String]? = nil) {
-        self.id = id
-        self.name = name
-        self.languages = languages
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case name
-        case languages
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(ExtensionTextLookupContributionID.self, forKey: .id)) ?? ExtensionTextLookupContributionID("")
-        self.name = try? c.decodeIfPresent(String.self, forKey: .name)
-        self.languages = try? c.decodeIfPresent([String].self, forKey: .languages)
+        self._id = LossyDefault(wrappedValue: id)
+        self._name = LossyOptional(wrappedValue: name)
+        self._languages = LossyOptional(wrappedValue: languages)
     }
 }
 
 /// Identifies one code_intelligence provider within its extension.
 /// It encodes as the bare string.
-public nonisolated struct ExtensionCodeIntelligenceContributionID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
+public nonisolated struct ExtensionCodeIntelligenceContributionID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible, LossyDefaultValue {
     public let rawValue: String
 
     public init(rawValue: String) {
@@ -2398,6 +1767,8 @@ public nonisolated struct ExtensionCodeIntelligenceContributionID: RawRepresenta
         var c = encoder.singleValueContainer()
         try c.encode(rawValue)
     }
+
+    public static var lossyDefault: Self { Self("") }
 }
 
 /// A question a code_intelligence provider answers about a file the built-in file viewer shows: definition,
@@ -2459,36 +1830,21 @@ public nonisolated enum ExtensionCodeIntelCapability: Codable, Hashable, Sendabl
 /// a computer's files. The manager asks the program (code_intel.status, code_intel.definition,
 /// code_intel.implementation, code_intel.references, code_intel.hover, code_intel.symbols;
 /// code_intelligence.schema.json). Needs the program to speak the protocol.
-public nonisolated struct ExtensionCodeIntelligenceItem: Codable, Hashable, Sendable {
-    public var id: ExtensionCodeIntelligenceContributionID
+public struct ExtensionCodeIntelligenceItem: Codable, Hashable, Sendable {
+    @LossyDefault public var id: ExtensionCodeIntelligenceContributionID
     /// What the provider is called, in a few words.
-    public var name: String?
+    @LossyOptional public var name: String?
     /// The questions it answers, each once.
-    public var capabilities: [ExtensionCodeIntelCapability]
+    @DefaultEmpty public var capabilities: [ExtensionCodeIntelCapability]
     /// The language ids it knows (go, typescript, python, rust…), as the Language Server Protocol names them. Omitted
     /// says nothing.
-    public var languages: [String]?
+    @LossyOptional public var languages: [String]?
 
     public init(id: ExtensionCodeIntelligenceContributionID = ExtensionCodeIntelligenceContributionID(""), name: String? = nil, capabilities: [ExtensionCodeIntelCapability] = [], languages: [String]? = nil) {
-        self.id = id
-        self.name = name
-        self.capabilities = capabilities
-        self.languages = languages
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case name
-        case capabilities
-        case languages
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(ExtensionCodeIntelligenceContributionID.self, forKey: .id)) ?? ExtensionCodeIntelligenceContributionID("")
-        self.name = try? c.decodeIfPresent(String.self, forKey: .name)
-        self.capabilities = (try? c.decodeIfPresent([ExtensionCodeIntelCapability].self, forKey: .capabilities)) ?? []
-        self.languages = try? c.decodeIfPresent([String].self, forKey: .languages)
+        self._id = LossyDefault(wrappedValue: id)
+        self._name = LossyOptional(wrappedValue: name)
+        self._capabilities = DefaultEmpty(wrappedValue: capabilities)
+        self._languages = LossyOptional(wrappedValue: languages)
     }
 }
 
@@ -2497,36 +1853,21 @@ public nonisolated struct ExtensionCodeIntelligenceItem: Codable, Hashable, Send
 /// beside the computer's disk and offers Offload; the manager asks the program (offload.inventory, offload.run,
 /// offload.job, offload.cancel; offload.schema.json) after the user confirmed. Needs the program to speak the
 /// protocol.
-public nonisolated struct ExtensionDiskOffloadItem: Codable, Hashable, Sendable {
-    public var id: String
+public struct ExtensionDiskOffloadItem: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
     /// What the map and its menus call the provider (Offload to Example Cloud). Not only spaces, no control
     /// characters.
-    public var name: String
+    @DefaultEmpty public var name: String
     /// What it takes from the map; without it, files and folders.
-    public var kinds: [String]?
+    @LossyOptional public var kinds: [String]?
     /// Items it holds can be brought back (Restore on the map's cloud side).
-    public var restore: Bool?
+    @LossyOptional public var restore: Bool?
 
     public init(id: String = "", name: String = "", kinds: [String]? = nil, restore: Bool? = nil) {
-        self.id = id
-        self.name = name
-        self.kinds = kinds
-        self.restore = restore
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case name
-        case kinds
-        case restore
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        self.kinds = try? c.decodeIfPresent([String].self, forKey: .kinds)
-        self.restore = try? c.decodeIfPresent(Bool.self, forKey: .restore)
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._name = DefaultEmpty(wrappedValue: name)
+        self._kinds = LossyOptional(wrappedValue: kinds)
+        self._restore = LossyOptional(wrappedValue: restore)
     }
 }
 
@@ -2536,22 +1877,22 @@ public nonisolated struct ExtensionDiskOffloadItem: Codable, Hashable, Sendable 
 /// program (cloud.instances, cloud.instance, cloud.action, cloud.snapshots; cloud.schema.json), a write only after
 /// its safety gate passed. The vendor's credentials are the extension's own secrets. Needs the program to speak the
 /// protocol.
-public nonisolated struct ExtensionCloudHostItem: Codable, Hashable, Sendable {
-    public var id: ExtensionCloudProviderID
+public struct ExtensionCloudHostItem: Codable, Hashable, Sendable {
+    @LossyDefault public var id: ExtensionCloudProviderID
     /// What the computers' page calls the provider (Example Cloud). Not only spaces, no control characters.
-    public var name: String
+    @DefaultEmpty public var name: String
     /// A short lowercase id of whose machines these are (aws, gcp, oci, a panel's own name): the badge beside a bound
     /// computer. Several contributions may share one.
-    public var vendor: String
+    @DefaultEmpty public var vendor: String
     /// Actions of its own beside the standard ones (renew, a keep-alive probe), each id once. An instance offers one
     /// by naming its id in custom_actions.
-    public var customActions: [ExtensionCloudCustomAction]?
+    @LossyOptional public var customActions: [ExtensionCloudCustomAction]?
 
     public init(id: ExtensionCloudProviderID = ExtensionCloudProviderID(""), name: String = "", vendor: String = "", customActions: [ExtensionCloudCustomAction]? = nil) {
-        self.id = id
-        self.name = name
-        self.vendor = vendor
-        self.customActions = customActions
+        self._id = LossyDefault(wrappedValue: id)
+        self._name = DefaultEmpty(wrappedValue: name)
+        self._vendor = DefaultEmpty(wrappedValue: vendor)
+        self._customActions = LossyOptional(wrappedValue: customActions)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -2560,46 +1901,23 @@ public nonisolated struct ExtensionCloudHostItem: Codable, Hashable, Sendable {
         case vendor
         case customActions = "custom_actions"
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(ExtensionCloudProviderID.self, forKey: .id)) ?? ExtensionCloudProviderID("")
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        self.vendor = (try? c.decodeIfPresent(String.self, forKey: .vendor)) ?? ""
-        self.customActions = try? c.decodeIfPresent([ExtensionCloudCustomAction].self, forKey: .customActions)
-    }
 }
 
 /// A provider's own action on an instance. safety is the gate the hub holds it to; confirm is what the confirmation
 /// asks, in a sentence (needed unless safety is read).
-public nonisolated struct ExtensionCloudCustomAction: Codable, Hashable, Sendable {
-    public var id: ExtensionCloudCustomActionID
+public struct ExtensionCloudCustomAction: Codable, Hashable, Sendable {
+    @LossyDefault public var id: ExtensionCloudCustomActionID
     /// The button's words (Renew). Not only spaces, no control characters.
-    public var title: String
-    public var safety: ExtensionCloudSafety
+    @DefaultEmpty public var title: String
+    @LossyDefault public var safety: ExtensionCloudSafety
     /// The confirmation's sentence. Not only spaces, no control characters.
-    public var confirm: String?
+    @LossyOptional public var confirm: String?
 
     public init(id: ExtensionCloudCustomActionID = ExtensionCloudCustomActionID(""), title: String = "", safety: ExtensionCloudSafety = .unknown(""), confirm: String? = nil) {
-        self.id = id
-        self.title = title
-        self.safety = safety
-        self.confirm = confirm
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case title
-        case safety
-        case confirm
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(ExtensionCloudCustomActionID.self, forKey: .id)) ?? ExtensionCloudCustomActionID("")
-        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
-        self.safety = (try? c.decodeIfPresent(ExtensionCloudSafety.self, forKey: .safety)) ?? .unknown("")
-        self.confirm = try? c.decodeIfPresent(String.self, forKey: .confirm)
+        self._id = LossyDefault(wrappedValue: id)
+        self._title = DefaultEmpty(wrappedValue: title)
+        self._safety = LossyDefault(wrappedValue: safety)
+        self._confirm = LossyOptional(wrappedValue: confirm)
     }
 }
 
@@ -2607,7 +1925,7 @@ public nonisolated struct ExtensionCloudCustomAction: Codable, Hashable, Sendabl
 /// confirm (a person agreed to exactly this action), destructive (a person agreed and acknowledged the instance by
 /// its id: it may lose what is unsaved).
 /// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
-public nonisolated enum ExtensionCloudSafety: Codable, Hashable, Sendable {
+public nonisolated enum ExtensionCloudSafety: Codable, Hashable, Sendable, LossyDefaultValue {
     case read
     case confirm
     case destructive
@@ -2643,6 +1961,8 @@ public nonisolated enum ExtensionCloudSafety: Codable, Hashable, Sendable {
         var c = encoder.singleValueContainer()
         try c.encode(rawValue)
     }
+
+    public static var lossyDefault: Self { .unknown("") }
 }
 
 /// What a disk_offload provider takes: file, dir (a folder) or app (a macOS app bundle).
@@ -2655,7 +1975,7 @@ public nonisolated enum ExtensionDiskOffloadKind {
 
 /// Identifies one terminal_sessions provider within its extension.
 /// It encodes as the bare string.
-public nonisolated struct ExtensionTerminalSessionContributionID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
+public nonisolated struct ExtensionTerminalSessionContributionID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible, LossyDefaultValue {
     public let rawValue: String
 
     public init(rawValue: String) {
@@ -2676,24 +1996,26 @@ public nonisolated struct ExtensionTerminalSessionContributionID: RawRepresentab
         var c = encoder.singleValueContainer()
         try c.encode(rawValue)
     }
+
+    public static var lossyDefault: Self { Self("") }
 }
 
 /// An interactive PTY terminal session provider (terminal.open, terminal.input, terminal.resize, terminal.close;
 /// terminal.frame and terminal.closed events; terminal.schema.json). Isolated from real computer machines/herdr
 /// panes; only full devices may open or type after explicit owner confirmation.
-public nonisolated struct ExtensionTerminalSessionItem: Codable, Hashable, Sendable {
-    public var id: ExtensionTerminalSessionContributionID
+public struct ExtensionTerminalSessionItem: Codable, Hashable, Sendable {
+    @LossyDefault public var id: ExtensionTerminalSessionContributionID
     /// Display label for the terminal provider.
-    public var title: String?
-    public var description: String?
+    @LossyOptional public var title: String?
+    @LossyOptional public var description: String?
     /// Optional concurrent session cap (default and hard limit 4 per extension).
-    public var maxSessions: Int?
+    @LossyOptional public var maxSessions: Int?
 
     public init(id: ExtensionTerminalSessionContributionID = ExtensionTerminalSessionContributionID(""), title: String? = nil, description: String? = nil, maxSessions: Int? = nil) {
-        self.id = id
-        self.title = title
-        self.description = description
-        self.maxSessions = maxSessions
+        self._id = LossyDefault(wrappedValue: id)
+        self._title = LossyOptional(wrappedValue: title)
+        self._description = LossyOptional(wrappedValue: description)
+        self._maxSessions = LossyOptional(wrappedValue: maxSessions)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -2702,14 +2024,6 @@ public nonisolated struct ExtensionTerminalSessionItem: Codable, Hashable, Senda
         case description
         case maxSessions = "max_sessions"
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(ExtensionTerminalSessionContributionID.self, forKey: .id)) ?? ExtensionTerminalSessionContributionID("")
-        self.title = try? c.decodeIfPresent(String.self, forKey: .title)
-        self.description = try? c.decodeIfPresent(String.self, forKey: .description)
-        self.maxSessions = try? c.decodeIfPresent(Int.self, forKey: .maxSessions)
-    }
 }
 
 /// A domain-neutral outbound hook (outbound.prepare, outbound.observe; outbound.schema.json). The hub asks the
@@ -2717,25 +2031,25 @@ public nonisolated struct ExtensionTerminalSessionItem: Codable, Hashable, Senda
 /// never sends or blocks: the hub keeps the visible-write airlock and fails open when the extension is absent, times
 /// out or returns invalid output. No permission scope is added; the owner installs and enables the extension as
 /// usual.
-public nonisolated struct ExtensionOutboundItem: Codable, Hashable, Sendable {
-    public var id: String
+public struct ExtensionOutboundItem: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
     /// Optional display name for the contribution; the extension id when absent.
-    public var name: String?
+    @LossyOptional public var name: String?
     /// The outbound surfaces this hook handles: message and/or document. The authoritative wire enum is
     /// OutboundSurface in outbound.schema.json.
-    public var surfaces: [String]
+    @DefaultEmpty public var surfaces: [String]
     /// Optional binding of this provider's stable annotation codes (the codes it returns in outbound.prepare) to the
     /// neutral card hint categories Core renders. The hint is only attached when a prepare result for a declared
     /// surface returns that code; Core never derives it from the provider response. A code omitted here carries no
     /// card suggestion. The message categories require the message surface and the document category requires the
     /// document surface.
-    public var annotationHints: [ExtensionOutboundAnnotationHint]?
+    @LossyOptional public var annotationHints: [ExtensionOutboundAnnotationHint]?
 
     public init(id: String = "", name: String? = nil, surfaces: [String] = [], annotationHints: [ExtensionOutboundAnnotationHint]? = nil) {
-        self.id = id
-        self.name = name
-        self.surfaces = surfaces
-        self.annotationHints = annotationHints
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._name = LossyOptional(wrappedValue: name)
+        self._surfaces = DefaultEmpty(wrappedValue: surfaces)
+        self._annotationHints = LossyOptional(wrappedValue: annotationHints)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -2744,40 +2058,21 @@ public nonisolated struct ExtensionOutboundItem: Codable, Hashable, Sendable {
         case surfaces
         case annotationHints = "annotation_hints"
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.name = try? c.decodeIfPresent(String.self, forKey: .name)
-        self.surfaces = (try? c.decodeIfPresent([String].self, forKey: .surfaces)) ?? []
-        self.annotationHints = try? c.decodeIfPresent([ExtensionOutboundAnnotationHint].self, forKey: .annotationHints)
-    }
 }
 
 /// One provider annotation code bound to a neutral card hint category for one outbound surface. Codes are
 /// provider-owned machine identifiers; the category is Core's fixed presentation vocabulary. The hub rejects a hint
 /// whose surface mismatch with the declaring item and duplicate codes for the same surface.
-public nonisolated struct ExtensionOutboundAnnotationHint: Codable, Hashable, Sendable {
+public struct ExtensionOutboundAnnotationHint: Codable, Hashable, Sendable {
     /// The annotation code this extension returns in outbound.prepare results.
-    public var code: String
+    @DefaultEmpty public var code: String
     /// Neutral card category: missing_decision_ask and dialect_residual bind to the message surface,
     /// referenced_doc_stale to the document surface.
-    public var hint: String
+    @DefaultEmpty public var hint: String
 
     public init(code: String = "", hint: String = "") {
-        self.code = code
-        self.hint = hint
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case code
-        case hint
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.code = (try? c.decodeIfPresent(String.self, forKey: .code)) ?? ""
-        self.hint = (try? c.decodeIfPresent(String.self, forKey: .hint)) ?? ""
+        self._code = DefaultEmpty(wrappedValue: code)
+        self._hint = DefaultEmpty(wrappedValue: hint)
     }
 }
 
@@ -2786,25 +2081,14 @@ public nonisolated struct ExtensionOutboundAnnotationHint: Codable, Hashable, Se
 /// Inbox's helper). Needs the program to speak the protocol; one per extension. Once declared, the hub stops
 /// delivering the extension's own text outlets (its assistant instructions, project context, Inbox context and its
 /// connectors' read tools in the assistant's conversations) directly.
-public nonisolated struct ExtensionMemorySourceItem: Codable, Hashable, Sendable {
-    public var id: String
+public struct ExtensionMemorySourceItem: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
     /// What settings call the source (My memory). Not only spaces, no control characters.
-    public var name: String
+    @DefaultEmpty public var name: String
 
     public init(id: String = "", name: String = "") {
-        self.id = id
-        self.name = name
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case name
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._name = DefaultEmpty(wrappedValue: name)
     }
 }
 
@@ -2815,25 +2099,14 @@ public nonisolated enum ExtensionRepositoryCapability {
 }
 
 /// The word a repository provider shows for one kind of its links (MR for a pull_request).
-public nonisolated struct ExtensionRepositoryLinkLabel: Codable, Hashable, Sendable {
-    public var kind: String
+public struct ExtensionRepositoryLinkLabel: Codable, Hashable, Sendable {
+    @DefaultEmpty public var kind: String
     /// Not only spaces, no control characters.
-    public var label: String
+    @DefaultEmpty public var label: String
 
     public init(kind: String = "", label: String = "") {
-        self.kind = kind
-        self.label = label
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case kind
-        case label
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.kind = (try? c.decodeIfPresent(String.self, forKey: .kind)) ?? ""
-        self.label = (try? c.decodeIfPresent(String.self, forKey: .label)) ?? ""
+        self._kind = DefaultEmpty(wrappedValue: kind)
+        self._label = DefaultEmpty(wrappedValue: label)
     }
 }
 
@@ -2846,7 +2119,7 @@ public nonisolated enum ExtensionRepositoryLinkKind {
 
 /// Identifies one routine facts source within its extension.
 /// It encodes as the bare string.
-public nonisolated struct ExtensionRoutineContributionID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
+public nonisolated struct ExtensionRoutineContributionID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible, LossyDefaultValue {
     public let rawValue: String
 
     public init(rawValue: String) {
@@ -2867,34 +2140,25 @@ public nonisolated struct ExtensionRoutineContributionID: RawRepresentable, Coda
         var c = encoder.singleValueContainer()
         try c.encode(rawValue)
     }
+
+    public static var lossyDefault: Self { Self("") }
 }
 
 /// A source of facts and report sections for a scheduled briefing. Requires an RPC runtime and
 /// permissions.routine_facts.
-public nonisolated struct ExtensionRoutineFactsItem: Codable, Hashable, Sendable {
-    public var id: ExtensionRoutineContributionID
-    public var title: String
+public struct ExtensionRoutineFactsItem: Codable, Hashable, Sendable {
+    @LossyDefault public var id: ExtensionRoutineContributionID
+    @DefaultEmpty public var title: String
 
     public init(id: ExtensionRoutineContributionID = ExtensionRoutineContributionID(""), title: String = "") {
-        self.id = id
-        self.title = title
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case title
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(ExtensionRoutineContributionID.self, forKey: .id)) ?? ExtensionRoutineContributionID("")
-        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
+        self._id = LossyDefault(wrappedValue: id)
+        self._title = DefaultEmpty(wrappedValue: title)
     }
 }
 
 /// Identifies one meeting audio contribution within its extension.
 /// It encodes as the bare string.
-public nonisolated struct ExtensionMeetingAudioContributionID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
+public nonisolated struct ExtensionMeetingAudioContributionID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible, LossyDefaultValue {
     public let rawValue: String
 
     public init(rawValue: String) {
@@ -2915,38 +2179,27 @@ public nonisolated struct ExtensionMeetingAudioContributionID: RawRepresentable,
         var c = encoder.singleValueContainer()
         try c.encode(rawValue)
     }
+
+    public static var lossyDefault: Self { Self("") }
 }
 
 /// A meeting audio stream decoder served over the extension's HTTP socket (/meeting-audio/<id>/ws), dialed only by
 /// the manager. Requires an HTTP runtime and permissions.meeting_audio.
-public nonisolated struct ExtensionMeetingAudioItem: Codable, Hashable, Sendable {
-    public var id: ExtensionMeetingAudioContributionID
-    public var name: String?
-    public var kinds: [String]
+public struct ExtensionMeetingAudioItem: Codable, Hashable, Sendable {
+    @LossyDefault public var id: ExtensionMeetingAudioContributionID
+    @LossyOptional public var name: String?
+    @DefaultEmpty public var kinds: [String]
 
     public init(id: ExtensionMeetingAudioContributionID = ExtensionMeetingAudioContributionID(""), name: String? = nil, kinds: [String] = []) {
-        self.id = id
-        self.name = name
-        self.kinds = kinds
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case name
-        case kinds
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(ExtensionMeetingAudioContributionID.self, forKey: .id)) ?? ExtensionMeetingAudioContributionID("")
-        self.name = try? c.decodeIfPresent(String.self, forKey: .name)
-        self.kinds = (try? c.decodeIfPresent([String].self, forKey: .kinds)) ?? []
+        self._id = LossyDefault(wrappedValue: id)
+        self._name = LossyOptional(wrappedValue: name)
+        self._kinds = DefaultEmpty(wrappedValue: kinds)
     }
 }
 
 /// Identifies one scheduled job within its extension.
 /// It encodes as the bare string.
-public nonisolated struct ExtensionScheduleContributionID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
+public nonisolated struct ExtensionScheduleContributionID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible, LossyDefaultValue {
     public let rawValue: String
 
     public init(rawValue: String) {
@@ -2967,30 +2220,32 @@ public nonisolated struct ExtensionScheduleContributionID: RawRepresentable, Cod
         var c = encoder.singleValueContainer()
         try c.encode(rawValue)
     }
+
+    public static var lossyDefault: Self { Self("") }
 }
 
 /// A job the extension host runs on a schedule through schedule.run (#13402). Exactly one of every_minutes and cron
 /// must be given: every_minutes is 5 to 10080 minutes; cron is a standard 5-field rule (or an alias) read in the
 /// owner's time zone with runs at least 5 minutes apart. Requires an RPC runtime. At most 8 jobs per manifest.
-public nonisolated struct ExtensionScheduleItem: Codable, Hashable, Sendable {
-    public var id: ExtensionScheduleContributionID
+public struct ExtensionScheduleItem: Codable, Hashable, Sendable {
+    @LossyDefault public var id: ExtensionScheduleContributionID
     /// Shown to the owner and translated with l10n/<lang>.json schedules.<id>.
-    public var title: String
+    @DefaultEmpty public var title: String
     /// Run every N minutes, 5 to 10080 (at most once a week).
-    public var everyMinutes: Int?
+    @LossyOptional public var everyMinutes: Int?
     /// A 5-field cron rule or an alias (@hourly, @daily, @midnight, @weekly, @monthly, @yearly, @annually), in the
     /// owner's time zone; runs at least 5 minutes apart. @every, a seconds field and TZ= are refused.
-    public var cron: String?
+    @LossyOptional public var cron: String?
     /// When true, an occurrence that ended interrupted or unavailable is retried (same run id, at most 3 attempts).
     /// Defaults to false.
-    public var durable: Bool?
+    @LossyOptional public var durable: Bool?
 
     public init(id: ExtensionScheduleContributionID = ExtensionScheduleContributionID(""), title: String = "", everyMinutes: Int? = nil, cron: String? = nil, durable: Bool? = nil) {
-        self.id = id
-        self.title = title
-        self.everyMinutes = everyMinutes
-        self.cron = cron
-        self.durable = durable
+        self._id = LossyDefault(wrappedValue: id)
+        self._title = DefaultEmpty(wrappedValue: title)
+        self._everyMinutes = LossyOptional(wrappedValue: everyMinutes)
+        self._cron = LossyOptional(wrappedValue: cron)
+        self._durable = LossyOptional(wrappedValue: durable)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -3000,20 +2255,11 @@ public nonisolated struct ExtensionScheduleItem: Codable, Hashable, Sendable {
         case cron
         case durable
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(ExtensionScheduleContributionID.self, forKey: .id)) ?? ExtensionScheduleContributionID("")
-        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
-        self.everyMinutes = try? c.decodeIfPresent(Int.self, forKey: .everyMinutes)
-        self.cron = try? c.decodeIfPresent(String.self, forKey: .cron)
-        self.durable = try? c.decodeIfPresent(Bool.self, forKey: .durable)
-    }
 }
 
 /// Identifies one notification category within its extension.
 /// It encodes as the bare string.
-public nonisolated struct ExtensionNotificationCategoryID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
+public nonisolated struct ExtensionNotificationCategoryID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible, LossyDefaultValue {
     public let rawValue: String
 
     public init(rawValue: String) {
@@ -3034,6 +2280,8 @@ public nonisolated struct ExtensionNotificationCategoryID: RawRepresentable, Cod
         var c = encoder.singleValueContainer()
         try c.encode(rawValue)
     }
+
+    public static var lossyDefault: Self { Self("") }
 }
 
 /// The category's default alert priority, with the same meaning as POST /api/v1/notify push_level: P0 must interrupt,
@@ -3083,36 +2331,23 @@ public nonisolated enum ExtensionNotificationPriority: Codable, Hashable, Sendab
 /// title and a default priority. The extension needs the notify scope (permissions.hub: [notify]) or hub_api. At most
 /// 16 categories per manifest. Categories are shown at install but not agreed to; each appears as a contribution
 /// whose switch later becomes the owner's mute. Alerts are not categorized yet in this slice.
-public nonisolated struct ExtensionNotificationCategoryItem: Codable, Hashable, Sendable {
-    public var id: ExtensionNotificationCategoryID
+public struct ExtensionNotificationCategoryItem: Codable, Hashable, Sendable {
+    @LossyDefault public var id: ExtensionNotificationCategoryID
     /// Shown to the owner and translated with l10n/<lang>.json notification_categories.<id>.
-    public var title: String
+    @DefaultEmpty public var title: String
     /// Default push grading urgency P0/P1/P2; omitted reads as P1.
-    public var priority: ExtensionNotificationPriority?
+    @LossyOptional public var priority: ExtensionNotificationPriority?
 
     public init(id: ExtensionNotificationCategoryID = ExtensionNotificationCategoryID(""), title: String = "", priority: ExtensionNotificationPriority? = nil) {
-        self.id = id
-        self.title = title
-        self.priority = priority
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case title
-        case priority
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(ExtensionNotificationCategoryID.self, forKey: .id)) ?? ExtensionNotificationCategoryID("")
-        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
-        self.priority = try? c.decodeIfPresent(ExtensionNotificationPriority.self, forKey: .priority)
+        self._id = LossyDefault(wrappedValue: id)
+        self._title = DefaultEmpty(wrappedValue: title)
+        self._priority = LossyOptional(wrappedValue: priority)
     }
 }
 
 /// Identifies one Inbox scope provider within its extension.
 /// It encodes as the bare string.
-public nonisolated struct ExtensionInboxScopeContributionID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
+public nonisolated struct ExtensionInboxScopeContributionID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible, LossyDefaultValue {
     public let rawValue: String
 
     public init(rawValue: String) {
@@ -3133,107 +2368,76 @@ public nonisolated struct ExtensionInboxScopeContributionID: RawRepresentable, C
         var c = encoder.singleValueContainer()
         try c.encode(rawValue)
     }
+
+    public static var lossyDefault: Self { Self("") }
 }
 
 /// A provider of Inbox scopes (inbox_scope.list, inbox_scope.channels): named sets of connector channels the user can
 /// narrow the Inbox to. Requires an RPC runtime.
-public nonisolated struct ExtensionInboxScopeItem: Codable, Hashable, Sendable {
-    public var id: ExtensionInboxScopeContributionID
-    public var name: String
+public struct ExtensionInboxScopeItem: Codable, Hashable, Sendable {
+    @LossyDefault public var id: ExtensionInboxScopeContributionID
+    @DefaultEmpty public var name: String
 
     public init(id: ExtensionInboxScopeContributionID = ExtensionInboxScopeContributionID(""), name: String = "") {
-        self.id = id
-        self.name = name
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case name
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(ExtensionInboxScopeContributionID.self, forKey: .id)) ?? ExtensionInboxScopeContributionID("")
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
+        self._id = LossyDefault(wrappedValue: id)
+        self._name = DefaultEmpty(wrappedValue: name)
     }
 }
 
 /// It is given the error and crash reports of the hub and the user's devices (error_reports.deliver): needs the
 /// program to speak the protocol, on_startup and permissions.error_reports.
-public nonisolated struct ExtensionErrorReportsItem: Codable, Hashable, Sendable {
-    public var id: String
+public struct ExtensionErrorReportsItem: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
     /// Only reports from these; omitted: all.
-    public var sources: [String]?
+    @LossyOptional public var sources: [String]?
 
     public init(id: String = "", sources: [String]? = nil) {
-        self.id = id
-        self.sources = sources
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case sources
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.sources = try? c.decodeIfPresent([String].self, forKey: .sources)
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._sources = LossyOptional(wrappedValue: sources)
     }
 }
 
 /// A tunnel the apps can reach this hub through when its own addresses do not answer (docs "In-app tunnels"): an
 /// in-app tunnel core built into the app, going to the configuration's target_host and target_port; an optional
 /// integer ssh_port is the hub machine's SSH port, for an SSH tunnel the app dials through this tunnel.
-public nonisolated struct ExtensionTunnelItem: Codable, Hashable, Sendable {
-    public var id: String
-    public var name: String
+public struct ExtensionTunnelItem: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
+    @DefaultEmpty public var name: String
 
     public init(id: String = "", name: String = "") {
-        self.id = id
-        self.name = name
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case name
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._name = DefaultEmpty(wrappedValue: name)
     }
 }
 
 /// Agent sessions kept out of Agents (docs "Agent filters"): a session goes when it is one of agents and any of the
 /// matchers fits it.
-public nonisolated struct ExtensionAgentFilterItem: Codable, Hashable, Sendable {
-    public var id: String
+public struct ExtensionAgentFilterItem: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
     /// What the extension's contributions list calls it.
-    public var title: String?
+    @LossyOptional public var title: String?
     /// A boolean field of the configuration: the filter holds only while it is true, and that field is its only
     /// switch. Without it the filter holds while the extension is on.
-    public var when: String?
+    @LossyOptional public var when: String?
     /// Whose sessions: Claude Code, Codex; none: both.
-    public var agents: [String]?
+    @LossyOptional public var agents: [String]?
     /// Codex: session_meta.originator of the rollout, exactly.
-    public var originators: [String]?
+    @LossyOptional public var originators: [String]?
     /// Claude Code: a directory the session was given besides its own (additionalWorkingDirectories), this or under
     /// it; ~/ is the home directory.
-    public var addedDirs: [String]?
+    @LossyOptional public var addedDirs: [String]?
     /// The first user message starts with one of these (leading blanks ignored): a fallback for sessions without a
     /// marker.
-    public var firstMessagePrefixes: [String]?
+    @LossyOptional public var firstMessagePrefixes: [String]?
 
     public init(id: String = "", title: String? = nil, when: String? = nil, agents: [String]? = nil, originators: [String]? = nil, addedDirs: [String]? = nil, firstMessagePrefixes: [String]? = nil) {
-        self.id = id
-        self.title = title
-        self.when = when
-        self.agents = agents
-        self.originators = originators
-        self.addedDirs = addedDirs
-        self.firstMessagePrefixes = firstMessagePrefixes
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._title = LossyOptional(wrappedValue: title)
+        self._when = LossyOptional(wrappedValue: when)
+        self._agents = LossyOptional(wrappedValue: agents)
+        self._originators = LossyOptional(wrappedValue: originators)
+        self._addedDirs = LossyOptional(wrappedValue: addedDirs)
+        self._firstMessagePrefixes = LossyOptional(wrappedValue: firstMessagePrefixes)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -3244,17 +2448,6 @@ public nonisolated struct ExtensionAgentFilterItem: Codable, Hashable, Sendable 
         case originators
         case addedDirs = "added_dirs"
         case firstMessagePrefixes = "first_message_prefixes"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.title = try? c.decodeIfPresent(String.self, forKey: .title)
-        self.when = try? c.decodeIfPresent(String.self, forKey: .when)
-        self.agents = try? c.decodeIfPresent([String].self, forKey: .agents)
-        self.originators = try? c.decodeIfPresent([String].self, forKey: .originators)
-        self.addedDirs = try? c.decodeIfPresent([String].self, forKey: .addedDirs)
-        self.firstMessagePrefixes = try? c.decodeIfPresent([String].self, forKey: .firstMessagePrefixes)
     }
 }
 
@@ -3280,20 +2473,20 @@ public nonisolated enum ExtensionVisibleWriteFormat {
 }
 
 /// Visible-write classification for one exact write action of a connector (Manifest.VisibleWrites).
-public nonisolated struct ExtensionConnectorVisibleWrite: Codable, Hashable, Sendable {
+public struct ExtensionConnectorVisibleWrite: Codable, Hashable, Sendable {
     /// The exact action name, the connector's id and _ first.
-    public var action: String
-    public var audience: String
-    public var format: String?
+    @DefaultEmpty public var action: String
+    @DefaultEmpty public var audience: String
+    @LossyOptional public var format: String?
     /// Argument JSON field paths carrying human-visible prose (supports top-level, dot-nested and array-wildcard
     /// paths such as operations[].text).
-    public var visibleTextFields: [String]?
+    @LossyOptional public var visibleTextFields: [String]?
 
     public init(action: String = "", audience: String = "", format: String? = nil, visibleTextFields: [String]? = nil) {
-        self.action = action
-        self.audience = audience
-        self.format = format
-        self.visibleTextFields = visibleTextFields
+        self._action = DefaultEmpty(wrappedValue: action)
+        self._audience = DefaultEmpty(wrappedValue: audience)
+        self._format = LossyOptional(wrappedValue: format)
+        self._visibleTextFields = LossyOptional(wrappedValue: visibleTextFields)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -3302,32 +2495,24 @@ public nonisolated struct ExtensionConnectorVisibleWrite: Codable, Hashable, Sen
         case format
         case visibleTextFields = "visible_text_fields"
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.action = (try? c.decodeIfPresent(String.self, forKey: .action)) ?? ""
-        self.audience = (try? c.decodeIfPresent(String.self, forKey: .audience)) ?? ""
-        self.format = try? c.decodeIfPresent(String.self, forKey: .format)
-        self.visibleTextFields = try? c.decodeIfPresent([String].self, forKey: .visibleTextFields)
-    }
 }
 
 /// One write action's policy (docs/extensions/connectors.md "Write policies").
-public nonisolated struct ExtensionConnectorWritePolicy: Codable, Hashable, Sendable {
+public struct ExtensionConnectorWritePolicy: Codable, Hashable, Sendable {
     /// The exact action name, the connector's id and _ first.
-    public var action: String
+    @DefaultEmpty public var action: String
     /// What it does can be undone afterwards.
-    public var reversible: Bool?
+    @LossyOptional public var reversible: Bool?
     /// The top-level string argument naming the resource it writes to.
-    public var resourceArg: String?
+    @LossyOptional public var resourceArg: String?
     /// Its only effect is this hub-guarded ledger (needs reversible and resource_arg).
-    public var ledger: String?
+    @LossyOptional public var ledger: String?
 
     public init(action: String = "", reversible: Bool? = nil, resourceArg: String? = nil, ledger: String? = nil) {
-        self.action = action
-        self.reversible = reversible
-        self.resourceArg = resourceArg
-        self.ledger = ledger
+        self._action = DefaultEmpty(wrappedValue: action)
+        self._reversible = LossyOptional(wrappedValue: reversible)
+        self._resourceArg = LossyOptional(wrappedValue: resourceArg)
+        self._ledger = LossyOptional(wrappedValue: ledger)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -3336,29 +2521,21 @@ public nonisolated struct ExtensionConnectorWritePolicy: Codable, Hashable, Send
         case resourceArg = "resource_arg"
         case ledger
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.action = (try? c.decodeIfPresent(String.self, forKey: .action)) ?? ""
-        self.reversible = try? c.decodeIfPresent(Bool.self, forKey: .reversible)
-        self.resourceArg = try? c.decodeIfPresent(String.self, forKey: .resourceArg)
-        self.ledger = try? c.decodeIfPresent(String.self, forKey: .ledger)
-    }
 }
 
 /// The connector protocol's manifest (docs/protocol/connector-protocol.md).
-public nonisolated struct ExtensionConnectorItem: Codable, Hashable, Sendable {
-    public var id: String
-    public var name: String
-    public var capabilities: [String]
-    public var hosts: [String]?
-    public var agentTools: [String]?
-    public var unlisted: [String]?
-    public var confirmAlways: [String]?
+public struct ExtensionConnectorItem: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
+    @DefaultEmpty public var name: String
+    @DefaultEmpty public var capabilities: [String]
+    @LossyOptional public var hosts: [String]?
+    @LossyOptional public var agentTools: [String]?
+    @LossyOptional public var unlisted: [String]?
+    @LossyOptional public var confirmAlways: [String]?
     /// Action argument names holding an absolute path on the hub machine (for example "image" or "file"). When the
     /// connector runs in the extension sandbox, the hub validates that host file and relays only it into the
     /// extension data directory, which the sandbox mounts at the same path. At most 4 flat argument names.
-    public var localFileArgs: [String]?
+    @LossyOptional public var localFileArgs: [String]?
     /// Promises about some write actions (docs/extensions/connectors.md "Write policies"): each exact action at most
     /// once. reversible: what it does can be undone, so one approval card may cover a batch of the same action on the
     /// same resource in one conversation for a short while; resource_arg: the top-level string argument naming that
@@ -3366,50 +2543,50 @@ public nonisolated struct ExtensionConnectorItem: Codable, Hashable, Sendable {
     /// assistant.entries.write / withdraw, which the hub authorizes itself, so it runs without a card for a
     /// conversation among the rulebook's writers. A connector_gate rule, confirm_always and the hub's own checks
     /// still win, and an action whose name sends, pays, deletes or touches credentials is refused.
-    public var writePolicies: [ExtensionConnectorWritePolicy]?
+    @LossyOptional public var writePolicies: [ExtensionConnectorWritePolicy]?
     /// Visible-write audience, format and field metadata for exact write actions of this connector (each exact action
     /// at most once).
-    public var visibleWrites: [ExtensionConnectorVisibleWrite]?
+    @LossyOptional public var visibleWrites: [ExtensionConnectorVisibleWrite]?
     /// Connector-specific opaque internal handle prefixes (for example usr_ or ch_) containing at least one delimiter
     /// (_, -, or :) observed when leaked into human-visible prose.
-    public var handlePrefixes: [String]?
+    @LossyOptional public var handlePrefixes: [String]?
     /// Destination-platform autolink prefixes (for example # or !) that render as clickable links and are exempted
     /// from bare-reference observations.
-    public var autolinks: [String]?
-    public var pollSeconds: Int?
-    public var kinds: [String]?
-    public var kindDescriptions: [String: String]?
+    @LossyOptional public var autolinks: [String]?
+    @LossyOptional public var pollSeconds: Int?
+    @LossyOptional public var kinds: [String]?
+    @LossyOptional public var kindDescriptions: [String: String]?
     /// Maximum archive.history page size. Zero uses the profile default.
-    public var historyPageLimit: Int?
-    public var archiveSources: [String]?
-    public var metaDescription: String?
-    public var cli: String?
+    @LossyOptional public var historyPageLimit: Int?
+    @LossyOptional public var archiveSources: [String]?
+    @LossyOptional public var metaDescription: String?
+    @LossyOptional public var cli: String?
     /// The connector sends messages in the user's name by itself, not through the hub's write gate (a read tool that
     /// also replies, say). Its program may then record each one in the sent-as-user ledger with sent.record, and the
     /// install preview says so.
-    public var sendsAsUser: Bool?
+    @LossyOptional public var sendsAsUser: Bool?
 
     public init(id: String = "", name: String = "", capabilities: [String] = [], hosts: [String]? = nil, agentTools: [String]? = nil, unlisted: [String]? = nil, confirmAlways: [String]? = nil, localFileArgs: [String]? = nil, writePolicies: [ExtensionConnectorWritePolicy]? = nil, visibleWrites: [ExtensionConnectorVisibleWrite]? = nil, handlePrefixes: [String]? = nil, autolinks: [String]? = nil, pollSeconds: Int? = nil, kinds: [String]? = nil, kindDescriptions: [String: String]? = nil, historyPageLimit: Int? = nil, archiveSources: [String]? = nil, metaDescription: String? = nil, cli: String? = nil, sendsAsUser: Bool? = nil) {
-        self.id = id
-        self.name = name
-        self.capabilities = capabilities
-        self.hosts = hosts
-        self.agentTools = agentTools
-        self.unlisted = unlisted
-        self.confirmAlways = confirmAlways
-        self.localFileArgs = localFileArgs
-        self.writePolicies = writePolicies
-        self.visibleWrites = visibleWrites
-        self.handlePrefixes = handlePrefixes
-        self.autolinks = autolinks
-        self.pollSeconds = pollSeconds
-        self.kinds = kinds
-        self.kindDescriptions = kindDescriptions
-        self.historyPageLimit = historyPageLimit
-        self.archiveSources = archiveSources
-        self.metaDescription = metaDescription
-        self.cli = cli
-        self.sendsAsUser = sendsAsUser
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._name = DefaultEmpty(wrappedValue: name)
+        self._capabilities = DefaultEmpty(wrappedValue: capabilities)
+        self._hosts = LossyOptional(wrappedValue: hosts)
+        self._agentTools = LossyOptional(wrappedValue: agentTools)
+        self._unlisted = LossyOptional(wrappedValue: unlisted)
+        self._confirmAlways = LossyOptional(wrappedValue: confirmAlways)
+        self._localFileArgs = LossyOptional(wrappedValue: localFileArgs)
+        self._writePolicies = LossyOptional(wrappedValue: writePolicies)
+        self._visibleWrites = LossyOptional(wrappedValue: visibleWrites)
+        self._handlePrefixes = LossyOptional(wrappedValue: handlePrefixes)
+        self._autolinks = LossyOptional(wrappedValue: autolinks)
+        self._pollSeconds = LossyOptional(wrappedValue: pollSeconds)
+        self._kinds = LossyOptional(wrappedValue: kinds)
+        self._kindDescriptions = LossyOptional(wrappedValue: kindDescriptions)
+        self._historyPageLimit = LossyOptional(wrappedValue: historyPageLimit)
+        self._archiveSources = LossyOptional(wrappedValue: archiveSources)
+        self._metaDescription = LossyOptional(wrappedValue: metaDescription)
+        self._cli = LossyOptional(wrappedValue: cli)
+        self._sendsAsUser = LossyOptional(wrappedValue: sendsAsUser)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -3434,41 +2611,17 @@ public nonisolated struct ExtensionConnectorItem: Codable, Hashable, Sendable {
         case cli
         case sendsAsUser = "sends_as_user"
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        self.capabilities = (try? c.decodeIfPresent([String].self, forKey: .capabilities)) ?? []
-        self.hosts = try? c.decodeIfPresent([String].self, forKey: .hosts)
-        self.agentTools = try? c.decodeIfPresent([String].self, forKey: .agentTools)
-        self.unlisted = try? c.decodeIfPresent([String].self, forKey: .unlisted)
-        self.confirmAlways = try? c.decodeIfPresent([String].self, forKey: .confirmAlways)
-        self.localFileArgs = try? c.decodeIfPresent([String].self, forKey: .localFileArgs)
-        self.writePolicies = try? c.decodeIfPresent([ExtensionConnectorWritePolicy].self, forKey: .writePolicies)
-        self.visibleWrites = try? c.decodeIfPresent([ExtensionConnectorVisibleWrite].self, forKey: .visibleWrites)
-        self.handlePrefixes = try? c.decodeIfPresent([String].self, forKey: .handlePrefixes)
-        self.autolinks = try? c.decodeIfPresent([String].self, forKey: .autolinks)
-        self.pollSeconds = try? c.decodeIfPresent(Int.self, forKey: .pollSeconds)
-        self.kinds = try? c.decodeIfPresent([String].self, forKey: .kinds)
-        self.kindDescriptions = try? c.decodeIfPresent([String: String].self, forKey: .kindDescriptions)
-        self.historyPageLimit = try? c.decodeIfPresent(Int.self, forKey: .historyPageLimit)
-        self.archiveSources = try? c.decodeIfPresent([String].self, forKey: .archiveSources)
-        self.metaDescription = try? c.decodeIfPresent(String.self, forKey: .metaDescription)
-        self.cli = try? c.decodeIfPresent(String.self, forKey: .cli)
-        self.sendsAsUser = try? c.decodeIfPresent(Bool.self, forKey: .sendsAsUser)
-    }
 }
 
-public nonisolated struct ExtensionTrackAttention: Codable, Hashable, Sendable {
-    public var pushCap: String?
-    public var deepDefault: String?
-    public var enterMode: String?
+public struct ExtensionTrackAttention: Codable, Hashable, Sendable, LossyDefaultValue {
+    @LossyOptional public var pushCap: String?
+    @LossyOptional public var deepDefault: String?
+    @LossyOptional public var enterMode: String?
 
     public init(pushCap: String? = nil, deepDefault: String? = nil, enterMode: String? = nil) {
-        self.pushCap = pushCap
-        self.deepDefault = deepDefault
-        self.enterMode = enterMode
+        self._pushCap = LossyOptional(wrappedValue: pushCap)
+        self._deepDefault = LossyOptional(wrappedValue: deepDefault)
+        self._enterMode = LossyOptional(wrappedValue: enterMode)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -3477,70 +2630,54 @@ public nonisolated struct ExtensionTrackAttention: Codable, Hashable, Sendable {
         case enterMode = "enter_mode"
     }
 
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.pushCap = try? c.decodeIfPresent(String.self, forKey: .pushCap)
-        self.deepDefault = try? c.decodeIfPresent(String.self, forKey: .deepDefault)
-        self.enterMode = try? c.decodeIfPresent(String.self, forKey: .enterMode)
-    }
+    public static var lossyDefault: Self { Self() }
 }
 
-public nonisolated struct ExtensionTrackSidebar: Codable, Hashable, Sendable {
-    public var group: String?
-    public var order: Int?
-    public var icon: String?
+public struct ExtensionTrackSidebar: Codable, Hashable, Sendable, LossyDefaultValue {
+    @LossyOptional public var group: String?
+    @LossyOptional public var order: Int?
+    @LossyOptional public var icon: String?
 
     public init(group: String? = nil, order: Int? = nil, icon: String? = nil) {
-        self.group = group
-        self.order = order
-        self.icon = icon
+        self._group = LossyOptional(wrappedValue: group)
+        self._order = LossyOptional(wrappedValue: order)
+        self._icon = LossyOptional(wrappedValue: icon)
     }
 
-    enum CodingKeys: String, CodingKey {
-        case group
-        case order
-        case icon
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.group = try? c.decodeIfPresent(String.self, forKey: .group)
-        self.order = try? c.decodeIfPresent(Int.self, forKey: .order)
-        self.icon = try? c.decodeIfPresent(String.self, forKey: .icon)
-    }
+    public static var lossyDefault: Self { Self() }
 }
 
-public nonisolated struct ExtensionTrackKindConfig: Codable, Hashable, Sendable {
-    public var schema: Int
-    public var template: String
-    public var userInstructions: String?
-    public var context: String
-    public var defaultCategories: [String]
-    public var tagFocus: [String]
-    public var rhythms: [[String: JSONValue]]
-    public var attention: ExtensionTrackAttention
-    public var supervision: String
-    public var usage: [[String: JSONValue]]
-    public var assembly: String
-    public var captureTarget: Bool?
-    public var channels: [String]
-    public var sidebar: ExtensionTrackSidebar
+public struct ExtensionTrackKindConfig: Codable, Hashable, Sendable, LossyDefaultValue {
+    @LossyDefault public var schema: Int
+    @DefaultEmpty public var template: String
+    @LossyOptional public var userInstructions: String?
+    @DefaultEmpty public var context: String
+    @DefaultEmpty public var defaultCategories: [String]
+    @DefaultEmpty public var tagFocus: [String]
+    @DefaultEmpty public var rhythms: [[String: JSONValue]]
+    @LossyDefault public var attention: ExtensionTrackAttention
+    @DefaultEmpty public var supervision: String
+    @DefaultEmpty public var usage: [[String: JSONValue]]
+    @DefaultEmpty public var assembly: String
+    @LossyOptional public var captureTarget: Bool?
+    @DefaultEmpty public var channels: [String]
+    @LossyDefault public var sidebar: ExtensionTrackSidebar
 
     public init(schema: Int = 0, template: String = "", userInstructions: String? = nil, context: String = "", defaultCategories: [String] = [], tagFocus: [String] = [], rhythms: [[String: JSONValue]] = [], attention: ExtensionTrackAttention = ExtensionTrackAttention(), supervision: String = "", usage: [[String: JSONValue]] = [], assembly: String = "", captureTarget: Bool? = nil, channels: [String] = [], sidebar: ExtensionTrackSidebar = ExtensionTrackSidebar()) {
-        self.schema = schema
-        self.template = template
-        self.userInstructions = userInstructions
-        self.context = context
-        self.defaultCategories = defaultCategories
-        self.tagFocus = tagFocus
-        self.rhythms = rhythms
-        self.attention = attention
-        self.supervision = supervision
-        self.usage = usage
-        self.assembly = assembly
-        self.captureTarget = captureTarget
-        self.channels = channels
-        self.sidebar = sidebar
+        self._schema = LossyDefault(wrappedValue: schema)
+        self._template = DefaultEmpty(wrappedValue: template)
+        self._userInstructions = LossyOptional(wrappedValue: userInstructions)
+        self._context = DefaultEmpty(wrappedValue: context)
+        self._defaultCategories = DefaultEmpty(wrappedValue: defaultCategories)
+        self._tagFocus = DefaultEmpty(wrappedValue: tagFocus)
+        self._rhythms = DefaultEmpty(wrappedValue: rhythms)
+        self._attention = LossyDefault(wrappedValue: attention)
+        self._supervision = DefaultEmpty(wrappedValue: supervision)
+        self._usage = DefaultEmpty(wrappedValue: usage)
+        self._assembly = DefaultEmpty(wrappedValue: assembly)
+        self._captureTarget = LossyOptional(wrappedValue: captureTarget)
+        self._channels = DefaultEmpty(wrappedValue: channels)
+        self._sidebar = LossyDefault(wrappedValue: sidebar)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -3560,112 +2697,59 @@ public nonisolated struct ExtensionTrackKindConfig: Codable, Hashable, Sendable 
         case sidebar
     }
 
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.schema = (try? c.decodeIfPresent(Int.self, forKey: .schema)) ?? 0
-        self.template = (try? c.decodeIfPresent(String.self, forKey: .template)) ?? ""
-        self.userInstructions = try? c.decodeIfPresent(String.self, forKey: .userInstructions)
-        self.context = (try? c.decodeIfPresent(String.self, forKey: .context)) ?? ""
-        self.defaultCategories = (try? c.decodeIfPresent([String].self, forKey: .defaultCategories)) ?? []
-        self.tagFocus = (try? c.decodeIfPresent([String].self, forKey: .tagFocus)) ?? []
-        self.rhythms = (try? c.decodeIfPresent([[String: JSONValue]].self, forKey: .rhythms)) ?? []
-        self.attention = (try? c.decodeIfPresent(ExtensionTrackAttention.self, forKey: .attention)) ?? ExtensionTrackAttention()
-        self.supervision = (try? c.decodeIfPresent(String.self, forKey: .supervision)) ?? ""
-        self.usage = (try? c.decodeIfPresent([[String: JSONValue]].self, forKey: .usage)) ?? []
-        self.assembly = (try? c.decodeIfPresent(String.self, forKey: .assembly)) ?? ""
-        self.captureTarget = try? c.decodeIfPresent(Bool.self, forKey: .captureTarget)
-        self.channels = (try? c.decodeIfPresent([String].self, forKey: .channels)) ?? []
-        self.sidebar = (try? c.decodeIfPresent(ExtensionTrackSidebar.self, forKey: .sidebar)) ?? ExtensionTrackSidebar()
-    }
+    public static var lossyDefault: Self { Self() }
 }
 
-public nonisolated struct ExtensionTrackKindItem: Codable, Hashable, Sendable {
-    public var id: String
-    public var title: String
-    public var config: ExtensionTrackKindConfig
+public struct ExtensionTrackKindItem: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
+    @DefaultEmpty public var title: String
+    @LossyDefault public var config: ExtensionTrackKindConfig
 
     public init(id: String = "", title: String = "", config: ExtensionTrackKindConfig = ExtensionTrackKindConfig()) {
-        self.id = id
-        self.title = title
-        self.config = config
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case title
-        case config
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
-        self.config = (try? c.decodeIfPresent(ExtensionTrackKindConfig.self, forKey: .config)) ?? ExtensionTrackKindConfig()
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._title = DefaultEmpty(wrappedValue: title)
+        self._config = LossyDefault(wrappedValue: config)
     }
 }
 
 /// A contribution with only an id and a name: voice, transcription, speech, computer, browser.
-public nonisolated struct ExtensionNamedItem: Codable, Hashable, Sendable {
-    public var id: String
-    public var name: String?
+public struct ExtensionNamedItem: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
+    @LossyOptional public var name: String?
 
     public init(id: String = "", name: String? = nil) {
-        self.id = id
-        self.name = name
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case name
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.name = try? c.decodeIfPresent(String.self, forKey: .name)
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._name = LossyOptional(wrappedValue: name)
     }
 }
 
-public nonisolated struct ExtensionQuotaItem: Codable, Hashable, Sendable {
-    public var id: String
-    public var name: String
-    public var hosts: [String]?
+public struct ExtensionQuotaItem: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
+    @DefaultEmpty public var name: String
+    @LossyOptional public var hosts: [String]?
 
     public init(id: String = "", name: String = "", hosts: [String]? = nil) {
-        self.id = id
-        self.name = name
-        self.hosts = hosts
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case name
-        case hosts
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        self.hosts = try? c.decodeIfPresent([String].self, forKey: .hosts)
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._name = DefaultEmpty(wrappedValue: name)
+        self._hosts = LossyOptional(wrappedValue: hosts)
     }
 }
 
-public nonisolated struct ExtensionUsageItem: Codable, Hashable, Sendable {
-    public var id: String
-    public var name: String
-    public var hosts: [String]?
-    public var direct: Bool?
-    public var remoteAddress: String?
-    public var remoteKey: String?
+public struct ExtensionUsageItem: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
+    @DefaultEmpty public var name: String
+    @LossyOptional public var hosts: [String]?
+    @LossyOptional public var direct: Bool?
+    @LossyOptional public var remoteAddress: String?
+    @LossyOptional public var remoteKey: String?
 
     public init(id: String = "", name: String = "", hosts: [String]? = nil, direct: Bool? = nil, remoteAddress: String? = nil, remoteKey: String? = nil) {
-        self.id = id
-        self.name = name
-        self.hosts = hosts
-        self.direct = direct
-        self.remoteAddress = remoteAddress
-        self.remoteKey = remoteKey
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._name = DefaultEmpty(wrappedValue: name)
+        self._hosts = LossyOptional(wrappedValue: hosts)
+        self._direct = LossyOptional(wrappedValue: direct)
+        self._remoteAddress = LossyOptional(wrappedValue: remoteAddress)
+        self._remoteKey = LossyOptional(wrappedValue: remoteKey)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -3676,43 +2760,33 @@ public nonisolated struct ExtensionUsageItem: Codable, Hashable, Sendable {
         case remoteAddress = "remote_address"
         case remoteKey = "remote_key"
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        self.hosts = try? c.decodeIfPresent([String].self, forKey: .hosts)
-        self.direct = try? c.decodeIfPresent(Bool.self, forKey: .direct)
-        self.remoteAddress = try? c.decodeIfPresent(String.self, forKey: .remoteAddress)
-        self.remoteKey = try? c.decodeIfPresent(String.self, forKey: .remoteKey)
-    }
 }
 
-public nonisolated struct ExtensionProviderItem: Codable, Hashable, Sendable {
-    public var id: String
-    public var name: String
-    public var description: String?
-    public var kind: String?
-    public var api: String?
-    public var baseUrl: String
-    public var model: String?
-    public var smallModel: String?
-    public var models: [ExtensionProviderModel]?
-    public var dynamicModels: Bool?
-    public var keyHint: String?
+public struct ExtensionProviderItem: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
+    @DefaultEmpty public var name: String
+    @LossyOptional public var description: String?
+    @LossyOptional public var kind: String?
+    @LossyOptional public var api: String?
+    @DefaultEmpty public var baseUrl: String
+    @LossyOptional public var model: String?
+    @LossyOptional public var smallModel: String?
+    @LossyOptional public var models: [ExtensionProviderModel]?
+    @LossyOptional public var dynamicModels: Bool?
+    @LossyOptional public var keyHint: String?
 
     public init(id: String = "", name: String = "", description: String? = nil, kind: String? = nil, api: String? = nil, baseUrl: String = "", model: String? = nil, smallModel: String? = nil, models: [ExtensionProviderModel]? = nil, dynamicModels: Bool? = nil, keyHint: String? = nil) {
-        self.id = id
-        self.name = name
-        self.description = description
-        self.kind = kind
-        self.api = api
-        self.baseUrl = baseUrl
-        self.model = model
-        self.smallModel = smallModel
-        self.models = models
-        self.dynamicModels = dynamicModels
-        self.keyHint = keyHint
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._name = DefaultEmpty(wrappedValue: name)
+        self._description = LossyOptional(wrappedValue: description)
+        self._kind = LossyOptional(wrappedValue: kind)
+        self._api = LossyOptional(wrappedValue: api)
+        self._baseUrl = DefaultEmpty(wrappedValue: baseUrl)
+        self._model = LossyOptional(wrappedValue: model)
+        self._smallModel = LossyOptional(wrappedValue: smallModel)
+        self._models = LossyOptional(wrappedValue: models)
+        self._dynamicModels = LossyOptional(wrappedValue: dynamicModels)
+        self._keyHint = LossyOptional(wrappedValue: keyHint)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -3728,47 +2802,21 @@ public nonisolated struct ExtensionProviderItem: Codable, Hashable, Sendable {
         case dynamicModels = "dynamic_models"
         case keyHint = "key_hint"
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        self.description = try? c.decodeIfPresent(String.self, forKey: .description)
-        self.kind = try? c.decodeIfPresent(String.self, forKey: .kind)
-        self.api = try? c.decodeIfPresent(String.self, forKey: .api)
-        self.baseUrl = (try? c.decodeIfPresent(String.self, forKey: .baseUrl)) ?? ""
-        self.model = try? c.decodeIfPresent(String.self, forKey: .model)
-        self.smallModel = try? c.decodeIfPresent(String.self, forKey: .smallModel)
-        self.models = try? c.decodeIfPresent([ExtensionProviderModel].self, forKey: .models)
-        self.dynamicModels = try? c.decodeIfPresent(Bool.self, forKey: .dynamicModels)
-        self.keyHint = try? c.decodeIfPresent(String.self, forKey: .keyHint)
-    }
 }
 
-public nonisolated struct ExtensionProviderModel: Codable, Hashable, Sendable {
-    public var id: String
-    public var name: String?
+public struct ExtensionProviderModel: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
+    @LossyOptional public var name: String?
 
     public init(id: String = "", name: String? = nil) {
-        self.id = id
-        self.name = name
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case name
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.name = try? c.decodeIfPresent(String.self, forKey: .name)
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._name = LossyOptional(wrappedValue: name)
     }
 }
 
 /// Identifies one model channel contribution within its extension.
 /// It encodes as the bare string.
-public nonisolated struct ExtensionModelChannelContributionID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
+public nonisolated struct ExtensionModelChannelContributionID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible, LossyDefaultValue {
     public let rawValue: String
 
     public init(rawValue: String) {
@@ -3789,6 +2837,8 @@ public nonisolated struct ExtensionModelChannelContributionID: RawRepresentable,
         var c = encoder.singleValueContainer()
         try c.encode(rawValue)
     }
+
+    public static var lossyDefault: Self { Self("") }
 }
 
 /// Values of ModelChannelProtocol.
@@ -3815,19 +2865,19 @@ public nonisolated enum ExtensionModelChannelAuthMode {
 }
 
 /// Credential slot metadata for a model channel. Never carries secret values.
-public nonisolated struct ExtensionModelChannelCredential: Codable, Hashable, Sendable {
-    public var mode: String
-    public var required: Bool?
-    public var auth: String?
-    public var allowReference: Bool?
-    public var keyHint: String?
+public struct ExtensionModelChannelCredential: Codable, Hashable, Sendable {
+    @DefaultEmpty public var mode: String
+    @LossyOptional public var required: Bool?
+    @LossyOptional public var auth: String?
+    @LossyOptional public var allowReference: Bool?
+    @LossyOptional public var keyHint: String?
 
     public init(mode: String = "", required: Bool? = nil, auth: String? = nil, allowReference: Bool? = nil, keyHint: String? = nil) {
-        self.mode = mode
-        self.required = required
-        self.auth = auth
-        self.allowReference = allowReference
-        self.keyHint = keyHint
+        self._mode = DefaultEmpty(wrappedValue: mode)
+        self._required = LossyOptional(wrappedValue: required)
+        self._auth = LossyOptional(wrappedValue: auth)
+        self._allowReference = LossyOptional(wrappedValue: allowReference)
+        self._keyHint = LossyOptional(wrappedValue: keyHint)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -3837,27 +2887,18 @@ public nonisolated struct ExtensionModelChannelCredential: Codable, Hashable, Se
         case allowReference = "allow_reference"
         case keyHint = "key_hint"
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.mode = (try? c.decodeIfPresent(String.self, forKey: .mode)) ?? ""
-        self.required = try? c.decodeIfPresent(Bool.self, forKey: .required)
-        self.auth = try? c.decodeIfPresent(String.self, forKey: .auth)
-        self.allowReference = try? c.decodeIfPresent(Bool.self, forKey: .allowReference)
-        self.keyHint = try? c.decodeIfPresent(String.self, forKey: .keyHint)
-    }
 }
 
 /// One static protocol endpoint declared in the manifest for a non-dynamic model channel.
-public nonisolated struct ExtensionModelChannelStaticEndpoint: Codable, Hashable, Sendable {
-    public var `protocol`: String
-    public var baseUrl: String?
-    public var api: Bool?
+public struct ExtensionModelChannelStaticEndpoint: Codable, Hashable, Sendable {
+    @DefaultEmpty public var `protocol`: String
+    @LossyOptional public var baseUrl: String?
+    @LossyOptional public var api: Bool?
 
     public init(`protocol`: String = "", baseUrl: String? = nil, api: Bool? = nil) {
-        self.protocol = `protocol`
-        self.baseUrl = baseUrl
-        self.api = api
+        self._protocol = DefaultEmpty(wrappedValue: `protocol`)
+        self._baseUrl = LossyOptional(wrappedValue: baseUrl)
+        self._api = LossyOptional(wrappedValue: api)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -3865,46 +2906,39 @@ public nonisolated struct ExtensionModelChannelStaticEndpoint: Codable, Hashable
         case baseUrl = "base_url"
         case api
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.protocol = (try? c.decodeIfPresent(String.self, forKey: .`protocol`)) ?? ""
-        self.baseUrl = try? c.decodeIfPresent(String.self, forKey: .baseUrl)
-        self.api = try? c.decodeIfPresent(Bool.self, forKey: .api)
-    }
 }
 
 /// A live model channel backed by an extension. Metadata stays synced with the hub while credentials remain sealed on
 /// the hub.
-public nonisolated struct ExtensionModelChannelItem: Codable, Hashable, Sendable {
-    public var id: ExtensionModelChannelContributionID
-    public var name: String
-    public var description: String?
-    public var dynamic: Bool?
-    public var defaultChannelName: String?
-    public var protocols: [String]
-    public var supportsDirectApi: Bool?
-    public var baseUrl: String?
-    public var endpoints: [ExtensionModelChannelStaticEndpoint]?
-    public var models: [ExtensionProviderModel]?
-    public var credential: ExtensionModelChannelCredential?
-    public var configKeys: [String]?
-    public var adoptLaunchers: [String]?
+public struct ExtensionModelChannelItem: Codable, Hashable, Sendable {
+    @LossyDefault public var id: ExtensionModelChannelContributionID
+    @DefaultEmpty public var name: String
+    @LossyOptional public var description: String?
+    @LossyOptional public var dynamic: Bool?
+    @LossyOptional public var defaultChannelName: String?
+    @DefaultEmpty public var protocols: [String]
+    @LossyOptional public var supportsDirectApi: Bool?
+    @LossyOptional public var baseUrl: String?
+    @LossyOptional public var endpoints: [ExtensionModelChannelStaticEndpoint]?
+    @LossyOptional public var models: [ExtensionProviderModel]?
+    @LossyOptional public var credential: ExtensionModelChannelCredential?
+    @LossyOptional public var configKeys: [String]?
+    @LossyOptional public var adoptLaunchers: [String]?
 
     public init(id: ExtensionModelChannelContributionID = ExtensionModelChannelContributionID(""), name: String = "", description: String? = nil, dynamic: Bool? = nil, defaultChannelName: String? = nil, protocols: [String] = [], supportsDirectApi: Bool? = nil, baseUrl: String? = nil, endpoints: [ExtensionModelChannelStaticEndpoint]? = nil, models: [ExtensionProviderModel]? = nil, credential: ExtensionModelChannelCredential? = nil, configKeys: [String]? = nil, adoptLaunchers: [String]? = nil) {
-        self.id = id
-        self.name = name
-        self.description = description
-        self.dynamic = dynamic
-        self.defaultChannelName = defaultChannelName
-        self.protocols = protocols
-        self.supportsDirectApi = supportsDirectApi
-        self.baseUrl = baseUrl
-        self.endpoints = endpoints
-        self.models = models
-        self.credential = credential
-        self.configKeys = configKeys
-        self.adoptLaunchers = adoptLaunchers
+        self._id = LossyDefault(wrappedValue: id)
+        self._name = DefaultEmpty(wrappedValue: name)
+        self._description = LossyOptional(wrappedValue: description)
+        self._dynamic = LossyOptional(wrappedValue: dynamic)
+        self._defaultChannelName = LossyOptional(wrappedValue: defaultChannelName)
+        self._protocols = DefaultEmpty(wrappedValue: protocols)
+        self._supportsDirectApi = LossyOptional(wrappedValue: supportsDirectApi)
+        self._baseUrl = LossyOptional(wrappedValue: baseUrl)
+        self._endpoints = LossyOptional(wrappedValue: endpoints)
+        self._models = LossyOptional(wrappedValue: models)
+        self._credential = LossyOptional(wrappedValue: credential)
+        self._configKeys = LossyOptional(wrappedValue: configKeys)
+        self._adoptLaunchers = LossyOptional(wrappedValue: adoptLaunchers)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -3922,182 +2956,93 @@ public nonisolated struct ExtensionModelChannelItem: Codable, Hashable, Sendable
         case configKeys = "config_keys"
         case adoptLaunchers = "adopt_launchers"
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(ExtensionModelChannelContributionID.self, forKey: .id)) ?? ExtensionModelChannelContributionID("")
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        self.description = try? c.decodeIfPresent(String.self, forKey: .description)
-        self.dynamic = try? c.decodeIfPresent(Bool.self, forKey: .dynamic)
-        self.defaultChannelName = try? c.decodeIfPresent(String.self, forKey: .defaultChannelName)
-        self.protocols = (try? c.decodeIfPresent([String].self, forKey: .protocols)) ?? []
-        self.supportsDirectApi = try? c.decodeIfPresent(Bool.self, forKey: .supportsDirectApi)
-        self.baseUrl = try? c.decodeIfPresent(String.self, forKey: .baseUrl)
-        self.endpoints = try? c.decodeIfPresent([ExtensionModelChannelStaticEndpoint].self, forKey: .endpoints)
-        self.models = try? c.decodeIfPresent([ExtensionProviderModel].self, forKey: .models)
-        self.credential = try? c.decodeIfPresent(ExtensionModelChannelCredential.self, forKey: .credential)
-        self.configKeys = try? c.decodeIfPresent([String].self, forKey: .configKeys)
-        self.adoptLaunchers = try? c.decodeIfPresent([String].self, forKey: .adoptLaunchers)
-    }
 }
 
-public nonisolated struct ExtensionAPIItem: Codable, Hashable, Sendable {
-    public var id: String
-    public var prefix: String
+public struct ExtensionAPIItem: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
+    @DefaultEmpty public var prefix: String
     /// Optional "<METHOD> /<subpath>" routes relative to /api/v1/<prefix>; empty keeps the whole prefix.
-    public var routes: [String]?
-    public var features: [String]?
-    public var events: [String]?
-    public var receipts: [ExtensionAPIReceipt]?
+    @LossyOptional public var routes: [String]?
+    @LossyOptional public var features: [String]?
+    @LossyOptional public var events: [String]?
+    @LossyOptional public var receipts: [ExtensionAPIReceipt]?
 
     public init(id: String = "", prefix: String = "", routes: [String]? = nil, features: [String]? = nil, events: [String]? = nil, receipts: [ExtensionAPIReceipt]? = nil) {
-        self.id = id
-        self.prefix = prefix
-        self.routes = routes
-        self.features = features
-        self.events = events
-        self.receipts = receipts
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case prefix
-        case routes
-        case features
-        case events
-        case receipts
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.prefix = (try? c.decodeIfPresent(String.self, forKey: .prefix)) ?? ""
-        self.routes = try? c.decodeIfPresent([String].self, forKey: .routes)
-        self.features = try? c.decodeIfPresent([String].self, forKey: .features)
-        self.events = try? c.decodeIfPresent([String].self, forKey: .events)
-        self.receipts = try? c.decodeIfPresent([ExtensionAPIReceipt].self, forKey: .receipts)
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._prefix = DefaultEmpty(wrappedValue: prefix)
+        self._routes = LossyOptional(wrappedValue: routes)
+        self._features = LossyOptional(wrappedValue: features)
+        self._events = LossyOptional(wrappedValue: events)
+        self._receipts = LossyOptional(wrappedValue: receipts)
     }
 }
 
-public nonisolated struct ExtensionAPIReceipt: Codable, Hashable, Sendable {
-    public var method: String
-    public var path: String
-    public var kind: String
+public struct ExtensionAPIReceipt: Codable, Hashable, Sendable {
+    @DefaultEmpty public var method: String
+    @DefaultEmpty public var path: String
+    @DefaultEmpty public var kind: String
 
     public init(method: String = "", path: String = "", kind: String = "") {
-        self.method = method
-        self.path = path
-        self.kind = kind
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case method
-        case path
-        case kind
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.method = (try? c.decodeIfPresent(String.self, forKey: .method)) ?? ""
-        self.path = (try? c.decodeIfPresent(String.self, forKey: .path)) ?? ""
-        self.kind = (try? c.decodeIfPresent(String.self, forKey: .kind)) ?? ""
+        self._method = DefaultEmpty(wrappedValue: method)
+        self._path = DefaultEmpty(wrappedValue: path)
+        self._kind = DefaultEmpty(wrappedValue: kind)
     }
 }
 
-public nonisolated struct ExtensionAssistantItem: Codable, Hashable, Sendable {
-    public var id: String
+public struct ExtensionAssistantItem: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
     /// What the extension's contributions list calls it; the id when absent.
-    public var title: String?
-    public var skills: [String]?
-    public var instructions: String?
-    public var gate: String?
+    @LossyOptional public var title: String?
+    @LossyOptional public var skills: [String]?
+    @LossyOptional public var instructions: String?
+    @LossyOptional public var gate: String?
 
     public init(id: String = "", title: String? = nil, skills: [String]? = nil, instructions: String? = nil, gate: String? = nil) {
-        self.id = id
-        self.title = title
-        self.skills = skills
-        self.instructions = instructions
-        self.gate = gate
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case title
-        case skills
-        case instructions
-        case gate
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.title = try? c.decodeIfPresent(String.self, forKey: .title)
-        self.skills = try? c.decodeIfPresent([String].self, forKey: .skills)
-        self.instructions = try? c.decodeIfPresent(String.self, forKey: .instructions)
-        self.gate = try? c.decodeIfPresent(String.self, forKey: .gate)
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._title = LossyOptional(wrappedValue: title)
+        self._skills = LossyOptional(wrappedValue: skills)
+        self._instructions = LossyOptional(wrappedValue: instructions)
+        self._gate = LossyOptional(wrappedValue: gate)
     }
 }
 
 /// An MCP server for the Claude assistant (docs "MCP servers"): a command line on the assistant's machine, its tools
 /// as mcp__<id>__<tool>. The command reads its own configuration; Persona adds nothing to its environment. Not a
 /// shell or an interpreter.
-public nonisolated struct ExtensionMCPServerItem: Codable, Hashable, Sendable {
+public struct ExtensionMCPServerItem: Codable, Hashable, Sendable {
     /// The server's name for the assistant; not persona or persona.
-    public var id: String
+    @DefaultEmpty public var id: String
     /// What the extension's contributions list calls it; the id when absent.
-    public var title: String?
+    @LossyOptional public var title: String?
     /// Looked up on PATH, then in ~/bin.
-    public var command: String
+    @DefaultEmpty public var command: String
     /// A PERSONA_ variable (PERSONA_ read too) that, when set, replaces the lookup: a path, or "" / 0 / off / false
     /// to leave the server out.
-    public var env: String?
-    public var args: [String]?
+    @LossyOptional public var env: String?
+    @LossyOptional public var args: [String]?
     /// Words `<command> --help` must print; otherwise the server is left out.
-    public var requires: [String]?
+    @LossyOptional public var requires: [String]?
     /// Tools that run without asking.
-    public var allow: [String]?
+    @LossyOptional public var allow: [String]?
     /// Tools never callable. Any other tool goes by the conversation's permission mode.
-    public var deny: [String]?
+    @LossyOptional public var deny: [String]?
 
     public init(id: String = "", title: String? = nil, command: String = "", env: String? = nil, args: [String]? = nil, requires: [String]? = nil, allow: [String]? = nil, deny: [String]? = nil) {
-        self.id = id
-        self.title = title
-        self.command = command
-        self.env = env
-        self.args = args
-        self.requires = requires
-        self.allow = allow
-        self.deny = deny
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case title
-        case command
-        case env
-        case args
-        case requires
-        case allow
-        case deny
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.title = try? c.decodeIfPresent(String.self, forKey: .title)
-        self.command = (try? c.decodeIfPresent(String.self, forKey: .command)) ?? ""
-        self.env = try? c.decodeIfPresent(String.self, forKey: .env)
-        self.args = try? c.decodeIfPresent([String].self, forKey: .args)
-        self.requires = try? c.decodeIfPresent([String].self, forKey: .requires)
-        self.allow = try? c.decodeIfPresent([String].self, forKey: .allow)
-        self.deny = try? c.decodeIfPresent([String].self, forKey: .deny)
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._title = LossyOptional(wrappedValue: title)
+        self._command = DefaultEmpty(wrappedValue: command)
+        self._env = LossyOptional(wrappedValue: env)
+        self._args = LossyOptional(wrappedValue: args)
+        self._requires = LossyOptional(wrappedValue: requires)
+        self._allow = LossyOptional(wrappedValue: allow)
+        self._deny = LossyOptional(wrappedValue: deny)
     }
 }
 
 /// The tool's name, starting with the extension id without '-' and then '_' (example-notes: examplenotes_find); a
 /// letter first, a-z0-9_ only, at most 64 characters.
 /// It encodes as the bare string.
-public nonisolated struct ExtensionMCPToolName: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
+public nonisolated struct ExtensionMCPToolName: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible, LossyDefaultValue {
     public let rawValue: String
 
     public init(rawValue: String) {
@@ -4118,6 +3063,8 @@ public nonisolated struct ExtensionMCPToolName: RawRepresentable, Codable, Hasha
         var c = encoder.singleValueContainer()
         try c.encode(rawValue)
     }
+
+    public static var lossyDefault: Self { Self("") }
 }
 
 /// What an assistant tool does: mixed follows write consent and can attest individual read requests; read only reads;
@@ -4152,30 +3099,30 @@ public typealias ExtensionMCPToolInputSchema = JSONValue
 /// A tool the extension gives the assistant, declared in the manifest so the hub reads and checks it at install
 /// (docs/extensions/extensions.md "Assistant tools (`mcp_tools`, #13401)"). Its id is the tool's name; the program
 /// speaks the protocol. Serving the tools comes in later #13401 PRs.
-public nonisolated struct ExtensionMCPToolItem: Codable, Hashable, Sendable {
-    public var id: ExtensionMCPToolName
+public struct ExtensionMCPToolItem: Codable, Hashable, Sendable {
+    @LossyDefault public var id: ExtensionMCPToolName
     /// What the tool does, for the model; translated in l10n's mcp_tools.<name>.description.
-    public var description: String
-    public var inputSchema: ExtensionMCPToolInputSchema
-    public var access: String
-    public var sensitivity: String?
-    public var audience: String?
+    @DefaultEmpty public var description: String
+    @LossyDefault public var inputSchema: ExtensionMCPToolInputSchema
+    @DefaultEmpty public var access: String
+    @LossyOptional public var sensitivity: String?
+    @LossyOptional public var audience: String?
     /// Argument JSON field paths carrying human-visible prose when audience is human_external (supports top-level,
     /// dot-nested and array-wildcard paths).
-    public var visibleTextFields: [String]?
+    @LossyOptional public var visibleTextFields: [String]?
     /// The coding Agents Persona starts get the tool too; honoured only for a package from the official marketplace
     /// or one under extension dev. Without it only the assistant's conversations get it.
-    public var agents: Bool?
+    @LossyOptional public var agents: Bool?
 
     public init(id: ExtensionMCPToolName = ExtensionMCPToolName(""), description: String = "", inputSchema: ExtensionMCPToolInputSchema = .null, access: String = "", sensitivity: String? = nil, audience: String? = nil, visibleTextFields: [String]? = nil, agents: Bool? = nil) {
-        self.id = id
-        self.description = description
-        self.inputSchema = inputSchema
-        self.access = access
-        self.sensitivity = sensitivity
-        self.audience = audience
-        self.visibleTextFields = visibleTextFields
-        self.agents = agents
+        self._id = LossyDefault(wrappedValue: id)
+        self._description = DefaultEmpty(wrappedValue: description)
+        self._inputSchema = LossyDefault(wrappedValue: inputSchema)
+        self._access = DefaultEmpty(wrappedValue: access)
+        self._sensitivity = LossyOptional(wrappedValue: sensitivity)
+        self._audience = LossyOptional(wrappedValue: audience)
+        self._visibleTextFields = LossyOptional(wrappedValue: visibleTextFields)
+        self._agents = LossyOptional(wrappedValue: agents)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -4188,23 +3135,11 @@ public nonisolated struct ExtensionMCPToolItem: Codable, Hashable, Sendable {
         case visibleTextFields = "visible_text_fields"
         case agents
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(ExtensionMCPToolName.self, forKey: .id)) ?? ExtensionMCPToolName("")
-        self.description = (try? c.decodeIfPresent(String.self, forKey: .description)) ?? ""
-        self.inputSchema = (try? c.decodeIfPresent(ExtensionMCPToolInputSchema.self, forKey: .inputSchema)) ?? .null
-        self.access = (try? c.decodeIfPresent(String.self, forKey: .access)) ?? ""
-        self.sensitivity = try? c.decodeIfPresent(String.self, forKey: .sensitivity)
-        self.audience = try? c.decodeIfPresent(String.self, forKey: .audience)
-        self.visibleTextFields = try? c.decodeIfPresent([String].self, forKey: .visibleTextFields)
-        self.agents = try? c.decodeIfPresent(Bool.self, forKey: .agents)
-    }
 }
 
 /// Identifies one prompt section within its extension.
 /// It encodes as the bare string.
-public nonisolated struct ExtensionPromptSectionContributionID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
+public nonisolated struct ExtensionPromptSectionContributionID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible, LossyDefaultValue {
     public let rawValue: String
 
     public init(rawValue: String) {
@@ -4225,90 +3160,79 @@ public nonisolated struct ExtensionPromptSectionContributionID: RawRepresentable
         var c = encoder.singleValueContainer()
         try c.encode(rawValue)
     }
+
+    public static var lossyDefault: Self { Self("") }
 }
 
 /// A section of the assistant's instructions, static Markdown in one package file per language
 /// (docs/extensions/extensions.md "Assistant prompt sections (`prompt_sections`, #13401)"). At most 3 per extension;
 /// the manifest and its files are checked at install, and rendering into the assistant's instructions comes in a
 /// following #13401 PR.
-public nonisolated struct ExtensionPromptSectionItem: Codable, Hashable, Sendable {
-    public var id: ExtensionPromptSectionContributionID
+public struct ExtensionPromptSectionItem: Codable, Hashable, Sendable {
+    @LossyDefault public var id: ExtensionPromptSectionContributionID
     /// The section's .md file in the package by language (zh-Hans, en, ja); zh-Hans or en is required. Each file is a
     /// regular UTF-8 file inside the package and at most 6 KB.
-    public var files: [String: String]
+    @DefaultEmpty public var files: [String: String]
     /// Tools of this extension's mcp_tools the section is about: the section is included only while all of them are
     /// switched on. Every name must be one of this manifest's mcp_tools.
-    public var tools: [ExtensionMCPToolName]?
+    @LossyOptional public var tools: [ExtensionMCPToolName]?
 
     public init(id: ExtensionPromptSectionContributionID = ExtensionPromptSectionContributionID(""), files: [String: String] = [:], tools: [ExtensionMCPToolName]? = nil) {
-        self.id = id
-        self.files = files
-        self.tools = tools
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case files
-        case tools
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(ExtensionPromptSectionContributionID.self, forKey: .id)) ?? ExtensionPromptSectionContributionID("")
-        self.files = (try? c.decodeIfPresent([String: String].self, forKey: .files)) ?? [:]
-        self.tools = try? c.decodeIfPresent([ExtensionMCPToolName].self, forKey: .tools)
+        self._id = LossyDefault(wrappedValue: id)
+        self._files = DefaultEmpty(wrappedValue: files)
+        self._tools = LossyOptional(wrappedValue: tools)
     }
 }
 
 /// A place in the apps the extension draws (docs "UI slots").
-public nonisolated struct ExtensionUIItem: Codable, Hashable, Sendable {
-    public var id: String
-    public var title: String
-    public var placement: String
+public struct ExtensionUIItem: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
+    @DefaultEmpty public var title: String
+    @DefaultEmpty public var placement: String
     /// Client platforms this UI supports. Omitted inherits the extension's clients; an explicit list can only narrow
     /// them.
-    public var clients: [String]?
+    @LossyOptional public var clients: [String]?
     /// Full pages only. Another declarative full page in this extension to open when this page is unsupported.
-    public var fallbackUi: String?
+    @LossyOptional public var fallbackUi: String?
     /// launcher_section only.
-    public var hosts: [String]?
+    @LossyOptional public var hosts: [String]?
     /// nav_page only.
-    public var icon: String?
+    @LossyOptional public var icon: String?
     /// nav_page only: the icon's named color in the sidebar, the same colors as a row's icon_color, drawn only while
     /// the owner chose Colored sidebar icons (#10822); without it the icon stays the sidebar's neutral ink.
-    public var iconColor: String?
+    @LossyOptional public var iconColor: String?
     /// overview_card, capsule_card and widget only: a nav_page or extension_page of the same extension.
-    public var opens: String?
+    @LossyOptional public var opens: String?
     /// inbox_item only: one of the extension's own connectors.
-    public var connector: String?
+    @LossyOptional public var connector: String?
     /// widget only (and needed there): the sizes it can be drawn at.
-    public var families: [String]?
+    @LossyOptional public var families: [String]?
     /// widget only: how often the widget is drawn again on its own (30 when not said).
-    public var refreshMinutes: Int?
+    @LossyOptional public var refreshMinutes: Int?
     /// nav_page only: the sidebar group the page goes in unless the user put it elsewhere (#9071). Title translated
     /// in l10n's groups.
-    public var group: ExtensionUIGroup?
+    @LossyOptional public var group: ExtensionUIGroup?
     /// An optional custom Web page for a full-page placement. A static-only page needs no RPC runtime.
-    public var webBundle: ExtensionWebBundle?
+    @LossyOptional public var webBundle: ExtensionWebBundle?
     /// Full pages and side panels only: the files a button of this page (action.upload) may take from the user.
-    public var upload: ExtensionUIUpload?
+    @LossyOptional public var upload: ExtensionUIUpload?
 
     public init(id: String = "", title: String = "", placement: String = "", clients: [String]? = nil, fallbackUi: String? = nil, hosts: [String]? = nil, icon: String? = nil, iconColor: String? = nil, opens: String? = nil, connector: String? = nil, families: [String]? = nil, refreshMinutes: Int? = nil, group: ExtensionUIGroup? = nil, webBundle: ExtensionWebBundle? = nil, upload: ExtensionUIUpload? = nil) {
-        self.id = id
-        self.title = title
-        self.placement = placement
-        self.clients = clients
-        self.fallbackUi = fallbackUi
-        self.hosts = hosts
-        self.icon = icon
-        self.iconColor = iconColor
-        self.opens = opens
-        self.connector = connector
-        self.families = families
-        self.refreshMinutes = refreshMinutes
-        self.group = group
-        self.webBundle = webBundle
-        self.upload = upload
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._title = DefaultEmpty(wrappedValue: title)
+        self._placement = DefaultEmpty(wrappedValue: placement)
+        self._clients = LossyOptional(wrappedValue: clients)
+        self._fallbackUi = LossyOptional(wrappedValue: fallbackUi)
+        self._hosts = LossyOptional(wrappedValue: hosts)
+        self._icon = LossyOptional(wrappedValue: icon)
+        self._iconColor = LossyOptional(wrappedValue: iconColor)
+        self._opens = LossyOptional(wrappedValue: opens)
+        self._connector = LossyOptional(wrappedValue: connector)
+        self._families = LossyOptional(wrappedValue: families)
+        self._refreshMinutes = LossyOptional(wrappedValue: refreshMinutes)
+        self._group = LossyOptional(wrappedValue: group)
+        self._webBundle = LossyOptional(wrappedValue: webBundle)
+        self._upload = LossyOptional(wrappedValue: upload)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -4328,41 +3252,22 @@ public nonisolated struct ExtensionUIItem: Codable, Hashable, Sendable {
         case webBundle = "web_bundle"
         case upload
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
-        self.placement = (try? c.decodeIfPresent(String.self, forKey: .placement)) ?? ""
-        self.clients = try? c.decodeIfPresent([String].self, forKey: .clients)
-        self.fallbackUi = try? c.decodeIfPresent(String.self, forKey: .fallbackUi)
-        self.hosts = try? c.decodeIfPresent([String].self, forKey: .hosts)
-        self.icon = try? c.decodeIfPresent(String.self, forKey: .icon)
-        self.iconColor = try? c.decodeIfPresent(String.self, forKey: .iconColor)
-        self.opens = try? c.decodeIfPresent(String.self, forKey: .opens)
-        self.connector = try? c.decodeIfPresent(String.self, forKey: .connector)
-        self.families = try? c.decodeIfPresent([String].self, forKey: .families)
-        self.refreshMinutes = try? c.decodeIfPresent(Int.self, forKey: .refreshMinutes)
-        self.group = try? c.decodeIfPresent(ExtensionUIGroup.self, forKey: .group)
-        self.webBundle = try? c.decodeIfPresent(ExtensionWebBundle.self, forKey: .webBundle)
-        self.upload = try? c.decodeIfPresent(ExtensionUIUpload.self, forKey: .upload)
-    }
 }
 
 /// The files a page takes from the user (docs "Files from the user"): the hub refuses any other type, a larger file
 /// and more files at once, and hands the rest to ui.action as files.
-public nonisolated struct ExtensionUIUpload: Codable, Hashable, Sendable {
+public struct ExtensionUIUpload: Codable, Hashable, Sendable {
     /// File name extensions, lowercase with the dot (".epub").
-    public var accept: [String]
+    @DefaultEmpty public var accept: [String]
     /// The most one file may be, in bytes (at most 1 GiB).
-    public var maxBytes: Int
+    @LossyDefault public var maxBytes: Int
     /// The most files one press takes (1 when not said).
-    public var maxFiles: Int?
+    @LossyOptional public var maxFiles: Int?
 
     public init(accept: [String] = [], maxBytes: Int = 0, maxFiles: Int? = nil) {
-        self.accept = accept
-        self.maxBytes = maxBytes
-        self.maxFiles = maxFiles
+        self._accept = DefaultEmpty(wrappedValue: accept)
+        self._maxBytes = LossyDefault(wrappedValue: maxBytes)
+        self._maxFiles = LossyOptional(wrappedValue: maxFiles)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -4370,18 +3275,11 @@ public nonisolated struct ExtensionUIUpload: Codable, Hashable, Sendable {
         case maxBytes = "max_bytes"
         case maxFiles = "max_files"
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.accept = (try? c.decodeIfPresent([String].self, forKey: .accept)) ?? []
-        self.maxBytes = (try? c.decodeIfPresent(Int.self, forKey: .maxBytes)) ?? 0
-        self.maxFiles = try? c.decodeIfPresent(Int.self, forKey: .maxFiles)
-    }
 }
 
 /// Static pages have no data or action bridge. Privileged pages may declare named queries and actions.
 /// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
-public nonisolated enum ExtensionWebBundleTier: Codable, Hashable, Sendable {
+public nonisolated enum ExtensionWebBundleTier: Codable, Hashable, Sendable, LossyDefaultValue {
     case `static`
     case privileged
     /// A value this app does not know, kept as it came.
@@ -4414,30 +3312,32 @@ public nonisolated enum ExtensionWebBundleTier: Codable, Hashable, Sendable {
         var c = encoder.singleValueContainer()
         try c.encode(rawValue)
     }
+
+    public static var lossyDefault: Self { .unknown("") }
 }
 
 /// Verified files for a full page, contained in web/<tier>/<page id>/ within the extension package.
-public nonisolated struct ExtensionWebBundle: Codable, Hashable, Sendable {
-    public var tier: ExtensionWebBundleTier
+public struct ExtensionWebBundle: Codable, Hashable, Sendable {
+    @LossyDefault public var tier: ExtensionWebBundleTier
     /// A listed .html or .htm entry relative to the page directory.
-    public var entry: String
+    @DefaultEmpty public var entry: String
     /// Every sealed HTML, script, stylesheet, image, font or JSON file, in ascending path order with each path listed
     /// once.
-    public var files: [ExtensionWebBundleFile]
+    @DefaultEmpty public var files: [ExtensionWebBundleFile]
     /// Privileged only. Exact extension action names that the page may request.
-    public var allowedActions: [String]?
+    @LossyOptional public var allowedActions: [String]?
     /// Privileged only. Exact read-only queries the page may run without a user gesture.
-    public var allowedQueries: [String]?
+    @LossyOptional public var allowedQueries: [String]?
     /// Privileged only. Optional confirmation requirements keyed by allowed action name.
-    public var actionMetadata: [String: ExtensionWebBundleActionMetadata]?
+    @LossyOptional public var actionMetadata: [String: ExtensionWebBundleActionMetadata]?
 
     public init(tier: ExtensionWebBundleTier = .unknown(""), entry: String = "", files: [ExtensionWebBundleFile] = [], allowedActions: [String]? = nil, allowedQueries: [String]? = nil, actionMetadata: [String: ExtensionWebBundleActionMetadata]? = nil) {
-        self.tier = tier
-        self.entry = entry
-        self.files = files
-        self.allowedActions = allowedActions
-        self.allowedQueries = allowedQueries
-        self.actionMetadata = actionMetadata
+        self._tier = LossyDefault(wrappedValue: tier)
+        self._entry = DefaultEmpty(wrappedValue: entry)
+        self._files = DefaultEmpty(wrappedValue: files)
+        self._allowedActions = LossyOptional(wrappedValue: allowedActions)
+        self._allowedQueries = LossyOptional(wrappedValue: allowedQueries)
+        self._actionMetadata = LossyOptional(wrappedValue: actionMetadata)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -4448,42 +3348,19 @@ public nonisolated struct ExtensionWebBundle: Codable, Hashable, Sendable {
         case allowedQueries = "allowed_queries"
         case actionMetadata = "action_metadata"
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.tier = (try? c.decodeIfPresent(ExtensionWebBundleTier.self, forKey: .tier)) ?? .unknown("")
-        self.entry = (try? c.decodeIfPresent(String.self, forKey: .entry)) ?? ""
-        self.files = (try? c.decodeIfPresent([ExtensionWebBundleFile].self, forKey: .files)) ?? []
-        self.allowedActions = try? c.decodeIfPresent([String].self, forKey: .allowedActions)
-        self.allowedQueries = try? c.decodeIfPresent([String].self, forKey: .allowedQueries)
-        self.actionMetadata = try? c.decodeIfPresent([String: ExtensionWebBundleActionMetadata].self, forKey: .actionMetadata)
-    }
 }
 
-public nonisolated struct ExtensionWebBundleActionMetadata: Codable, Hashable, Sendable {
+public struct ExtensionWebBundleActionMetadata: Codable, Hashable, Sendable {
     /// Persona asks the user for confirmation before invoking the action.
-    public var confirm: Bool?
+    @LossyOptional public var confirm: Bool?
     /// Persona asks for destructive confirmation before invoking the action.
-    public var destructive: Bool?
-    public var verify: ExtensionWebBundleVerification?
+    @LossyOptional public var destructive: Bool?
+    @LossyOptional public var verify: ExtensionWebBundleVerification?
 
     public init(confirm: Bool? = nil, destructive: Bool? = nil, verify: ExtensionWebBundleVerification? = nil) {
-        self.confirm = confirm
-        self.destructive = destructive
-        self.verify = verify
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case confirm
-        case destructive
-        case verify
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.confirm = try? c.decodeIfPresent(Bool.self, forKey: .confirm)
-        self.destructive = try? c.decodeIfPresent(Bool.self, forKey: .destructive)
-        self.verify = try? c.decodeIfPresent(ExtensionWebBundleVerification.self, forKey: .verify)
+        self._confirm = LossyOptional(wrappedValue: confirm)
+        self._destructive = LossyOptional(wrappedValue: destructive)
+        self._verify = LossyOptional(wrappedValue: verify)
     }
 }
 
@@ -4524,106 +3401,69 @@ public nonisolated enum ExtensionWebBundleVerification: Codable, Hashable, Senda
     }
 }
 
-public nonisolated struct ExtensionWebBundleFile: Codable, Hashable, Sendable {
-    public var path: String
-    public var sha256: String
-    public var bytes: Int64
+public struct ExtensionWebBundleFile: Codable, Hashable, Sendable {
+    @DefaultEmpty public var path: String
+    @DefaultEmpty public var sha256: String
+    @LossyDefault public var bytes: Int64
 
     public init(path: String = "", sha256: String = "", bytes: Int64 = 0) {
-        self.path = path
-        self.sha256 = sha256
-        self.bytes = bytes
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case path
-        case sha256
-        case bytes
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.path = (try? c.decodeIfPresent(String.self, forKey: .path)) ?? ""
-        self.sha256 = (try? c.decodeIfPresent(String.self, forKey: .sha256)) ?? ""
-        self.bytes = (try? c.decodeIfPresent(Int64.self, forKey: .bytes)) ?? 0
+        self._path = DefaultEmpty(wrappedValue: path)
+        self._sha256 = DefaultEmpty(wrappedValue: sha256)
+        self._bytes = LossyDefault(wrappedValue: bytes)
     }
 }
 
 /// A sidebar group a nav_page names (docs "UI slots"): pages of any extension naming the same id share it.
-public nonisolated struct ExtensionUIGroup: Codable, Hashable, Sendable {
-    public var id: String
-    public var title: String
+public struct ExtensionUIGroup: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
+    @DefaultEmpty public var title: String
 
     public init(id: String = "", title: String = "") {
-        self.id = id
-        self.title = title
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case title
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._title = DefaultEmpty(wrappedValue: title)
     }
 }
 
-public nonisolated struct ExtensionAgentSourceItem: Codable, Hashable, Sendable {
-    public var id: String
-    public var name: String
-    public var providers: [String]?
+public struct ExtensionAgentSourceItem: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
+    @DefaultEmpty public var name: String
+    @LossyOptional public var providers: [String]?
 
     public init(id: String = "", name: String = "", providers: [String]? = nil) {
-        self.id = id
-        self.name = name
-        self.providers = providers
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case name
-        case providers
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        self.providers = try? c.decodeIfPresent([String].self, forKey: .providers)
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._name = DefaultEmpty(wrappedValue: name)
+        self._providers = LossyOptional(wrappedValue: providers)
     }
 }
 
-public nonisolated struct ExtensionChannelItem: Codable, Hashable, Sendable {
-    public var id: String
-    public var name: String
-    public var kind: String
-    public var connector: String?
-    public var bind: String?
-    public var description: String?
+public struct ExtensionChannelItem: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
+    @DefaultEmpty public var name: String
+    @DefaultEmpty public var kind: String
+    @LossyOptional public var connector: String?
+    @LossyOptional public var bind: String?
+    @LossyOptional public var description: String?
     /// This channel posts the turn's final answer back into the source conversation as the owner themselves, so the
     /// prompt addresses the chat directly and avoids duplicate sends.
-    public var ownerReply: Bool?
+    @LossyOptional public var ownerReply: Bool?
     /// Optional model-configuration purpose for newly opened non-main conversations on this channel.
-    public var defaultPurpose: String?
+    @LossyOptional public var defaultPurpose: String?
     /// Connector send tool names belonging to this channel's chat app that the assistant must not call again for the
     /// same conversation when owner_reply is true.
-    public var sendTools: [String]?
-    public var capabilities: ExtensionChannelCapabilities
+    @LossyOptional public var sendTools: [String]?
+    @LossyDefault public var capabilities: ExtensionChannelCapabilities
 
     public init(id: String = "", name: String = "", kind: String = "", connector: String? = nil, bind: String? = nil, description: String? = nil, ownerReply: Bool? = nil, defaultPurpose: String? = nil, sendTools: [String]? = nil, capabilities: ExtensionChannelCapabilities = ExtensionChannelCapabilities()) {
-        self.id = id
-        self.name = name
-        self.kind = kind
-        self.connector = connector
-        self.bind = bind
-        self.description = description
-        self.ownerReply = ownerReply
-        self.defaultPurpose = defaultPurpose
-        self.sendTools = sendTools
-        self.capabilities = capabilities
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._name = DefaultEmpty(wrappedValue: name)
+        self._kind = DefaultEmpty(wrappedValue: kind)
+        self._connector = LossyOptional(wrappedValue: connector)
+        self._bind = LossyOptional(wrappedValue: bind)
+        self._description = LossyOptional(wrappedValue: description)
+        self._ownerReply = LossyOptional(wrappedValue: ownerReply)
+        self._defaultPurpose = LossyOptional(wrappedValue: defaultPurpose)
+        self._sendTools = LossyOptional(wrappedValue: sendTools)
+        self._capabilities = LossyDefault(wrappedValue: capabilities)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -4638,53 +3478,39 @@ public nonisolated struct ExtensionChannelItem: Codable, Hashable, Sendable {
         case sendTools = "send_tools"
         case capabilities
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        self.kind = (try? c.decodeIfPresent(String.self, forKey: .kind)) ?? ""
-        self.connector = try? c.decodeIfPresent(String.self, forKey: .connector)
-        self.bind = try? c.decodeIfPresent(String.self, forKey: .bind)
-        self.description = try? c.decodeIfPresent(String.self, forKey: .description)
-        self.ownerReply = try? c.decodeIfPresent(Bool.self, forKey: .ownerReply)
-        self.defaultPurpose = try? c.decodeIfPresent(String.self, forKey: .defaultPurpose)
-        self.sendTools = try? c.decodeIfPresent([String].self, forKey: .sendTools)
-        self.capabilities = (try? c.decodeIfPresent(ExtensionChannelCapabilities.self, forKey: .capabilities)) ?? ExtensionChannelCapabilities()
-    }
 }
 
-public nonisolated struct ExtensionChannelCapabilities: Codable, Hashable, Sendable {
-    public var imagesIn: Bool?
+public struct ExtensionChannelCapabilities: Codable, Hashable, Sendable, LossyDefaultValue {
+    @LossyOptional public var imagesIn: Bool?
     /// It can send pictures: the hub puts an answer's pictures in channel.send's images instead of leaving them as
     /// Markdown in the text.
-    public var imagesOut: Bool?
-    public var filesIn: Bool?
-    public var voiceIn: Bool?
-    public var format: String?
-    public var maxText: Int?
-    public var asks: String?
-    public var push: Bool?
+    @LossyOptional public var imagesOut: Bool?
+    @LossyOptional public var filesIn: Bool?
+    @LossyOptional public var voiceIn: Bool?
+    @LossyOptional public var format: String?
+    @LossyOptional public var maxText: Int?
+    @LossyOptional public var asks: String?
+    @LossyOptional public var push: Bool?
     /// It only replies to incoming messages or triggers and cannot send unsolicited proactive messages without
     /// reply_to; testing checks connectivity instead of calling channel.send.
-    public var replyOnly: Bool?
-    public var typing: Bool?
-    public var progress: Bool?
-    public var threads: Bool?
+    @LossyOptional public var replyOnly: Bool?
+    @LossyOptional public var typing: Bool?
+    @LossyOptional public var progress: Bool?
+    @LossyOptional public var threads: Bool?
 
     public init(imagesIn: Bool? = nil, imagesOut: Bool? = nil, filesIn: Bool? = nil, voiceIn: Bool? = nil, format: String? = nil, maxText: Int? = nil, asks: String? = nil, push: Bool? = nil, replyOnly: Bool? = nil, typing: Bool? = nil, progress: Bool? = nil, threads: Bool? = nil) {
-        self.imagesIn = imagesIn
-        self.imagesOut = imagesOut
-        self.filesIn = filesIn
-        self.voiceIn = voiceIn
-        self.format = format
-        self.maxText = maxText
-        self.asks = asks
-        self.push = push
-        self.replyOnly = replyOnly
-        self.typing = typing
-        self.progress = progress
-        self.threads = threads
+        self._imagesIn = LossyOptional(wrappedValue: imagesIn)
+        self._imagesOut = LossyOptional(wrappedValue: imagesOut)
+        self._filesIn = LossyOptional(wrappedValue: filesIn)
+        self._voiceIn = LossyOptional(wrappedValue: voiceIn)
+        self._format = LossyOptional(wrappedValue: format)
+        self._maxText = LossyOptional(wrappedValue: maxText)
+        self._asks = LossyOptional(wrappedValue: asks)
+        self._push = LossyOptional(wrappedValue: push)
+        self._replyOnly = LossyOptional(wrappedValue: replyOnly)
+        self._typing = LossyOptional(wrappedValue: typing)
+        self._progress = LossyOptional(wrappedValue: progress)
+        self._threads = LossyOptional(wrappedValue: threads)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -4702,41 +3528,16 @@ public nonisolated struct ExtensionChannelCapabilities: Codable, Hashable, Senda
         case threads
     }
 
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.imagesIn = try? c.decodeIfPresent(Bool.self, forKey: .imagesIn)
-        self.imagesOut = try? c.decodeIfPresent(Bool.self, forKey: .imagesOut)
-        self.filesIn = try? c.decodeIfPresent(Bool.self, forKey: .filesIn)
-        self.voiceIn = try? c.decodeIfPresent(Bool.self, forKey: .voiceIn)
-        self.format = try? c.decodeIfPresent(String.self, forKey: .format)
-        self.maxText = try? c.decodeIfPresent(Int.self, forKey: .maxText)
-        self.asks = try? c.decodeIfPresent(String.self, forKey: .asks)
-        self.push = try? c.decodeIfPresent(Bool.self, forKey: .push)
-        self.replyOnly = try? c.decodeIfPresent(Bool.self, forKey: .replyOnly)
-        self.typing = try? c.decodeIfPresent(Bool.self, forKey: .typing)
-        self.progress = try? c.decodeIfPresent(Bool.self, forKey: .progress)
-        self.threads = try? c.decodeIfPresent(Bool.self, forKey: .threads)
-    }
+    public static var lossyDefault: Self { Self() }
 }
 
-public nonisolated struct ExtensionEventsItem: Codable, Hashable, Sendable {
-    public var id: String
-    public var subscribe: [String]
+public struct ExtensionEventsItem: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
+    @DefaultEmpty public var subscribe: [String]
 
     public init(id: String = "", subscribe: [String] = []) {
-        self.id = id
-        self.subscribe = subscribe
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case subscribe
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.subscribe = (try? c.decodeIfPresent([String].self, forKey: .subscribe)) ?? []
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._subscribe = DefaultEmpty(wrappedValue: subscribe)
     }
 }
 
@@ -4744,41 +3545,22 @@ public nonisolated struct ExtensionEventsItem: Codable, Hashable, Sendable {
 /// Watch. The hub asks the extension shortcut.run with the values. `quick` opts this action into the scoped
 /// quick-action contract: calls must carry the typed `quick` request and an owner approval bound to this declaration;
 /// the legacy string `values` form is then refused.
-public nonisolated struct ExtensionShortcutItem: Codable, Hashable, Sendable {
-    public var id: String
-    public var title: String
-    public var description: String?
-    public var params: [ExtensionShortcutParam]?
+public struct ExtensionShortcutItem: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
+    @DefaultEmpty public var title: String
+    @LossyOptional public var description: String?
+    @LossyOptional public var params: [ExtensionShortcutParam]?
     /// A whole page of the same extension (nav_page or extension_page) the app opens to show more of the result.
-    public var ui: String?
-    public var quick: ExtensionQuickActionSpec?
+    @LossyOptional public var ui: String?
+    @LossyOptional public var quick: ExtensionQuickActionSpec?
 
     public init(id: String = "", title: String = "", description: String? = nil, params: [ExtensionShortcutParam]? = nil, ui: String? = nil, quick: ExtensionQuickActionSpec? = nil) {
-        self.id = id
-        self.title = title
-        self.description = description
-        self.params = params
-        self.ui = ui
-        self.quick = quick
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case title
-        case description
-        case params
-        case ui
-        case quick
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
-        self.description = try? c.decodeIfPresent(String.self, forKey: .description)
-        self.params = try? c.decodeIfPresent([ExtensionShortcutParam].self, forKey: .params)
-        self.ui = try? c.decodeIfPresent(String.self, forKey: .ui)
-        self.quick = try? c.decodeIfPresent(ExtensionQuickActionSpec.self, forKey: .quick)
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._title = DefaultEmpty(wrappedValue: title)
+        self._description = LossyOptional(wrappedValue: description)
+        self._params = LossyOptional(wrappedValue: params)
+        self._ui = LossyOptional(wrappedValue: ui)
+        self._quick = LossyOptional(wrappedValue: quick)
     }
 }
 
@@ -4786,26 +3568,26 @@ public nonisolated struct ExtensionShortcutItem: Codable, Hashable, Sendable {
 /// `full` allows full devices only. `sources` lists the entry surfaces that may run it. `min`/`max` bound an integer
 /// input and `max_text_bytes` bounds UTF-8 text; the extension still applies its own business validation.
 /// `requires_occurrence` demands a live, single-choice notification occurrence for notification-source calls.
-public nonisolated struct ExtensionQuickActionSpec: Codable, Hashable, Sendable {
-    public var inputKind: String
-    public var audience: String
-    public var sources: [String]
+public struct ExtensionQuickActionSpec: Codable, Hashable, Sendable {
+    @DefaultEmpty public var inputKind: String
+    @DefaultEmpty public var audience: String
+    @DefaultEmpty public var sources: [String]
     /// integer input only; inclusive.
-    public var min: Int?
+    @LossyOptional public var min: Int?
     /// integer input only; inclusive.
-    public var max: Int?
+    @LossyOptional public var max: Int?
     /// text input only; maximum UTF-8 bytes.
-    public var maxTextBytes: Int?
-    public var requiresOccurrence: Bool?
+    @LossyOptional public var maxTextBytes: Int?
+    @LossyOptional public var requiresOccurrence: Bool?
 
     public init(inputKind: String = "", audience: String = "", sources: [String] = [], min: Int? = nil, max: Int? = nil, maxTextBytes: Int? = nil, requiresOccurrence: Bool? = nil) {
-        self.inputKind = inputKind
-        self.audience = audience
-        self.sources = sources
-        self.min = min
-        self.max = max
-        self.maxTextBytes = maxTextBytes
-        self.requiresOccurrence = requiresOccurrence
+        self._inputKind = DefaultEmpty(wrappedValue: inputKind)
+        self._audience = DefaultEmpty(wrappedValue: audience)
+        self._sources = DefaultEmpty(wrappedValue: sources)
+        self._min = LossyOptional(wrappedValue: min)
+        self._max = LossyOptional(wrappedValue: max)
+        self._maxTextBytes = LossyOptional(wrappedValue: maxTextBytes)
+        self._requiresOccurrence = LossyOptional(wrappedValue: requiresOccurrence)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -4816,17 +3598,6 @@ public nonisolated struct ExtensionQuickActionSpec: Codable, Hashable, Sendable 
         case max
         case maxTextBytes = "max_text_bytes"
         case requiresOccurrence = "requires_occurrence"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.inputKind = (try? c.decodeIfPresent(String.self, forKey: .inputKind)) ?? ""
-        self.audience = (try? c.decodeIfPresent(String.self, forKey: .audience)) ?? ""
-        self.sources = (try? c.decodeIfPresent([String].self, forKey: .sources)) ?? []
-        self.min = try? c.decodeIfPresent(Int.self, forKey: .min)
-        self.max = try? c.decodeIfPresent(Int.self, forKey: .max)
-        self.maxTextBytes = try? c.decodeIfPresent(Int.self, forKey: .maxTextBytes)
-        self.requiresOccurrence = try? c.decodeIfPresent(Bool.self, forKey: .requiresOccurrence)
     }
 }
 
@@ -4855,37 +3626,20 @@ public nonisolated enum ExtensionQuickSource {
 }
 
 /// A value the shortcut asks for; it reaches the extension as a string (a toggle's "true" / "false").
-public nonisolated struct ExtensionShortcutParam: Codable, Hashable, Sendable {
-    public var name: String
-    public var title: String
-    public var kind: String
+public struct ExtensionShortcutParam: Codable, Hashable, Sendable {
+    @DefaultEmpty public var name: String
+    @DefaultEmpty public var title: String
+    @DefaultEmpty public var kind: String
     /// choice only.
-    public var choices: [ExtensionChoice]?
-    public var required: Bool?
+    @LossyOptional public var choices: [ExtensionChoice]?
+    @LossyOptional public var required: Bool?
 
     public init(name: String = "", title: String = "", kind: String = "", choices: [ExtensionChoice]? = nil, required: Bool? = nil) {
-        self.name = name
-        self.title = title
-        self.kind = kind
-        self.choices = choices
-        self.required = required
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case name
-        case title
-        case kind
-        case choices
-        case required
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
-        self.kind = (try? c.decodeIfPresent(String.self, forKey: .kind)) ?? ""
-        self.choices = try? c.decodeIfPresent([ExtensionChoice].self, forKey: .choices)
-        self.required = try? c.decodeIfPresent(Bool.self, forKey: .required)
+        self._name = DefaultEmpty(wrappedValue: name)
+        self._title = DefaultEmpty(wrappedValue: title)
+        self._kind = DefaultEmpty(wrappedValue: kind)
+        self._choices = LossyOptional(wrappedValue: choices)
+        self._required = LossyOptional(wrappedValue: required)
     }
 }
 
@@ -4898,786 +3652,22 @@ public nonisolated enum ExtensionShortcutParamKind {
     public static let all = ["text", "number", "toggle", "choice"]
 }
 
-/// One line: a request {id, method, params}, an answer {id, result} or {id, error}, or an event {event, params}.
-public nonisolated struct ExtensionFrame: Codable, Hashable, Sendable {
-    public var id: String?
-    public var method: String?
-    public var event: String?
-    public var params: JSONValue?
-    public var result: JSONValue?
-    public var error: ExtensionRPCError?
-
-    public init(id: String? = nil, method: String? = nil, event: String? = nil, params: JSONValue? = nil, result: JSONValue? = nil, error: ExtensionRPCError? = nil) {
-        self.id = id
-        self.method = method
-        self.event = event
-        self.params = params
-        self.result = result
-        self.error = error
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case method
-        case event
-        case params
-        case result
-        case error
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = try? c.decodeIfPresent(String.self, forKey: .id)
-        self.method = try? c.decodeIfPresent(String.self, forKey: .method)
-        self.event = try? c.decodeIfPresent(String.self, forKey: .event)
-        self.params = try? c.decodeIfPresent(JSONValue.self, forKey: .params)
-        self.result = try? c.decodeIfPresent(JSONValue.self, forKey: .result)
-        self.error = try? c.decodeIfPresent(ExtensionRPCError.self, forKey: .error)
-    }
-}
-
-public nonisolated struct ExtensionRPCError: Codable, Hashable, Sendable {
-    /// For people; never a secret or a message's body.
-    public var message: String
-    /// One of ErrorCode, or an extension point's own (not_found, invalid, conflict…).
-    public var code: String?
-    public var data: JSONValue?
-
-    public init(message: String = "", code: String? = nil, data: JSONValue? = nil) {
-        self.message = message
-        self.code = code
-        self.data = data
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case message
-        case code
-        case data
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.message = (try? c.decodeIfPresent(String.self, forKey: .message)) ?? ""
-        self.code = try? c.decodeIfPresent(String.self, forKey: .code)
-        self.data = try? c.decodeIfPresent(JSONValue.self, forKey: .data)
-    }
-}
-
-/// Values of ErrorCode.
-public nonisolated enum ExtensionErrorCode {
-    public static let notInitialized = "not_initialized"
-    public static let unknownMethod = "unknown_method"
-    public static let wrongProtocol = "wrong_protocol"
-    public static let noCapability = "no_capability"
-    public static let noContribution = "no_contribution"
-    public static let permissionDenied = "permission_denied"
-    public static let browserSiteDenied = "browser_site_denied"
-    public static let browserSiteGuardUnavailable = "browser_site_guard_unavailable"
-    public static let timeout = "timeout"
-    public static let unsupported = "unsupported"
-    public static let all = ["not_initialized", "unknown_method", "wrong_protocol", "no_capability", "no_contribution", "permission_denied", "browser_site_denied", "browser_site_guard_unavailable", "timeout", "unsupported"]
-}
-
-/// Methods of the base; every other method is <namespace>.<method>, the namespace an extension point's.
-public nonisolated enum ExtensionMethod {
-    public static let initialize = "initialize"
-    public static let ping = "ping"
-    public static let manifest = "manifest"
-    public static let all = ["initialize", "ping", "manifest"]
-}
-
-/// Values of AuthState.
-public nonisolated enum ExtensionAuthState {
-    public static let signedOut = "signed_out"
-    public static let pending = "pending"
-    public static let signedIn = "signed_in"
-    public static let expired = "expired"
-    public static let error = "error"
-    public static let all = ["signed_out", "pending", "signed_in", "expired", "error"]
-}
-
-/// auth.status and auth.logout: the extension's sign-in now (manifest.auth).
-public nonisolated struct ExtensionAuthStatus: Codable, Hashable, Sendable {
-    public var state: String
-    public var account: String?
-    /// For people: why it is in error, what is signed in.
-    public var message: String?
-    public var expiresAt: String?
-
-    public init(state: String = "", account: String? = nil, message: String? = nil, expiresAt: String? = nil) {
-        self.state = state
-        self.account = account
-        self.message = message
-        self.expiresAt = expiresAt
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case state
-        case account
-        case message
-        case expiresAt = "expires_at"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.state = (try? c.decodeIfPresent(String.self, forKey: .state)) ?? ""
-        self.account = try? c.decodeIfPresent(String.self, forKey: .account)
-        self.message = try? c.decodeIfPresent(String.self, forKey: .message)
-        self.expiresAt = try? c.decodeIfPresent(String.self, forKey: .expiresAt)
-    }
-}
-
-/// What an auth.step prompt shows: device_code, qr, loopback_oauth, or fixed-path oauth2. Absent (or empty in Go)
-/// means fields to fill.
-/// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
-public nonisolated enum ExtensionAuthPromptKind: Codable, Hashable, Sendable {
-    case deviceCode
-    case qr
-    case loopbackOauth
-    case oauth2
-    /// A value this app does not know, kept as it came.
-    case unknown(String)
-
-    public static let all: [ExtensionAuthPromptKind] = [.deviceCode, .qr, .loopbackOauth, .oauth2]
-
-    public init(rawValue: String) {
-        switch rawValue {
-        case "device_code": self = .deviceCode
-        case "qr": self = .qr
-        case "loopback_oauth": self = .loopbackOauth
-        case "oauth2": self = .oauth2
-        default: self = .unknown(rawValue)
-        }
-    }
-
-    public var rawValue: String {
-        switch self {
-        case .deviceCode: "device_code"
-        case .qr: "qr"
-        case .loopbackOauth: "loopback_oauth"
-        case .oauth2: "oauth2"
-        case .unknown(let raw): raw
-        }
-    }
-
-    public init(from decoder: Decoder) throws {
-        let raw = try decoder.singleValueContainer().decode(String.self)
-        self.init(rawValue: raw)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.singleValueContainer()
-        try c.encode(rawValue)
-    }
-}
-
-/// Opaque CSRF state returned on a browser OAuth prompt and echoed back on the callback.
-/// It encodes as the bare string.
-public nonisolated struct ExtensionAuthPromptState: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
-    public let rawValue: String
-
-    public init(rawValue: String) {
-        self.rawValue = rawValue
-    }
-
-    public init(_ rawValue: String) {
-        self.rawValue = rawValue
-    }
-
-    public var description: String { rawValue }
-
-    public init(from decoder: Decoder) throws {
-        rawValue = try decoder.singleValueContainer().decode(String.self)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.singleValueContainer()
-        try c.encode(rawValue)
-    }
-}
-
-/// auth.step: step "" starts over; values are the fields of the step before; callback_url is an optional
-/// host-provided fixed OAuth redirect URI or an explicit client loopback callback.
-public nonisolated struct ExtensionAuthStepParams: Codable, Hashable, Sendable {
-    public var step: String
-    public var values: [String: String]?
-    /// Optional host-provided HTTPS or local loopback fixed OAuth redirect URI, or an explicit loopback HTTP callback
-    /// for loopback_oauth.
-    public var callbackUrl: String?
-
-    public init(step: String = "", values: [String: String]? = nil, callbackUrl: String? = nil) {
-        self.step = step
-        self.values = values
-        self.callbackUrl = callbackUrl
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case step
-        case values
-        case callbackUrl = "callback_url"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.step = (try? c.decodeIfPresent(String.self, forKey: .step)) ?? ""
-        self.values = try? c.decodeIfPresent([String: String].self, forKey: .values)
-        self.callbackUrl = try? c.decodeIfPresent(String.self, forKey: .callbackUrl)
-    }
-}
-
-public nonisolated struct ExtensionAuthField: Codable, Hashable, Sendable {
-    public var name: String
-    public var label: String
-    public var secret: Bool?
-    public var placeholder: String?
-
-    public init(name: String = "", label: String = "", secret: Bool? = nil, placeholder: String? = nil) {
-        self.name = name
-        self.label = label
-        self.secret = secret
-        self.placeholder = placeholder
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case name
-        case label
-        case secret
-        case placeholder
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        self.label = (try? c.decodeIfPresent(String.self, forKey: .label)) ?? ""
-        self.secret = try? c.decodeIfPresent(Bool.self, forKey: .secret)
-        self.placeholder = try? c.decodeIfPresent(String.self, forKey: .placeholder)
-    }
-}
-
-/// auth.step's answer, the connectors' Prompt: fields to fill, a device code (url to open, user_code to enter), a QR
-/// code (url, scanned with another app), loopback_oauth (url to open in the browser and opaque state checked on
-/// callback), or done. For device_code, qr and oauth2 the app asks the same step again (no values) every interval
-/// seconds.
-public nonisolated struct ExtensionAuthPrompt: Codable, Hashable, Sendable {
-    public var step: String?
-    public var fields: [ExtensionAuthField]?
-    /// Absent or empty: fields to fill; device_code; qr; loopback_oauth; oauth2.
-    public var kind: ExtensionAuthPromptKind?
-    public var url: String?
-    /// Opaque state for loopback_oauth or oauth2, echoed on the callback and verified before submitting the
-    /// authorization code.
-    public var state: ExtensionAuthPromptState?
-    public var userCode: String?
-    public var interval: Int?
-    public var hint: String?
-    public var error: String?
-    public var done: Bool?
-    public var account: String?
-    public var expiresAt: String?
-
-    public init(step: String? = nil, fields: [ExtensionAuthField]? = nil, kind: ExtensionAuthPromptKind? = nil, url: String? = nil, state: ExtensionAuthPromptState? = nil, userCode: String? = nil, interval: Int? = nil, hint: String? = nil, error: String? = nil, done: Bool? = nil, account: String? = nil, expiresAt: String? = nil) {
-        self.step = step
-        self.fields = fields
-        self.kind = kind
-        self.url = url
-        self.state = state
-        self.userCode = userCode
-        self.interval = interval
-        self.hint = hint
-        self.error = error
-        self.done = done
-        self.account = account
-        self.expiresAt = expiresAt
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case step
-        case fields
-        case kind
-        case url
-        case state
-        case userCode = "user_code"
-        case interval
-        case hint
-        case error
-        case done
-        case account
-        case expiresAt = "expires_at"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.step = try? c.decodeIfPresent(String.self, forKey: .step)
-        self.fields = try? c.decodeIfPresent([ExtensionAuthField].self, forKey: .fields)
-        self.kind = try? c.decodeIfPresent(ExtensionAuthPromptKind.self, forKey: .kind)
-        self.url = try? c.decodeIfPresent(String.self, forKey: .url)
-        self.state = try? c.decodeIfPresent(ExtensionAuthPromptState.self, forKey: .state)
-        self.userCode = try? c.decodeIfPresent(String.self, forKey: .userCode)
-        self.interval = try? c.decodeIfPresent(Int.self, forKey: .interval)
-        self.hint = try? c.decodeIfPresent(String.self, forKey: .hint)
-        self.error = try? c.decodeIfPresent(String.self, forKey: .error)
-        self.done = try? c.decodeIfPresent(Bool.self, forKey: .done)
-        self.account = try? c.decodeIfPresent(String.self, forKey: .account)
-        self.expiresAt = try? c.decodeIfPresent(String.self, forKey: .expiresAt)
-    }
-}
-
-/// settings.check (manifest settings_check): the configuration and secrets as a change would leave them, before the
-/// hub saves it. The program answers whether they work (SettingsCheckResult) within 10 seconds.
-public nonisolated struct ExtensionSettingsCheckParams: Codable, Hashable, Sendable {
-    /// The whole configuration as it would be saved, the schema's defaults filled in.
-    public var config: JSONValue
-    public var secrets: [String: String]
-    /// The egress proxy URL for this check only, when the program runs behind the proxy and a config: entry of
-    /// permissions.network names an address: requests sent through it reach the addresses this configuration names,
-    /// its ordinary requests only the saved ones. It stops working once the check answers. Absent: use the program's
-    /// ordinary proxy (an older hub sends none).
-    public var proxy: String?
-
-    public init(config: JSONValue = .null, secrets: [String: String] = [:], proxy: String? = nil) {
-        self.config = config
-        self.secrets = secrets
-        self.proxy = proxy
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case config
-        case secrets
-        case proxy
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.config = (try? c.decodeIfPresent(JSONValue.self, forKey: .config)) ?? .null
-        self.secrets = (try? c.decodeIfPresent([String: String].self, forKey: .secrets)) ?? [:]
-        self.proxy = try? c.decodeIfPresent(String.self, forKey: .proxy)
-    }
-}
-
-/// settings.check's answer: ok, or why not in one sentence for the owner (the hub takes every secret out of it and
-/// cuts it to 300 characters).
-public nonisolated struct ExtensionSettingsCheckResult: Codable, Hashable, Sendable {
-    public var ok: Bool
-    public var error: String?
-
-    public init(ok: Bool = false, error: String? = nil) {
-        self.ok = ok
-        self.error = error
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case ok
-        case error
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.ok = (try? c.decodeIfPresent(Bool.self, forKey: .ok)) ?? false
-        self.error = try? c.decodeIfPresent(String.self, forKey: .error)
-    }
-}
-
-/// Values of HubRole.
-public nonisolated enum ExtensionHubRole {
-    public static let center = "center"
-    public static let member = "member"
-    public static let all = ["center", "member"]
-}
-
-/// Values of HubCapability.
-public nonisolated enum ExtensionHubCapability {
-    public static let inboxGroup = "inbox_group"
-    public static let inboxGroupState = "inbox_group_state"
-    public static let toolImages = "tool_images"
-    public static let toolViews = "tool_views"
-    public static let releaseEntities = "release_entities"
-    public static let memoryApplicability = "memory_applicability"
-    public static let memoryApplicabilityReincluded = "memory_applicability_reincluded"
-    public static let assistantSessionPlaces = "assistant_session_places"
-    public static let styleCards = "style_cards"
-    public static let appointments = "appointments"
-    public static let modelCandidateEffort = "model_candidate_effort"
-    public static let appointmentCalls = "appointment_calls"
-    public static let modelCacheSystem = "model_cache_system"
-    public static let quickActions = "quick_actions"
-    public static let storageRecords = "storage_records"
-    public static let all = ["inbox_group", "inbox_group_state", "tool_images", "tool_views", "release_entities", "memory_applicability", "memory_applicability_reincluded", "assistant_session_places", "style_cards", "appointments", "model_candidate_effort", "appointment_calls", "model_cache_system", "quick_actions", "storage_records"]
-}
-
-/// What the hub sends first. The extension is under extension; hubs before the rename (#1844) send it as plugin,
-/// newer hubs send both.
-public nonisolated struct ExtensionInitializeParams: Codable, Hashable, Sendable {
-    public var `protocol`: Int
-    public var hub: ExtensionHubInfo
-    public var `extension`: ExtensionInfo?
-    public var plugin: ExtensionInfo?
-    /// The configuration with the schema's defaults filled in.
-    public var config: JSONValue?
-    /// The manager's source-privacy boundary, sent only to an extension contributing a selected connector. Runtime
-    /// authorization input, not extension settings persisted in the extension registry.
-    public var inboxVisibility: JSONValue?
-    public var secrets: [String: String]?
-    public var granted: ExtensionPermissions
-    /// The contributions this run is for, by extension point.
-    public var active: [String: [String]]?
-    /// The contributions of the other extensions that are on to the points it exports, by its point id (event
-    /// extension.contributions_changed says them again when they change).
-    public var contributionsToMe: [String: [ExtensionExportedContribution]]?
-
-    public init(`protocol`: Int = 0, hub: ExtensionHubInfo = ExtensionHubInfo(), `extension`: ExtensionInfo? = nil, plugin: ExtensionInfo? = nil, config: JSONValue? = nil, inboxVisibility: JSONValue? = nil, secrets: [String: String]? = nil, granted: ExtensionPermissions = ExtensionPermissions(), active: [String: [String]]? = nil, contributionsToMe: [String: [ExtensionExportedContribution]]? = nil) {
-        self.protocol = `protocol`
-        self.hub = hub
-        self.extension = `extension`
-        self.plugin = plugin
-        self.config = config
-        self.inboxVisibility = inboxVisibility
-        self.secrets = secrets
-        self.granted = granted
-        self.active = active
-        self.contributionsToMe = contributionsToMe
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case `protocol`
-        case hub
-        case `extension`
-        case plugin
-        case config
-        case inboxVisibility = "inbox_visibility"
-        case secrets
-        case granted
-        case active
-        case contributionsToMe = "contributions_to_me"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.protocol = (try? c.decodeIfPresent(Int.self, forKey: .`protocol`)) ?? 0
-        self.hub = (try? c.decodeIfPresent(ExtensionHubInfo.self, forKey: .hub)) ?? ExtensionHubInfo()
-        self.extension = try? c.decodeIfPresent(ExtensionInfo.self, forKey: .`extension`)
-        self.plugin = try? c.decodeIfPresent(ExtensionInfo.self, forKey: .plugin)
-        self.config = try? c.decodeIfPresent(JSONValue.self, forKey: .config)
-        self.inboxVisibility = try? c.decodeIfPresent(JSONValue.self, forKey: .inboxVisibility)
-        self.secrets = try? c.decodeIfPresent([String: String].self, forKey: .secrets)
-        self.granted = (try? c.decodeIfPresent(ExtensionPermissions.self, forKey: .granted)) ?? ExtensionPermissions()
-        self.active = try? c.decodeIfPresent([String: [String]].self, forKey: .active)
-        self.contributionsToMe = try? c.decodeIfPresent([String: [ExtensionExportedContribution]].self, forKey: .contributionsToMe)
-    }
-}
-
-public nonisolated struct ExtensionExportedContribution: Codable, Hashable, Sendable {
-    /// The extension it comes from.
-    public var `extension`: String
-    /// The contribution, as that extension's manifest wrote it.
-    public var item: JSONValue
-
-    public init(`extension`: String = "", item: JSONValue = .null) {
-        self.extension = `extension`
-        self.item = item
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case `extension`
-        case item
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.extension = (try? c.decodeIfPresent(String.self, forKey: .`extension`)) ?? ""
-        self.item = (try? c.decodeIfPresent(JSONValue.self, forKey: .item)) ?? .null
-    }
-}
-
-public nonisolated struct ExtensionHubInfo: Codable, Hashable, Sendable {
-    public var build: Int64
-    public var extensionPoints: [String: Int]
-    public var role: String?
-    public var timezone: String?
-    /// Trusted anonymous pseudonym for this hub's owner, stable across extension installations; present for
-    /// record-capable initialization.
-    public var ownerRef: String?
-    /// Trusted anonymous pseudonym for the extension's stable storage identity; survives explicit data restore and is
-    /// never selected by the plugin.
-    public var installationRef: String?
-    /// The user's language (zh-Hans, en, ja; see docs/protocol/i18n.md); empty means zh-Hans.
-    public var locale: String?
-    public var capabilities: [String]?
-    /// The hub's API on this machine, for the token below.
-    public var url: String?
-    /// A token of the scopes it was granted (permissions.hub): new each start.
-    public var token: String?
-    public var scopes: [String]?
-
-    public init(build: Int64 = 0, extensionPoints: [String: Int] = [:], role: String? = nil, timezone: String? = nil, ownerRef: String? = nil, installationRef: String? = nil, locale: String? = nil, capabilities: [String]? = nil, url: String? = nil, token: String? = nil, scopes: [String]? = nil) {
-        self.build = build
-        self.extensionPoints = extensionPoints
-        self.role = role
-        self.timezone = timezone
-        self.ownerRef = ownerRef
-        self.installationRef = installationRef
-        self.locale = locale
-        self.capabilities = capabilities
-        self.url = url
-        self.token = token
-        self.scopes = scopes
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case build
-        case extensionPoints = "extension_points"
-        case role
-        case timezone
-        case ownerRef = "owner_ref"
-        case installationRef = "installation_ref"
-        case locale
-        case capabilities
-        case url
-        case token
-        case scopes
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.build = (try? c.decodeIfPresent(Int64.self, forKey: .build)) ?? 0
-        self.extensionPoints = (try? c.decodeIfPresent([String: Int].self, forKey: .extensionPoints)) ?? [:]
-        self.role = try? c.decodeIfPresent(String.self, forKey: .role)
-        self.timezone = try? c.decodeIfPresent(String.self, forKey: .timezone)
-        self.ownerRef = try? c.decodeIfPresent(String.self, forKey: .ownerRef)
-        self.installationRef = try? c.decodeIfPresent(String.self, forKey: .installationRef)
-        self.locale = try? c.decodeIfPresent(String.self, forKey: .locale)
-        self.capabilities = try? c.decodeIfPresent([String].self, forKey: .capabilities)
-        self.url = try? c.decodeIfPresent(String.self, forKey: .url)
-        self.token = try? c.decodeIfPresent(String.self, forKey: .token)
-        self.scopes = try? c.decodeIfPresent([String].self, forKey: .scopes)
-    }
-}
-
-public nonisolated struct ExtensionInfo: Codable, Hashable, Sendable {
-    public var id: String
-    public var version: String
-    public var dir: String?
-    public var dataDir: String?
-
-    public init(id: String = "", version: String = "", dir: String? = nil, dataDir: String? = nil) {
-        self.id = id
-        self.version = version
-        self.dir = dir
-        self.dataDir = dataDir
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case version
-        case dir
-        case dataDir = "data_dir"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.version = (try? c.decodeIfPresent(String.self, forKey: .version)) ?? ""
-        self.dir = try? c.decodeIfPresent(String.self, forKey: .dir)
-        self.dataDir = try? c.decodeIfPresent(String.self, forKey: .dataDir)
-    }
-}
-
-public nonisolated struct ExtensionInitializeResult: Codable, Hashable, Sendable {
-    public var `protocol`: Int
-    public var id: String
-    public var version: String
-    /// A subset of the manifest's.
-    public var contributes: [String: JSONValue]?
-    /// Request-ID scoped rpc.cancel for mounted page lifecycle calls only.
-    public var uiPageCancellation: Int?
-
-    public init(`protocol`: Int = 0, id: String = "", version: String = "", contributes: [String: JSONValue]? = nil, uiPageCancellation: Int? = nil) {
-        self.protocol = `protocol`
-        self.id = id
-        self.version = version
-        self.contributes = contributes
-        self.uiPageCancellation = uiPageCancellation
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case `protocol`
-        case id
-        case version
-        case contributes
-        case uiPageCancellation = "ui_page_cancellation"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.protocol = (try? c.decodeIfPresent(Int.self, forKey: .`protocol`)) ?? 0
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.version = (try? c.decodeIfPresent(String.self, forKey: .version)) ?? ""
-        self.contributes = try? c.decodeIfPresent([String: JSONValue].self, forKey: .contributes)
-        self.uiPageCancellation = try? c.decodeIfPresent(Int.self, forKey: .uiPageCancellation)
-    }
-}
-
-/// The authenticated viewing device's credential id (dev_<12hex>) when known; omitted for non-device or unidentified
-/// callers.
-/// It encodes as the bare string.
-public nonisolated struct ExtensionViewerDeviceID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
-    public let rawValue: String
-
-    public init(rawValue: String) {
-        self.rawValue = rawValue
-    }
-
-    public init(_ rawValue: String) {
-        self.rawValue = rawValue
-    }
-
-    public var description: String { rawValue }
-
-    public init(from decoder: Decoder) throws {
-        rawValue = try decoder.singleValueContainer().decode(String.self)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.singleValueContainer()
-        try c.encode(rawValue)
-    }
-}
-
 /// One JSON value whose shape belongs to the extension's named query or action.
 public typealias ExtensionWebBundleValue = JSONValue
 
-/// ui.render's and ui.action's parameters: what to draw, where, for whom.
-public nonisolated struct ExtensionUIParams: Codable, Hashable, Sendable {
-    public var contribution: String
-    public var state: String
-    public var action: String?
-    public var values: [String: String]?
-    /// Structured Web page action input, independent of the legacy string values.
-    public var params: ExtensionWebBundleValue?
-    /// ui.action only, to an extension granted assistant.entries.write: a one-use token, good for 30 seconds, that
-    /// lets the write this action makes (assistant.entries.write / withdraw) be stored as the owner's own.
-    public var ownerUiToken: String?
-    public var placement: String
-    public var size: String
-    public var uiVersion: Int
-    /// Recognized host presentations for scoped conversation intents, independent of ui_version. If absent, keep the
-    /// existing workflow.
-    public var conversationPresentations: [ExtensionWorkspacePresentation]?
-    public var tz: String?
-    public var locale: String?
-    public var platform: String?
-    public var viewerDeviceId: ExtensionViewerDeviceID?
-    public var machine: ExtensionUIMachine?
-    public var launcher: ExtensionUILauncher?
-    public var item: ExtensionUIInboxItem?
-    /// ui.action only, for an action with upload: the files the user picked, in the order picked.
-    public var files: [ExtensionUIFile]?
-
-    public init(contribution: String = "", state: String = "", action: String? = nil, values: [String: String]? = nil, params: ExtensionWebBundleValue? = nil, ownerUiToken: String? = nil, placement: String = "", size: String = "", uiVersion: Int = 0, conversationPresentations: [ExtensionWorkspacePresentation]? = nil, tz: String? = nil, locale: String? = nil, platform: String? = nil, viewerDeviceId: ExtensionViewerDeviceID? = nil, machine: ExtensionUIMachine? = nil, launcher: ExtensionUILauncher? = nil, item: ExtensionUIInboxItem? = nil, files: [ExtensionUIFile]? = nil) {
-        self.contribution = contribution
-        self.state = state
-        self.action = action
-        self.values = values
-        self.params = params
-        self.ownerUiToken = ownerUiToken
-        self.placement = placement
-        self.size = size
-        self.uiVersion = uiVersion
-        self.conversationPresentations = conversationPresentations
-        self.tz = tz
-        self.locale = locale
-        self.platform = platform
-        self.viewerDeviceId = viewerDeviceId
-        self.machine = machine
-        self.launcher = launcher
-        self.item = item
-        self.files = files
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case contribution
-        case state
-        case action
-        case values
-        case params
-        case ownerUiToken = "owner_ui_token"
-        case placement
-        case size
-        case uiVersion = "ui_version"
-        case conversationPresentations = "conversation_presentations"
-        case tz
-        case locale
-        case platform
-        case viewerDeviceId = "viewer_device_id"
-        case machine
-        case launcher
-        case item
-        case files
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.contribution = (try? c.decodeIfPresent(String.self, forKey: .contribution)) ?? ""
-        self.state = (try? c.decodeIfPresent(String.self, forKey: .state)) ?? ""
-        self.action = try? c.decodeIfPresent(String.self, forKey: .action)
-        self.values = try? c.decodeIfPresent([String: String].self, forKey: .values)
-        self.params = try? c.decodeIfPresent(ExtensionWebBundleValue.self, forKey: .params)
-        self.ownerUiToken = try? c.decodeIfPresent(String.self, forKey: .ownerUiToken)
-        self.placement = (try? c.decodeIfPresent(String.self, forKey: .placement)) ?? ""
-        self.size = (try? c.decodeIfPresent(String.self, forKey: .size)) ?? ""
-        self.uiVersion = (try? c.decodeIfPresent(Int.self, forKey: .uiVersion)) ?? 0
-        self.conversationPresentations = try? c.decodeIfPresent([ExtensionWorkspacePresentation].self, forKey: .conversationPresentations)
-        self.tz = try? c.decodeIfPresent(String.self, forKey: .tz)
-        self.locale = try? c.decodeIfPresent(String.self, forKey: .locale)
-        self.platform = try? c.decodeIfPresent(String.self, forKey: .platform)
-        self.viewerDeviceId = try? c.decodeIfPresent(ExtensionViewerDeviceID.self, forKey: .viewerDeviceId)
-        self.machine = try? c.decodeIfPresent(ExtensionUIMachine.self, forKey: .machine)
-        self.launcher = try? c.decodeIfPresent(ExtensionUILauncher.self, forKey: .launcher)
-        self.item = try? c.decodeIfPresent(ExtensionUIInboxItem.self, forKey: .item)
-        self.files = try? c.decodeIfPresent([ExtensionUIFile].self, forKey: .files)
-    }
-}
-
-/// A file the user uploaded for an action (docs "Files from the user"): its name as the user's file was called (no
-/// directories), its size in bytes, and where it is now, inside the extension's own data directory. The hub deletes
-/// it when ui.action returns: move or copy it to keep it.
-public nonisolated struct ExtensionUIFile: Codable, Hashable, Sendable {
-    public var name: String
-    public var size: Int
-    public var path: String
-
-    public init(name: String = "", size: Int = 0, path: String = "") {
-        self.name = name
-        self.size = size
-        self.path = path
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case name
-        case size
-        case path
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        self.size = (try? c.decodeIfPresent(Int.self, forKey: .size)) ?? 0
-        self.path = (try? c.decodeIfPresent(String.self, forKey: .path)) ?? ""
-    }
-}
-
 /// A privileged Web bundle action's host-only clipboard result. Value is limited to 4096 UTF-8 bytes. Label and toast
 /// must be public.
-public nonisolated struct ExtensionProtectedCopy: Codable, Hashable, Sendable {
-    public var value: String
-    public var clearAfterSeconds: Int?
-    public var label: String?
-    public var toast: String?
+public struct ExtensionProtectedCopy: Codable, Hashable, Sendable {
+    @DefaultEmpty public var value: String
+    @LossyOptional public var clearAfterSeconds: Int?
+    @LossyOptional public var label: String?
+    @LossyOptional public var toast: String?
 
     public init(value: String = "", clearAfterSeconds: Int? = nil, label: String? = nil, toast: String? = nil) {
-        self.value = value
-        self.clearAfterSeconds = clearAfterSeconds
-        self.label = label
-        self.toast = toast
+        self._value = DefaultEmpty(wrappedValue: value)
+        self._clearAfterSeconds = LossyOptional(wrappedValue: clearAfterSeconds)
+        self._label = LossyOptional(wrappedValue: label)
+        self._toast = LossyOptional(wrappedValue: toast)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -5686,359 +3676,48 @@ public nonisolated struct ExtensionProtectedCopy: Codable, Hashable, Sendable {
         case label
         case toast
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.value = (try? c.decodeIfPresent(String.self, forKey: .value)) ?? ""
-        self.clearAfterSeconds = try? c.decodeIfPresent(Int.self, forKey: .clearAfterSeconds)
-        self.label = try? c.decodeIfPresent(String.self, forKey: .label)
-        self.toast = try? c.decodeIfPresent(String.self, forKey: .toast)
-    }
 }
 
-/// A custom page's ui.action reply. Only toast, view.state and optional JSON data reach the page.
-public nonisolated struct ExtensionUIBundleActionResult: Codable, Hashable, Sendable {
-    public var toast: String?
-    public var view: ExtensionView?
-    public var data: ExtensionWebBundleValue?
-    public var protectedCopy: ExtensionProtectedCopy?
-
-    public init(toast: String? = nil, view: ExtensionView? = nil, data: ExtensionWebBundleValue? = nil, protectedCopy: ExtensionProtectedCopy? = nil) {
-        self.toast = toast
-        self.view = view
-        self.data = data
-        self.protectedCopy = protectedCopy
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case toast
-        case view
-        case data
-        case protectedCopy = "protected_copy"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.toast = try? c.decodeIfPresent(String.self, forKey: .toast)
-        self.view = try? c.decodeIfPresent(ExtensionView.self, forKey: .view)
-        self.data = try? c.decodeIfPresent(ExtensionWebBundleValue.self, forKey: .data)
-        self.protectedCopy = try? c.decodeIfPresent(ExtensionProtectedCopy.self, forKey: .protectedCopy)
-    }
-}
-
-/// A read-only ui.query from an authorized custom page. May run on load or after ui.invalidate, without a user
-/// gesture.
-public nonisolated struct ExtensionUIQueryParams: Codable, Hashable, Sendable {
-    public var contribution: String
-    public var query: String
-    public var params: ExtensionWebBundleValue?
-    public var placement: String
-    public var size: String
-    public var uiVersion: Int
-    public var platform: String?
-    public var viewerDeviceId: ExtensionViewerDeviceID?
-    public var locale: String?
-
-    public init(contribution: String = "", query: String = "", params: ExtensionWebBundleValue? = nil, placement: String = "", size: String = "", uiVersion: Int = 0, platform: String? = nil, viewerDeviceId: ExtensionViewerDeviceID? = nil, locale: String? = nil) {
-        self.contribution = contribution
-        self.query = query
-        self.params = params
-        self.placement = placement
-        self.size = size
-        self.uiVersion = uiVersion
-        self.platform = platform
-        self.viewerDeviceId = viewerDeviceId
-        self.locale = locale
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case contribution
-        case query
-        case params
-        case placement
-        case size
-        case uiVersion = "ui_version"
-        case platform
-        case viewerDeviceId = "viewer_device_id"
-        case locale
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.contribution = (try? c.decodeIfPresent(String.self, forKey: .contribution)) ?? ""
-        self.query = (try? c.decodeIfPresent(String.self, forKey: .query)) ?? ""
-        self.params = try? c.decodeIfPresent(ExtensionWebBundleValue.self, forKey: .params)
-        self.placement = (try? c.decodeIfPresent(String.self, forKey: .placement)) ?? ""
-        self.size = (try? c.decodeIfPresent(String.self, forKey: .size)) ?? ""
-        self.uiVersion = (try? c.decodeIfPresent(Int.self, forKey: .uiVersion)) ?? 0
-        self.platform = try? c.decodeIfPresent(String.self, forKey: .platform)
-        self.viewerDeviceId = try? c.decodeIfPresent(ExtensionViewerDeviceID.self, forKey: .viewerDeviceId)
-        self.locale = try? c.decodeIfPresent(String.self, forKey: .locale)
-    }
-}
-
-public nonisolated struct ExtensionUIQueryResult: Codable, Hashable, Sendable {
-    public var data: ExtensionWebBundleValue
+public struct ExtensionUIQueryResult: Codable, Hashable, Sendable {
+    @LossyDefault public var data: ExtensionWebBundleValue
 
     public init(data: ExtensionWebBundleValue = .null) {
-        self.data = data
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case data
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.data = (try? c.decodeIfPresent(ExtensionWebBundleValue.self, forKey: .data)) ?? .null
-    }
-}
-
-/// ui.image's parameters (UI version 6): the hub asks the extension for a picture it drew as a ref, for the ui
-/// contribution that drew it. width is the pixel width the app wants (320, 640, 1280 or 2048; 0 when it says
-/// nothing); the extension may ignore it.
-public nonisolated struct ExtensionUIImageParams: Codable, Hashable, Sendable {
-    public var contribution: String
-    public var ref: String
-    public var width: Int?
-    public var placement: String?
-
-    public init(contribution: String = "", ref: String = "", width: Int? = nil, placement: String? = nil) {
-        self.contribution = contribution
-        self.ref = ref
-        self.width = width
-        self.placement = placement
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case contribution
-        case ref
-        case width
-        case placement
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.contribution = (try? c.decodeIfPresent(String.self, forKey: .contribution)) ?? ""
-        self.ref = (try? c.decodeIfPresent(String.self, forKey: .ref)) ?? ""
-        self.width = try? c.decodeIfPresent(Int.self, forKey: .width)
-        self.placement = try? c.decodeIfPresent(String.self, forKey: .placement)
-    }
-}
-
-/// What ui.image answers: the picture's bytes in base64 (png, jpeg, webp or gif, at most 4 MB decoded and 8192 pixels
-/// a side; the hub reads the type from the bytes, not from mime) and how long the hub may keep it (seconds, 60 when
-/// absent; a camera 5 to 10, a still 86400).
-public nonisolated struct ExtensionUIImage: Codable, Hashable, Sendable {
-    public var mime: String
-    public var data: String
-    public var maxAge: Int?
-
-    public init(mime: String = "", data: String = "", maxAge: Int? = nil) {
-        self.mime = mime
-        self.data = data
-        self.maxAge = maxAge
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case mime
-        case data
-        case maxAge = "max_age"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.mime = (try? c.decodeIfPresent(String.self, forKey: .mime)) ?? ""
-        self.data = (try? c.decodeIfPresent(String.self, forKey: .data)) ?? ""
-        self.maxAge = try? c.decodeIfPresent(Int.self, forKey: .maxAge)
-    }
-}
-
-public nonisolated struct ExtensionUIMachine: Codable, Hashable, Sendable {
-    public var id: String
-    public var name: String
-    public var os: String?
-    public var online: Bool
-
-    public init(id: String = "", name: String = "", os: String? = nil, online: Bool = false) {
-        self.id = id
-        self.name = name
-        self.os = os
-        self.online = online
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case name
-        case os
-        case online
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        self.os = try? c.decodeIfPresent(String.self, forKey: .os)
-        self.online = (try? c.decodeIfPresent(Bool.self, forKey: .online)) ?? false
-    }
-}
-
-public nonisolated struct ExtensionUILauncher: Codable, Hashable, Sendable {
-    public var name: String
-    public var baseUrl: String
-    public var queryId: String
-
-    public init(name: String = "", baseUrl: String = "", queryId: String = "") {
-        self.name = name
-        self.baseUrl = baseUrl
-        self.queryId = queryId
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case name
-        case baseUrl = "base_url"
-        case queryId = "query_id"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        self.baseUrl = (try? c.decodeIfPresent(String.self, forKey: .baseUrl)) ?? ""
-        self.queryId = (try? c.decodeIfPresent(String.self, forKey: .queryId)) ?? ""
-    }
-}
-
-public nonisolated struct ExtensionUIInboxItem: Codable, Hashable, Sendable {
-    public var id: String
-    public var title: String
-    public var summary: String?
-    public var tier: String?
-    public var reason: String?
-    public var done: Bool
-    /// The connector's own record of what the item gathers, as stored; null when it has none.
-    public var meta: JSONValue
-    public var extra: [String: JSONValue]?
-    public var count: Int?
-    public var startedAt: String?
-
-    public init(id: String = "", title: String = "", summary: String? = nil, tier: String? = nil, reason: String? = nil, done: Bool = false, meta: JSONValue = .null, extra: [String: JSONValue]? = nil, count: Int? = nil, startedAt: String? = nil) {
-        self.id = id
-        self.title = title
-        self.summary = summary
-        self.tier = tier
-        self.reason = reason
-        self.done = done
-        self.meta = meta
-        self.extra = extra
-        self.count = count
-        self.startedAt = startedAt
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case title
-        case summary
-        case tier
-        case reason
-        case done
-        case meta
-        case extra
-        case count
-        case startedAt = "started_at"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
-        self.summary = try? c.decodeIfPresent(String.self, forKey: .summary)
-        self.tier = try? c.decodeIfPresent(String.self, forKey: .tier)
-        self.reason = try? c.decodeIfPresent(String.self, forKey: .reason)
-        self.done = (try? c.decodeIfPresent(Bool.self, forKey: .done)) ?? false
-        self.meta = (try? c.decodeIfPresent(JSONValue.self, forKey: .meta)) ?? .null
-        self.extra = try? c.decodeIfPresent([String: JSONValue].self, forKey: .extra)
-        self.count = try? c.decodeIfPresent(Int.self, forKey: .count)
-        self.startedAt = try? c.decodeIfPresent(String.self, forKey: .startedAt)
-    }
-}
-
-/// ui.badge, sent by an extension: the badge on its nav_page's entry (no text clears it).
-public nonisolated struct ExtensionBadgeEvent: Codable, Hashable, Sendable {
-    public var contribution: String
-    public var text: String?
-    public var tone: String?
-
-    public init(contribution: String = "", text: String? = nil, tone: String? = nil) {
-        self.contribution = contribution
-        self.text = text
-        self.tone = tone
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case contribution
-        case text
-        case tone
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.contribution = (try? c.decodeIfPresent(String.self, forKey: .contribution)) ?? ""
-        self.text = try? c.decodeIfPresent(String.self, forKey: .text)
-        self.tone = try? c.decodeIfPresent(String.self, forKey: .tone)
-    }
-}
-
-/// ui.invalidate, sent by an extension (UI version 3): what it draws changed; the apps on screen draw it again
-/// (contribution: one ui; empty: all of the extension's).
-public nonisolated struct ExtensionInvalidateEvent: Codable, Hashable, Sendable {
-    public var contribution: String?
-
-    public init(contribution: String? = nil) {
-        self.contribution = contribution
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case contribution
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.contribution = try? c.decodeIfPresent(String.self, forKey: .contribution)
+        self._data = LossyDefault(wrappedValue: data)
     }
 }
 
 /// What an app says when it draws a slot: for whom and where (the hub checks it and hands the extension UIParams).
-public nonisolated struct ExtensionUIContext: Codable, Hashable, Sendable {
-    public var launcher: String?
-    public var machine: String?
-    public var item: String?
-    public var size: String?
-    public var tz: String?
-    public var locale: String?
-    public var platform: String?
-    public var uiVersion: Int?
+public struct ExtensionUIContext: Codable, Hashable, Sendable {
+    @LossyOptional public var launcher: String?
+    @LossyOptional public var machine: String?
+    @LossyOptional public var item: String?
+    @LossyOptional public var size: String?
+    @LossyOptional public var tz: String?
+    @LossyOptional public var locale: String?
+    @LossyOptional public var platform: String?
+    @LossyOptional public var uiVersion: Int?
     /// Explicit opt-in to scoped conversations. The host ignores unknown presentation names. No known value means
     /// unsupported.
-    public var conversationPresentations: [String]?
+    @LossyOptional public var conversationPresentations: [String]?
     /// Component types this client cannot draw even within ui_version (such as ["scene"] while rendering v12 "map").
     /// The hub downgrades each listed type in place.
-    public var unsupported: [String]?
+    @LossyOptional public var unsupported: [String]?
     /// Explicit stream opt-in, independent of ui_version. Absent means snapshot-only. Contract only: no current
     /// client or hub advertises it.
-    public var stream: ExtensionUIStreamCapability?
+    @LossyOptional public var stream: ExtensionUIStreamCapability?
 
     public init(launcher: String? = nil, machine: String? = nil, item: String? = nil, size: String? = nil, tz: String? = nil, locale: String? = nil, platform: String? = nil, uiVersion: Int? = nil, conversationPresentations: [String]? = nil, unsupported: [String]? = nil, stream: ExtensionUIStreamCapability? = nil) {
-        self.launcher = launcher
-        self.machine = machine
-        self.item = item
-        self.size = size
-        self.tz = tz
-        self.locale = locale
-        self.platform = platform
-        self.uiVersion = uiVersion
-        self.conversationPresentations = conversationPresentations
-        self.unsupported = unsupported
-        self.stream = stream
+        self._launcher = LossyOptional(wrappedValue: launcher)
+        self._machine = LossyOptional(wrappedValue: machine)
+        self._item = LossyOptional(wrappedValue: item)
+        self._size = LossyOptional(wrappedValue: size)
+        self._tz = LossyOptional(wrappedValue: tz)
+        self._locale = LossyOptional(wrappedValue: locale)
+        self._platform = LossyOptional(wrappedValue: platform)
+        self._uiVersion = LossyOptional(wrappedValue: uiVersion)
+        self._conversationPresentations = LossyOptional(wrappedValue: conversationPresentations)
+        self._unsupported = LossyOptional(wrappedValue: unsupported)
+        self._stream = LossyOptional(wrappedValue: stream)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -6054,88 +3733,58 @@ public nonisolated struct ExtensionUIContext: Codable, Hashable, Sendable {
         case unsupported
         case stream
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.launcher = try? c.decodeIfPresent(String.self, forKey: .launcher)
-        self.machine = try? c.decodeIfPresent(String.self, forKey: .machine)
-        self.item = try? c.decodeIfPresent(String.self, forKey: .item)
-        self.size = try? c.decodeIfPresent(String.self, forKey: .size)
-        self.tz = try? c.decodeIfPresent(String.self, forKey: .tz)
-        self.locale = try? c.decodeIfPresent(String.self, forKey: .locale)
-        self.platform = try? c.decodeIfPresent(String.self, forKey: .platform)
-        self.uiVersion = try? c.decodeIfPresent(Int.self, forKey: .uiVersion)
-        self.conversationPresentations = try? c.decodeIfPresent([String].self, forKey: .conversationPresentations)
-        self.unsupported = try? c.decodeIfPresent([String].self, forKey: .unsupported)
-        self.stream = try? c.decodeIfPresent(ExtensionUIStreamCapability.self, forKey: .stream)
-    }
 }
 
 /// An app's POST …/-/ui/{ui}: without action it draws, with one a control was used.
-public nonisolated struct ExtensionUIRequest: Codable, Hashable, Sendable {
-    public var context: ExtensionUIContext?
-    public var state: String?
-    public var action: String?
-    public var values: [String: String]?
+public struct ExtensionUIRequest: Codable, Hashable, Sendable {
+    @LossyOptional public var context: ExtensionUIContext?
+    @LossyOptional public var state: String?
+    @LossyOptional public var action: String?
+    @LossyOptional public var values: [String: String]?
 
     public init(context: ExtensionUIContext? = nil, state: String? = nil, action: String? = nil, values: [String: String]? = nil) {
-        self.context = context
-        self.state = state
-        self.action = action
-        self.values = values
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case context
-        case state
-        case action
-        case values
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.context = try? c.decodeIfPresent(ExtensionUIContext.self, forKey: .context)
-        self.state = try? c.decodeIfPresent(String.self, forKey: .state)
-        self.action = try? c.decodeIfPresent(String.self, forKey: .action)
-        self.values = try? c.decodeIfPresent([String: String].self, forKey: .values)
+        self._context = LossyOptional(wrappedValue: context)
+        self._state = LossyOptional(wrappedValue: state)
+        self._action = LossyOptional(wrappedValue: action)
+        self._values = LossyOptional(wrappedValue: values)
     }
 }
 
 /// Where an extension draws something, as the hub lists it (GET …/-/ui). The new API names the extension extension /
 /// extension_name; the old one plugin / plugin_name.
-public nonisolated struct ExtensionUIPlace: Codable, Hashable, Sendable {
-    public var `extension`: String?
-    public var extensionName: String?
-    public var plugin: String?
-    public var pluginName: String?
-    public var id: String
-    public var title: String
-    public var placement: String
-    public var size: String?
-    public var icon: String?
-    public var opens: String?
-    public var badge: ExtensionBadge?
-    public var connector: String?
+public struct ExtensionUIPlace: Codable, Hashable, Sendable {
+    @LossyOptional public var `extension`: String?
+    @LossyOptional public var extensionName: String?
+    @LossyOptional public var plugin: String?
+    @LossyOptional public var pluginName: String?
+    @DefaultEmpty public var id: String
+    @DefaultEmpty public var title: String
+    @DefaultEmpty public var placement: String
+    @LossyOptional public var size: String?
+    @LossyOptional public var icon: String?
+    @LossyOptional public var opens: String?
+    @LossyOptional public var badge: ExtensionBadge?
+    @LossyOptional public var connector: String?
     /// A nav_page's sidebar group, its title in the request's language (#9071).
-    public var group: ExtensionUIGroup?
+    @LossyOptional public var group: ExtensionUIGroup?
     /// A nav_page's icon color as its manifest names it, drawn only with Colored sidebar icons (#10822).
-    public var iconColor: String?
+    @LossyOptional public var iconColor: String?
 
     public init(`extension`: String? = nil, extensionName: String? = nil, plugin: String? = nil, pluginName: String? = nil, id: String = "", title: String = "", placement: String = "", size: String? = nil, icon: String? = nil, opens: String? = nil, badge: ExtensionBadge? = nil, connector: String? = nil, group: ExtensionUIGroup? = nil, iconColor: String? = nil) {
-        self.extension = `extension`
-        self.extensionName = extensionName
-        self.plugin = plugin
-        self.pluginName = pluginName
-        self.id = id
-        self.title = title
-        self.placement = placement
-        self.size = size
-        self.icon = icon
-        self.opens = opens
-        self.badge = badge
-        self.connector = connector
-        self.group = group
-        self.iconColor = iconColor
+        self._extension = LossyOptional(wrappedValue: `extension`)
+        self._extensionName = LossyOptional(wrappedValue: extensionName)
+        self._plugin = LossyOptional(wrappedValue: plugin)
+        self._pluginName = LossyOptional(wrappedValue: pluginName)
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._title = DefaultEmpty(wrappedValue: title)
+        self._placement = DefaultEmpty(wrappedValue: placement)
+        self._size = LossyOptional(wrappedValue: size)
+        self._icon = LossyOptional(wrappedValue: icon)
+        self._opens = LossyOptional(wrappedValue: opens)
+        self._badge = LossyOptional(wrappedValue: badge)
+        self._connector = LossyOptional(wrappedValue: connector)
+        self._group = LossyOptional(wrappedValue: group)
+        self._iconColor = LossyOptional(wrappedValue: iconColor)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -6154,61 +3803,26 @@ public nonisolated struct ExtensionUIPlace: Codable, Hashable, Sendable {
         case group
         case iconColor = "icon_color"
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.extension = try? c.decodeIfPresent(String.self, forKey: .`extension`)
-        self.extensionName = try? c.decodeIfPresent(String.self, forKey: .extensionName)
-        self.plugin = try? c.decodeIfPresent(String.self, forKey: .plugin)
-        self.pluginName = try? c.decodeIfPresent(String.self, forKey: .pluginName)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
-        self.placement = (try? c.decodeIfPresent(String.self, forKey: .placement)) ?? ""
-        self.size = try? c.decodeIfPresent(String.self, forKey: .size)
-        self.icon = try? c.decodeIfPresent(String.self, forKey: .icon)
-        self.opens = try? c.decodeIfPresent(String.self, forKey: .opens)
-        self.badge = try? c.decodeIfPresent(ExtensionBadge.self, forKey: .badge)
-        self.connector = try? c.decodeIfPresent(String.self, forKey: .connector)
-        self.group = try? c.decodeIfPresent(ExtensionUIGroup.self, forKey: .group)
-        self.iconColor = try? c.decodeIfPresent(String.self, forKey: .iconColor)
-    }
-}
-
-public nonisolated struct ExtensionUIPlaces: Codable, Hashable, Sendable {
-    public var ui: [ExtensionUIPlace]
-
-    public init(ui: [ExtensionUIPlace] = []) {
-        self.ui = ui
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case ui
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.ui = (try? c.decodeIfPresent([ExtensionUIPlace].self, forKey: .ui)) ?? []
-    }
 }
 
 /// A widget an extension draws outside the app (GET …/extensions/-/widgets; docs "System placements").
-public nonisolated struct ExtensionWidgetPlace: Codable, Hashable, Sendable {
-    public var `extension`: String
-    public var extensionName: String?
-    public var id: String
-    public var title: String
-    public var families: [String]
-    public var refreshMinutes: Int
-    public var opens: String?
+public struct ExtensionWidgetPlace: Codable, Hashable, Sendable {
+    @DefaultEmpty public var `extension`: String
+    @LossyOptional public var extensionName: String?
+    @DefaultEmpty public var id: String
+    @DefaultEmpty public var title: String
+    @DefaultEmpty public var families: [String]
+    @LossyDefault public var refreshMinutes: Int
+    @LossyOptional public var opens: String?
 
     public init(`extension`: String = "", extensionName: String? = nil, id: String = "", title: String = "", families: [String] = [], refreshMinutes: Int = 0, opens: String? = nil) {
-        self.extension = `extension`
-        self.extensionName = extensionName
-        self.id = id
-        self.title = title
-        self.families = families
-        self.refreshMinutes = refreshMinutes
-        self.opens = opens
+        self._extension = DefaultEmpty(wrappedValue: `extension`)
+        self._extensionName = LossyOptional(wrappedValue: extensionName)
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._title = DefaultEmpty(wrappedValue: title)
+        self._families = DefaultEmpty(wrappedValue: families)
+        self._refreshMinutes = LossyDefault(wrappedValue: refreshMinutes)
+        self._opens = LossyOptional(wrappedValue: opens)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -6220,162 +3834,82 @@ public nonisolated struct ExtensionWidgetPlace: Codable, Hashable, Sendable {
         case refreshMinutes = "refresh_minutes"
         case opens
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.extension = (try? c.decodeIfPresent(String.self, forKey: .`extension`)) ?? ""
-        self.extensionName = try? c.decodeIfPresent(String.self, forKey: .extensionName)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
-        self.families = (try? c.decodeIfPresent([String].self, forKey: .families)) ?? []
-        self.refreshMinutes = (try? c.decodeIfPresent(Int.self, forKey: .refreshMinutes)) ?? 0
-        self.opens = try? c.decodeIfPresent(String.self, forKey: .opens)
-    }
 }
 
-public nonisolated struct ExtensionWidgetPlaces: Codable, Hashable, Sendable {
-    public var widgets: [ExtensionWidgetPlace]
+public struct ExtensionWidgetPlaces: Codable, Hashable, Sendable {
+    @DefaultEmpty public var widgets: [ExtensionWidgetPlace]
 
     public init(widgets: [ExtensionWidgetPlace] = []) {
-        self.widgets = widgets
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case widgets
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.widgets = (try? c.decodeIfPresent([ExtensionWidgetPlace].self, forKey: .widgets)) ?? []
+        self._widgets = DefaultEmpty(wrappedValue: widgets)
     }
 }
 
 /// An app's POST …/extensions/{id}/-/widget/{ui}: context.size is the family it draws (WidgetFamily).
-public nonisolated struct ExtensionWidgetRequest: Codable, Hashable, Sendable {
-    public var context: ExtensionUIContext?
+public struct ExtensionWidgetRequest: Codable, Hashable, Sendable {
+    @LossyOptional public var context: ExtensionUIContext?
 
     public init(context: ExtensionUIContext? = nil) {
-        self.context = context
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case context
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.context = try? c.decodeIfPresent(ExtensionUIContext.self, forKey: .context)
+        self._context = LossyOptional(wrappedValue: context)
     }
 }
 
 /// A widget's view, held to what the family draws, and until when the hub keeps it (the app's timeline's next entry).
-public nonisolated struct ExtensionWidgetAnswer: Codable, Hashable, Sendable {
-    public var view: ExtensionView
-    public var expiresAt: String
+public struct ExtensionWidgetAnswer: Codable, Hashable, Sendable {
+    @LossyDefault public var view: ExtensionView
+    @DefaultEmpty public var expiresAt: String
 
     public init(view: ExtensionView = ExtensionView(), expiresAt: String = "") {
-        self.view = view
-        self.expiresAt = expiresAt
+        self._view = LossyDefault(wrappedValue: view)
+        self._expiresAt = DefaultEmpty(wrappedValue: expiresAt)
     }
 
     enum CodingKeys: String, CodingKey {
         case view
         case expiresAt = "expires_at"
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.view = (try? c.decodeIfPresent(ExtensionView.self, forKey: .view)) ?? ExtensionView()
-        self.expiresAt = (try? c.decodeIfPresent(String.self, forKey: .expiresAt)) ?? ""
-    }
 }
 
 /// A widget a device has on a screen (PUT /api/v1/devices/{id}/widgets): the hub wakes that device when it changes.
-public nonisolated struct ExtensionDeviceWidget: Codable, Hashable, Sendable {
-    public var `extension`: String
-    public var id: String
-    public var family: String
+public struct ExtensionDeviceWidget: Codable, Hashable, Sendable {
+    @DefaultEmpty public var `extension`: String
+    @DefaultEmpty public var id: String
+    @DefaultEmpty public var family: String
 
     public init(`extension`: String = "", id: String = "", family: String = "") {
-        self.extension = `extension`
-        self.id = id
-        self.family = family
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case `extension`
-        case id
-        case family
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.extension = (try? c.decodeIfPresent(String.self, forKey: .`extension`)) ?? ""
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.family = (try? c.decodeIfPresent(String.self, forKey: .family)) ?? ""
+        self._extension = DefaultEmpty(wrappedValue: `extension`)
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._family = DefaultEmpty(wrappedValue: family)
     }
 }
 
-public nonisolated struct ExtensionDeviceWidgets: Codable, Hashable, Sendable {
-    public var widgets: [ExtensionDeviceWidget]
+public struct ExtensionDeviceWidgets: Codable, Hashable, Sendable {
+    @DefaultEmpty public var widgets: [ExtensionDeviceWidget]
 
     public init(widgets: [ExtensionDeviceWidget] = []) {
-        self.widgets = widgets
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case widgets
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.widgets = (try? c.decodeIfPresent([ExtensionDeviceWidget].self, forKey: .widgets)) ?? []
-    }
-}
-
-/// extension_widget in a background push (content-available): a widget the device has changed; the app reloads its
-/// timelines.
-public nonisolated struct ExtensionWidgetPush: Codable, Hashable, Sendable {
-    public var `extension`: String
-    public var id: String
-
-    public init(`extension`: String = "", id: String = "") {
-        self.extension = `extension`
-        self.id = id
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case `extension`
-        case id
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.extension = (try? c.decodeIfPresent(String.self, forKey: .`extension`)) ?? ""
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
+        self._widgets = DefaultEmpty(wrappedValue: widgets)
     }
 }
 
 /// An extension's action the system runs (GET …/extensions/-/shortcuts).
-public nonisolated struct ExtensionShortcutPlace: Codable, Hashable, Sendable {
-    public var `extension`: String
-    public var extensionName: String?
-    public var id: String
-    public var title: String
-    public var description: String?
-    public var params: [ExtensionShortcutParam]?
-    public var ui: String?
-    public var quick: ExtensionQuickActionSpec?
+public struct ExtensionShortcutPlace: Codable, Hashable, Sendable {
+    @DefaultEmpty public var `extension`: String
+    @LossyOptional public var extensionName: String?
+    @DefaultEmpty public var id: String
+    @DefaultEmpty public var title: String
+    @LossyOptional public var description: String?
+    @LossyOptional public var params: [ExtensionShortcutParam]?
+    @LossyOptional public var ui: String?
+    @LossyOptional public var quick: ExtensionQuickActionSpec?
 
     public init(`extension`: String = "", extensionName: String? = nil, id: String = "", title: String = "", description: String? = nil, params: [ExtensionShortcutParam]? = nil, ui: String? = nil, quick: ExtensionQuickActionSpec? = nil) {
-        self.extension = `extension`
-        self.extensionName = extensionName
-        self.id = id
-        self.title = title
-        self.description = description
-        self.params = params
-        self.ui = ui
-        self.quick = quick
+        self._extension = DefaultEmpty(wrappedValue: `extension`)
+        self._extensionName = LossyOptional(wrappedValue: extensionName)
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._title = DefaultEmpty(wrappedValue: title)
+        self._description = LossyOptional(wrappedValue: description)
+        self._params = LossyOptional(wrappedValue: params)
+        self._ui = LossyOptional(wrappedValue: ui)
+        self._quick = LossyOptional(wrappedValue: quick)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -6388,138 +3922,49 @@ public nonisolated struct ExtensionShortcutPlace: Codable, Hashable, Sendable {
         case ui
         case quick
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.extension = (try? c.decodeIfPresent(String.self, forKey: .`extension`)) ?? ""
-        self.extensionName = try? c.decodeIfPresent(String.self, forKey: .extensionName)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
-        self.description = try? c.decodeIfPresent(String.self, forKey: .description)
-        self.params = try? c.decodeIfPresent([ExtensionShortcutParam].self, forKey: .params)
-        self.ui = try? c.decodeIfPresent(String.self, forKey: .ui)
-        self.quick = try? c.decodeIfPresent(ExtensionQuickActionSpec.self, forKey: .quick)
-    }
 }
 
-public nonisolated struct ExtensionShortcutPlaces: Codable, Hashable, Sendable {
-    public var shortcuts: [ExtensionShortcutPlace]
+public struct ExtensionShortcutPlaces: Codable, Hashable, Sendable {
+    @DefaultEmpty public var shortcuts: [ExtensionShortcutPlace]
 
     public init(shortcuts: [ExtensionShortcutPlace] = []) {
-        self.shortcuts = shortcuts
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case shortcuts
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.shortcuts = (try? c.decodeIfPresent([ExtensionShortcutPlace].self, forKey: .shortcuts)) ?? []
+        self._shortcuts = DefaultEmpty(wrappedValue: shortcuts)
     }
 }
 
 /// An app's POST …/extensions/{id}/-/shortcut/{sid}: the params' values (strings) and the context (tz, locale,
 /// platform, ui_version). A shortcut declared `quick` must send `quick` instead of `values`; the manager replaces any
 /// caller-supplied identity or source inside it with the authenticated truth.
-public nonisolated struct ExtensionShortcutRequest: Codable, Hashable, Sendable {
-    public var values: [String: String]?
-    public var quick: ExtensionQuickRequest?
-    public var context: ExtensionUIContext?
+public struct ExtensionShortcutRequest: Codable, Hashable, Sendable {
+    @LossyOptional public var values: [String: String]?
+    @LossyOptional public var quick: ExtensionQuickRequest?
+    @LossyOptional public var context: ExtensionUIContext?
 
     public init(values: [String: String]? = nil, quick: ExtensionQuickRequest? = nil, context: ExtensionUIContext? = nil) {
-        self.values = values
-        self.quick = quick
-        self.context = context
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case values
-        case quick
-        case context
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.values = try? c.decodeIfPresent([String: String].self, forKey: .values)
-        self.quick = try? c.decodeIfPresent(ExtensionQuickRequest.self, forKey: .quick)
-        self.context = try? c.decodeIfPresent(ExtensionUIContext.self, forKey: .context)
-    }
-}
-
-/// shortcut.run's parameters: which shortcut, its values, for whom.
-public nonisolated struct ExtensionShortcutRunParams: Codable, Hashable, Sendable {
-    public var contribution: String
-    public var values: [String: String]
-    public var quick: ExtensionQuickRequest?
-    public var uiVersion: Int
-    public var tz: String?
-    public var locale: String?
-    public var platform: String?
-
-    public init(contribution: String = "", values: [String: String] = [:], quick: ExtensionQuickRequest? = nil, uiVersion: Int = 0, tz: String? = nil, locale: String? = nil, platform: String? = nil) {
-        self.contribution = contribution
-        self.values = values
-        self.quick = quick
-        self.uiVersion = uiVersion
-        self.tz = tz
-        self.locale = locale
-        self.platform = platform
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case contribution
-        case values
-        case quick
-        case uiVersion = "ui_version"
-        case tz
-        case locale
-        case platform
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.contribution = (try? c.decodeIfPresent(String.self, forKey: .contribution)) ?? ""
-        self.values = (try? c.decodeIfPresent([String: String].self, forKey: .values)) ?? [:]
-        self.quick = try? c.decodeIfPresent(ExtensionQuickRequest.self, forKey: .quick)
-        self.uiVersion = (try? c.decodeIfPresent(Int.self, forKey: .uiVersion)) ?? 0
-        self.tz = try? c.decodeIfPresent(String.self, forKey: .tz)
-        self.locale = try? c.decodeIfPresent(String.self, forKey: .locale)
-        self.platform = try? c.decodeIfPresent(String.self, forKey: .platform)
+        self._values = LossyOptional(wrappedValue: values)
+        self._quick = LossyOptional(wrappedValue: quick)
+        self._context = LossyOptional(wrappedValue: context)
     }
 }
 
 /// What shortcut.run answers (and the app gets): a sentence Siri says or shows, and a view held to the large widget's
 /// subset (the result card). A quick action answers only `quick` (a bounded snapshot, ticket or receipt), never a
 /// page or navigation.
-public nonisolated struct ExtensionShortcutResult: Codable, Hashable, Sendable {
-    public var text: String?
-    public var view: ExtensionView?
-    public var quick: ExtensionQuickResult?
+public struct ExtensionShortcutResult: Codable, Hashable, Sendable {
+    @LossyOptional public var text: String?
+    @LossyOptional public var view: ExtensionView?
+    @LossyOptional public var quick: ExtensionQuickResult?
 
     public init(text: String? = nil, view: ExtensionView? = nil, quick: ExtensionQuickResult? = nil) {
-        self.text = text
-        self.view = view
-        self.quick = quick
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case text
-        case view
-        case quick
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.text = try? c.decodeIfPresent(String.self, forKey: .text)
-        self.view = try? c.decodeIfPresent(ExtensionView.self, forKey: .view)
-        self.quick = try? c.decodeIfPresent(ExtensionQuickResult.self, forKey: .quick)
+        self._text = LossyOptional(wrappedValue: text)
+        self._view = LossyOptional(wrappedValue: view)
+        self._quick = LossyOptional(wrappedValue: quick)
     }
 }
 
 /// A client-generated idempotency key for one intended operation; reused unchanged across retries and lost responses.
 /// It encodes as the bare string.
-public nonisolated struct ExtensionQuickOperationID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
+public nonisolated struct ExtensionQuickOperationID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible, LossyDefaultValue {
     public let rawValue: String
 
     public init(rawValue: String) {
@@ -6540,27 +3985,29 @@ public nonisolated struct ExtensionQuickOperationID: RawRepresentable, Codable, 
         var c = encoder.singleValueContainer()
         try c.encode(rawValue)
     }
+
+    public static var lossyDefault: Self { Self("") }
 }
 
 /// One typed call to a quick action. `snapshot` reads bounded current metrics/options, `prepare` validates the
 /// intended input and issues a short-lived ticket, `execute` commits it (with the ticket or a notification
 /// occurrence), and `receipt` looks up the original outcome by operation id. Each mode allows only its documented
 /// fields. `caller` is populated by the manager from authenticated context and is ignored from clients.
-public nonisolated struct ExtensionQuickRequest: Codable, Hashable, Sendable {
-    public var mode: String
-    public var operationId: ExtensionQuickOperationID?
-    public var ticket: String?
-    public var occurrenceRef: String?
-    public var input: ExtensionQuickInput?
-    public var caller: ExtensionQuickCaller?
+public struct ExtensionQuickRequest: Codable, Hashable, Sendable {
+    @DefaultEmpty public var mode: String
+    @LossyOptional public var operationId: ExtensionQuickOperationID?
+    @LossyOptional public var ticket: String?
+    @LossyOptional public var occurrenceRef: String?
+    @LossyOptional public var input: ExtensionQuickInput?
+    @LossyOptional public var caller: ExtensionQuickCaller?
 
     public init(mode: String = "", operationId: ExtensionQuickOperationID? = nil, ticket: String? = nil, occurrenceRef: String? = nil, input: ExtensionQuickInput? = nil, caller: ExtensionQuickCaller? = nil) {
-        self.mode = mode
-        self.operationId = operationId
-        self.ticket = ticket
-        self.occurrenceRef = occurrenceRef
-        self.input = input
-        self.caller = caller
+        self._mode = DefaultEmpty(wrappedValue: mode)
+        self._operationId = LossyOptional(wrappedValue: operationId)
+        self._ticket = LossyOptional(wrappedValue: ticket)
+        self._occurrenceRef = LossyOptional(wrappedValue: occurrenceRef)
+        self._input = LossyOptional(wrappedValue: input)
+        self._caller = LossyOptional(wrappedValue: caller)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -6570,16 +4017,6 @@ public nonisolated struct ExtensionQuickRequest: Codable, Hashable, Sendable {
         case occurrenceRef = "occurrence_ref"
         case input
         case caller
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.mode = (try? c.decodeIfPresent(String.self, forKey: .mode)) ?? ""
-        self.operationId = try? c.decodeIfPresent(ExtensionQuickOperationID.self, forKey: .operationId)
-        self.ticket = try? c.decodeIfPresent(String.self, forKey: .ticket)
-        self.occurrenceRef = try? c.decodeIfPresent(String.self, forKey: .occurrenceRef)
-        self.input = try? c.decodeIfPresent(ExtensionQuickInput.self, forKey: .input)
-        self.caller = try? c.decodeIfPresent(ExtensionQuickCaller.self, forKey: .caller)
     }
 }
 
@@ -6594,15 +4031,15 @@ public nonisolated enum ExtensionQuickMode {
 
 /// Exactly one value, matching the declaration's input_kind: option_id for `option`, integer for `integer`, text for
 /// `text`; none sends no input.
-public nonisolated struct ExtensionQuickInput: Codable, Hashable, Sendable {
-    public var optionId: String?
-    public var integer: Int64?
-    public var text: String?
+public struct ExtensionQuickInput: Codable, Hashable, Sendable {
+    @LossyOptional public var optionId: String?
+    @LossyOptional public var integer: Int64?
+    @LossyOptional public var text: String?
 
     public init(optionId: String? = nil, integer: Int64? = nil, text: String? = nil) {
-        self.optionId = optionId
-        self.integer = integer
-        self.text = text
+        self._optionId = LossyOptional(wrappedValue: optionId)
+        self._integer = LossyOptional(wrappedValue: integer)
+        self._text = LossyOptional(wrappedValue: text)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -6610,33 +4047,26 @@ public nonisolated struct ExtensionQuickInput: Codable, Hashable, Sendable {
         case integer
         case text
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.optionId = try? c.decodeIfPresent(String.self, forKey: .optionId)
-        self.integer = try? c.decodeIfPresent(Int64.self, forKey: .integer)
-        self.text = try? c.decodeIfPresent(String.self, forKey: .text)
-    }
 }
 
 /// Authenticated execution truth filled by the manager and never accepted from a client: the device identity, its
 /// role and the derived entry source. Extensions may use it for ownership and audit, never for choosing a
 /// conversation, space or manager.
-public nonisolated struct ExtensionQuickCaller: Codable, Hashable, Sendable {
-    public var deviceId: String
-    public var role: String
-    public var source: String
+public struct ExtensionQuickCaller: Codable, Hashable, Sendable {
+    @DefaultEmpty public var deviceId: String
+    @DefaultEmpty public var role: String
+    @DefaultEmpty public var source: String
     /// Opaque current extension installation generation resolved by the manager; a reinstall changes it.
-    public var installation: String
+    @DefaultEmpty public var installation: String
     /// The authenticated hub/owner partition resolved by the manager.
-    public var owner: String
+    @DefaultEmpty public var owner: String
 
     public init(deviceId: String = "", role: String = "", source: String = "", installation: String = "", owner: String = "") {
-        self.deviceId = deviceId
-        self.role = role
-        self.source = source
-        self.installation = installation
-        self.owner = owner
+        self._deviceId = DefaultEmpty(wrappedValue: deviceId)
+        self._role = DefaultEmpty(wrappedValue: role)
+        self._source = DefaultEmpty(wrappedValue: source)
+        self._installation = DefaultEmpty(wrappedValue: installation)
+        self._owner = DefaultEmpty(wrappedValue: owner)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -6646,34 +4076,25 @@ public nonisolated struct ExtensionQuickCaller: Codable, Hashable, Sendable {
         case installation
         case owner
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.deviceId = (try? c.decodeIfPresent(String.self, forKey: .deviceId)) ?? ""
-        self.role = (try? c.decodeIfPresent(String.self, forKey: .role)) ?? ""
-        self.source = (try? c.decodeIfPresent(String.self, forKey: .source)) ?? ""
-        self.installation = (try? c.decodeIfPresent(String.self, forKey: .installation)) ?? ""
-        self.owner = (try? c.decodeIfPresent(String.self, forKey: .owner)) ?? ""
-    }
 }
 
 /// A bounded, machine-readable read: numeric metrics and selectable options only. The extension owns their meaning,
 /// units, goals and default amounts; no records, notes, pages or navigation.
-public nonisolated struct ExtensionQuickSnapshot: Codable, Hashable, Sendable {
-    public var observedAt: String
-    public var validUntil: String
-    public var dayEnd: String?
-    public var timezone: String?
-    public var metrics: [ExtensionQuickMetric]
-    public var options: [ExtensionQuickOption]
+public struct ExtensionQuickSnapshot: Codable, Hashable, Sendable {
+    @DefaultEmpty public var observedAt: String
+    @DefaultEmpty public var validUntil: String
+    @LossyOptional public var dayEnd: String?
+    @LossyOptional public var timezone: String?
+    @DefaultEmpty public var metrics: [ExtensionQuickMetric]
+    @DefaultEmpty public var options: [ExtensionQuickOption]
 
     public init(observedAt: String = "", validUntil: String = "", dayEnd: String? = nil, timezone: String? = nil, metrics: [ExtensionQuickMetric] = [], options: [ExtensionQuickOption] = []) {
-        self.observedAt = observedAt
-        self.validUntil = validUntil
-        self.dayEnd = dayEnd
-        self.timezone = timezone
-        self.metrics = metrics
-        self.options = options
+        self._observedAt = DefaultEmpty(wrappedValue: observedAt)
+        self._validUntil = DefaultEmpty(wrappedValue: validUntil)
+        self._dayEnd = LossyOptional(wrappedValue: dayEnd)
+        self._timezone = LossyOptional(wrappedValue: timezone)
+        self._metrics = DefaultEmpty(wrappedValue: metrics)
+        self._options = DefaultEmpty(wrappedValue: options)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -6684,113 +4105,69 @@ public nonisolated struct ExtensionQuickSnapshot: Codable, Hashable, Sendable {
         case metrics
         case options
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.observedAt = (try? c.decodeIfPresent(String.self, forKey: .observedAt)) ?? ""
-        self.validUntil = (try? c.decodeIfPresent(String.self, forKey: .validUntil)) ?? ""
-        self.dayEnd = try? c.decodeIfPresent(String.self, forKey: .dayEnd)
-        self.timezone = try? c.decodeIfPresent(String.self, forKey: .timezone)
-        self.metrics = (try? c.decodeIfPresent([ExtensionQuickMetric].self, forKey: .metrics)) ?? []
-        self.options = (try? c.decodeIfPresent([ExtensionQuickOption].self, forKey: .options)) ?? []
-    }
 }
 
-public nonisolated struct ExtensionQuickMetric: Codable, Hashable, Sendable {
-    public var id: String
-    public var value: Int64
-    public var scale: Int
-    public var goal: Int64?
-    public var unit: String
+public struct ExtensionQuickMetric: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
+    @LossyDefault public var value: Int64
+    @LossyDefault public var scale: Int
+    @LossyOptional public var goal: Int64?
+    @DefaultEmpty public var unit: String
 
     public init(id: String = "", value: Int64 = 0, scale: Int = 0, goal: Int64? = nil, unit: String = "") {
-        self.id = id
-        self.value = value
-        self.scale = scale
-        self.goal = goal
-        self.unit = unit
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case value
-        case scale
-        case goal
-        case unit
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.value = (try? c.decodeIfPresent(Int64.self, forKey: .value)) ?? 0
-        self.scale = (try? c.decodeIfPresent(Int.self, forKey: .scale)) ?? 0
-        self.goal = try? c.decodeIfPresent(Int64.self, forKey: .goal)
-        self.unit = (try? c.decodeIfPresent(String.self, forKey: .unit)) ?? ""
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._value = LossyDefault(wrappedValue: value)
+        self._scale = LossyDefault(wrappedValue: scale)
+        self._goal = LossyOptional(wrappedValue: goal)
+        self._unit = DefaultEmpty(wrappedValue: unit)
     }
 }
 
-public nonisolated struct ExtensionQuickOption: Codable, Hashable, Sendable {
-    public var id: String
-    public var label: String
+public struct ExtensionQuickOption: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
+    @DefaultEmpty public var label: String
 
     public init(id: String = "", label: String = "") {
-        self.id = id
-        self.label = label
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case label
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.label = (try? c.decodeIfPresent(String.self, forKey: .label)) ?? ""
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._label = DefaultEmpty(wrappedValue: label)
     }
 }
 
 /// A short-lived manager-issued execution permit bound to this device, action, operation id and prepared input. It is
 /// not the business idempotency key.
-public nonisolated struct ExtensionQuickTicket: Codable, Hashable, Sendable {
-    public var token: String
-    public var expiresAt: String
+public struct ExtensionQuickTicket: Codable, Hashable, Sendable {
+    @DefaultEmpty public var token: String
+    @DefaultEmpty public var expiresAt: String
 
     public init(token: String = "", expiresAt: String = "") {
-        self.token = token
-        self.expiresAt = expiresAt
+        self._token = DefaultEmpty(wrappedValue: token)
+        self._expiresAt = DefaultEmpty(wrappedValue: expiresAt)
     }
 
     enum CodingKeys: String, CodingKey {
         case token
         case expiresAt = "expires_at"
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.token = (try? c.decodeIfPresent(String.self, forKey: .token)) ?? ""
-        self.expiresAt = (try? c.decodeIfPresent(String.self, forKey: .expiresAt)) ?? ""
-    }
 }
 
 /// The durable outcome of one operation. `received` means persistently accepted (for example a tell), `committed`
 /// means the business change and receipt committed, `delivered` and `executed` require their own evidence. A retry
 /// with the same operation and input returns the original receipt with duplicate=true; different input conflicts.
-public nonisolated struct ExtensionQuickReceipt: Codable, Hashable, Sendable {
-    public var operationId: ExtensionQuickOperationID
-    public var receiptId: String
-    public var status: String
-    public var duplicate: Bool
-    public var confirmedAt: String
-    public var message: String?
+public struct ExtensionQuickReceipt: Codable, Hashable, Sendable {
+    @LossyDefault public var operationId: ExtensionQuickOperationID
+    @DefaultEmpty public var receiptId: String
+    @DefaultEmpty public var status: String
+    @DefaultFalse public var duplicate: Bool
+    @DefaultEmpty public var confirmedAt: String
+    @LossyOptional public var message: String?
 
     public init(operationId: ExtensionQuickOperationID = ExtensionQuickOperationID(""), receiptId: String = "", status: String = "", duplicate: Bool = false, confirmedAt: String = "", message: String? = nil) {
-        self.operationId = operationId
-        self.receiptId = receiptId
-        self.status = status
-        self.duplicate = duplicate
-        self.confirmedAt = confirmedAt
-        self.message = message
+        self._operationId = LossyDefault(wrappedValue: operationId)
+        self._receiptId = DefaultEmpty(wrappedValue: receiptId)
+        self._status = DefaultEmpty(wrappedValue: status)
+        self._duplicate = DefaultFalse(wrappedValue: duplicate)
+        self._confirmedAt = DefaultEmpty(wrappedValue: confirmedAt)
+        self._message = LossyOptional(wrappedValue: message)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -6800,16 +4177,6 @@ public nonisolated struct ExtensionQuickReceipt: Codable, Hashable, Sendable {
         case duplicate
         case confirmedAt = "confirmed_at"
         case message
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.operationId = (try? c.decodeIfPresent(ExtensionQuickOperationID.self, forKey: .operationId)) ?? ExtensionQuickOperationID("")
-        self.receiptId = (try? c.decodeIfPresent(String.self, forKey: .receiptId)) ?? ""
-        self.status = (try? c.decodeIfPresent(String.self, forKey: .status)) ?? ""
-        self.duplicate = (try? c.decodeIfPresent(Bool.self, forKey: .duplicate)) ?? false
-        self.confirmedAt = (try? c.decodeIfPresent(String.self, forKey: .confirmedAt)) ?? ""
-        self.message = try? c.decodeIfPresent(String.self, forKey: .message)
     }
 }
 
@@ -6823,101 +4190,15 @@ public nonisolated enum ExtensionQuickReceiptStatus {
 }
 
 /// Exactly the field for the requested mode: snapshot for snapshot, ticket for prepare, receipt for execute/receipt.
-public nonisolated struct ExtensionQuickResult: Codable, Hashable, Sendable {
-    public var snapshot: ExtensionQuickSnapshot?
-    public var ticket: ExtensionQuickTicket?
-    public var receipt: ExtensionQuickReceipt?
+public struct ExtensionQuickResult: Codable, Hashable, Sendable {
+    @LossyOptional public var snapshot: ExtensionQuickSnapshot?
+    @LossyOptional public var ticket: ExtensionQuickTicket?
+    @LossyOptional public var receipt: ExtensionQuickReceipt?
 
     public init(snapshot: ExtensionQuickSnapshot? = nil, ticket: ExtensionQuickTicket? = nil, receipt: ExtensionQuickReceipt? = nil) {
-        self.snapshot = snapshot
-        self.ticket = ticket
-        self.receipt = receipt
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case snapshot
-        case ticket
-        case receipt
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.snapshot = try? c.decodeIfPresent(ExtensionQuickSnapshot.self, forKey: .snapshot)
-        self.ticket = try? c.decodeIfPresent(ExtensionQuickTicket.self, forKey: .ticket)
-        self.receipt = try? c.decodeIfPresent(ExtensionQuickReceipt.self, forKey: .receipt)
-    }
-}
-
-/// One durable acceptance per installation and key. Independent of notification replacement IDs.
-/// It encodes as the bare string.
-public nonisolated struct ExtensionNotifyOccurrenceKey: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
-    public let rawValue: String
-
-    public init(rawValue: String) {
-        self.rawValue = rawValue
-    }
-
-    public init(_ rawValue: String) {
-        self.rawValue = rawValue
-    }
-
-    public var description: String { rawValue }
-
-    public init(from decoder: Decoder) throws {
-        rawValue = try decoder.singleValueContainer().decode(String.self)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.singleValueContainer()
-        try c.encode(rawValue)
-    }
-}
-
-/// A review identified by its ISO week, never an application URL or path. N-1 projection retires with #30273.
-public nonisolated struct ExtensionNotifyDestination: Codable, Hashable, Sendable {
-    public var review: String
-
-    public init(review: String = "") {
-        self.review = review
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case review
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.review = (try? c.decodeIfPresent(String.self, forKey: .review)) ?? ""
-    }
-}
-
-/// Delivery selection for one notification. A duplicate was already accepted; its physical delivery is not known.
-public nonisolated struct ExtensionNotifyResult: Codable, Hashable, Sendable {
-    public var sent: Bool
-    public var held: Bool?
-    public var reason: String?
-    public var duplicate: Bool?
-
-    public init(sent: Bool = false, held: Bool? = nil, reason: String? = nil, duplicate: Bool? = nil) {
-        self.sent = sent
-        self.held = held
-        self.reason = reason
-        self.duplicate = duplicate
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case sent
-        case held
-        case reason
-        case duplicate
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.sent = (try? c.decodeIfPresent(Bool.self, forKey: .sent)) ?? false
-        self.held = try? c.decodeIfPresent(Bool.self, forKey: .held)
-        self.reason = try? c.decodeIfPresent(String.self, forKey: .reason)
-        self.duplicate = try? c.decodeIfPresent(Bool.self, forKey: .duplicate)
+        self._snapshot = LossyOptional(wrappedValue: snapshot)
+        self._ticket = LossyOptional(wrappedValue: ticket)
+        self._receipt = LossyOptional(wrappedValue: receipt)
     }
 }
 
@@ -6925,41 +4206,22 @@ public nonisolated struct ExtensionNotifyResult: Codable, Hashable, Sendable {
 /// ui.action on the notification's ui with this id and input asks for a line of text first (values.text). A button
 /// with `quick` instead runs only the declared scoped shortcut: it never falls through to ui.action and cannot use
 /// the legacy free-text `input` prompt.
-public nonisolated struct ExtensionNotifyAction: Codable, Hashable, Sendable {
-    public var id: String
-    public var title: String
-    public var role: String?
+public struct ExtensionNotifyAction: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
+    @DefaultEmpty public var title: String
+    @LossyOptional public var role: String?
     /// Open the app to run it; otherwise it runs in the background and its toast is shown as a notification.
-    public var foreground: Bool?
-    public var input: ExtensionNotifyActionInput?
-    public var quick: ExtensionNotifyQuickAction?
+    @LossyOptional public var foreground: Bool?
+    @LossyOptional public var input: ExtensionNotifyActionInput?
+    @LossyOptional public var quick: ExtensionNotifyQuickAction?
 
     public init(id: String = "", title: String = "", role: String? = nil, foreground: Bool? = nil, input: ExtensionNotifyActionInput? = nil, quick: ExtensionNotifyQuickAction? = nil) {
-        self.id = id
-        self.title = title
-        self.role = role
-        self.foreground = foreground
-        self.input = input
-        self.quick = quick
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case title
-        case role
-        case foreground
-        case input
-        case quick
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
-        self.role = try? c.decodeIfPresent(String.self, forKey: .role)
-        self.foreground = try? c.decodeIfPresent(Bool.self, forKey: .foreground)
-        self.input = try? c.decodeIfPresent(ExtensionNotifyActionInput.self, forKey: .input)
-        self.quick = try? c.decodeIfPresent(ExtensionNotifyQuickAction.self, forKey: .quick)
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._title = DefaultEmpty(wrappedValue: title)
+        self._role = LossyOptional(wrappedValue: role)
+        self._foreground = LossyOptional(wrappedValue: foreground)
+        self._input = LossyOptional(wrappedValue: input)
+        self._quick = LossyOptional(wrappedValue: quick)
     }
 }
 
@@ -6967,41 +4229,26 @@ public nonisolated struct ExtensionNotifyAction: Codable, Hashable, Sendable {
 /// notification; `occurrence_ref` is the unguessable, plugin-issued notification instance that the action consumes
 /// once. The hub validates the reference shape and installation at send time; the Manager rechecks declaration and
 /// approval on the call, and the plugin validates occurrence state, expiry, revision and the allowed action/input.
-public nonisolated struct ExtensionNotifyQuickAction: Codable, Hashable, Sendable {
-    public var shortcut: String
-    public var occurrenceRef: String?
+public struct ExtensionNotifyQuickAction: Codable, Hashable, Sendable {
+    @DefaultEmpty public var shortcut: String
+    @LossyOptional public var occurrenceRef: String?
 
     public init(shortcut: String = "", occurrenceRef: String? = nil) {
-        self.shortcut = shortcut
-        self.occurrenceRef = occurrenceRef
+        self._shortcut = DefaultEmpty(wrappedValue: shortcut)
+        self._occurrenceRef = LossyOptional(wrappedValue: occurrenceRef)
     }
 
     enum CodingKeys: String, CodingKey {
         case shortcut
         case occurrenceRef = "occurrence_ref"
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.shortcut = (try? c.decodeIfPresent(String.self, forKey: .shortcut)) ?? ""
-        self.occurrenceRef = try? c.decodeIfPresent(String.self, forKey: .occurrenceRef)
-    }
 }
 
-public nonisolated struct ExtensionNotifyActionInput: Codable, Hashable, Sendable {
-    public var placeholder: String?
+public struct ExtensionNotifyActionInput: Codable, Hashable, Sendable {
+    @LossyOptional public var placeholder: String?
 
     public init(placeholder: String? = nil) {
-        self.placeholder = placeholder
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case placeholder
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.placeholder = try? c.decodeIfPresent(String.self, forKey: .placeholder)
+        self._placeholder = LossyOptional(wrappedValue: placeholder)
     }
 }
 
@@ -7039,26 +4286,26 @@ public nonisolated enum ExtensionErrorLevel {
 }
 
 /// One frame of a stack trace.
-public nonisolated struct ExtensionErrorFrame: Codable, Hashable, Sendable {
-    public var function: String?
-    public var module: String?
-    public var file: String?
-    public var line: Int?
-    public var column: Int?
+public struct ExtensionErrorFrame: Codable, Hashable, Sendable {
+    @LossyOptional public var function: String?
+    @LossyOptional public var module: String?
+    @LossyOptional public var file: String?
+    @LossyOptional public var line: Int?
+    @LossyOptional public var column: Int?
     /// Persona's own code, not a library's or the system's.
-    public var inApp: Bool?
+    @LossyOptional public var inApp: Bool?
     /// A native frame's instruction address, lowercase hexadecimal: with the report's images, a backend that has the
     /// debug symbols symbolicates it.
-    public var address: String?
+    @LossyOptional public var address: String?
 
     public init(function: String? = nil, module: String? = nil, file: String? = nil, line: Int? = nil, column: Int? = nil, inApp: Bool? = nil, address: String? = nil) {
-        self.function = function
-        self.module = module
-        self.file = file
-        self.line = line
-        self.column = column
-        self.inApp = inApp
-        self.address = address
+        self._function = LossyOptional(wrappedValue: function)
+        self._module = LossyOptional(wrappedValue: module)
+        self._file = LossyOptional(wrappedValue: file)
+        self._line = LossyOptional(wrappedValue: line)
+        self._column = LossyOptional(wrappedValue: column)
+        self._inApp = LossyOptional(wrappedValue: inApp)
+        self._address = LossyOptional(wrappedValue: address)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -7070,170 +4317,114 @@ public nonisolated struct ExtensionErrorFrame: Codable, Hashable, Sendable {
         case inApp = "in_app"
         case address
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.function = try? c.decodeIfPresent(String.self, forKey: .function)
-        self.module = try? c.decodeIfPresent(String.self, forKey: .module)
-        self.file = try? c.decodeIfPresent(String.self, forKey: .file)
-        self.line = try? c.decodeIfPresent(Int.self, forKey: .line)
-        self.column = try? c.decodeIfPresent(Int.self, forKey: .column)
-        self.inApp = try? c.decodeIfPresent(Bool.self, forKey: .inApp)
-        self.address = try? c.decodeIfPresent(String.self, forKey: .address)
-    }
 }
 
 /// A binary image a native stack ran through: which build of it (its UUID, by which debug symbols such as a dSYM are
 /// found) and where it was loaded.
-public nonisolated struct ExtensionErrorImage: Codable, Hashable, Sendable {
+public struct ExtensionErrorImage: Codable, Hashable, Sendable {
     /// The image's file name, never a path.
-    public var name: String?
+    @LossyOptional public var name: String?
     /// The image's build UUID (Mach-O LC_UUID), lowercase.
-    public var uuid: String
+    @DefaultEmpty public var uuid: String
     /// Where the image was loaded, lowercase hexadecimal.
-    public var address: String
+    @DefaultEmpty public var address: String
     /// The image's size in bytes, when known.
-    public var size: Int?
+    @LossyOptional public var size: Int?
     /// The CPU architecture, such as arm64e.
-    public var arch: String?
+    @LossyOptional public var arch: String?
 
     public init(name: String? = nil, uuid: String = "", address: String = "", size: Int? = nil, arch: String? = nil) {
-        self.name = name
-        self.uuid = uuid
-        self.address = address
-        self.size = size
-        self.arch = arch
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case name
-        case uuid
-        case address
-        case size
-        case arch
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.name = try? c.decodeIfPresent(String.self, forKey: .name)
-        self.uuid = (try? c.decodeIfPresent(String.self, forKey: .uuid)) ?? ""
-        self.address = (try? c.decodeIfPresent(String.self, forKey: .address)) ?? ""
-        self.size = try? c.decodeIfPresent(Int.self, forKey: .size)
-        self.arch = try? c.decodeIfPresent(String.self, forKey: .arch)
+        self._name = LossyOptional(wrappedValue: name)
+        self._uuid = DefaultEmpty(wrappedValue: uuid)
+        self._address = DefaultEmpty(wrappedValue: address)
+        self._size = LossyOptional(wrappedValue: size)
+        self._arch = LossyOptional(wrappedValue: arch)
     }
 }
 
 /// One exception of a report; frames innermost last (the order Sentry uses).
-public nonisolated struct ExtensionErrorException: Codable, Hashable, Sendable {
-    public var type: String
-    public var value: String?
-    public var frames: [ExtensionErrorFrame]?
+public struct ExtensionErrorException: Codable, Hashable, Sendable {
+    @DefaultEmpty public var type: String
+    @LossyOptional public var value: String?
+    @LossyOptional public var frames: [ExtensionErrorFrame]?
 
     public init(type: String = "", value: String? = nil, frames: [ExtensionErrorFrame]? = nil) {
-        self.type = type
-        self.value = value
-        self.frames = frames
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case type
-        case value
-        case frames
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.type = (try? c.decodeIfPresent(String.self, forKey: .type)) ?? ""
-        self.value = try? c.decodeIfPresent(String.self, forKey: .value)
-        self.frames = try? c.decodeIfPresent([ExtensionErrorFrame].self, forKey: .frames)
+        self._type = DefaultEmpty(wrappedValue: type)
+        self._value = LossyOptional(wrappedValue: value)
+        self._frames = LossyOptional(wrappedValue: frames)
     }
 }
 
 /// Something that happened before the error: a screen opened, a request failed. Code-chosen short text, no user
 /// content.
-public nonisolated struct ExtensionErrorBreadcrumb: Codable, Hashable, Sendable {
-    public var time: String?
-    public var category: String
-    public var message: String?
-    public var level: String?
+public struct ExtensionErrorBreadcrumb: Codable, Hashable, Sendable {
+    @LossyOptional public var time: String?
+    @DefaultEmpty public var category: String
+    @LossyOptional public var message: String?
+    @LossyOptional public var level: String?
 
     public init(time: String? = nil, category: String = "", message: String? = nil, level: String? = nil) {
-        self.time = time
-        self.category = category
-        self.message = message
-        self.level = level
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case time
-        case category
-        case message
-        case level
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.time = try? c.decodeIfPresent(String.self, forKey: .time)
-        self.category = (try? c.decodeIfPresent(String.self, forKey: .category)) ?? ""
-        self.message = try? c.decodeIfPresent(String.self, forKey: .message)
-        self.level = try? c.decodeIfPresent(String.self, forKey: .level)
+        self._time = LossyOptional(wrappedValue: time)
+        self._category = DefaultEmpty(wrappedValue: category)
+        self._message = LossyOptional(wrappedValue: message)
+        self._level = LossyOptional(wrappedValue: level)
     }
 }
 
 /// An error or crash of the hub or a device (docs/extensions/extensions.md "Error reports"). Clients send it to POST
 /// /api/v1/error-reports; the manager scrubs it and adds fingerprint, count and received_at before an extension gets
 /// it.
-public nonisolated struct ExtensionErrorReport: Codable, Hashable, Sendable {
+public struct ExtensionErrorReport: Codable, Hashable, Sendable {
     /// Made by the sender; the same id again (a retry) is dropped.
-    public var id: String
-    public var source: String
-    public var kind: String
-    public var level: String
+    @DefaultEmpty public var id: String
+    @DefaultEmpty public var source: String
+    @DefaultEmpty public var kind: String
+    @DefaultEmpty public var level: String
     /// When it happened, RFC 3339.
-    public var time: String
-    public var release: String?
-    public var build: String?
-    public var commit: String?
-    public var os: String?
-    public var osVersion: String?
+    @DefaultEmpty public var time: String
+    @LossyOptional public var release: String?
+    @LossyOptional public var build: String?
+    @LossyOptional public var commit: String?
+    @LossyOptional public var os: String?
+    @LossyOptional public var osVersion: String?
     /// The model only, never an id of the device.
-    public var deviceModel: String?
-    public var message: String?
-    public var exceptions: [ExtensionErrorException]?
-    public var breadcrumbs: [ExtensionErrorBreadcrumb]?
-    public var tags: [String: String]?
+    @LossyOptional public var deviceModel: String?
+    @LossyOptional public var message: String?
+    @LossyOptional public var exceptions: [ExtensionErrorException]?
+    @LossyOptional public var breadcrumbs: [ExtensionErrorBreadcrumb]?
+    @LossyOptional public var tags: [String: String]?
     /// It happened in an earlier run of the app and is sent now.
-    public var previousLaunch: Bool?
+    @LossyOptional public var previousLaunch: Bool?
     /// The binary images the frames' addresses fall in, for symbolication.
-    public var images: [ExtensionErrorImage]?
+    @LossyOptional public var images: [ExtensionErrorImage]?
     /// Set by the manager: reports with the same one are the same problem.
-    public var fingerprint: String?
+    @LossyOptional public var fingerprint: String?
     /// Set by the manager: how many of this fingerprint it folded into this one (1 or more).
-    public var count: Int?
+    @LossyOptional public var count: Int?
     /// Set by the manager, RFC 3339.
-    public var receivedAt: String?
+    @LossyOptional public var receivedAt: String?
 
     public init(id: String = "", source: String = "", kind: String = "", level: String = "", time: String = "", release: String? = nil, build: String? = nil, commit: String? = nil, os: String? = nil, osVersion: String? = nil, deviceModel: String? = nil, message: String? = nil, exceptions: [ExtensionErrorException]? = nil, breadcrumbs: [ExtensionErrorBreadcrumb]? = nil, tags: [String: String]? = nil, previousLaunch: Bool? = nil, images: [ExtensionErrorImage]? = nil, fingerprint: String? = nil, count: Int? = nil, receivedAt: String? = nil) {
-        self.id = id
-        self.source = source
-        self.kind = kind
-        self.level = level
-        self.time = time
-        self.release = release
-        self.build = build
-        self.commit = commit
-        self.os = os
-        self.osVersion = osVersion
-        self.deviceModel = deviceModel
-        self.message = message
-        self.exceptions = exceptions
-        self.breadcrumbs = breadcrumbs
-        self.tags = tags
-        self.previousLaunch = previousLaunch
-        self.images = images
-        self.fingerprint = fingerprint
-        self.count = count
-        self.receivedAt = receivedAt
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._source = DefaultEmpty(wrappedValue: source)
+        self._kind = DefaultEmpty(wrappedValue: kind)
+        self._level = DefaultEmpty(wrappedValue: level)
+        self._time = DefaultEmpty(wrappedValue: time)
+        self._release = LossyOptional(wrappedValue: release)
+        self._build = LossyOptional(wrappedValue: build)
+        self._commit = LossyOptional(wrappedValue: commit)
+        self._os = LossyOptional(wrappedValue: os)
+        self._osVersion = LossyOptional(wrappedValue: osVersion)
+        self._deviceModel = LossyOptional(wrappedValue: deviceModel)
+        self._message = LossyOptional(wrappedValue: message)
+        self._exceptions = LossyOptional(wrappedValue: exceptions)
+        self._breadcrumbs = LossyOptional(wrappedValue: breadcrumbs)
+        self._tags = LossyOptional(wrappedValue: tags)
+        self._previousLaunch = LossyOptional(wrappedValue: previousLaunch)
+        self._images = LossyOptional(wrappedValue: images)
+        self._fingerprint = LossyOptional(wrappedValue: fingerprint)
+        self._count = LossyOptional(wrappedValue: count)
+        self._receivedAt = LossyOptional(wrappedValue: receivedAt)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -7258,1061 +4449,26 @@ public nonisolated struct ExtensionErrorReport: Codable, Hashable, Sendable {
         case count
         case receivedAt = "received_at"
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.source = (try? c.decodeIfPresent(String.self, forKey: .source)) ?? ""
-        self.kind = (try? c.decodeIfPresent(String.self, forKey: .kind)) ?? ""
-        self.level = (try? c.decodeIfPresent(String.self, forKey: .level)) ?? ""
-        self.time = (try? c.decodeIfPresent(String.self, forKey: .time)) ?? ""
-        self.release = try? c.decodeIfPresent(String.self, forKey: .release)
-        self.build = try? c.decodeIfPresent(String.self, forKey: .build)
-        self.commit = try? c.decodeIfPresent(String.self, forKey: .commit)
-        self.os = try? c.decodeIfPresent(String.self, forKey: .os)
-        self.osVersion = try? c.decodeIfPresent(String.self, forKey: .osVersion)
-        self.deviceModel = try? c.decodeIfPresent(String.self, forKey: .deviceModel)
-        self.message = try? c.decodeIfPresent(String.self, forKey: .message)
-        self.exceptions = try? c.decodeIfPresent([ExtensionErrorException].self, forKey: .exceptions)
-        self.breadcrumbs = try? c.decodeIfPresent([ExtensionErrorBreadcrumb].self, forKey: .breadcrumbs)
-        self.tags = try? c.decodeIfPresent([String: String].self, forKey: .tags)
-        self.previousLaunch = try? c.decodeIfPresent(Bool.self, forKey: .previousLaunch)
-        self.images = try? c.decodeIfPresent([ExtensionErrorImage].self, forKey: .images)
-        self.fingerprint = try? c.decodeIfPresent(String.self, forKey: .fingerprint)
-        self.count = try? c.decodeIfPresent(Int.self, forKey: .count)
-        self.receivedAt = try? c.decodeIfPresent(String.self, forKey: .receivedAt)
-    }
-}
-
-/// error_reports.deliver, sent to an extension with an error_reports contribution: reports, already scrubbed,
-/// deduplicated and rate limited. A notification: no answer, not sent again.
-public nonisolated struct ExtensionErrorReportsDeliver: Codable, Hashable, Sendable {
-    public var contribution: String
-    public var reports: [ExtensionErrorReport]
-
-    public init(contribution: String = "", reports: [ExtensionErrorReport] = []) {
-        self.contribution = contribution
-        self.reports = reports
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case contribution
-        case reports
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.contribution = (try? c.decodeIfPresent(String.self, forKey: .contribution)) ?? ""
-        self.reports = (try? c.decodeIfPresent([ExtensionErrorReport].self, forKey: .reports)) ?? []
-    }
-}
-
-/// auth_relay.complete's parameters: an authorization link one of the user's Agents stopped at, on a host and path
-/// the contribution names. The manager has checked that the Agent's own command printed it on one of the user's
-/// computers. The link is a secret while it lives: never log it.
-public nonisolated struct ExtensionAuthRelayCompleteParams: Codable, Hashable, Sendable {
-    public var contribution: String
-    public var url: String
-
-    public init(contribution: String = "", url: String = "") {
-        self.contribution = contribution
-        self.url = url
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case contribution
-        case url
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.contribution = (try? c.decodeIfPresent(String.self, forKey: .contribution)) ?? ""
-        self.url = (try? c.decodeIfPresent(String.self, forKey: .url)) ?? ""
-    }
-}
-
-/// How auth_relay.complete ended: done (authorized, the Agent can go on), manual (not one it completes: the user's),
-/// failed (one it completes, but it did not go through).
-public nonisolated enum ExtensionAuthRelayStatus {
-    public static let done = "done"
-    public static let manual = "manual"
-    public static let failed = "failed"
-    public static let all = ["done", "manual", "failed"]
-}
-
-/// Why it was not done: not_handled (not a link it completes), not_signed_in (its account is not signed in for the
-/// page), new_permissions (the page asks for more than was granted before), app_not_allowed (the extension's own
-/// settings leave this app to the user), unknown_page (not the page it knows), unavailable (what it completes them
-/// with can't be reached), not_confirmed (it clicked, the page never said it was done), expired (the link is no
-/// longer valid).
-public nonisolated enum ExtensionAuthRelayReason {
-    public static let notHandled = "not_handled"
-    public static let notSignedIn = "not_signed_in"
-    public static let newPermissions = "new_permissions"
-    public static let appNotAllowed = "app_not_allowed"
-    public static let unknownPage = "unknown_page"
-    public static let unavailable = "unavailable"
-    public static let notConfirmed = "not_confirmed"
-    public static let expired = "expired"
-    public static let all = ["not_handled", "not_signed_in", "new_permissions", "app_not_allowed", "unknown_page", "unavailable", "not_confirmed", "expired"]
-}
-
-/// What auth_relay.complete answers. Never the link, a token or a page's text.
-public nonisolated struct ExtensionAuthRelayResult: Codable, Hashable, Sendable {
-    public var status: String
-    /// The app the page authorized (or asked to), as the page names it.
-    public var app: String?
-    public var reason: String?
-
-    public init(status: String = "", app: String? = nil, reason: String? = nil) {
-        self.status = status
-        self.app = app
-        self.reason = reason
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case status
-        case app
-        case reason
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.status = (try? c.decodeIfPresent(String.self, forKey: .status)) ?? ""
-        self.app = try? c.decodeIfPresent(String.self, forKey: .app)
-        self.reason = try? c.decodeIfPresent(String.self, forKey: .reason)
-    }
-}
-
-/// text_lookup.state's parameters: which contribution to ask for the words the user saved and whether saved words are
-/// underlined.
-public nonisolated struct ExtensionTextLookupStateParams: Codable, Hashable, Sendable {
-    public var contribution: String
-
-    public init(contribution: String = "") {
-        self.contribution = contribution
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case contribution
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.contribution = (try? c.decodeIfPresent(String.self, forKey: .contribution)) ?? ""
-    }
-}
-
-/// What text_lookup.state answers. words is capped by the manager at 5000.
-public nonisolated struct ExtensionTextLookupStateResult: Codable, Hashable, Sendable {
-    public var underlineSaved: Bool
-    public var words: [String]?
-
-    public init(underlineSaved: Bool = false, words: [String]? = nil) {
-        self.underlineSaved = underlineSaved
-        self.words = words
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case underlineSaved = "underline_saved"
-        case words
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.underlineSaved = (try? c.decodeIfPresent(Bool.self, forKey: .underlineSaved)) ?? false
-        self.words = try? c.decodeIfPresent([String].self, forKey: .words)
-    }
-}
-
-/// text_lookup.lookup's parameters: the word the user tapped, an optional sentence around it, the word's language and
-/// the language of the app.
-public nonisolated struct ExtensionTextLookupLookupParams: Codable, Hashable, Sendable {
-    public var contribution: String
-    public var word: String
-    public var context: String?
-    public var lang: String
-    public var uiLang: String
-
-    public init(contribution: String = "", word: String = "", context: String? = nil, lang: String = "", uiLang: String = "") {
-        self.contribution = contribution
-        self.word = word
-        self.context = context
-        self.lang = lang
-        self.uiLang = uiLang
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case contribution
-        case word
-        case context
-        case lang
-        case uiLang = "ui_lang"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.contribution = (try? c.decodeIfPresent(String.self, forKey: .contribution)) ?? ""
-        self.word = (try? c.decodeIfPresent(String.self, forKey: .word)) ?? ""
-        self.context = try? c.decodeIfPresent(String.self, forKey: .context)
-        self.lang = (try? c.decodeIfPresent(String.self, forKey: .lang)) ?? ""
-        self.uiLang = (try? c.decodeIfPresent(String.self, forKey: .uiLang)) ?? ""
-    }
-}
-
-/// One meaning of a looked-up word.
-public nonisolated struct ExtensionTextLookupSense: Codable, Hashable, Sendable {
-    public var pos: String?
-    public var text: String
-
-    public init(pos: String? = nil, text: String = "") {
-        self.pos = pos
-        self.text = text
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case pos
-        case text
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.pos = try? c.decodeIfPresent(String.self, forKey: .pos)
-        self.text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
-    }
-}
-
-/// What text_lookup.lookup answers: found is false when the dictionary has no entry.
-public nonisolated struct ExtensionTextLookupLookupResult: Codable, Hashable, Sendable {
-    public var found: Bool
-    public var word: String
-    public var lemma: String?
-    public var phonetic: String?
-    public var senses: [ExtensionTextLookupSense]?
-    public var saved: Bool
-
-    public init(found: Bool = false, word: String = "", lemma: String? = nil, phonetic: String? = nil, senses: [ExtensionTextLookupSense]? = nil, saved: Bool = false) {
-        self.found = found
-        self.word = word
-        self.lemma = lemma
-        self.phonetic = phonetic
-        self.senses = senses
-        self.saved = saved
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case found
-        case word
-        case lemma
-        case phonetic
-        case senses
-        case saved
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.found = (try? c.decodeIfPresent(Bool.self, forKey: .found)) ?? false
-        self.word = (try? c.decodeIfPresent(String.self, forKey: .word)) ?? ""
-        self.lemma = try? c.decodeIfPresent(String.self, forKey: .lemma)
-        self.phonetic = try? c.decodeIfPresent(String.self, forKey: .phonetic)
-        self.senses = try? c.decodeIfPresent([ExtensionTextLookupSense].self, forKey: .senses)
-        self.saved = (try? c.decodeIfPresent(Bool.self, forKey: .saved)) ?? false
-    }
-}
-
-/// text_lookup.save's parameters: the word to remember, an optional sentence around it and where the user saved it
-/// from.
-public nonisolated struct ExtensionTextLookupSaveParams: Codable, Hashable, Sendable {
-    public var contribution: String
-    public var word: String
-    public var context: String?
-    public var source: String?
-
-    public init(contribution: String = "", word: String = "", context: String? = nil, source: String? = nil) {
-        self.contribution = contribution
-        self.word = word
-        self.context = context
-        self.source = source
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case contribution
-        case word
-        case context
-        case source
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.contribution = (try? c.decodeIfPresent(String.self, forKey: .contribution)) ?? ""
-        self.word = (try? c.decodeIfPresent(String.self, forKey: .word)) ?? ""
-        self.context = try? c.decodeIfPresent(String.self, forKey: .context)
-        self.source = try? c.decodeIfPresent(String.self, forKey: .source)
-    }
-}
-
-/// text_lookup.remove's parameters: the saved word to forget.
-public nonisolated struct ExtensionTextLookupRemoveParams: Codable, Hashable, Sendable {
-    public var contribution: String
-    public var word: String
-
-    public init(contribution: String = "", word: String = "") {
-        self.contribution = contribution
-        self.word = word
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case contribution
-        case word
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.contribution = (try? c.decodeIfPresent(String.self, forKey: .contribution)) ?? ""
-        self.word = (try? c.decodeIfPresent(String.self, forKey: .word)) ?? ""
-    }
-}
-
-/// What text_lookup.save and text_lookup.remove answer: whether the word is saved afterwards.
-public nonisolated struct ExtensionTextLookupSavedResult: Codable, Hashable, Sendable {
-    public var saved: Bool
-
-    public init(saved: Bool = false) {
-        self.saved = saved
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case saved
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.saved = (try? c.decodeIfPresent(Bool.self, forKey: .saved)) ?? false
-    }
-}
-
-/// What a secret value is resolved for: kind extension (an extension's secret, id its id), launcher (a launcher's or
-/// model provider's key, id its name, machine the computer it goes to), agent_run (handed to one Agent run after the
-/// user approved it on the phone, id the variable's name, machine and session the Agent's) or fill (filled into a
-/// page in the browser after the user approved it on the phone, id the site's host, machine the computer).
-public nonisolated struct ExtensionSecretPurpose: Codable, Hashable, Sendable {
-    public var kind: String
-    public var id: String
-    public var machine: String?
-    public var session: String?
-
-    public init(kind: String = "", id: String = "", machine: String? = nil, session: String? = nil) {
-        self.kind = kind
-        self.id = id
-        self.machine = machine
-        self.session = session
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case kind
-        case id
-        case machine
-        case session
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.kind = (try? c.decodeIfPresent(String.self, forKey: .kind)) ?? ""
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.machine = try? c.decodeIfPresent(String.self, forKey: .machine)
-        self.session = try? c.decodeIfPresent(String.self, forKey: .session)
-    }
-}
-
-/// secrets.describe's parameters: a reference of one of the contribution's schemes.
-public nonisolated struct ExtensionSecretsDescribeParams: Codable, Hashable, Sendable {
-    public var contribution: String
-    public var reference: String
-
-    public init(contribution: String = "", reference: String = "") {
-        self.contribution = contribution
-        self.reference = reference
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case contribution
-        case reference
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.contribution = (try? c.decodeIfPresent(String.self, forKey: .contribution)) ?? ""
-        self.reference = (try? c.decodeIfPresent(String.self, forKey: .reference)) ?? ""
-    }
-}
-
-/// What secrets.describe answers: words for people (the item and field), never a value. A provider whose items keep
-/// websites says them too, with the field's kind: a fill in the browser goes only to a page on one of the item's
-/// websites, and only into a field that fits its kind.
-public nonisolated struct ExtensionSecretsDescribeResult: Codable, Hashable, Sendable {
-    public var title: String
-    public var detail: String?
-    /// The item's websites, scheme, host and path only (never a user name, password, query or fragment); none for an
-    /// item without any.
-    public var websites: [String]?
-    public var kind: ExtensionSecretFieldKind?
-
-    public init(title: String = "", detail: String? = nil, websites: [String]? = nil, kind: ExtensionSecretFieldKind? = nil) {
-        self.title = title
-        self.detail = detail
-        self.websites = websites
-        self.kind = kind
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case title
-        case detail
-        case websites
-        case kind
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
-        self.detail = try? c.decodeIfPresent(String.self, forKey: .detail)
-        self.websites = try? c.decodeIfPresent([String].self, forKey: .websites)
-        self.kind = try? c.decodeIfPresent(ExtensionSecretFieldKind.self, forKey: .kind)
-    }
-}
-
-/// A referenced field's kind, which fields a browser fill may put its value into: concealed (a password: a password
-/// field only), otp (a one-time password's secret: the current code goes in, never the secret) or text (anything
-/// else).
-/// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
-public nonisolated enum ExtensionSecretFieldKind: Codable, Hashable, Sendable {
-    case concealed
-    case otp
-    case text
-    /// A value this app does not know, kept as it came.
-    case unknown(String)
-
-    public static let all: [ExtensionSecretFieldKind] = [.concealed, .otp, .text]
-
-    public init(rawValue: String) {
-        switch rawValue {
-        case "concealed": self = .concealed
-        case "otp": self = .otp
-        case "text": self = .text
-        default: self = .unknown(rawValue)
-        }
-    }
-
-    public var rawValue: String {
-        switch self {
-        case .concealed: "concealed"
-        case .otp: "otp"
-        case .text: "text"
-        case .unknown(let raw): raw
-        }
-    }
-
-    public init(from decoder: Decoder) throws {
-        let raw = try decoder.singleValueContainer().decode(String.self)
-        self.init(rawValue: raw)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.singleValueContainer()
-        try c.encode(rawValue)
-    }
-}
-
-/// secrets.resolve's parameters: the reference and what it is resolved for. Only the manager calls it.
-public nonisolated struct ExtensionSecretsResolveParams: Codable, Hashable, Sendable {
-    public var contribution: String
-    public var reference: String
-    public var purpose: ExtensionSecretPurpose
-    /// The manager still holds an earlier value of the reference and uses it if this fails: the provider must not ask
-    /// the user (no authorization prompt), and answers not_signed_in at once when it cannot answer without them.
-    public var quiet: Bool?
-
-    public init(contribution: String = "", reference: String = "", purpose: ExtensionSecretPurpose = ExtensionSecretPurpose(), quiet: Bool? = nil) {
-        self.contribution = contribution
-        self.reference = reference
-        self.purpose = purpose
-        self.quiet = quiet
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case contribution
-        case reference
-        case purpose
-        case quiet
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.contribution = (try? c.decodeIfPresent(String.self, forKey: .contribution)) ?? ""
-        self.reference = (try? c.decodeIfPresent(String.self, forKey: .reference)) ?? ""
-        self.purpose = (try? c.decodeIfPresent(ExtensionSecretPurpose.self, forKey: .purpose)) ?? ExtensionSecretPurpose()
-        self.quiet = try? c.decodeIfPresent(Bool.self, forKey: .quiet)
-    }
-}
-
-/// What secrets.resolve answers: the value, at most 16 KB. Errors: not_found, not_signed_in, rate_limited
-/// (data.retry_after), refused.
-public nonisolated struct ExtensionSecretsResolveResult: Codable, Hashable, Sendable {
-    public var value: String
-
-    public init(value: String = "") {
-        self.value = value
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case value
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.value = (try? c.decodeIfPresent(String.self, forKey: .value)) ?? ""
-    }
-}
-
-/// A Feishu / Lark app's id on its open platform (its client id).
-/// It encodes as the bare string.
-public nonisolated struct ExtensionLarkAppID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
-    public let rawValue: String
-
-    public init(rawValue: String) {
-        self.rawValue = rawValue
-    }
-
-    public init(_ rawValue: String) {
-        self.rawValue = rawValue
-    }
-
-    public var description: String { rawValue }
-
-    public init(from decoder: Decoder) throws {
-        rawValue = try decoder.singleValueContainer().decode(String.self)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.singleValueContainer()
-        try c.encode(rawValue)
-    }
-}
-
-/// The kind of token the platform's token endpoint answered: Bearer.
-/// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
-public nonisolated enum ExtensionLarkTokenType: Codable, Hashable, Sendable {
-    case Bearer
-    /// A value this app does not know, kept as it came.
-    case unknown(String)
-
-    public static let all: [ExtensionLarkTokenType] = [.Bearer]
-
-    public init(rawValue: String) {
-        switch rawValue {
-        case "Bearer": self = .Bearer
-        default: self = .unknown(rawValue)
-        }
-    }
-
-    public var rawValue: String {
-        switch self {
-        case .Bearer: "Bearer"
-        case .unknown(let raw): raw
-        }
-    }
-
-    public init(from decoder: Decoder) throws {
-        let raw = try decoder.singleValueContainer().decode(String.self)
-        self.init(rawValue: raw)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.singleValueContainer()
-        try c.encode(rawValue)
-    }
-}
-
-/// lark_tokens.tenant's parameters: the app whose tenant access token the hub needs now (it keeps the answer until
-/// expires_in runs out, then asks again). Only the manager calls it. domain is the open platform's base URL the hub
-/// calls with the token: https://open.feishu.cn/ or https://open.larksuite.com/ for the public endpoints, or a
-/// private deployment URL.
-public nonisolated struct ExtensionLarkTenantTokenParams: Codable, Hashable, Sendable {
-    public var contribution: String
-    public var appId: ExtensionLarkAppID
-    public var domain: String
-
-    public init(contribution: String = "", appId: ExtensionLarkAppID = ExtensionLarkAppID(""), domain: String = "") {
-        self.contribution = contribution
-        self.appId = appId
-        self.domain = domain
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case contribution
-        case appId = "app_id"
-        case domain
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.contribution = (try? c.decodeIfPresent(String.self, forKey: .contribution)) ?? ""
-        self.appId = (try? c.decodeIfPresent(ExtensionLarkAppID.self, forKey: .appId)) ?? ExtensionLarkAppID("")
-        self.domain = (try? c.decodeIfPresent(String.self, forKey: .domain)) ?? ""
-    }
-}
-
-/// What lark_tokens.tenant answers: a tenant access token and its lifetime in seconds. Errors: rate_limited
-/// (data.retry_after), refused, unavailable.
-public nonisolated struct ExtensionLarkTenantTokenResult: Codable, Hashable, Sendable {
-    public var accessToken: String
-    public var expiresIn: Int
-
-    public init(accessToken: String = "", expiresIn: Int = 0) {
-        self.accessToken = accessToken
-        self.expiresIn = expiresIn
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case accessToken = "access_token"
-        case expiresIn = "expires_in"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.accessToken = (try? c.decodeIfPresent(String.self, forKey: .accessToken)) ?? ""
-        self.expiresIn = (try? c.decodeIfPresent(Int.self, forKey: .expiresIn)) ?? 0
-    }
-}
-
-/// What a lark_tokens.user call trades: an authorization code the authorization page redirected with, or a refresh
-/// token.
-/// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
-public nonisolated enum ExtensionLarkUserGrantType: Codable, Hashable, Sendable {
-    case authorizationCode
-    case refreshToken
-    /// A value this app does not know, kept as it came.
-    case unknown(String)
-
-    public static let all: [ExtensionLarkUserGrantType] = [.authorizationCode, .refreshToken]
-
-    public init(rawValue: String) {
-        switch rawValue {
-        case "authorization_code": self = .authorizationCode
-        case "refresh_token": self = .refreshToken
-        default: self = .unknown(rawValue)
-        }
-    }
-
-    public var rawValue: String {
-        switch self {
-        case .authorizationCode: "authorization_code"
-        case .refreshToken: "refresh_token"
-        case .unknown(let raw): raw
-        }
-    }
-
-    public init(from decoder: Decoder) throws {
-        let raw = try decoder.singleValueContainer().decode(String.self)
-        self.init(rawValue: raw)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.singleValueContainer()
-        try c.encode(rawValue)
-    }
-}
-
-/// lark_tokens.user's parameters: trade an authorization code (with the redirect_uri and PKCE code_verifier the hub
-/// used) or a refresh token for the user's access token. The platform rotates refresh tokens, so the hub calls it
-/// once per code or refresh token and never retries. Only the manager calls it.
-public nonisolated struct ExtensionLarkUserTokenParams: Codable, Hashable, Sendable {
-    public var contribution: String
-    public var appId: ExtensionLarkAppID
-    public var domain: String
-    public var grantType: ExtensionLarkUserGrantType
-    /// authorization_code only.
-    public var code: String?
-    /// authorization_code only: the redirect URL the authorization page was opened with.
-    public var redirectUri: String?
-    /// authorization_code only, when the page was opened with PKCE.
-    public var codeVerifier: String?
-    /// refresh_token only.
-    public var refreshToken: String?
-
-    public init(contribution: String = "", appId: ExtensionLarkAppID = ExtensionLarkAppID(""), domain: String = "", grantType: ExtensionLarkUserGrantType = .unknown(""), code: String? = nil, redirectUri: String? = nil, codeVerifier: String? = nil, refreshToken: String? = nil) {
-        self.contribution = contribution
-        self.appId = appId
-        self.domain = domain
-        self.grantType = grantType
-        self.code = code
-        self.redirectUri = redirectUri
-        self.codeVerifier = codeVerifier
-        self.refreshToken = refreshToken
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case contribution
-        case appId = "app_id"
-        case domain
-        case grantType = "grant_type"
-        case code
-        case redirectUri = "redirect_uri"
-        case codeVerifier = "code_verifier"
-        case refreshToken = "refresh_token"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.contribution = (try? c.decodeIfPresent(String.self, forKey: .contribution)) ?? ""
-        self.appId = (try? c.decodeIfPresent(ExtensionLarkAppID.self, forKey: .appId)) ?? ExtensionLarkAppID("")
-        self.domain = (try? c.decodeIfPresent(String.self, forKey: .domain)) ?? ""
-        self.grantType = (try? c.decodeIfPresent(ExtensionLarkUserGrantType.self, forKey: .grantType)) ?? .unknown("")
-        self.code = try? c.decodeIfPresent(String.self, forKey: .code)
-        self.redirectUri = try? c.decodeIfPresent(String.self, forKey: .redirectUri)
-        self.codeVerifier = try? c.decodeIfPresent(String.self, forKey: .codeVerifier)
-        self.refreshToken = try? c.decodeIfPresent(String.self, forKey: .refreshToken)
-    }
-}
-
-/// What lark_tokens.user answers: the user's token as the platform's token endpoint answers it. A refresh_token
-/// absent keeps the old one; refresh_token_expires_in absent or 0 is unknown. Errors: invalid_grant (the code or
-/// refresh token is no longer valid: the user authorizes again), rate_limited (data.retry_after), refused,
-/// unavailable.
-public nonisolated struct ExtensionLarkUserTokenResult: Codable, Hashable, Sendable {
-    public var accessToken: String
-    public var expiresIn: Int
-    public var refreshToken: String?
-    public var refreshTokenExpiresIn: Int?
-    /// The granted scopes, space-separated.
-    public var scope: String?
-    public var tokenType: ExtensionLarkTokenType?
-
-    public init(accessToken: String = "", expiresIn: Int = 0, refreshToken: String? = nil, refreshTokenExpiresIn: Int? = nil, scope: String? = nil, tokenType: ExtensionLarkTokenType? = nil) {
-        self.accessToken = accessToken
-        self.expiresIn = expiresIn
-        self.refreshToken = refreshToken
-        self.refreshTokenExpiresIn = refreshTokenExpiresIn
-        self.scope = scope
-        self.tokenType = tokenType
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case accessToken = "access_token"
-        case expiresIn = "expires_in"
-        case refreshToken = "refresh_token"
-        case refreshTokenExpiresIn = "refresh_token_expires_in"
-        case scope
-        case tokenType = "token_type"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.accessToken = (try? c.decodeIfPresent(String.self, forKey: .accessToken)) ?? ""
-        self.expiresIn = (try? c.decodeIfPresent(Int.self, forKey: .expiresIn)) ?? 0
-        self.refreshToken = try? c.decodeIfPresent(String.self, forKey: .refreshToken)
-        self.refreshTokenExpiresIn = try? c.decodeIfPresent(Int.self, forKey: .refreshTokenExpiresIn)
-        self.scope = try? c.decodeIfPresent(String.self, forKey: .scope)
-        self.tokenType = try? c.decodeIfPresent(ExtensionLarkTokenType.self, forKey: .tokenType)
-    }
-}
-
-/// lark_tokens.endpoint's parameters: the app whose event long connection the hub opens now (at start and on every
-/// reconnect). Only the manager calls it.
-public nonisolated struct ExtensionLarkEndpointParams: Codable, Hashable, Sendable {
-    public var contribution: String
-    public var appId: ExtensionLarkAppID
-    public var domain: String
-
-    public init(contribution: String = "", appId: ExtensionLarkAppID = ExtensionLarkAppID(""), domain: String = "") {
-        self.contribution = contribution
-        self.appId = appId
-        self.domain = domain
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case contribution
-        case appId = "app_id"
-        case domain
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.contribution = (try? c.decodeIfPresent(String.self, forKey: .contribution)) ?? ""
-        self.appId = (try? c.decodeIfPresent(ExtensionLarkAppID.self, forKey: .appId)) ?? ExtensionLarkAppID("")
-        self.domain = (try? c.decodeIfPresent(String.self, forKey: .domain)) ?? ""
-    }
-}
-
-/// What lark_tokens.endpoint answers: the long connection's address (wss://) as the platform's endpoint call gives
-/// it, and the client settings that came with it. Errors: rate_limited (data.retry_after), refused, unavailable.
-public nonisolated struct ExtensionLarkEndpointResult: Codable, Hashable, Sendable {
-    public var url: String
-    public var clientConfig: ExtensionLarkEndpointClientConfig?
-
-    public init(url: String = "", clientConfig: ExtensionLarkEndpointClientConfig? = nil) {
-        self.url = url
-        self.clientConfig = clientConfig
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case url
-        case clientConfig = "client_config"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.url = (try? c.decodeIfPresent(String.self, forKey: .url)) ?? ""
-        self.clientConfig = try? c.decodeIfPresent(ExtensionLarkEndpointClientConfig.self, forKey: .clientConfig)
-    }
-}
-
-/// The long connection's client settings the platform hands out with its address, in seconds (counts for
-/// reconnect_count); 0 or absent: the hub's own.
-public nonisolated struct ExtensionLarkEndpointClientConfig: Codable, Hashable, Sendable {
-    public var reconnectCount: Int?
-    public var reconnectInterval: Int?
-    public var reconnectNonce: Int?
-    public var pingInterval: Int?
-
-    public init(reconnectCount: Int? = nil, reconnectInterval: Int? = nil, reconnectNonce: Int? = nil, pingInterval: Int? = nil) {
-        self.reconnectCount = reconnectCount
-        self.reconnectInterval = reconnectInterval
-        self.reconnectNonce = reconnectNonce
-        self.pingInterval = pingInterval
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case reconnectCount = "reconnect_count"
-        case reconnectInterval = "reconnect_interval"
-        case reconnectNonce = "reconnect_nonce"
-        case pingInterval = "ping_interval"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.reconnectCount = try? c.decodeIfPresent(Int.self, forKey: .reconnectCount)
-        self.reconnectInterval = try? c.decodeIfPresent(Int.self, forKey: .reconnectInterval)
-        self.reconnectNonce = try? c.decodeIfPresent(Int.self, forKey: .reconnectNonce)
-        self.pingInterval = try? c.decodeIfPresent(Int.self, forKey: .pingInterval)
-    }
-}
-
-/// A public field name/type or edit action (delete, keep_value); never a value or source path.
-public nonisolated struct ExtensionSecretStoreField: Codable, Hashable, Sendable {
-    public var name: String
-    public var type: String?
-    public var delete: Bool?
-    public var keepValue: Bool?
-
-    public init(name: String = "", type: String? = nil, delete: Bool? = nil, keepValue: Bool? = nil) {
-        self.name = name
-        self.type = type
-        self.delete = delete
-        self.keepValue = keepValue
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case name
-        case type
-        case delete
-        case keepValue = "keep_value"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        self.type = try? c.decodeIfPresent(String.self, forKey: .type)
-        self.delete = try? c.decodeIfPresent(Bool.self, forKey: .delete)
-        self.keepValue = try? c.decodeIfPresent(Bool.self, forKey: .keepValue)
-    }
-}
-
-/// The canonical public target approved on the secret storage card.
-public nonisolated struct ExtensionSecretStoreTarget: Codable, Hashable, Sendable {
-    public var operation: String
-    public var vault: String
-    public var item: String?
-    public var title: String?
-    public var category: String?
-    public var fields: [ExtensionSecretStoreField]
-
-    public init(operation: String = "", vault: String = "", item: String? = nil, title: String? = nil, category: String? = nil, fields: [ExtensionSecretStoreField] = []) {
-        self.operation = operation
-        self.vault = vault
-        self.item = item
-        self.title = title
-        self.category = category
-        self.fields = fields
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case operation
-        case vault
-        case item
-        case title
-        case category
-        case fields
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.operation = (try? c.decodeIfPresent(String.self, forKey: .operation)) ?? ""
-        self.vault = (try? c.decodeIfPresent(String.self, forKey: .vault)) ?? ""
-        self.item = try? c.decodeIfPresent(String.self, forKey: .item)
-        self.title = try? c.decodeIfPresent(String.self, forKey: .title)
-        self.category = try? c.decodeIfPresent(String.self, forKey: .category)
-        self.fields = (try? c.decodeIfPresent([ExtensionSecretStoreField].self, forKey: .fields)) ?? []
-    }
-}
-
-/// secrets.store: describe metadata, prepare an expiring node HPKE key after explicit approval, commit one encrypted
-/// payload.
-public nonisolated struct ExtensionSecretStoreParams: Codable, Hashable, Sendable {
-    public var contribution: String?
-    public var phase: String
-    public var target: ExtensionSecretStoreTarget
-    public var machine: String
-    public var session: String
-    public var keyId: String?
-    public var sealed: String?
-
-    public init(contribution: String? = nil, phase: String = "", target: ExtensionSecretStoreTarget = ExtensionSecretStoreTarget(), machine: String = "", session: String = "", keyId: String? = nil, sealed: String? = nil) {
-        self.contribution = contribution
-        self.phase = phase
-        self.target = target
-        self.machine = machine
-        self.session = session
-        self.keyId = keyId
-        self.sealed = sealed
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case contribution
-        case phase
-        case target
-        case machine
-        case session
-        case keyId = "key_id"
-        case sealed
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.contribution = try? c.decodeIfPresent(String.self, forKey: .contribution)
-        self.phase = (try? c.decodeIfPresent(String.self, forKey: .phase)) ?? ""
-        self.target = (try? c.decodeIfPresent(ExtensionSecretStoreTarget.self, forKey: .target)) ?? ExtensionSecretStoreTarget()
-        self.machine = (try? c.decodeIfPresent(String.self, forKey: .machine)) ?? ""
-        self.session = (try? c.decodeIfPresent(String.self, forKey: .session)) ?? ""
-        self.keyId = try? c.decodeIfPresent(String.self, forKey: .keyId)
-        self.sealed = try? c.decodeIfPresent(String.self, forKey: .sealed)
-    }
-}
-
-/// Metadata and a recipient key, or references of written fields. Never values.
-public nonisolated struct ExtensionSecretStoreResult: Codable, Hashable, Sendable {
-    public var target: ExtensionSecretStoreTarget
-    public var vaultName: String?
-    public var key: String?
-    public var keyId: String?
-    public var references: [String: String]?
-
-    public init(target: ExtensionSecretStoreTarget = ExtensionSecretStoreTarget(), vaultName: String? = nil, key: String? = nil, keyId: String? = nil, references: [String: String]? = nil) {
-        self.target = target
-        self.vaultName = vaultName
-        self.key = key
-        self.keyId = keyId
-        self.references = references
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case target
-        case vaultName = "vault_name"
-        case key
-        case keyId = "key_id"
-        case references
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.target = (try? c.decodeIfPresent(ExtensionSecretStoreTarget.self, forKey: .target)) ?? ExtensionSecretStoreTarget()
-        self.vaultName = try? c.decodeIfPresent(String.self, forKey: .vaultName)
-        self.key = try? c.decodeIfPresent(String.self, forKey: .key)
-        self.keyId = try? c.decodeIfPresent(String.self, forKey: .keyId)
-        self.references = try? c.decodeIfPresent([String: String].self, forKey: .references)
-    }
-}
-
-/// secrets.used (an event to the provider, no answer): a reference it resolved was used, for the usage record its own
-/// page shows. Never the value.
-public nonisolated struct ExtensionSecretsUsedEvent: Codable, Hashable, Sendable {
-    public var contribution: String
-    public var reference: String
-    public var purpose: ExtensionSecretPurpose
-    public var at: String
-    /// settings (a reference saved in Settings), rule (an Always rule) or the approving device's id.
-    public var approvedBy: String?
-
-    public init(contribution: String = "", reference: String = "", purpose: ExtensionSecretPurpose = ExtensionSecretPurpose(), at: String = "", approvedBy: String? = nil) {
-        self.contribution = contribution
-        self.reference = reference
-        self.purpose = purpose
-        self.at = at
-        self.approvedBy = approvedBy
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case contribution
-        case reference
-        case purpose
-        case at
-        case approvedBy = "approved_by"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.contribution = (try? c.decodeIfPresent(String.self, forKey: .contribution)) ?? ""
-        self.reference = (try? c.decodeIfPresent(String.self, forKey: .reference)) ?? ""
-        self.purpose = (try? c.decodeIfPresent(ExtensionSecretPurpose.self, forKey: .purpose)) ?? ExtensionSecretPurpose()
-        self.at = (try? c.decodeIfPresent(String.self, forKey: .at)) ?? ""
-        self.approvedBy = try? c.decodeIfPresent(String.self, forKey: .approvedBy)
-    }
 }
 
 /// extension_notification in an extension's alert push: whose it is, the page a tap opens (ui with state) and its
 /// buttons (category ext.<extension>.<hash of the action ids>, registered by the app as it meets it).
-public nonisolated struct ExtensionNotification: Codable, Hashable, Sendable {
-    public var `extension`: String
-    public var ui: String?
-    public var state: String?
-    public var actions: [ExtensionNotifyAction]?
+public struct ExtensionNotification: Codable, Hashable, Sendable {
+    @DefaultEmpty public var `extension`: String
+    @LossyOptional public var ui: String?
+    @LossyOptional public var state: String?
+    @LossyOptional public var actions: [ExtensionNotifyAction]?
     /// The extension's notification category id (one of its manifest notification_categories), when the alert named
     /// one (#13402). Older hubs omit it and older apps ignore it. Declared after actions so the generated positional
     /// constructors keep the historical (extension, ui, state, actions) parameter order.
-    public var category: ExtensionNotificationCategoryID?
+    @LossyOptional public var category: ExtensionNotificationCategoryID?
 
     public init(`extension`: String = "", ui: String? = nil, state: String? = nil, actions: [ExtensionNotifyAction]? = nil, category: ExtensionNotificationCategoryID? = nil) {
-        self.extension = `extension`
-        self.ui = ui
-        self.state = state
-        self.actions = actions
-        self.category = category
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case `extension`
-        case ui
-        case state
-        case actions
-        case category
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.extension = (try? c.decodeIfPresent(String.self, forKey: .`extension`)) ?? ""
-        self.ui = try? c.decodeIfPresent(String.self, forKey: .ui)
-        self.state = try? c.decodeIfPresent(String.self, forKey: .state)
-        self.actions = try? c.decodeIfPresent([ExtensionNotifyAction].self, forKey: .actions)
-        self.category = try? c.decodeIfPresent(ExtensionNotificationCategoryID.self, forKey: .category)
+        self._extension = DefaultEmpty(wrappedValue: `extension`)
+        self._ui = LossyOptional(wrappedValue: ui)
+        self._state = LossyOptional(wrappedValue: state)
+        self._actions = LossyOptional(wrappedValue: actions)
+        self._category = LossyOptional(wrappedValue: category)
     }
 }
 
@@ -8616,66 +4772,66 @@ public nonisolated enum ExtensionNavIcon {
     public static let all = ["plugin", "chart", "gauge", "list", "bell", "doc", "calendar", "money", "extension", "person", "chat", "mail", "link", "folder", "star", "check", "warning", "clock", "tag", "search", "settings", "branch", "commit", "code", "pull_request", "merge", "file", "home", "sofa", "light", "power", "fan", "thermometer", "droplet", "lock", "unlock", "door", "window", "camera", "video", "play", "pause", "stop", "speaker", "music", "tv", "plug", "battery", "bolt", "sun", "moon", "cloud", "rain", "snow", "wind", "leaf", "car", "location", "robot", "wifi", "shield", "trend_up", "trend_down", "wallet", "bank", "heart", "plus", "minus", "trash", "edit", "refresh", "share", "info"]
 }
 
-public nonisolated struct ExtensionView: Codable, Hashable, Sendable {
-    public var title: String?
-    public var sections: [ExtensionSection]
+public struct ExtensionView: Codable, Hashable, Sendable, LossyDefaultValue {
+    @LossyOptional public var title: String?
+    @DefaultEmpty public var sections: [ExtensionSection]
     /// The extension's own, sent back with the next render or action; at most 16 KB.
-    public var state: String?
+    @LossyOptional public var state: String?
     /// Sensitive content: clients must not persist this view or its page state in a local cache.
-    public var noCache: Bool?
+    @LossyOptional public var noCache: Bool?
     /// Draw again after this many seconds while on screen (30 at least; 0 never).
-    public var refreshAfter: Int?
-    public var search: ExtensionSearch?
-    public var filter: ExtensionFilter?
-    public var tabs: ExtensionTabs?
-    public var layout: String?
-    public var review: ExtensionReview?
+    @LossyOptional public var refreshAfter: Int?
+    @LossyOptional public var search: ExtensionSearch?
+    @LossyOptional public var filter: ExtensionFilter?
+    @LossyOptional public var tabs: ExtensionTabs?
+    @LossyOptional public var layout: String?
+    @LossyOptional public var review: ExtensionReview?
     /// Plain text for an assistant card: required by CheckAssistantView; not required for extension views.
-    public var fallback: String?
+    @LossyOptional public var fallback: String?
     /// Assistant card details keyed by page name; at most 8. A detail page cannot contain pages itself. Push.page
     /// refers to this root map.
-    public var pages: [String: ExtensionView]?
+    @LossyOptional public var pages: [String: ExtensionView]?
     /// Bounded client-local reactive data store (UI version 14): max 32 KB UTF-8, max 128 keys recursively, max depth
     /// 4, max array length 256, finite leaf primitives only.
-    public var model: ExtensionDataModel?
+    @LossyOptional public var model: ExtensionDataModel?
     /// Preferred presentation mode for the card (UI version 14): inline (default), side_panel, or fullscreen.
-    public var displayMode: String?
+    @LossyOptional public var displayMode: String?
     /// An assistant card's few numbers that say it at a glance (#23000), in the order drawn: a client that folds the
     /// card (a pinned card's bar) shows them beside its title, and keeps them on top as the open card's index. Absent
     /// for none. The card's root only: a detail page carries none, and extension views leave it out.
-    public var counts: [ExtensionViewCount]?
+    @LossyOptional public var counts: [ExtensionViewCount]?
     /// The one number of an assistant card that a client folding it into an entry (the main chat's Summary capsule,
     /// #25535) shows on that entry: what on the card waits for the owner's own hand, counted by the hub (the progress
     /// card: its replies nobody answered plus its lines still to sort; its decisions are counted under Needs you
     /// already). Clients draw it as given and never pick it out of counts. Absent for none, and from a hub before it:
     /// the entry then shows no number. The card's root only.
-    public var entryCount: Int?
+    @LossyOptional public var entryCount: Int?
     /// An assistant card still needs the owner's look (#23246): the hub sets it while the card shows something for
     /// the owner that no app of theirs has opened the card since, and clears it once one does (the card's action
     /// `opened`) or nothing is left for them on it, so every device shows the same. Clients only read it. Absent for
     /// false. The card's root only: a detail page carries none, and extension views leave it out.
-    public var needsLook: Bool?
+    @LossyOptional public var needsLook: Bool?
     /// Client-local bindings participate in view equality and stay off the wire.
     public var v14Bindings: ExtensionV14BindingMap = .empty
 
     public init(title: String? = nil, sections: [ExtensionSection] = [], state: String? = nil, noCache: Bool? = nil, refreshAfter: Int? = nil, search: ExtensionSearch? = nil, filter: ExtensionFilter? = nil, tabs: ExtensionTabs? = nil, layout: String? = nil, review: ExtensionReview? = nil, fallback: String? = nil, pages: [String: ExtensionView]? = nil, model: ExtensionDataModel? = nil, displayMode: String? = nil, counts: [ExtensionViewCount]? = nil, entryCount: Int? = nil, needsLook: Bool? = nil) {
-        self.title = title
-        self.sections = sections
-        self.state = state
-        self.noCache = noCache
-        self.refreshAfter = refreshAfter
-        self.search = search
-        self.filter = filter
-        self.tabs = tabs
-        self.layout = layout
-        self.review = review
-        self.fallback = fallback
-        self.pages = pages
-        self.model = model
-        self.displayMode = displayMode
-        self.counts = counts
-        self.entryCount = entryCount
-        self.needsLook = needsLook
+        self._title = LossyOptional(wrappedValue: title)
+        self._sections = DefaultEmpty(wrappedValue: sections)
+        self._state = LossyOptional(wrappedValue: state)
+        self._noCache = LossyOptional(wrappedValue: noCache)
+        self._refreshAfter = LossyOptional(wrappedValue: refreshAfter)
+        self._search = LossyOptional(wrappedValue: search)
+        self._filter = LossyOptional(wrappedValue: filter)
+        self._tabs = LossyOptional(wrappedValue: tabs)
+        self._layout = LossyOptional(wrappedValue: layout)
+        self._review = LossyOptional(wrappedValue: review)
+        self._fallback = LossyOptional(wrappedValue: fallback)
+        self._pages = LossyOptional(wrappedValue: pages)
+        self._model = LossyOptional(wrappedValue: model)
+        self._displayMode = LossyOptional(wrappedValue: displayMode)
+        self._counts = LossyOptional(wrappedValue: counts)
+        self._entryCount = LossyOptional(wrappedValue: entryCount)
+        self._needsLook = LossyOptional(wrappedValue: needsLook)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -8698,66 +4854,47 @@ public nonisolated struct ExtensionView: Codable, Hashable, Sendable {
         case needsLook = "needs_look"
     }
 
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.title = try? c.decodeIfPresent(String.self, forKey: .title)
-        self.sections = (try? c.decodeIfPresent([ExtensionSection].self, forKey: .sections)) ?? []
-        self.state = try? c.decodeIfPresent(String.self, forKey: .state)
-        self.noCache = try? c.decodeIfPresent(Bool.self, forKey: .noCache)
-        self.refreshAfter = try? c.decodeIfPresent(Int.self, forKey: .refreshAfter)
-        self.search = try? c.decodeIfPresent(ExtensionSearch.self, forKey: .search)
-        self.filter = try? c.decodeIfPresent(ExtensionFilter.self, forKey: .filter)
-        self.tabs = try? c.decodeIfPresent(ExtensionTabs.self, forKey: .tabs)
-        self.layout = try? c.decodeIfPresent(String.self, forKey: .layout)
-        self.review = try? c.decodeIfPresent(ExtensionReview.self, forKey: .review)
-        self.fallback = try? c.decodeIfPresent(String.self, forKey: .fallback)
-        self.pages = try? c.decodeIfPresent([String: ExtensionView].self, forKey: .pages)
-        self.model = try? c.decodeIfPresent(ExtensionDataModel.self, forKey: .model)
-        self.displayMode = try? c.decodeIfPresent(String.self, forKey: .displayMode)
-        self.counts = try? c.decodeIfPresent([ExtensionViewCount].self, forKey: .counts)
-        self.entryCount = try? c.decodeIfPresent(Int.self, forKey: .entryCount)
-        self.needsLook = try? c.decodeIfPresent(Bool.self, forKey: .needsLook)
-    }
+    public static var lossyDefault: Self { Self() }
 }
 
-public nonisolated struct ExtensionSection: Codable, Hashable, Sendable {
+public struct ExtensionSection: Codable, Hashable, Sendable {
     /// Whether to show this section. Defaults to true. A binding can read the local view model.
-    public var visible: ExtensionBindableBoolean?
+    @LossyOptional public var visible: ExtensionBindableBoolean?
     /// Stable section identity in stream protocol 1 (UI version 7); optional for legacy snapshots.
-    public var key: String?
-    public var title: String?
-    public var footer: String?
-    public var items: [ExtensionComponent]
-    public var more: ExtensionMore?
-    public var pane: String?
-    public var span: String?
+    @LossyOptional public var key: String?
+    @LossyOptional public var title: String?
+    @LossyOptional public var footer: String?
+    @DefaultEmpty public var items: [ExtensionComponent]
+    @LossyOptional public var more: ExtensionMore?
+    @LossyOptional public var pane: String?
+    @LossyOptional public var span: String?
     /// Drawn before the title.
-    public var icon: String?
-    public var iconColor: String?
-    public var link: ExtensionSectionLink?
+    @LossyOptional public var icon: String?
+    @LossyOptional public var iconColor: String?
+    @LossyOptional public var link: ExtensionSectionLink?
     /// How many rows (UI version 8) or fields (UI version 18) sit side by side in reading order on wide screens. One
     /// on narrow screens or when absent. Other components keep the whole width unless they opt in with span.
-    public var columns: Int?
+    @LossyOptional public var columns: Int?
     /// Let the user expand or collapse this section locally.
-    public var collapsible: Bool?
+    @LossyOptional public var collapsible: Bool?
     /// Initially collapsed. Requires collapsible: true; otherwise sections start expanded.
-    public var collapsed: Bool?
+    @LossyOptional public var collapsed: Bool?
 
     public init(visible: ExtensionBindableBoolean? = nil, key: String? = nil, title: String? = nil, footer: String? = nil, items: [ExtensionComponent] = [], more: ExtensionMore? = nil, pane: String? = nil, span: String? = nil, icon: String? = nil, iconColor: String? = nil, link: ExtensionSectionLink? = nil, columns: Int? = nil, collapsible: Bool? = nil, collapsed: Bool? = nil) {
-        self.visible = visible
-        self.key = key
-        self.title = title
-        self.footer = footer
-        self.items = items
-        self.more = more
-        self.pane = pane
-        self.span = span
-        self.icon = icon
-        self.iconColor = iconColor
-        self.link = link
-        self.columns = columns
-        self.collapsible = collapsible
-        self.collapsed = collapsed
+        self._visible = LossyOptional(wrappedValue: visible)
+        self._key = LossyOptional(wrappedValue: key)
+        self._title = LossyOptional(wrappedValue: title)
+        self._footer = LossyOptional(wrappedValue: footer)
+        self._items = DefaultEmpty(wrappedValue: items)
+        self._more = LossyOptional(wrappedValue: more)
+        self._pane = LossyOptional(wrappedValue: pane)
+        self._span = LossyOptional(wrappedValue: span)
+        self._icon = LossyOptional(wrappedValue: icon)
+        self._iconColor = LossyOptional(wrappedValue: iconColor)
+        self._link = LossyOptional(wrappedValue: link)
+        self._columns = LossyOptional(wrappedValue: columns)
+        self._collapsible = LossyOptional(wrappedValue: collapsible)
+        self._collapsed = LossyOptional(wrappedValue: collapsed)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -8775,24 +4912,6 @@ public nonisolated struct ExtensionSection: Codable, Hashable, Sendable {
         case columns
         case collapsible
         case collapsed
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.visible = try? c.decodeIfPresent(ExtensionBindableBoolean.self, forKey: .visible)
-        self.key = try? c.decodeIfPresent(String.self, forKey: .key)
-        self.title = try? c.decodeIfPresent(String.self, forKey: .title)
-        self.footer = try? c.decodeIfPresent(String.self, forKey: .footer)
-        self.items = (try? c.decodeIfPresent([ExtensionComponent].self, forKey: .items)) ?? []
-        self.more = try? c.decodeIfPresent(ExtensionMore.self, forKey: .more)
-        self.pane = try? c.decodeIfPresent(String.self, forKey: .pane)
-        self.span = try? c.decodeIfPresent(String.self, forKey: .span)
-        self.icon = try? c.decodeIfPresent(String.self, forKey: .icon)
-        self.iconColor = try? c.decodeIfPresent(String.self, forKey: .iconColor)
-        self.link = try? c.decodeIfPresent(ExtensionSectionLink.self, forKey: .link)
-        self.columns = try? c.decodeIfPresent(Int.self, forKey: .columns)
-        self.collapsible = try? c.decodeIfPresent(Bool.self, forKey: .collapsible)
-        self.collapsed = try? c.decodeIfPresent(Bool.self, forKey: .collapsed)
     }
 }
 
@@ -9651,65 +5770,48 @@ public nonisolated enum ExtensionComponent: Codable, Hashable, Sendable {
 }
 
 /// A paragraph.
-public nonisolated struct ExtensionTextComponent: Codable, Hashable, Sendable {
+public struct ExtensionTextComponent: Codable, Hashable, Sendable {
     /// Whether to show this item. Defaults to true. A binding can read the local view model.
-    public var visible: ExtensionBindableBoolean?
-    public var span: ExtensionComponentSpan?
-    public var key: String?
-    public var text: String
-    public var style: String?
+    @LossyOptional public var visible: ExtensionBindableBoolean?
+    @LossyOptional public var span: ExtensionComponentSpan?
+    @LossyOptional public var key: String?
+    @DefaultEmpty public var text: String
+    @LossyOptional public var style: String?
 
     public init(visible: ExtensionBindableBoolean? = nil, span: ExtensionComponentSpan? = nil, key: String? = nil, text: String = "", style: String? = nil) {
-        self.visible = visible
-        self.span = span
-        self.key = key
-        self.text = text
-        self.style = style
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case visible
-        case span
-        case key
-        case text
-        case style
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.visible = try? c.decodeIfPresent(ExtensionBindableBoolean.self, forKey: .visible)
-        self.span = try? c.decodeIfPresent(ExtensionComponentSpan.self, forKey: .span)
-        self.key = try? c.decodeIfPresent(String.self, forKey: .key)
-        self.text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
-        self.style = try? c.decodeIfPresent(String.self, forKey: .style)
+        self._visible = LossyOptional(wrappedValue: visible)
+        self._span = LossyOptional(wrappedValue: span)
+        self._key = LossyOptional(wrappedValue: key)
+        self._text = DefaultEmpty(wrappedValue: text)
+        self._style = LossyOptional(wrappedValue: style)
     }
 }
 
 /// A number with its label.
-public nonisolated struct ExtensionMetricComponent: Codable, Hashable, Sendable {
+public struct ExtensionMetricComponent: Codable, Hashable, Sendable {
     /// Whether to show this item. Defaults to true. A binding can read the local view model.
-    public var visible: ExtensionBindableBoolean?
-    public var span: ExtensionComponentSpan?
-    public var key: String?
-    public var label: String
-    public var value: String
-    public var detail: String?
-    public var tone: String?
-    public var icon: String?
-    public var iconColor: String?
-    public var spark: ExtensionSpark?
+    @LossyOptional public var visible: ExtensionBindableBoolean?
+    @LossyOptional public var span: ExtensionComponentSpan?
+    @LossyOptional public var key: String?
+    @DefaultEmpty public var label: String
+    @DefaultEmpty public var value: String
+    @LossyOptional public var detail: String?
+    @LossyOptional public var tone: String?
+    @LossyOptional public var icon: String?
+    @LossyOptional public var iconColor: String?
+    @LossyOptional public var spark: ExtensionSpark?
 
     public init(visible: ExtensionBindableBoolean? = nil, span: ExtensionComponentSpan? = nil, key: String? = nil, label: String = "", value: String = "", detail: String? = nil, tone: String? = nil, icon: String? = nil, iconColor: String? = nil, spark: ExtensionSpark? = nil) {
-        self.visible = visible
-        self.span = span
-        self.key = key
-        self.label = label
-        self.value = value
-        self.detail = detail
-        self.tone = tone
-        self.icon = icon
-        self.iconColor = iconColor
-        self.spark = spark
+        self._visible = LossyOptional(wrappedValue: visible)
+        self._span = LossyOptional(wrappedValue: span)
+        self._key = LossyOptional(wrappedValue: key)
+        self._label = DefaultEmpty(wrappedValue: label)
+        self._value = DefaultEmpty(wrappedValue: value)
+        self._detail = LossyOptional(wrappedValue: detail)
+        self._tone = LossyOptional(wrappedValue: tone)
+        self._icon = LossyOptional(wrappedValue: icon)
+        self._iconColor = LossyOptional(wrappedValue: iconColor)
+        self._spark = LossyOptional(wrappedValue: spark)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -9724,111 +5826,74 @@ public nonisolated struct ExtensionMetricComponent: Codable, Hashable, Sendable 
         case iconColor = "icon_color"
         case spark
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.visible = try? c.decodeIfPresent(ExtensionBindableBoolean.self, forKey: .visible)
-        self.span = try? c.decodeIfPresent(ExtensionComponentSpan.self, forKey: .span)
-        self.key = try? c.decodeIfPresent(String.self, forKey: .key)
-        self.label = (try? c.decodeIfPresent(String.self, forKey: .label)) ?? ""
-        self.value = (try? c.decodeIfPresent(String.self, forKey: .value)) ?? ""
-        self.detail = try? c.decodeIfPresent(String.self, forKey: .detail)
-        self.tone = try? c.decodeIfPresent(String.self, forKey: .tone)
-        self.icon = try? c.decodeIfPresent(String.self, forKey: .icon)
-        self.iconColor = try? c.decodeIfPresent(String.self, forKey: .iconColor)
-        self.spark = try? c.decodeIfPresent(ExtensionSpark.self, forKey: .spark)
-    }
 }
 
 /// Progress toward a goal, filled to ratio (0 to 1).
-public nonisolated struct ExtensionProgressComponent: Codable, Hashable, Sendable {
+public struct ExtensionProgressComponent: Codable, Hashable, Sendable {
     /// Whether to show this item. Defaults to true. A binding can read the local view model.
-    public var visible: ExtensionBindableBoolean?
-    public var span: ExtensionComponentSpan?
-    public var key: String?
-    public var label: String
-    public var ratio: Double
+    @LossyOptional public var visible: ExtensionBindableBoolean?
+    @LossyOptional public var span: ExtensionComponentSpan?
+    @LossyOptional public var key: String?
+    @DefaultEmpty public var label: String
+    @LossyDefault public var ratio: Double
     /// A drawing hint; omitted means bar. Apple Home Screen widgets (small, medium and large) draw ring as a ring;
     /// other surfaces draw a bar. Apps that do not recognize this field keep drawing a bar. Native stream does not
     /// accept this field.
-    public var style: String?
-    public var detail: String?
-    public var tone: String?
+    @LossyOptional public var style: String?
+    @LossyOptional public var detail: String?
+    @LossyOptional public var tone: String?
 
     public init(visible: ExtensionBindableBoolean? = nil, span: ExtensionComponentSpan? = nil, key: String? = nil, label: String = "", ratio: Double = 0, style: String? = nil, detail: String? = nil, tone: String? = nil) {
-        self.visible = visible
-        self.span = span
-        self.key = key
-        self.label = label
-        self.ratio = ratio
-        self.style = style
-        self.detail = detail
-        self.tone = tone
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case visible
-        case span
-        case key
-        case label
-        case ratio
-        case style
-        case detail
-        case tone
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.visible = try? c.decodeIfPresent(ExtensionBindableBoolean.self, forKey: .visible)
-        self.span = try? c.decodeIfPresent(ExtensionComponentSpan.self, forKey: .span)
-        self.key = try? c.decodeIfPresent(String.self, forKey: .key)
-        self.label = (try? c.decodeIfPresent(String.self, forKey: .label)) ?? ""
-        self.ratio = (try? c.decodeIfPresent(Double.self, forKey: .ratio)) ?? 0
-        self.style = try? c.decodeIfPresent(String.self, forKey: .style)
-        self.detail = try? c.decodeIfPresent(String.self, forKey: .detail)
-        self.tone = try? c.decodeIfPresent(String.self, forKey: .tone)
+        self._visible = LossyOptional(wrappedValue: visible)
+        self._span = LossyOptional(wrappedValue: span)
+        self._key = LossyOptional(wrappedValue: key)
+        self._label = DefaultEmpty(wrappedValue: label)
+        self._ratio = LossyDefault(wrappedValue: ratio)
+        self._style = LossyOptional(wrappedValue: style)
+        self._detail = LossyOptional(wrappedValue: detail)
+        self._tone = LossyOptional(wrappedValue: tone)
     }
 }
 
 /// A row of a list; with an action it can be tapped.
-public nonisolated struct ExtensionRowComponent: Codable, Hashable, Sendable {
+public struct ExtensionRowComponent: Codable, Hashable, Sendable {
     /// Whether to show this item. Defaults to true. A binding can read the local view model.
-    public var visible: ExtensionBindableBoolean?
-    public var span: ExtensionComponentSpan?
-    public var key: String?
-    public var title: String
-    public var subtitle: String?
-    public var value: String?
-    public var badge: ExtensionBadge?
-    public var action: ExtensionAction?
+    @LossyOptional public var visible: ExtensionBindableBoolean?
+    @LossyOptional public var span: ExtensionComponentSpan?
+    @LossyOptional public var key: String?
+    @DefaultEmpty public var title: String
+    @LossyOptional public var subtitle: String?
+    @LossyOptional public var value: String?
+    @LossyOptional public var badge: ExtensionBadge?
+    @LossyOptional public var action: ExtensionAction?
     /// At most one of icon, avatar and thumbnail.
-    public var icon: String?
-    public var avatar: ExtensionAvatar?
-    public var thumbnail: ExtensionThumbnail?
-    public var iconColor: String?
+    @LossyOptional public var icon: String?
+    @LossyOptional public var avatar: ExtensionAvatar?
+    @LossyOptional public var thumbnail: ExtensionThumbnail?
+    @LossyOptional public var iconColor: String?
     /// A switch, a slider or a stepper; the row then has a key.
-    public var control: ExtensionRowControl?
+    @LossyOptional public var control: ExtensionRowControl?
     /// Extra actions in the row's menu and under a swipe: shortcuts only, the same must be possible on the page the
     /// row opens.
-    public var actions: [ExtensionRowAction]?
-    public var spark: ExtensionSpark?
+    @LossyOptional public var actions: [ExtensionRowAction]?
+    @LossyOptional public var spark: ExtensionSpark?
 
     public init(visible: ExtensionBindableBoolean? = nil, span: ExtensionComponentSpan? = nil, key: String? = nil, title: String = "", subtitle: String? = nil, value: String? = nil, badge: ExtensionBadge? = nil, action: ExtensionAction? = nil, icon: String? = nil, avatar: ExtensionAvatar? = nil, thumbnail: ExtensionThumbnail? = nil, iconColor: String? = nil, control: ExtensionRowControl? = nil, actions: [ExtensionRowAction]? = nil, spark: ExtensionSpark? = nil) {
-        self.visible = visible
-        self.span = span
-        self.key = key
-        self.title = title
-        self.subtitle = subtitle
-        self.value = value
-        self.badge = badge
-        self.action = action
-        self.icon = icon
-        self.avatar = avatar
-        self.thumbnail = thumbnail
-        self.iconColor = iconColor
-        self.control = control
-        self.actions = actions
-        self.spark = spark
+        self._visible = LossyOptional(wrappedValue: visible)
+        self._span = LossyOptional(wrappedValue: span)
+        self._key = LossyOptional(wrappedValue: key)
+        self._title = DefaultEmpty(wrappedValue: title)
+        self._subtitle = LossyOptional(wrappedValue: subtitle)
+        self._value = LossyOptional(wrappedValue: value)
+        self._badge = LossyOptional(wrappedValue: badge)
+        self._action = LossyOptional(wrappedValue: action)
+        self._icon = LossyOptional(wrappedValue: icon)
+        self._avatar = LossyOptional(wrappedValue: avatar)
+        self._thumbnail = LossyOptional(wrappedValue: thumbnail)
+        self._iconColor = LossyOptional(wrappedValue: iconColor)
+        self._control = LossyOptional(wrappedValue: control)
+        self._actions = LossyOptional(wrappedValue: actions)
+        self._spark = LossyOptional(wrappedValue: spark)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -9848,240 +5913,139 @@ public nonisolated struct ExtensionRowComponent: Codable, Hashable, Sendable {
         case actions
         case spark
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.visible = try? c.decodeIfPresent(ExtensionBindableBoolean.self, forKey: .visible)
-        self.span = try? c.decodeIfPresent(ExtensionComponentSpan.self, forKey: .span)
-        self.key = try? c.decodeIfPresent(String.self, forKey: .key)
-        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
-        self.subtitle = try? c.decodeIfPresent(String.self, forKey: .subtitle)
-        self.value = try? c.decodeIfPresent(String.self, forKey: .value)
-        self.badge = try? c.decodeIfPresent(ExtensionBadge.self, forKey: .badge)
-        self.action = try? c.decodeIfPresent(ExtensionAction.self, forKey: .action)
-        self.icon = try? c.decodeIfPresent(String.self, forKey: .icon)
-        self.avatar = try? c.decodeIfPresent(ExtensionAvatar.self, forKey: .avatar)
-        self.thumbnail = try? c.decodeIfPresent(ExtensionThumbnail.self, forKey: .thumbnail)
-        self.iconColor = try? c.decodeIfPresent(String.self, forKey: .iconColor)
-        self.control = try? c.decodeIfPresent(ExtensionRowControl.self, forKey: .control)
-        self.actions = try? c.decodeIfPresent([ExtensionRowAction].self, forKey: .actions)
-        self.spark = try? c.decodeIfPresent(ExtensionSpark.self, forKey: .spark)
-    }
 }
 
 /// A button; its title never wraps.
-public nonisolated struct ExtensionButtonComponent: Codable, Hashable, Sendable {
+public struct ExtensionButtonComponent: Codable, Hashable, Sendable {
     /// Whether to show this item. Defaults to true. A binding can read the local view model.
-    public var visible: ExtensionBindableBoolean?
-    public var span: ExtensionComponentSpan?
-    public var key: String?
-    public var title: String
-    public var action: ExtensionAction
-    public var role: String?
+    @LossyOptional public var visible: ExtensionBindableBoolean?
+    @LossyOptional public var span: ExtensionComponentSpan?
+    @LossyOptional public var key: String?
+    @DefaultEmpty public var title: String
+    @LossyDefault public var action: ExtensionAction
+    @LossyOptional public var role: String?
 
     public init(visible: ExtensionBindableBoolean? = nil, span: ExtensionComponentSpan? = nil, key: String? = nil, title: String = "", action: ExtensionAction = ExtensionAction(), role: String? = nil) {
-        self.visible = visible
-        self.span = span
-        self.key = key
-        self.title = title
-        self.action = action
-        self.role = role
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case visible
-        case span
-        case key
-        case title
-        case action
-        case role
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.visible = try? c.decodeIfPresent(ExtensionBindableBoolean.self, forKey: .visible)
-        self.span = try? c.decodeIfPresent(ExtensionComponentSpan.self, forKey: .span)
-        self.key = try? c.decodeIfPresent(String.self, forKey: .key)
-        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
-        self.action = (try? c.decodeIfPresent(ExtensionAction.self, forKey: .action)) ?? ExtensionAction()
-        self.role = try? c.decodeIfPresent(String.self, forKey: .role)
+        self._visible = LossyOptional(wrappedValue: visible)
+        self._span = LossyOptional(wrappedValue: span)
+        self._key = LossyOptional(wrappedValue: key)
+        self._title = DefaultEmpty(wrappedValue: title)
+        self._action = LossyDefault(wrappedValue: action)
+        self._role = LossyOptional(wrappedValue: role)
     }
 }
 
 /// A link the app opens inside itself: https only.
-public nonisolated struct ExtensionLinkComponent: Codable, Hashable, Sendable {
+public struct ExtensionLinkComponent: Codable, Hashable, Sendable {
     /// Whether to show this item. Defaults to true. A binding can read the local view model.
-    public var visible: ExtensionBindableBoolean?
-    public var span: ExtensionComponentSpan?
-    public var key: String?
-    public var title: String
-    public var url: String
+    @LossyOptional public var visible: ExtensionBindableBoolean?
+    @LossyOptional public var span: ExtensionComponentSpan?
+    @LossyOptional public var key: String?
+    @DefaultEmpty public var title: String
+    @DefaultEmpty public var url: String
 
     public init(visible: ExtensionBindableBoolean? = nil, span: ExtensionComponentSpan? = nil, key: String? = nil, title: String = "", url: String = "") {
-        self.visible = visible
-        self.span = span
-        self.key = key
-        self.title = title
-        self.url = url
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case visible
-        case span
-        case key
-        case title
-        case url
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.visible = try? c.decodeIfPresent(ExtensionBindableBoolean.self, forKey: .visible)
-        self.span = try? c.decodeIfPresent(ExtensionComponentSpan.self, forKey: .span)
-        self.key = try? c.decodeIfPresent(String.self, forKey: .key)
-        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
-        self.url = (try? c.decodeIfPresent(String.self, forKey: .url)) ?? ""
+        self._visible = LossyOptional(wrappedValue: visible)
+        self._span = LossyOptional(wrappedValue: span)
+        self._key = LossyOptional(wrappedValue: key)
+        self._title = DefaultEmpty(wrappedValue: title)
+        self._url = DefaultEmpty(wrappedValue: url)
     }
 }
 
 /// An input; its value goes back under name when an action submits. A secret is never filled in.
-public nonisolated struct ExtensionFieldComponent: Codable, Hashable, Sendable {
+public struct ExtensionFieldComponent: Codable, Hashable, Sendable {
     /// Whether to show this item. Defaults to true. A binding can read the local view model.
-    public var visible: ExtensionBindableBoolean?
-    public var span: ExtensionComponentSpan?
-    public var key: String?
-    public var name: String
-    public var label: String
-    public var kind: String
+    @LossyOptional public var visible: ExtensionBindableBoolean?
+    @LossyOptional public var span: ExtensionComponentSpan?
+    @LossyOptional public var key: String?
+    @DefaultEmpty public var name: String
+    @DefaultEmpty public var label: String
+    @DefaultEmpty public var kind: String
     /// Mirror edits to this local View.model key without an RPC. Never on a secret field. Submission still uses name.
-    public var bind: String?
-    public var value: String?
-    public var choices: [ExtensionChoice]?
-    public var placeholder: String?
+    @LossyOptional public var bind: String?
+    @LossyOptional public var value: String?
+    @LossyOptional public var choices: [ExtensionChoice]?
+    @LossyOptional public var placeholder: String?
     /// date, time, datetime: the first one allowed, written like value.
-    public var earliest: String?
+    @LossyOptional public var earliest: String?
     /// date, time, datetime: the last one allowed.
-    public var latest: String?
+    @LossyOptional public var latest: String?
     /// A line of help under the field.
-    public var detail: String?
+    @LossyOptional public var detail: String?
 
     public init(visible: ExtensionBindableBoolean? = nil, span: ExtensionComponentSpan? = nil, key: String? = nil, name: String = "", label: String = "", kind: String = "", bind: String? = nil, value: String? = nil, choices: [ExtensionChoice]? = nil, placeholder: String? = nil, earliest: String? = nil, latest: String? = nil, detail: String? = nil) {
-        self.visible = visible
-        self.span = span
-        self.key = key
-        self.name = name
-        self.label = label
-        self.kind = kind
-        self.bind = bind
-        self.value = value
-        self.choices = choices
-        self.placeholder = placeholder
-        self.earliest = earliest
-        self.latest = latest
-        self.detail = detail
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case visible
-        case span
-        case key
-        case name
-        case label
-        case kind
-        case bind
-        case value
-        case choices
-        case placeholder
-        case earliest
-        case latest
-        case detail
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.visible = try? c.decodeIfPresent(ExtensionBindableBoolean.self, forKey: .visible)
-        self.span = try? c.decodeIfPresent(ExtensionComponentSpan.self, forKey: .span)
-        self.key = try? c.decodeIfPresent(String.self, forKey: .key)
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        self.label = (try? c.decodeIfPresent(String.self, forKey: .label)) ?? ""
-        self.kind = (try? c.decodeIfPresent(String.self, forKey: .kind)) ?? ""
-        self.bind = try? c.decodeIfPresent(String.self, forKey: .bind)
-        self.value = try? c.decodeIfPresent(String.self, forKey: .value)
-        self.choices = try? c.decodeIfPresent([ExtensionChoice].self, forKey: .choices)
-        self.placeholder = try? c.decodeIfPresent(String.self, forKey: .placeholder)
-        self.earliest = try? c.decodeIfPresent(String.self, forKey: .earliest)
-        self.latest = try? c.decodeIfPresent(String.self, forKey: .latest)
-        self.detail = try? c.decodeIfPresent(String.self, forKey: .detail)
+        self._visible = LossyOptional(wrappedValue: visible)
+        self._span = LossyOptional(wrappedValue: span)
+        self._key = LossyOptional(wrappedValue: key)
+        self._name = DefaultEmpty(wrappedValue: name)
+        self._label = DefaultEmpty(wrappedValue: label)
+        self._kind = DefaultEmpty(wrappedValue: kind)
+        self._bind = LossyOptional(wrappedValue: bind)
+        self._value = LossyOptional(wrappedValue: value)
+        self._choices = LossyOptional(wrappedValue: choices)
+        self._placeholder = LossyOptional(wrappedValue: placeholder)
+        self._earliest = LossyOptional(wrappedValue: earliest)
+        self._latest = LossyOptional(wrappedValue: latest)
+        self._detail = LossyOptional(wrappedValue: detail)
     }
 }
 
 /// A line between two groups of a section.
-public nonisolated struct ExtensionDividerComponent: Codable, Hashable, Sendable {
+public struct ExtensionDividerComponent: Codable, Hashable, Sendable {
     /// Whether to show this item. Defaults to true. A binding can read the local view model.
-    public var visible: ExtensionBindableBoolean?
-    public var span: ExtensionComponentSpan?
-    public var key: String?
+    @LossyOptional public var visible: ExtensionBindableBoolean?
+    @LossyOptional public var span: ExtensionComponentSpan?
+    @LossyOptional public var key: String?
 
     public init(visible: ExtensionBindableBoolean? = nil, span: ExtensionComponentSpan? = nil, key: String? = nil) {
-        self.visible = visible
-        self.span = span
-        self.key = key
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case visible
-        case span
-        case key
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.visible = try? c.decodeIfPresent(ExtensionBindableBoolean.self, forKey: .visible)
-        self.span = try? c.decodeIfPresent(ExtensionComponentSpan.self, forKey: .span)
-        self.key = try? c.decodeIfPresent(String.self, forKey: .key)
+        self._visible = LossyOptional(wrappedValue: visible)
+        self._span = LossyOptional(wrappedValue: span)
+        self._key = LossyOptional(wrappedValue: key)
     }
 }
 
 /// A chart: bar, line, and in UI version 6 area, candlestick, donut, pie. Every series has the same labels in the
 /// same order; with more than one series each is named. A candlestick has one series whose points all have open,
 /// high, low and close (value is the close), at most 240 of them; a donut or a pie one series of 2 to 8 points.
-public nonisolated struct ExtensionChartComponent: Codable, Hashable, Sendable {
+public struct ExtensionChartComponent: Codable, Hashable, Sendable {
     /// Whether to show this item. Defaults to true. A binding can read the local view model.
-    public var visible: ExtensionBindableBoolean?
-    public var span: ExtensionComponentSpan?
-    public var key: String?
-    public var kind: String
-    public var series: [ExtensionChartSeries]
-    public var title: String?
-    public var unit: String?
-    public var stacked: Bool?
-    public var detail: String?
+    @LossyOptional public var visible: ExtensionBindableBoolean?
+    @LossyOptional public var span: ExtensionComponentSpan?
+    @LossyOptional public var key: String?
+    @DefaultEmpty public var kind: String
+    @DefaultEmpty public var series: [ExtensionChartSeries]
+    @LossyOptional public var title: String?
+    @LossyOptional public var unit: String?
+    @LossyOptional public var stacked: Bool?
+    @LossyOptional public var detail: String?
     /// donut: the words in the hole (a total).
-    public var center: String?
+    @LossyOptional public var center: String?
     /// candlestick: the color of a rising candle.
-    public var rising: String?
+    @LossyOptional public var rising: String?
     /// bar, line and area: dashed target or reference lines across the plot.
-    public var referenceLines: [ExtensionChartReferenceLine]?
+    @LossyOptional public var referenceLines: [ExtensionChartReferenceLine]?
     /// bar, line and area: shaded ranges (a normal range) under the data.
-    public var referenceBands: [ExtensionChartReferenceBand]?
+    @LossyOptional public var referenceBands: [ExtensionChartReferenceBand]?
     /// The unit of the right axis, when a series is on it; unit is the left axis's. Series on one axis share its
     /// unit.
-    public var rightUnit: String?
+    @LossyOptional public var rightUnit: String?
 
     public init(visible: ExtensionBindableBoolean? = nil, span: ExtensionComponentSpan? = nil, key: String? = nil, kind: String = "", series: [ExtensionChartSeries] = [], title: String? = nil, unit: String? = nil, stacked: Bool? = nil, detail: String? = nil, center: String? = nil, rising: String? = nil, referenceLines: [ExtensionChartReferenceLine]? = nil, referenceBands: [ExtensionChartReferenceBand]? = nil, rightUnit: String? = nil) {
-        self.visible = visible
-        self.span = span
-        self.key = key
-        self.kind = kind
-        self.series = series
-        self.title = title
-        self.unit = unit
-        self.stacked = stacked
-        self.detail = detail
-        self.center = center
-        self.rising = rising
-        self.referenceLines = referenceLines
-        self.referenceBands = referenceBands
-        self.rightUnit = rightUnit
+        self._visible = LossyOptional(wrappedValue: visible)
+        self._span = LossyOptional(wrappedValue: span)
+        self._key = LossyOptional(wrappedValue: key)
+        self._kind = DefaultEmpty(wrappedValue: kind)
+        self._series = DefaultEmpty(wrappedValue: series)
+        self._title = LossyOptional(wrappedValue: title)
+        self._unit = LossyOptional(wrappedValue: unit)
+        self._stacked = LossyOptional(wrappedValue: stacked)
+        self._detail = LossyOptional(wrappedValue: detail)
+        self._center = LossyOptional(wrappedValue: center)
+        self._rising = LossyOptional(wrappedValue: rising)
+        self._referenceLines = LossyOptional(wrappedValue: referenceLines)
+        self._referenceBands = LossyOptional(wrappedValue: referenceBands)
+        self._rightUnit = LossyOptional(wrappedValue: rightUnit)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -10100,157 +6064,88 @@ public nonisolated struct ExtensionChartComponent: Codable, Hashable, Sendable {
         case referenceBands = "reference_bands"
         case rightUnit = "right_unit"
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.visible = try? c.decodeIfPresent(ExtensionBindableBoolean.self, forKey: .visible)
-        self.span = try? c.decodeIfPresent(ExtensionComponentSpan.self, forKey: .span)
-        self.key = try? c.decodeIfPresent(String.self, forKey: .key)
-        self.kind = (try? c.decodeIfPresent(String.self, forKey: .kind)) ?? ""
-        self.series = (try? c.decodeIfPresent([ExtensionChartSeries].self, forKey: .series)) ?? []
-        self.title = try? c.decodeIfPresent(String.self, forKey: .title)
-        self.unit = try? c.decodeIfPresent(String.self, forKey: .unit)
-        self.stacked = try? c.decodeIfPresent(Bool.self, forKey: .stacked)
-        self.detail = try? c.decodeIfPresent(String.self, forKey: .detail)
-        self.center = try? c.decodeIfPresent(String.self, forKey: .center)
-        self.rising = try? c.decodeIfPresent(String.self, forKey: .rising)
-        self.referenceLines = try? c.decodeIfPresent([ExtensionChartReferenceLine].self, forKey: .referenceLines)
-        self.referenceBands = try? c.decodeIfPresent([ExtensionChartReferenceBand].self, forKey: .referenceBands)
-        self.rightUnit = try? c.decodeIfPresent(String.self, forKey: .rightUnit)
-    }
 }
 
 /// A few numbers side by side.
-public nonisolated struct ExtensionStatGridComponent: Codable, Hashable, Sendable {
+public struct ExtensionStatGridComponent: Codable, Hashable, Sendable {
     /// Whether to show this item. Defaults to true. A binding can read the local view model.
-    public var visible: ExtensionBindableBoolean?
-    public var span: ExtensionComponentSpan?
-    public var key: String?
-    public var stats: [ExtensionStat]
+    @LossyOptional public var visible: ExtensionBindableBoolean?
+    @LossyOptional public var span: ExtensionComponentSpan?
+    @LossyOptional public var key: String?
+    @DefaultEmpty public var stats: [ExtensionStat]
 
     public init(visible: ExtensionBindableBoolean? = nil, span: ExtensionComponentSpan? = nil, key: String? = nil, stats: [ExtensionStat] = []) {
-        self.visible = visible
-        self.span = span
-        self.key = key
-        self.stats = stats
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case visible
-        case span
-        case key
-        case stats
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.visible = try? c.decodeIfPresent(ExtensionBindableBoolean.self, forKey: .visible)
-        self.span = try? c.decodeIfPresent(ExtensionComponentSpan.self, forKey: .span)
-        self.key = try? c.decodeIfPresent(String.self, forKey: .key)
-        self.stats = (try? c.decodeIfPresent([ExtensionStat].self, forKey: .stats)) ?? []
+        self._visible = LossyOptional(wrappedValue: visible)
+        self._span = LossyOptional(wrappedValue: span)
+        self._key = LossyOptional(wrappedValue: key)
+        self._stats = DefaultEmpty(wrappedValue: stats)
     }
 }
 
 /// One of a few, chosen at once: its action goes with values {name: the chosen value}.
-public nonisolated struct ExtensionSegmentedComponent: Codable, Hashable, Sendable {
+public struct ExtensionSegmentedComponent: Codable, Hashable, Sendable {
     /// Whether to show this item. Defaults to true. A binding can read the local view model.
-    public var visible: ExtensionBindableBoolean?
-    public var span: ExtensionComponentSpan?
-    public var key: String?
-    public var name: String
-    public var choices: [ExtensionChoice]
-    public var value: String
-    public var action: ExtensionAction
+    @LossyOptional public var visible: ExtensionBindableBoolean?
+    @LossyOptional public var span: ExtensionComponentSpan?
+    @LossyOptional public var key: String?
+    @DefaultEmpty public var name: String
+    @DefaultEmpty public var choices: [ExtensionChoice]
+    @DefaultEmpty public var value: String
+    @LossyDefault public var action: ExtensionAction
 
     public init(visible: ExtensionBindableBoolean? = nil, span: ExtensionComponentSpan? = nil, key: String? = nil, name: String = "", choices: [ExtensionChoice] = [], value: String = "", action: ExtensionAction = ExtensionAction()) {
-        self.visible = visible
-        self.span = span
-        self.key = key
-        self.name = name
-        self.choices = choices
-        self.value = value
-        self.action = action
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case visible
-        case span
-        case key
-        case name
-        case choices
-        case value
-        case action
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.visible = try? c.decodeIfPresent(ExtensionBindableBoolean.self, forKey: .visible)
-        self.span = try? c.decodeIfPresent(ExtensionComponentSpan.self, forKey: .span)
-        self.key = try? c.decodeIfPresent(String.self, forKey: .key)
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        self.choices = (try? c.decodeIfPresent([ExtensionChoice].self, forKey: .choices)) ?? []
-        self.value = (try? c.decodeIfPresent(String.self, forKey: .value)) ?? ""
-        self.action = (try? c.decodeIfPresent(ExtensionAction.self, forKey: .action)) ?? ExtensionAction()
+        self._visible = LossyOptional(wrappedValue: visible)
+        self._span = LossyOptional(wrappedValue: span)
+        self._key = LossyOptional(wrappedValue: key)
+        self._name = DefaultEmpty(wrappedValue: name)
+        self._choices = DefaultEmpty(wrappedValue: choices)
+        self._value = DefaultEmpty(wrappedValue: value)
+        self._action = LossyDefault(wrappedValue: action)
     }
 }
 
 /// Text in a safe subset of Markdown: headings (1 to 3), paragraphs, lists, bold, italics, inline code, code blocks,
 /// quotes, https links (opened in the app). No HTML, no images, no tables (a table is a table component). An older
 /// app gets it as plain text.
-public nonisolated struct ExtensionMarkdownComponent: Codable, Hashable, Sendable {
+public struct ExtensionMarkdownComponent: Codable, Hashable, Sendable {
     /// Whether to show this item. Defaults to true. A binding can read the local view model.
-    public var visible: ExtensionBindableBoolean?
-    public var span: ExtensionComponentSpan?
-    public var key: String?
-    public var text: String
+    @LossyOptional public var visible: ExtensionBindableBoolean?
+    @LossyOptional public var span: ExtensionComponentSpan?
+    @LossyOptional public var key: String?
+    @DefaultEmpty public var text: String
 
     public init(visible: ExtensionBindableBoolean? = nil, span: ExtensionComponentSpan? = nil, key: String? = nil, text: String = "") {
-        self.visible = visible
-        self.span = span
-        self.key = key
-        self.text = text
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case visible
-        case span
-        case key
-        case text
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.visible = try? c.decodeIfPresent(ExtensionBindableBoolean.self, forKey: .visible)
-        self.span = try? c.decodeIfPresent(ExtensionComponentSpan.self, forKey: .span)
-        self.key = try? c.decodeIfPresent(String.self, forKey: .key)
-        self.text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
+        self._visible = LossyOptional(wrappedValue: visible)
+        self._span = LossyOptional(wrappedValue: span)
+        self._key = LossyOptional(wrappedValue: key)
+        self._text = DefaultEmpty(wrappedValue: text)
     }
 }
 
 /// A table: 1 to 8 columns, at most 100 rows, each with as many cells as there are columns. Narrow screens scroll it
 /// sideways; cells never squeeze. An older app gets a row per line.
-public nonisolated struct ExtensionTableComponent: Codable, Hashable, Sendable {
+public struct ExtensionTableComponent: Codable, Hashable, Sendable {
     /// Whether to show this item. Defaults to true. A binding can read the local view model.
-    public var visible: ExtensionBindableBoolean?
-    public var span: ExtensionComponentSpan?
-    public var key: String?
-    public var columns: [ExtensionTableColumn]
-    public var rows: [[String]]
-    public var caption: String?
+    @LossyOptional public var visible: ExtensionBindableBoolean?
+    @LossyOptional public var span: ExtensionComponentSpan?
+    @LossyOptional public var key: String?
+    @DefaultEmpty public var columns: [ExtensionTableColumn]
+    @DefaultEmpty public var rows: [[String]]
+    @LossyOptional public var caption: String?
     /// Whether the person can sort rows by a column locally.
-    public var sortable: Bool?
+    @LossyOptional public var sortable: Bool?
     /// Optional styles tied to the original row and column indexes.
-    public var cellStyles: [ExtensionTableCellStyle]?
+    @LossyOptional public var cellStyles: [ExtensionTableCellStyle]?
 
     public init(visible: ExtensionBindableBoolean? = nil, span: ExtensionComponentSpan? = nil, key: String? = nil, columns: [ExtensionTableColumn] = [], rows: [[String]] = [], caption: String? = nil, sortable: Bool? = nil, cellStyles: [ExtensionTableCellStyle]? = nil) {
-        self.visible = visible
-        self.span = span
-        self.key = key
-        self.columns = columns
-        self.rows = rows
-        self.caption = caption
-        self.sortable = sortable
-        self.cellStyles = cellStyles
+        self._visible = LossyOptional(wrappedValue: visible)
+        self._span = LossyOptional(wrappedValue: span)
+        self._key = LossyOptional(wrappedValue: key)
+        self._columns = DefaultEmpty(wrappedValue: columns)
+        self._rows = DefaultEmpty(wrappedValue: rows)
+        self._caption = LossyOptional(wrappedValue: caption)
+        self._sortable = LossyOptional(wrappedValue: sortable)
+        self._cellStyles = LossyOptional(wrappedValue: cellStyles)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -10263,70 +6158,43 @@ public nonisolated struct ExtensionTableComponent: Codable, Hashable, Sendable {
         case sortable
         case cellStyles = "cell_styles"
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.visible = try? c.decodeIfPresent(ExtensionBindableBoolean.self, forKey: .visible)
-        self.span = try? c.decodeIfPresent(ExtensionComponentSpan.self, forKey: .span)
-        self.key = try? c.decodeIfPresent(String.self, forKey: .key)
-        self.columns = (try? c.decodeIfPresent([ExtensionTableColumn].self, forKey: .columns)) ?? []
-        self.rows = (try? c.decodeIfPresent([[String]].self, forKey: .rows)) ?? []
-        self.caption = try? c.decodeIfPresent(String.self, forKey: .caption)
-        self.sortable = try? c.decodeIfPresent(Bool.self, forKey: .sortable)
-        self.cellStyles = try? c.decodeIfPresent([ExtensionTableCellStyle].self, forKey: .cellStyles)
-    }
 }
 
-public nonisolated struct ExtensionTableCellStyle: Codable, Hashable, Sendable {
-    public var row: Int
-    public var col: Int
-    public var tone: String?
-    public var badge: ExtensionBadge?
+public struct ExtensionTableCellStyle: Codable, Hashable, Sendable {
+    @LossyDefault public var row: Int
+    @LossyDefault public var col: Int
+    @LossyOptional public var tone: String?
+    @LossyOptional public var badge: ExtensionBadge?
 
     public init(row: Int = 0, col: Int = 0, tone: String? = nil, badge: ExtensionBadge? = nil) {
-        self.row = row
-        self.col = col
-        self.tone = tone
-        self.badge = badge
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case row
-        case col
-        case tone
-        case badge
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.row = (try? c.decodeIfPresent(Int.self, forKey: .row)) ?? 0
-        self.col = (try? c.decodeIfPresent(Int.self, forKey: .col)) ?? 0
-        self.tone = try? c.decodeIfPresent(String.self, forKey: .tone)
-        self.badge = try? c.decodeIfPresent(ExtensionBadge.self, forKey: .badge)
+        self._row = LossyDefault(wrappedValue: row)
+        self._col = LossyDefault(wrappedValue: col)
+        self._tone = LossyOptional(wrappedValue: tone)
+        self._badge = LossyOptional(wrappedValue: badge)
     }
 }
 
 /// An empty state: nothing here yet, and maybe one thing to do about it. An older app gets a text and a button.
-public nonisolated struct ExtensionEmptyComponent: Codable, Hashable, Sendable {
+public struct ExtensionEmptyComponent: Codable, Hashable, Sendable {
     /// Whether to show this item. Defaults to true. A binding can read the local view model.
-    public var visible: ExtensionBindableBoolean?
-    public var span: ExtensionComponentSpan?
-    public var key: String?
-    public var title: String
-    public var detail: String?
-    public var icon: String?
-    public var button: ExtensionEmptyButton?
-    public var iconColor: String?
+    @LossyOptional public var visible: ExtensionBindableBoolean?
+    @LossyOptional public var span: ExtensionComponentSpan?
+    @LossyOptional public var key: String?
+    @DefaultEmpty public var title: String
+    @LossyOptional public var detail: String?
+    @LossyOptional public var icon: String?
+    @LossyOptional public var button: ExtensionEmptyButton?
+    @LossyOptional public var iconColor: String?
 
     public init(visible: ExtensionBindableBoolean? = nil, span: ExtensionComponentSpan? = nil, key: String? = nil, title: String = "", detail: String? = nil, icon: String? = nil, button: ExtensionEmptyButton? = nil, iconColor: String? = nil) {
-        self.visible = visible
-        self.span = span
-        self.key = key
-        self.title = title
-        self.detail = detail
-        self.icon = icon
-        self.button = button
-        self.iconColor = iconColor
+        self._visible = LossyOptional(wrappedValue: visible)
+        self._span = LossyOptional(wrappedValue: span)
+        self._key = LossyOptional(wrappedValue: key)
+        self._title = DefaultEmpty(wrappedValue: title)
+        self._detail = LossyOptional(wrappedValue: detail)
+        self._icon = LossyOptional(wrappedValue: icon)
+        self._button = LossyOptional(wrappedValue: button)
+        self._iconColor = LossyOptional(wrappedValue: iconColor)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -10339,258 +6207,151 @@ public nonisolated struct ExtensionEmptyComponent: Codable, Hashable, Sendable {
         case button
         case iconColor = "icon_color"
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.visible = try? c.decodeIfPresent(ExtensionBindableBoolean.self, forKey: .visible)
-        self.span = try? c.decodeIfPresent(ExtensionComponentSpan.self, forKey: .span)
-        self.key = try? c.decodeIfPresent(String.self, forKey: .key)
-        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
-        self.detail = try? c.decodeIfPresent(String.self, forKey: .detail)
-        self.icon = try? c.decodeIfPresent(String.self, forKey: .icon)
-        self.button = try? c.decodeIfPresent(ExtensionEmptyButton.self, forKey: .button)
-        self.iconColor = try? c.decodeIfPresent(String.self, forKey: .iconColor)
-    }
 }
 
 /// Loading: the extension answers it while its data comes, then sends ui.invalidate to be drawn again. An older app
 /// gets a quiet text.
-public nonisolated struct ExtensionLoadingComponent: Codable, Hashable, Sendable {
+public struct ExtensionLoadingComponent: Codable, Hashable, Sendable {
     /// Whether to show this item. Defaults to true. A binding can read the local view model.
-    public var visible: ExtensionBindableBoolean?
-    public var span: ExtensionComponentSpan?
-    public var key: String?
-    public var title: String?
+    @LossyOptional public var visible: ExtensionBindableBoolean?
+    @LossyOptional public var span: ExtensionComponentSpan?
+    @LossyOptional public var key: String?
+    @LossyOptional public var title: String?
 
     public init(visible: ExtensionBindableBoolean? = nil, span: ExtensionComponentSpan? = nil, key: String? = nil, title: String? = nil) {
-        self.visible = visible
-        self.span = span
-        self.key = key
-        self.title = title
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case visible
-        case span
-        case key
-        case title
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.visible = try? c.decodeIfPresent(ExtensionBindableBoolean.self, forKey: .visible)
-        self.span = try? c.decodeIfPresent(ExtensionComponentSpan.self, forKey: .span)
-        self.key = try? c.decodeIfPresent(String.self, forKey: .key)
-        self.title = try? c.decodeIfPresent(String.self, forKey: .title)
+        self._visible = LossyOptional(wrappedValue: visible)
+        self._span = LossyOptional(wrappedValue: span)
+        self._key = LossyOptional(wrappedValue: key)
+        self._title = LossyOptional(wrappedValue: title)
     }
 }
 
 /// Assistant only: self-contained HTML. Execution requires an isolated, network-denying renderer; unsupported clients
 /// show the root fallback. Extensions never execute it.
-public nonisolated struct ExtensionHtmlComponent: Codable, Hashable, Sendable {
+public struct ExtensionHtmlComponent: Codable, Hashable, Sendable {
     /// Whether to show this item. Defaults to true. A binding can read the local view model.
-    public var visible: ExtensionBindableBoolean?
-    public var span: ExtensionComponentSpan?
-    public var key: String?
-    public var html: String
-    public var height: Int?
-    public var title: String?
+    @LossyOptional public var visible: ExtensionBindableBoolean?
+    @LossyOptional public var span: ExtensionComponentSpan?
+    @LossyOptional public var key: String?
+    @DefaultEmpty public var html: String
+    @LossyOptional public var height: Int?
+    @LossyOptional public var title: String?
 
     public init(visible: ExtensionBindableBoolean? = nil, span: ExtensionComponentSpan? = nil, key: String? = nil, html: String = "", height: Int? = nil, title: String? = nil) {
-        self.visible = visible
-        self.span = span
-        self.key = key
-        self.html = html
-        self.height = height
-        self.title = title
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case visible
-        case span
-        case key
-        case html
-        case height
-        case title
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.visible = try? c.decodeIfPresent(ExtensionBindableBoolean.self, forKey: .visible)
-        self.span = try? c.decodeIfPresent(ExtensionComponentSpan.self, forKey: .span)
-        self.key = try? c.decodeIfPresent(String.self, forKey: .key)
-        self.html = (try? c.decodeIfPresent(String.self, forKey: .html)) ?? ""
-        self.height = try? c.decodeIfPresent(Int.self, forKey: .height)
-        self.title = try? c.decodeIfPresent(String.self, forKey: .title)
+        self._visible = LossyOptional(wrappedValue: visible)
+        self._span = LossyOptional(wrappedValue: span)
+        self._key = LossyOptional(wrappedValue: key)
+        self._html = DefaultEmpty(wrappedValue: html)
+        self._height = LossyOptional(wrappedValue: height)
+        self._title = LossyOptional(wrappedValue: title)
     }
 }
 
 /// A detail page's head: a big title, state badges, a line of facts (author, branches, time, size). An older app gets
 /// a text and a row per fact.
-public nonisolated struct ExtensionHeaderComponent: Codable, Hashable, Sendable {
+public struct ExtensionHeaderComponent: Codable, Hashable, Sendable {
     /// Whether to show this item. Defaults to true. A binding can read the local view model.
-    public var visible: ExtensionBindableBoolean?
-    public var span: ExtensionComponentSpan?
-    public var key: String?
-    public var title: String
-    public var subtitle: String?
-    public var badges: [ExtensionBadge]?
-    public var facts: [ExtensionFact]?
-    public var avatar: ExtensionAvatar?
+    @LossyOptional public var visible: ExtensionBindableBoolean?
+    @LossyOptional public var span: ExtensionComponentSpan?
+    @LossyOptional public var key: String?
+    @DefaultEmpty public var title: String
+    @LossyOptional public var subtitle: String?
+    @LossyOptional public var badges: [ExtensionBadge]?
+    @LossyOptional public var facts: [ExtensionFact]?
+    @LossyOptional public var avatar: ExtensionAvatar?
     /// A cover in place of an avatar. Older apps get the header without the cover.
-    public var thumbnail: ExtensionThumbnail?
+    @LossyOptional public var thumbnail: ExtensionThumbnail?
 
     public init(visible: ExtensionBindableBoolean? = nil, span: ExtensionComponentSpan? = nil, key: String? = nil, title: String = "", subtitle: String? = nil, badges: [ExtensionBadge]? = nil, facts: [ExtensionFact]? = nil, avatar: ExtensionAvatar? = nil, thumbnail: ExtensionThumbnail? = nil) {
-        self.visible = visible
-        self.span = span
-        self.key = key
-        self.title = title
-        self.subtitle = subtitle
-        self.badges = badges
-        self.facts = facts
-        self.avatar = avatar
-        self.thumbnail = thumbnail
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case visible
-        case span
-        case key
-        case title
-        case subtitle
-        case badges
-        case facts
-        case avatar
-        case thumbnail
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.visible = try? c.decodeIfPresent(ExtensionBindableBoolean.self, forKey: .visible)
-        self.span = try? c.decodeIfPresent(ExtensionComponentSpan.self, forKey: .span)
-        self.key = try? c.decodeIfPresent(String.self, forKey: .key)
-        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
-        self.subtitle = try? c.decodeIfPresent(String.self, forKey: .subtitle)
-        self.badges = try? c.decodeIfPresent([ExtensionBadge].self, forKey: .badges)
-        self.facts = try? c.decodeIfPresent([ExtensionFact].self, forKey: .facts)
-        self.avatar = try? c.decodeIfPresent(ExtensionAvatar.self, forKey: .avatar)
-        self.thumbnail = try? c.decodeIfPresent(ExtensionThumbnail.self, forKey: .thumbnail)
+        self._visible = LossyOptional(wrappedValue: visible)
+        self._span = LossyOptional(wrappedValue: span)
+        self._key = LossyOptional(wrappedValue: key)
+        self._title = DefaultEmpty(wrappedValue: title)
+        self._subtitle = LossyOptional(wrappedValue: subtitle)
+        self._badges = LossyOptional(wrappedValue: badges)
+        self._facts = LossyOptional(wrappedValue: facts)
+        self._avatar = LossyOptional(wrappedValue: avatar)
+        self._thumbnail = LossyOptional(wrappedValue: thumbnail)
     }
 }
 
 /// A path (repo / src / main.go): every crumb but the last may be tapped. An older app gets one text.
-public nonisolated struct ExtensionBreadcrumbComponent: Codable, Hashable, Sendable {
+public struct ExtensionBreadcrumbComponent: Codable, Hashable, Sendable {
     /// Whether to show this item. Defaults to true. A binding can read the local view model.
-    public var visible: ExtensionBindableBoolean?
-    public var span: ExtensionComponentSpan?
-    public var key: String?
-    public var crumbs: [ExtensionCrumb]
+    @LossyOptional public var visible: ExtensionBindableBoolean?
+    @LossyOptional public var span: ExtensionComponentSpan?
+    @LossyOptional public var key: String?
+    @DefaultEmpty public var crumbs: [ExtensionCrumb]
 
     public init(visible: ExtensionBindableBoolean? = nil, span: ExtensionComponentSpan? = nil, key: String? = nil, crumbs: [ExtensionCrumb] = []) {
-        self.visible = visible
-        self.span = span
-        self.key = key
-        self.crumbs = crumbs
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case visible
-        case span
-        case key
-        case crumbs
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.visible = try? c.decodeIfPresent(ExtensionBindableBoolean.self, forKey: .visible)
-        self.span = try? c.decodeIfPresent(ExtensionComponentSpan.self, forKey: .span)
-        self.key = try? c.decodeIfPresent(String.self, forKey: .key)
-        self.crumbs = (try? c.decodeIfPresent([ExtensionCrumb].self, forKey: .crumbs)) ?? []
+        self._visible = LossyOptional(wrappedValue: visible)
+        self._span = LossyOptional(wrappedValue: span)
+        self._key = LossyOptional(wrappedValue: key)
+        self._crumbs = DefaultEmpty(wrappedValue: crumbs)
     }
 }
 
 /// Files as a tree the app builds from their paths (a directory with one child folds into a/b/c). action opens a file
 /// (values {path}); expand loads a directory given with no entries under it (values {path}). An older app gets a row
 /// per entry.
-public nonisolated struct ExtensionFileTreeComponent: Codable, Hashable, Sendable {
+public struct ExtensionFileTreeComponent: Codable, Hashable, Sendable {
     /// Whether to show this item. Defaults to true. A binding can read the local view model.
-    public var visible: ExtensionBindableBoolean?
-    public var span: ExtensionComponentSpan?
-    public var key: String?
-    public var entries: [ExtensionTreeEntry]
-    public var selected: String?
-    public var action: ExtensionAction?
-    public var expand: ExtensionAction?
+    @LossyOptional public var visible: ExtensionBindableBoolean?
+    @LossyOptional public var span: ExtensionComponentSpan?
+    @LossyOptional public var key: String?
+    @DefaultEmpty public var entries: [ExtensionTreeEntry]
+    @LossyOptional public var selected: String?
+    @LossyOptional public var action: ExtensionAction?
+    @LossyOptional public var expand: ExtensionAction?
 
     public init(visible: ExtensionBindableBoolean? = nil, span: ExtensionComponentSpan? = nil, key: String? = nil, entries: [ExtensionTreeEntry] = [], selected: String? = nil, action: ExtensionAction? = nil, expand: ExtensionAction? = nil) {
-        self.visible = visible
-        self.span = span
-        self.key = key
-        self.entries = entries
-        self.selected = selected
-        self.action = action
-        self.expand = expand
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case visible
-        case span
-        case key
-        case entries
-        case selected
-        case action
-        case expand
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.visible = try? c.decodeIfPresent(ExtensionBindableBoolean.self, forKey: .visible)
-        self.span = try? c.decodeIfPresent(ExtensionComponentSpan.self, forKey: .span)
-        self.key = try? c.decodeIfPresent(String.self, forKey: .key)
-        self.entries = (try? c.decodeIfPresent([ExtensionTreeEntry].self, forKey: .entries)) ?? []
-        self.selected = try? c.decodeIfPresent(String.self, forKey: .selected)
-        self.action = try? c.decodeIfPresent(ExtensionAction.self, forKey: .action)
-        self.expand = try? c.decodeIfPresent(ExtensionAction.self, forKey: .expand)
+        self._visible = LossyOptional(wrappedValue: visible)
+        self._span = LossyOptional(wrappedValue: span)
+        self._key = LossyOptional(wrappedValue: key)
+        self._entries = DefaultEmpty(wrappedValue: entries)
+        self._selected = LossyOptional(wrappedValue: selected)
+        self._action = LossyOptional(wrappedValue: action)
+        self._expand = LossyOptional(wrappedValue: expand)
     }
 }
 
 /// A file's content: line numbers, the app's own syntax highlighting (language, else guessed from path), no wrapping.
 /// truncated with load: the rest comes from load (values {path, from: the next line}). An older app gets a code
 /// block.
-public nonisolated struct ExtensionCodeComponent: Codable, Hashable, Sendable {
+public struct ExtensionCodeComponent: Codable, Hashable, Sendable {
     /// Whether to show this item. Defaults to true. A binding can read the local view model.
-    public var visible: ExtensionBindableBoolean?
-    public var span: ExtensionComponentSpan?
-    public var key: String?
-    public var path: String?
-    public var language: String?
-    public var text: String
-    public var startLine: Int?
-    public var highlight: ExtensionLineRange?
-    public var truncated: Bool?
-    public var load: ExtensionAction?
+    @LossyOptional public var visible: ExtensionBindableBoolean?
+    @LossyOptional public var span: ExtensionComponentSpan?
+    @LossyOptional public var key: String?
+    @LossyOptional public var path: String?
+    @LossyOptional public var language: String?
+    @DefaultEmpty public var text: String
+    @LossyOptional public var startLine: Int?
+    @LossyOptional public var highlight: ExtensionLineRange?
+    @LossyOptional public var truncated: Bool?
+    @LossyOptional public var load: ExtensionAction?
     /// An https link to lines of this file on its site, {start} and {end} standing for the lines
     /// (…/blob/<sha>/a.go#L{start}-L{end}).
-    public var lineUrl: String?
+    @LossyOptional public var lineUrl: String?
     /// Go to definition (UI version 13): a name in the code chosen to follow it (⌘/Ctrl-click or ⌘/Ctrl+B on it;
     /// Alt+F7 for its usages) calls ui.action with action and values {path, line, column (1-based, in characters),
     /// word, intent: definition or references}; ⌘[ (Ctrl+Alt+← elsewhere) calls it with {path, intent: back}. An
     /// older app leaves it out.
-    public var navigate: ExtensionAction?
+    @LossyOptional public var navigate: ExtensionAction?
 
     public init(visible: ExtensionBindableBoolean? = nil, span: ExtensionComponentSpan? = nil, key: String? = nil, path: String? = nil, language: String? = nil, text: String = "", startLine: Int? = nil, highlight: ExtensionLineRange? = nil, truncated: Bool? = nil, load: ExtensionAction? = nil, lineUrl: String? = nil, navigate: ExtensionAction? = nil) {
-        self.visible = visible
-        self.span = span
-        self.key = key
-        self.path = path
-        self.language = language
-        self.text = text
-        self.startLine = startLine
-        self.highlight = highlight
-        self.truncated = truncated
-        self.load = load
-        self.lineUrl = lineUrl
-        self.navigate = navigate
+        self._visible = LossyOptional(wrappedValue: visible)
+        self._span = LossyOptional(wrappedValue: span)
+        self._key = LossyOptional(wrappedValue: key)
+        self._path = LossyOptional(wrappedValue: path)
+        self._language = LossyOptional(wrappedValue: language)
+        self._text = DefaultEmpty(wrappedValue: text)
+        self._startLine = LossyOptional(wrappedValue: startLine)
+        self._highlight = LossyOptional(wrappedValue: highlight)
+        self._truncated = LossyOptional(wrappedValue: truncated)
+        self._load = LossyOptional(wrappedValue: load)
+        self._lineUrl = LossyOptional(wrappedValue: lineUrl)
+        self._navigate = LossyOptional(wrappedValue: navigate)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -10607,90 +6368,74 @@ public nonisolated struct ExtensionCodeComponent: Codable, Hashable, Sendable {
         case lineUrl = "line_url"
         case navigate
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.visible = try? c.decodeIfPresent(ExtensionBindableBoolean.self, forKey: .visible)
-        self.span = try? c.decodeIfPresent(ExtensionComponentSpan.self, forKey: .span)
-        self.key = try? c.decodeIfPresent(String.self, forKey: .key)
-        self.path = try? c.decodeIfPresent(String.self, forKey: .path)
-        self.language = try? c.decodeIfPresent(String.self, forKey: .language)
-        self.text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
-        self.startLine = try? c.decodeIfPresent(Int.self, forKey: .startLine)
-        self.highlight = try? c.decodeIfPresent(ExtensionLineRange.self, forKey: .highlight)
-        self.truncated = try? c.decodeIfPresent(Bool.self, forKey: .truncated)
-        self.load = try? c.decodeIfPresent(ExtensionAction.self, forKey: .load)
-        self.lineUrl = try? c.decodeIfPresent(String.self, forKey: .lineUrl)
-        self.navigate = try? c.decodeIfPresent(ExtensionAction.self, forKey: .navigate)
-    }
 }
 
 /// One file's diff: hunks of lines each starting with ' ', '+', '-' or '\'; unified or side by side is the app's
 /// choice. threads are inline comments at their lines; comment adds one (values {path, side, line, start_line?,
 /// body}); expand shows hidden lines between hunks (values {path, hunk, direction: up, down or all}); collapsed, or
 /// without hunks, it shows a button calling load (values {path}). An older app gets a code block.
-public nonisolated struct ExtensionDiffComponent: Codable, Hashable, Sendable {
+public struct ExtensionDiffComponent: Codable, Hashable, Sendable {
     /// Whether to show this item. Defaults to true. A binding can read the local view model.
-    public var visible: ExtensionBindableBoolean?
-    public var span: ExtensionComponentSpan?
-    public var key: String?
-    public var path: String
-    public var oldPath: String?
-    public var status: String?
-    public var language: String?
-    public var additions: Int?
-    public var deletions: Int?
-    public var binary: Bool?
-    public var collapsed: Bool?
-    public var hunks: [ExtensionHunk]?
-    public var threads: [ExtensionThread]?
-    public var load: ExtensionAction?
-    public var expand: ExtensionAction?
-    public var comment: ExtensionAction?
+    @LossyOptional public var visible: ExtensionBindableBoolean?
+    @LossyOptional public var span: ExtensionComponentSpan?
+    @LossyOptional public var key: String?
+    @DefaultEmpty public var path: String
+    @LossyOptional public var oldPath: String?
+    @LossyOptional public var status: String?
+    @LossyOptional public var language: String?
+    @LossyOptional public var additions: Int?
+    @LossyOptional public var deletions: Int?
+    @LossyOptional public var binary: Bool?
+    @LossyOptional public var collapsed: Bool?
+    @LossyOptional public var hunks: [ExtensionHunk]?
+    @LossyOptional public var threads: [ExtensionThread]?
+    @LossyOptional public var load: ExtensionAction?
+    @LossyOptional public var expand: ExtensionAction?
+    @LossyOptional public var comment: ExtensionAction?
     /// Fetch hidden lines of the file (UI version 5): values {path, side: new or old, from, to: a line or end}; the
     /// extension answers with lines (ActionResult.lines), the page is not drawn again.
-    public var context: ExtensionAction?
+    @LossyOptional public var context: ExtensionAction?
     /// The user has marked this file viewed.
-    public var viewed: Bool?
+    @LossyOptional public var viewed: Bool?
     /// Mark the file viewed or not: values {path, viewed: true or false}. Without it the app keeps viewed on the
     /// device, by path and revision.
-    public var markViewed: ExtensionAction?
+    @LossyOptional public var markViewed: ExtensionAction?
     /// What this file's change is (a blob id): a viewed mark kept on the device holds for it only.
-    public var revision: String?
+    @LossyOptional public var revision: String?
     /// A generated file or a lockfile: folded at first.
-    public var generated: Bool?
+    @LossyOptional public var generated: Bool?
     /// How alike a renamed file is to its old one, in percent.
-    public var similarity: Int?
+    @LossyOptional public var similarity: Int?
     /// Add a comment to the pending review instead of sending it alone: values as comment's.
-    public var draft: ExtensionAction?
+    @LossyOptional public var draft: ExtensionAction?
     /// The extension takes ```suggestion blocks in comments.
-    public var suggestions: Bool?
+    @LossyOptional public var suggestions: Bool?
 
     public init(visible: ExtensionBindableBoolean? = nil, span: ExtensionComponentSpan? = nil, key: String? = nil, path: String = "", oldPath: String? = nil, status: String? = nil, language: String? = nil, additions: Int? = nil, deletions: Int? = nil, binary: Bool? = nil, collapsed: Bool? = nil, hunks: [ExtensionHunk]? = nil, threads: [ExtensionThread]? = nil, load: ExtensionAction? = nil, expand: ExtensionAction? = nil, comment: ExtensionAction? = nil, context: ExtensionAction? = nil, viewed: Bool? = nil, markViewed: ExtensionAction? = nil, revision: String? = nil, generated: Bool? = nil, similarity: Int? = nil, draft: ExtensionAction? = nil, suggestions: Bool? = nil) {
-        self.visible = visible
-        self.span = span
-        self.key = key
-        self.path = path
-        self.oldPath = oldPath
-        self.status = status
-        self.language = language
-        self.additions = additions
-        self.deletions = deletions
-        self.binary = binary
-        self.collapsed = collapsed
-        self.hunks = hunks
-        self.threads = threads
-        self.load = load
-        self.expand = expand
-        self.comment = comment
-        self.context = context
-        self.viewed = viewed
-        self.markViewed = markViewed
-        self.revision = revision
-        self.generated = generated
-        self.similarity = similarity
-        self.draft = draft
-        self.suggestions = suggestions
+        self._visible = LossyOptional(wrappedValue: visible)
+        self._span = LossyOptional(wrappedValue: span)
+        self._key = LossyOptional(wrappedValue: key)
+        self._path = DefaultEmpty(wrappedValue: path)
+        self._oldPath = LossyOptional(wrappedValue: oldPath)
+        self._status = LossyOptional(wrappedValue: status)
+        self._language = LossyOptional(wrappedValue: language)
+        self._additions = LossyOptional(wrappedValue: additions)
+        self._deletions = LossyOptional(wrappedValue: deletions)
+        self._binary = LossyOptional(wrappedValue: binary)
+        self._collapsed = LossyOptional(wrappedValue: collapsed)
+        self._hunks = LossyOptional(wrappedValue: hunks)
+        self._threads = LossyOptional(wrappedValue: threads)
+        self._load = LossyOptional(wrappedValue: load)
+        self._expand = LossyOptional(wrappedValue: expand)
+        self._comment = LossyOptional(wrappedValue: comment)
+        self._context = LossyOptional(wrappedValue: context)
+        self._viewed = LossyOptional(wrappedValue: viewed)
+        self._markViewed = LossyOptional(wrappedValue: markViewed)
+        self._revision = LossyOptional(wrappedValue: revision)
+        self._generated = LossyOptional(wrappedValue: generated)
+        self._similarity = LossyOptional(wrappedValue: similarity)
+        self._draft = LossyOptional(wrappedValue: draft)
+        self._suggestions = LossyOptional(wrappedValue: suggestions)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -10719,151 +6464,81 @@ public nonisolated struct ExtensionDiffComponent: Codable, Hashable, Sendable {
         case draft
         case suggestions
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.visible = try? c.decodeIfPresent(ExtensionBindableBoolean.self, forKey: .visible)
-        self.span = try? c.decodeIfPresent(ExtensionComponentSpan.self, forKey: .span)
-        self.key = try? c.decodeIfPresent(String.self, forKey: .key)
-        self.path = (try? c.decodeIfPresent(String.self, forKey: .path)) ?? ""
-        self.oldPath = try? c.decodeIfPresent(String.self, forKey: .oldPath)
-        self.status = try? c.decodeIfPresent(String.self, forKey: .status)
-        self.language = try? c.decodeIfPresent(String.self, forKey: .language)
-        self.additions = try? c.decodeIfPresent(Int.self, forKey: .additions)
-        self.deletions = try? c.decodeIfPresent(Int.self, forKey: .deletions)
-        self.binary = try? c.decodeIfPresent(Bool.self, forKey: .binary)
-        self.collapsed = try? c.decodeIfPresent(Bool.self, forKey: .collapsed)
-        self.hunks = try? c.decodeIfPresent([ExtensionHunk].self, forKey: .hunks)
-        self.threads = try? c.decodeIfPresent([ExtensionThread].self, forKey: .threads)
-        self.load = try? c.decodeIfPresent(ExtensionAction.self, forKey: .load)
-        self.expand = try? c.decodeIfPresent(ExtensionAction.self, forKey: .expand)
-        self.comment = try? c.decodeIfPresent(ExtensionAction.self, forKey: .comment)
-        self.context = try? c.decodeIfPresent(ExtensionAction.self, forKey: .context)
-        self.viewed = try? c.decodeIfPresent(Bool.self, forKey: .viewed)
-        self.markViewed = try? c.decodeIfPresent(ExtensionAction.self, forKey: .markViewed)
-        self.revision = try? c.decodeIfPresent(String.self, forKey: .revision)
-        self.generated = try? c.decodeIfPresent(Bool.self, forKey: .generated)
-        self.similarity = try? c.decodeIfPresent(Int.self, forKey: .similarity)
-        self.draft = try? c.decodeIfPresent(ExtensionAction.self, forKey: .draft)
-        self.suggestions = try? c.decodeIfPresent(Bool.self, forKey: .suggestions)
-    }
 }
 
 /// A discussion: comments in order (an event is drawn as a quiet line), and a reply box when reply is set (values
 /// {body}). An older app gets a row and a text per comment.
-public nonisolated struct ExtensionCommentThreadComponent: Codable, Hashable, Sendable {
+public struct ExtensionCommentThreadComponent: Codable, Hashable, Sendable {
     /// Whether to show this item. Defaults to true. A binding can read the local view model.
-    public var visible: ExtensionBindableBoolean?
-    public var span: ExtensionComponentSpan?
-    public var key: String?
-    public var title: String?
-    public var comments: [ExtensionComment]
-    public var resolved: Bool?
-    public var reply: ExtensionAction?
+    @LossyOptional public var visible: ExtensionBindableBoolean?
+    @LossyOptional public var span: ExtensionComponentSpan?
+    @LossyOptional public var key: String?
+    @LossyOptional public var title: String?
+    @DefaultEmpty public var comments: [ExtensionComment]
+    @LossyOptional public var resolved: Bool?
+    @LossyOptional public var reply: ExtensionAction?
 
     public init(visible: ExtensionBindableBoolean? = nil, span: ExtensionComponentSpan? = nil, key: String? = nil, title: String? = nil, comments: [ExtensionComment] = [], resolved: Bool? = nil, reply: ExtensionAction? = nil) {
-        self.visible = visible
-        self.span = span
-        self.key = key
-        self.title = title
-        self.comments = comments
-        self.resolved = resolved
-        self.reply = reply
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case visible
-        case span
-        case key
-        case title
-        case comments
-        case resolved
-        case reply
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.visible = try? c.decodeIfPresent(ExtensionBindableBoolean.self, forKey: .visible)
-        self.span = try? c.decodeIfPresent(ExtensionComponentSpan.self, forKey: .span)
-        self.key = try? c.decodeIfPresent(String.self, forKey: .key)
-        self.title = try? c.decodeIfPresent(String.self, forKey: .title)
-        self.comments = (try? c.decodeIfPresent([ExtensionComment].self, forKey: .comments)) ?? []
-        self.resolved = try? c.decodeIfPresent(Bool.self, forKey: .resolved)
-        self.reply = try? c.decodeIfPresent(ExtensionAction.self, forKey: .reply)
+        self._visible = LossyOptional(wrappedValue: visible)
+        self._span = LossyOptional(wrappedValue: span)
+        self._key = LossyOptional(wrappedValue: key)
+        self._title = LossyOptional(wrappedValue: title)
+        self._comments = DefaultEmpty(wrappedValue: comments)
+        self._resolved = LossyOptional(wrappedValue: resolved)
+        self._reply = LossyOptional(wrappedValue: reply)
     }
 }
 
 /// A multi-line input (Markdown) with a few buttons (comment, approve, request changes, merge): the one tapped sends
 /// the text as name, with the page's fields. An older app gets a field and a button each.
-public nonisolated struct ExtensionComposerComponent: Codable, Hashable, Sendable {
+public struct ExtensionComposerComponent: Codable, Hashable, Sendable {
     /// Whether to show this item. Defaults to true. A binding can read the local view model.
-    public var visible: ExtensionBindableBoolean?
-    public var span: ExtensionComponentSpan?
-    public var key: String?
-    public var name: String
-    public var placeholder: String?
-    public var value: String?
-    public var buttons: [ExtensionComposerButton]
+    @LossyOptional public var visible: ExtensionBindableBoolean?
+    @LossyOptional public var span: ExtensionComponentSpan?
+    @LossyOptional public var key: String?
+    @DefaultEmpty public var name: String
+    @LossyOptional public var placeholder: String?
+    @LossyOptional public var value: String?
+    @DefaultEmpty public var buttons: [ExtensionComposerButton]
 
     public init(visible: ExtensionBindableBoolean? = nil, span: ExtensionComponentSpan? = nil, key: String? = nil, name: String = "", placeholder: String? = nil, value: String? = nil, buttons: [ExtensionComposerButton] = []) {
-        self.visible = visible
-        self.span = span
-        self.key = key
-        self.name = name
-        self.placeholder = placeholder
-        self.value = value
-        self.buttons = buttons
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case visible
-        case span
-        case key
-        case name
-        case placeholder
-        case value
-        case buttons
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.visible = try? c.decodeIfPresent(ExtensionBindableBoolean.self, forKey: .visible)
-        self.span = try? c.decodeIfPresent(ExtensionComponentSpan.self, forKey: .span)
-        self.key = try? c.decodeIfPresent(String.self, forKey: .key)
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        self.placeholder = try? c.decodeIfPresent(String.self, forKey: .placeholder)
-        self.value = try? c.decodeIfPresent(String.self, forKey: .value)
-        self.buttons = (try? c.decodeIfPresent([ExtensionComposerButton].self, forKey: .buttons)) ?? []
+        self._visible = LossyOptional(wrappedValue: visible)
+        self._span = LossyOptional(wrappedValue: span)
+        self._key = LossyOptional(wrappedValue: key)
+        self._name = DefaultEmpty(wrappedValue: name)
+        self._placeholder = LossyOptional(wrappedValue: placeholder)
+        self._value = LossyOptional(wrappedValue: value)
+        self._buttons = DefaultEmpty(wrappedValue: buttons)
     }
 }
 
 /// A picture with an optional caption; tapping it shows it full screen unless no_zoom. A ref is the extension's own
 /// picture (a camera, a map) fetched through the hub. An older app gets a row with a thumbnail (url) or a line of
 /// text (ref).
-public nonisolated struct ExtensionImageComponent: Codable, Hashable, Sendable {
+public struct ExtensionImageComponent: Codable, Hashable, Sendable {
     /// Whether to show this item. Defaults to true. A binding can read the local view model.
-    public var visible: ExtensionBindableBoolean?
-    public var span: ExtensionComponentSpan?
-    public var key: String?
-    public var src: ExtensionImageSource
+    @LossyOptional public var visible: ExtensionBindableBoolean?
+    @LossyOptional public var span: ExtensionComponentSpan?
+    @LossyOptional public var key: String?
+    @LossyDefault public var src: ExtensionImageSource
     /// Read out, and shown when the picture does not load.
-    public var alt: String
-    public var caption: String?
-    public var aspect: String?
-    public var fit: String?
+    @DefaultEmpty public var alt: String
+    @LossyOptional public var caption: String?
+    @LossyOptional public var aspect: String?
+    @LossyOptional public var fit: String?
     /// Tapping does nothing (else it shows the picture full screen).
-    public var noZoom: Bool?
+    @LossyOptional public var noZoom: Bool?
 
     public init(visible: ExtensionBindableBoolean? = nil, span: ExtensionComponentSpan? = nil, key: String? = nil, src: ExtensionImageSource = ExtensionImageSource(), alt: String = "", caption: String? = nil, aspect: String? = nil, fit: String? = nil, noZoom: Bool? = nil) {
-        self.visible = visible
-        self.span = span
-        self.key = key
-        self.src = src
-        self.alt = alt
-        self.caption = caption
-        self.aspect = aspect
-        self.fit = fit
-        self.noZoom = noZoom
+        self._visible = LossyOptional(wrappedValue: visible)
+        self._span = LossyOptional(wrappedValue: span)
+        self._key = LossyOptional(wrappedValue: key)
+        self._src = LossyDefault(wrappedValue: src)
+        self._alt = DefaultEmpty(wrappedValue: alt)
+        self._caption = LossyOptional(wrappedValue: caption)
+        self._aspect = LossyOptional(wrappedValue: aspect)
+        self._fit = LossyOptional(wrappedValue: fit)
+        self._noZoom = LossyOptional(wrappedValue: noZoom)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -10877,37 +6552,24 @@ public nonisolated struct ExtensionImageComponent: Codable, Hashable, Sendable {
         case fit
         case noZoom = "no_zoom"
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.visible = try? c.decodeIfPresent(ExtensionBindableBoolean.self, forKey: .visible)
-        self.span = try? c.decodeIfPresent(ExtensionComponentSpan.self, forKey: .span)
-        self.key = try? c.decodeIfPresent(String.self, forKey: .key)
-        self.src = (try? c.decodeIfPresent(ExtensionImageSource.self, forKey: .src)) ?? ExtensionImageSource()
-        self.alt = (try? c.decodeIfPresent(String.self, forKey: .alt)) ?? ""
-        self.caption = try? c.decodeIfPresent(String.self, forKey: .caption)
-        self.aspect = try? c.decodeIfPresent(String.self, forKey: .aspect)
-        self.fit = try? c.decodeIfPresent(String.self, forKey: .fit)
-        self.noZoom = try? c.decodeIfPresent(Bool.self, forKey: .noZoom)
-    }
 }
 
 /// Tiles in columns that fit the width: two on a phone, more on wider screens, at most max_columns (4 when absent).
 /// Each tile counts as a component of the page. An older app gets a row per tile.
-public nonisolated struct ExtensionGridComponent: Codable, Hashable, Sendable {
+public struct ExtensionGridComponent: Codable, Hashable, Sendable {
     /// Whether to show this item. Defaults to true. A binding can read the local view model.
-    public var visible: ExtensionBindableBoolean?
-    public var span: ExtensionComponentSpan?
-    public var key: String?
-    public var tiles: [ExtensionTile]
-    public var maxColumns: Int?
+    @LossyOptional public var visible: ExtensionBindableBoolean?
+    @LossyOptional public var span: ExtensionComponentSpan?
+    @LossyOptional public var key: String?
+    @DefaultEmpty public var tiles: [ExtensionTile]
+    @LossyOptional public var maxColumns: Int?
 
     public init(visible: ExtensionBindableBoolean? = nil, span: ExtensionComponentSpan? = nil, key: String? = nil, tiles: [ExtensionTile] = [], maxColumns: Int? = nil) {
-        self.visible = visible
-        self.span = span
-        self.key = key
-        self.tiles = tiles
-        self.maxColumns = maxColumns
+        self._visible = LossyOptional(wrappedValue: visible)
+        self._span = LossyOptional(wrappedValue: span)
+        self._key = LossyOptional(wrappedValue: key)
+        self._tiles = DefaultEmpty(wrappedValue: tiles)
+        self._maxColumns = LossyOptional(wrappedValue: maxColumns)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -10917,54 +6579,26 @@ public nonisolated struct ExtensionGridComponent: Codable, Hashable, Sendable {
         case tiles
         case maxColumns = "max_columns"
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.visible = try? c.decodeIfPresent(ExtensionBindableBoolean.self, forKey: .visible)
-        self.span = try? c.decodeIfPresent(ExtensionComponentSpan.self, forKey: .span)
-        self.key = try? c.decodeIfPresent(String.self, forKey: .key)
-        self.tiles = (try? c.decodeIfPresent([ExtensionTile].self, forKey: .tiles)) ?? []
-        self.maxColumns = try? c.decodeIfPresent(Int.self, forKey: .maxColumns)
-    }
 }
 
 /// Tiles in one line that scrolls sideways: cameras, rooms, a watchlist. Each tile counts as a component of the page.
 /// An older app gets a text (the title) and a row per tile.
-public nonisolated struct ExtensionCarouselComponent: Codable, Hashable, Sendable {
+public struct ExtensionCarouselComponent: Codable, Hashable, Sendable {
     /// Whether to show this item. Defaults to true. A binding can read the local view model.
-    public var visible: ExtensionBindableBoolean?
-    public var span: ExtensionComponentSpan?
-    public var key: String?
-    public var title: String?
-    public var tiles: [ExtensionTile]
-    public var width: String?
+    @LossyOptional public var visible: ExtensionBindableBoolean?
+    @LossyOptional public var span: ExtensionComponentSpan?
+    @LossyOptional public var key: String?
+    @LossyOptional public var title: String?
+    @DefaultEmpty public var tiles: [ExtensionTile]
+    @LossyOptional public var width: String?
 
     public init(visible: ExtensionBindableBoolean? = nil, span: ExtensionComponentSpan? = nil, key: String? = nil, title: String? = nil, tiles: [ExtensionTile] = [], width: String? = nil) {
-        self.visible = visible
-        self.span = span
-        self.key = key
-        self.title = title
-        self.tiles = tiles
-        self.width = width
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case visible
-        case span
-        case key
-        case title
-        case tiles
-        case width
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.visible = try? c.decodeIfPresent(ExtensionBindableBoolean.self, forKey: .visible)
-        self.span = try? c.decodeIfPresent(ExtensionComponentSpan.self, forKey: .span)
-        self.key = try? c.decodeIfPresent(String.self, forKey: .key)
-        self.title = try? c.decodeIfPresent(String.self, forKey: .title)
-        self.tiles = (try? c.decodeIfPresent([ExtensionTile].self, forKey: .tiles)) ?? []
-        self.width = try? c.decodeIfPresent(String.self, forKey: .width)
+        self._visible = LossyOptional(wrappedValue: visible)
+        self._span = LossyOptional(wrappedValue: span)
+        self._key = LossyOptional(wrappedValue: key)
+        self._title = LossyOptional(wrappedValue: title)
+        self._tiles = DefaultEmpty(wrappedValue: tiles)
+        self._width = LossyOptional(wrappedValue: width)
     }
 }
 
@@ -10975,108 +6609,81 @@ public nonisolated struct ExtensionCarouselComponent: Codable, Hashable, Sendabl
 /// Each node counts as a component of the page. The hub refuses ids that repeat, an edge naming an unknown node or
 /// itself, a repeated edge, a cycle, a second parent in a tree, and selected or folded naming an unknown node. In a
 /// card it is a still preview that opens full screen. An older app gets a row per node in reading order, indented.
-public nonisolated struct ExtensionGraphComponent: Codable, Hashable, Sendable {
+public struct ExtensionGraphComponent: Codable, Hashable, Sendable {
     /// Whether to show this item. Defaults to true. A binding can read the local view model.
-    public var visible: ExtensionBindableBoolean?
-    public var span: ExtensionComponentSpan?
+    @LossyOptional public var visible: ExtensionBindableBoolean?
+    @LossyOptional public var span: ExtensionComponentSpan?
     /// Keeps the person's pan, zoom and folding across redraws of the page.
-    public var key: String?
-    public var nodes: [ExtensionGraphNode]
-    public var edges: [ExtensionGraphEdge]?
+    @LossyOptional public var key: String?
+    @DefaultEmpty public var nodes: [ExtensionGraphNode]
+    @LossyOptional public var edges: [ExtensionGraphEdge]?
     /// An ordered walkthrough that highlights nodes and edges already in the graph.
-    public var steps: [ExtensionGraphStep]?
-    public var layout: String?
-    public var direction: String?
+    @LossyOptional public var steps: [ExtensionGraphStep]?
+    @LossyOptional public var layout: String?
+    @LossyOptional public var direction: String?
     /// A node's id: drawn as selected, and the canvas opens centred on it.
-    public var selected: String?
+    @LossyOptional public var selected: String?
     /// Ids of nodes whose children start folded. Once the person folds or unfolds one, the app keeps their choice for
     /// this key.
-    public var folded: [String]?
+    @LossyOptional public var folded: [String]?
 
     public init(visible: ExtensionBindableBoolean? = nil, span: ExtensionComponentSpan? = nil, key: String? = nil, nodes: [ExtensionGraphNode] = [], edges: [ExtensionGraphEdge]? = nil, steps: [ExtensionGraphStep]? = nil, layout: String? = nil, direction: String? = nil, selected: String? = nil, folded: [String]? = nil) {
-        self.visible = visible
-        self.span = span
-        self.key = key
-        self.nodes = nodes
-        self.edges = edges
-        self.steps = steps
-        self.layout = layout
-        self.direction = direction
-        self.selected = selected
-        self.folded = folded
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case visible
-        case span
-        case key
-        case nodes
-        case edges
-        case steps
-        case layout
-        case direction
-        case selected
-        case folded
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.visible = try? c.decodeIfPresent(ExtensionBindableBoolean.self, forKey: .visible)
-        self.span = try? c.decodeIfPresent(ExtensionComponentSpan.self, forKey: .span)
-        self.key = try? c.decodeIfPresent(String.self, forKey: .key)
-        self.nodes = (try? c.decodeIfPresent([ExtensionGraphNode].self, forKey: .nodes)) ?? []
-        self.edges = try? c.decodeIfPresent([ExtensionGraphEdge].self, forKey: .edges)
-        self.steps = try? c.decodeIfPresent([ExtensionGraphStep].self, forKey: .steps)
-        self.layout = try? c.decodeIfPresent(String.self, forKey: .layout)
-        self.direction = try? c.decodeIfPresent(String.self, forKey: .direction)
-        self.selected = try? c.decodeIfPresent(String.self, forKey: .selected)
-        self.folded = try? c.decodeIfPresent([String].self, forKey: .folded)
+        self._visible = LossyOptional(wrappedValue: visible)
+        self._span = LossyOptional(wrappedValue: span)
+        self._key = LossyOptional(wrappedValue: key)
+        self._nodes = DefaultEmpty(wrappedValue: nodes)
+        self._edges = LossyOptional(wrappedValue: edges)
+        self._steps = LossyOptional(wrappedValue: steps)
+        self._layout = LossyOptional(wrappedValue: layout)
+        self._direction = LossyOptional(wrappedValue: direction)
+        self._selected = LossyOptional(wrappedValue: selected)
+        self._folded = LossyOptional(wrappedValue: folded)
     }
 }
 
 /// One node of a graph (UI version 10): a box with a title, a state line, a badge, an icon and a progress bar, in
 /// tone's role color or color's named color (never both), with optional timing and inspector details.
-public nonisolated struct ExtensionGraphNode: Codable, Hashable, Sendable {
-    public var id: String
-    public var title: String
-    public var subtitle: String?
-    public var badge: ExtensionBadge?
-    public var tone: String?
-    public var color: String?
-    public var icon: String?
+public struct ExtensionGraphNode: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
+    @DefaultEmpty public var title: String
+    @LossyOptional public var subtitle: String?
+    @LossyOptional public var badge: ExtensionBadge?
+    @LossyOptional public var tone: String?
+    @LossyOptional public var color: String?
+    @LossyOptional public var icon: String?
     /// A thin bar along the node's foot, 0 to 1.
-    public var progress: Double?
+    @LossyOptional public var progress: Double?
     /// Nodes with the same parents and the same group sit next to each other inside one frame titled with it (the
     /// same task tried several ways).
-    public var group: String?
-    public var action: ExtensionAction?
+    @LossyOptional public var group: String?
+    @LossyOptional public var action: ExtensionAction?
     /// Unix timestamp in seconds when this node started.
-    public var startedAt: Double?
+    @LossyOptional public var startedAt: Double?
     /// Unix timestamp in seconds when this node ended; omitted while still running.
-    public var endedAt: Double?
+    @LossyOptional public var endedAt: Double?
     /// Short label/value readings shown in the node inspector.
-    public var facts: [ExtensionFact]?
+    @LossyOptional public var facts: [ExtensionFact]?
     /// Plain-text summary, verifier feedback or error shown in the node inspector.
-    public var detail: String?
+    @LossyOptional public var detail: String?
     /// HTTPS links shown in the node inspector (for example work and verifier sessions across attempts).
-    public var links: [ExtensionGraphNodeLink]?
+    @LossyOptional public var links: [ExtensionGraphNodeLink]?
 
     public init(id: String = "", title: String = "", subtitle: String? = nil, badge: ExtensionBadge? = nil, tone: String? = nil, color: String? = nil, icon: String? = nil, progress: Double? = nil, group: String? = nil, action: ExtensionAction? = nil, startedAt: Double? = nil, endedAt: Double? = nil, facts: [ExtensionFact]? = nil, detail: String? = nil, links: [ExtensionGraphNodeLink]? = nil) {
-        self.id = id
-        self.title = title
-        self.subtitle = subtitle
-        self.badge = badge
-        self.tone = tone
-        self.color = color
-        self.icon = icon
-        self.progress = progress
-        self.group = group
-        self.action = action
-        self.startedAt = startedAt
-        self.endedAt = endedAt
-        self.facts = facts
-        self.detail = detail
-        self.links = links
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._title = DefaultEmpty(wrappedValue: title)
+        self._subtitle = LossyOptional(wrappedValue: subtitle)
+        self._badge = LossyOptional(wrappedValue: badge)
+        self._tone = LossyOptional(wrappedValue: tone)
+        self._color = LossyOptional(wrappedValue: color)
+        self._icon = LossyOptional(wrappedValue: icon)
+        self._progress = LossyOptional(wrappedValue: progress)
+        self._group = LossyOptional(wrappedValue: group)
+        self._action = LossyOptional(wrappedValue: action)
+        self._startedAt = LossyOptional(wrappedValue: startedAt)
+        self._endedAt = LossyOptional(wrappedValue: endedAt)
+        self._facts = LossyOptional(wrappedValue: facts)
+        self._detail = LossyOptional(wrappedValue: detail)
+        self._links = LossyOptional(wrappedValue: links)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -11096,126 +6703,55 @@ public nonisolated struct ExtensionGraphNode: Codable, Hashable, Sendable {
         case detail
         case links
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
-        self.subtitle = try? c.decodeIfPresent(String.self, forKey: .subtitle)
-        self.badge = try? c.decodeIfPresent(ExtensionBadge.self, forKey: .badge)
-        self.tone = try? c.decodeIfPresent(String.self, forKey: .tone)
-        self.color = try? c.decodeIfPresent(String.self, forKey: .color)
-        self.icon = try? c.decodeIfPresent(String.self, forKey: .icon)
-        self.progress = try? c.decodeIfPresent(Double.self, forKey: .progress)
-        self.group = try? c.decodeIfPresent(String.self, forKey: .group)
-        self.action = try? c.decodeIfPresent(ExtensionAction.self, forKey: .action)
-        self.startedAt = try? c.decodeIfPresent(Double.self, forKey: .startedAt)
-        self.endedAt = try? c.decodeIfPresent(Double.self, forKey: .endedAt)
-        self.facts = try? c.decodeIfPresent([ExtensionFact].self, forKey: .facts)
-        self.detail = try? c.decodeIfPresent(String.self, forKey: .detail)
-        self.links = try? c.decodeIfPresent([ExtensionGraphNodeLink].self, forKey: .links)
-    }
 }
 
 /// An https link shown in a graph node's inspector (UI version 10).
-public nonisolated struct ExtensionGraphNodeLink: Codable, Hashable, Sendable {
-    public var title: String
-    public var url: String
+public struct ExtensionGraphNodeLink: Codable, Hashable, Sendable {
+    @DefaultEmpty public var title: String
+    @DefaultEmpty public var url: String
 
     public init(title: String = "", url: String = "") {
-        self.title = title
-        self.url = url
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case title
-        case url
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
-        self.url = (try? c.decodeIfPresent(String.self, forKey: .url)) ?? ""
+        self._title = DefaultEmpty(wrappedValue: title)
+        self._url = DefaultEmpty(wrappedValue: url)
     }
 }
 
 /// An edge from one node to another (UI version 10): from is the parent, to the child.
-public nonisolated struct ExtensionGraphEdge: Codable, Hashable, Sendable {
-    public var from: String
-    public var to: String
-    public var label: String?
-    public var tone: String?
+public struct ExtensionGraphEdge: Codable, Hashable, Sendable {
+    @DefaultEmpty public var from: String
+    @DefaultEmpty public var to: String
+    @LossyOptional public var label: String?
+    @LossyOptional public var tone: String?
 
     public init(from: String = "", to: String = "", label: String? = nil, tone: String? = nil) {
-        self.from = from
-        self.to = to
-        self.label = label
-        self.tone = tone
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case from
-        case to
-        case label
-        case tone
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.from = (try? c.decodeIfPresent(String.self, forKey: .from)) ?? ""
-        self.to = (try? c.decodeIfPresent(String.self, forKey: .to)) ?? ""
-        self.label = try? c.decodeIfPresent(String.self, forKey: .label)
-        self.tone = try? c.decodeIfPresent(String.self, forKey: .tone)
+        self._from = DefaultEmpty(wrappedValue: from)
+        self._to = DefaultEmpty(wrappedValue: to)
+        self._label = LossyOptional(wrappedValue: label)
+        self._tone = LossyOptional(wrappedValue: tone)
     }
 }
 
-public nonisolated struct ExtensionGraphStepEdge: Codable, Hashable, Sendable {
-    public var from: String
-    public var to: String
+public struct ExtensionGraphStepEdge: Codable, Hashable, Sendable {
+    @DefaultEmpty public var from: String
+    @DefaultEmpty public var to: String
 
     public init(from: String = "", to: String = "") {
-        self.from = from
-        self.to = to
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case from
-        case to
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.from = (try? c.decodeIfPresent(String.self, forKey: .from)) ?? ""
-        self.to = (try? c.decodeIfPresent(String.self, forKey: .to)) ?? ""
+        self._from = DefaultEmpty(wrappedValue: from)
+        self._to = DefaultEmpty(wrappedValue: to)
     }
 }
 
-public nonisolated struct ExtensionGraphStep: Codable, Hashable, Sendable {
-    public var title: String
-    public var detail: String?
-    public var nodes: [String]?
-    public var edges: [ExtensionGraphStepEdge]?
+public struct ExtensionGraphStep: Codable, Hashable, Sendable {
+    @DefaultEmpty public var title: String
+    @LossyOptional public var detail: String?
+    @LossyOptional public var nodes: [String]?
+    @LossyOptional public var edges: [ExtensionGraphStepEdge]?
 
     public init(title: String = "", detail: String? = nil, nodes: [String]? = nil, edges: [ExtensionGraphStepEdge]? = nil) {
-        self.title = title
-        self.detail = detail
-        self.nodes = nodes
-        self.edges = edges
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case title
-        case detail
-        case nodes
-        case edges
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
-        self.detail = try? c.decodeIfPresent(String.self, forKey: .detail)
-        self.nodes = try? c.decodeIfPresent([String].self, forKey: .nodes)
-        self.edges = try? c.decodeIfPresent([ExtensionGraphStepEdge].self, forKey: .edges)
+        self._title = DefaultEmpty(wrappedValue: title)
+        self._detail = LossyOptional(wrappedValue: detail)
+        self._nodes = LossyOptional(wrappedValue: nodes)
+        self._edges = LossyOptional(wrappedValue: edges)
     }
 }
 
@@ -11242,92 +6778,52 @@ public nonisolated enum ExtensionGraphDirection {
 /// [x, y] with x east and y north, heights up from the floor; angles in degrees counter-clockwise from +x seen from
 /// above. Each pin counts as a component of the page; a view has at most one scene. In a card it is a still preview
 /// that opens full screen. An older app gets the poster as an image, or without one a row per pin.
-public nonisolated struct ExtensionSceneComponent: Codable, Hashable, Sendable {
+public struct ExtensionSceneComponent: Codable, Hashable, Sendable {
     /// Whether to show this item. Defaults to true. A binding can read the local view model.
-    public var visible: ExtensionBindableBoolean?
-    public var span: ExtensionComponentSpan?
+    @LossyOptional public var visible: ExtensionBindableBoolean?
+    @LossyOptional public var span: ExtensionComponentSpan?
     /// Keeps the person's camera across redraws of the page.
-    public var key: String?
+    @LossyOptional public var key: String?
     /// What the model shows, in a sentence: read out first, and shown when it cannot be drawn.
-    public var alt: String
-    public var caption: String?
+    @DefaultEmpty public var alt: String
+    @LossyOptional public var caption: String?
     /// A picture of the model for an older app (an image in its place) and for share as image. Without it an older
     /// app gets a row per pin.
-    public var poster: ExtensionImageSource?
-    public var camera: ExtensionSceneCamera?
-    public var shapes: [ExtensionSceneShape]
-    public var labels: [ExtensionSceneLabel]?
-    public var pins: [ExtensionScenePin]?
+    @LossyOptional public var poster: ExtensionImageSource?
+    @LossyOptional public var camera: ExtensionSceneCamera?
+    @DefaultEmpty public var shapes: [ExtensionSceneShape]
+    @LossyOptional public var labels: [ExtensionSceneLabel]?
+    @LossyOptional public var pins: [ExtensionScenePin]?
 
     public init(visible: ExtensionBindableBoolean? = nil, span: ExtensionComponentSpan? = nil, key: String? = nil, alt: String = "", caption: String? = nil, poster: ExtensionImageSource? = nil, camera: ExtensionSceneCamera? = nil, shapes: [ExtensionSceneShape] = [], labels: [ExtensionSceneLabel]? = nil, pins: [ExtensionScenePin]? = nil) {
-        self.visible = visible
-        self.span = span
-        self.key = key
-        self.alt = alt
-        self.caption = caption
-        self.poster = poster
-        self.camera = camera
-        self.shapes = shapes
-        self.labels = labels
-        self.pins = pins
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case visible
-        case span
-        case key
-        case alt
-        case caption
-        case poster
-        case camera
-        case shapes
-        case labels
-        case pins
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.visible = try? c.decodeIfPresent(ExtensionBindableBoolean.self, forKey: .visible)
-        self.span = try? c.decodeIfPresent(ExtensionComponentSpan.self, forKey: .span)
-        self.key = try? c.decodeIfPresent(String.self, forKey: .key)
-        self.alt = (try? c.decodeIfPresent(String.self, forKey: .alt)) ?? ""
-        self.caption = try? c.decodeIfPresent(String.self, forKey: .caption)
-        self.poster = try? c.decodeIfPresent(ExtensionImageSource.self, forKey: .poster)
-        self.camera = try? c.decodeIfPresent(ExtensionSceneCamera.self, forKey: .camera)
-        self.shapes = (try? c.decodeIfPresent([ExtensionSceneShape].self, forKey: .shapes)) ?? []
-        self.labels = try? c.decodeIfPresent([ExtensionSceneLabel].self, forKey: .labels)
-        self.pins = try? c.decodeIfPresent([ExtensionScenePin].self, forKey: .pins)
+        self._visible = LossyOptional(wrappedValue: visible)
+        self._span = LossyOptional(wrappedValue: span)
+        self._key = LossyOptional(wrappedValue: key)
+        self._alt = DefaultEmpty(wrappedValue: alt)
+        self._caption = LossyOptional(wrappedValue: caption)
+        self._poster = LossyOptional(wrappedValue: poster)
+        self._camera = LossyOptional(wrappedValue: camera)
+        self._shapes = DefaultEmpty(wrappedValue: shapes)
+        self._labels = LossyOptional(wrappedValue: labels)
+        self._pins = LossyOptional(wrappedValue: pins)
     }
 }
 
 /// Where the model is first seen from (UI version 11), orthographic, around the centre of the shapes' bounding box.
 /// Each field has its default when absent.
-public nonisolated struct ExtensionSceneCamera: Codable, Hashable, Sendable {
+public struct ExtensionSceneCamera: Codable, Hashable, Sendable {
     /// The camera's direction from the centre, in degrees counter-clockwise from +x (east): 225 (the default) stands
     /// south-west, looking north-east.
-    public var yaw: Double?
+    @LossyOptional public var yaw: Double?
     /// Degrees above the floor plane: 35 by default, 90 straight down.
-    public var pitch: Double?
+    @LossyOptional public var pitch: Double?
     /// 1 (the default) fits the shapes' bounding box in the view; 2 draws it twice as large.
-    public var zoom: Double?
+    @LossyOptional public var zoom: Double?
 
     public init(yaw: Double? = nil, pitch: Double? = nil, zoom: Double? = nil) {
-        self.yaw = yaw
-        self.pitch = pitch
-        self.zoom = zoom
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case yaw
-        case pitch
-        case zoom
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.yaw = try? c.decodeIfPresent(Double.self, forKey: .yaw)
-        self.pitch = try? c.decodeIfPresent(Double.self, forKey: .pitch)
-        self.zoom = try? c.decodeIfPresent(Double.self, forKey: .zoom)
+        self._yaw = LossyOptional(wrappedValue: yaw)
+        self._pitch = LossyOptional(wrappedValue: pitch)
+        self._zoom = LossyOptional(wrappedValue: zoom)
     }
 }
 
@@ -11469,126 +6965,65 @@ public nonisolated enum ExtensionSceneShape: Codable, Hashable, Sendable {
 /// is a wall, for an app's cutaway (#13036): the outer walls between the camera and the rooms are drawn low (a wall
 /// with a floor on the camera's side, between two rooms, keeps its height), what stands in one is cut to that height,
 /// and what stands tall in front of one is drawn see-through; an app without a cutaway draws it as any box.
-public nonisolated struct ExtensionSceneBox: Codable, Hashable, Sendable {
-    public var center: [Double]
-    public var size: [Double]
-    public var yaw: Double?
-    public var round: Double?
-    public var bottom: Double
-    public var top: Double
-    public var color: String?
-    public var material: String?
-    public var wall: Bool?
+public struct ExtensionSceneBox: Codable, Hashable, Sendable {
+    @DefaultEmpty public var center: [Double]
+    @DefaultEmpty public var size: [Double]
+    @LossyOptional public var yaw: Double?
+    @LossyOptional public var round: Double?
+    @LossyDefault public var bottom: Double
+    @LossyDefault public var top: Double
+    @LossyOptional public var color: String?
+    @LossyOptional public var material: String?
+    @LossyOptional public var wall: Bool?
 
     public init(center: [Double] = [], size: [Double] = [], yaw: Double? = nil, round: Double? = nil, bottom: Double = 0, top: Double = 0, color: String? = nil, material: String? = nil, wall: Bool? = nil) {
-        self.center = center
-        self.size = size
-        self.yaw = yaw
-        self.round = round
-        self.bottom = bottom
-        self.top = top
-        self.color = color
-        self.material = material
-        self.wall = wall
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case center
-        case size
-        case yaw
-        case round
-        case bottom
-        case top
-        case color
-        case material
-        case wall
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.center = (try? c.decodeIfPresent([Double].self, forKey: .center)) ?? []
-        self.size = (try? c.decodeIfPresent([Double].self, forKey: .size)) ?? []
-        self.yaw = try? c.decodeIfPresent(Double.self, forKey: .yaw)
-        self.round = try? c.decodeIfPresent(Double.self, forKey: .round)
-        self.bottom = (try? c.decodeIfPresent(Double.self, forKey: .bottom)) ?? 0
-        self.top = (try? c.decodeIfPresent(Double.self, forKey: .top)) ?? 0
-        self.color = try? c.decodeIfPresent(String.self, forKey: .color)
-        self.material = try? c.decodeIfPresent(String.self, forKey: .material)
-        self.wall = try? c.decodeIfPresent(Bool.self, forKey: .wall)
+        self._center = DefaultEmpty(wrappedValue: center)
+        self._size = DefaultEmpty(wrappedValue: size)
+        self._yaw = LossyOptional(wrappedValue: yaw)
+        self._round = LossyOptional(wrappedValue: round)
+        self._bottom = LossyDefault(wrappedValue: bottom)
+        self._top = LossyDefault(wrappedValue: top)
+        self._color = LossyOptional(wrappedValue: color)
+        self._material = LossyOptional(wrappedValue: material)
+        self._wall = LossyOptional(wrappedValue: wall)
     }
 }
 
 /// An upright cylinder (UI version 11): a round table's top, a stool, a lamp's stem.
-public nonisolated struct ExtensionSceneCylinder: Codable, Hashable, Sendable {
-    public var center: [Double]
-    public var radius: Double
-    public var bottom: Double
-    public var top: Double
-    public var color: String?
-    public var material: String?
+public struct ExtensionSceneCylinder: Codable, Hashable, Sendable {
+    @DefaultEmpty public var center: [Double]
+    @LossyDefault public var radius: Double
+    @LossyDefault public var bottom: Double
+    @LossyDefault public var top: Double
+    @LossyOptional public var color: String?
+    @LossyOptional public var material: String?
 
     public init(center: [Double] = [], radius: Double = 0, bottom: Double = 0, top: Double = 0, color: String? = nil, material: String? = nil) {
-        self.center = center
-        self.radius = radius
-        self.bottom = bottom
-        self.top = top
-        self.color = color
-        self.material = material
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case center
-        case radius
-        case bottom
-        case top
-        case color
-        case material
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.center = (try? c.decodeIfPresent([Double].self, forKey: .center)) ?? []
-        self.radius = (try? c.decodeIfPresent(Double.self, forKey: .radius)) ?? 0
-        self.bottom = (try? c.decodeIfPresent(Double.self, forKey: .bottom)) ?? 0
-        self.top = (try? c.decodeIfPresent(Double.self, forKey: .top)) ?? 0
-        self.color = try? c.decodeIfPresent(String.self, forKey: .color)
-        self.material = try? c.decodeIfPresent(String.self, forKey: .material)
+        self._center = DefaultEmpty(wrappedValue: center)
+        self._radius = LossyDefault(wrappedValue: radius)
+        self._bottom = LossyDefault(wrappedValue: bottom)
+        self._top = LossyDefault(wrappedValue: top)
+        self._color = LossyOptional(wrappedValue: color)
+        self._material = LossyOptional(wrappedValue: material)
     }
 }
 
 /// A floor plan's polygon raised from bottom to top (UI version 11): a room's floor, an L-shaped counter. The hub
 /// refuses a polygon that is not simple: a point twice, an edge shorter than 0.005, an edge folding back, edges that
 /// touch, an area under 0.0001.
-public nonisolated struct ExtensionScenePrism: Codable, Hashable, Sendable {
-    public var points: [[Double]]
-    public var bottom: Double
-    public var top: Double
-    public var color: String?
-    public var material: String?
+public struct ExtensionScenePrism: Codable, Hashable, Sendable {
+    @DefaultEmpty public var points: [[Double]]
+    @LossyDefault public var bottom: Double
+    @LossyDefault public var top: Double
+    @LossyOptional public var color: String?
+    @LossyOptional public var material: String?
 
     public init(points: [[Double]] = [], bottom: Double = 0, top: Double = 0, color: String? = nil, material: String? = nil) {
-        self.points = points
-        self.bottom = bottom
-        self.top = top
-        self.color = color
-        self.material = material
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case points
-        case bottom
-        case top
-        case color
-        case material
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.points = (try? c.decodeIfPresent([[Double]].self, forKey: .points)) ?? []
-        self.bottom = (try? c.decodeIfPresent(Double.self, forKey: .bottom)) ?? 0
-        self.top = (try? c.decodeIfPresent(Double.self, forKey: .top)) ?? 0
-        self.color = try? c.decodeIfPresent(String.self, forKey: .color)
-        self.material = try? c.decodeIfPresent(String.self, forKey: .material)
+        self._points = DefaultEmpty(wrappedValue: points)
+        self._bottom = LossyDefault(wrappedValue: bottom)
+        self._top = LossyDefault(wrappedValue: top)
+        self._color = LossyOptional(wrappedValue: color)
+        self._material = LossyOptional(wrappedValue: material)
     }
 }
 
@@ -11606,28 +7041,15 @@ public nonisolated enum ExtensionSceneMaterial {
 
 /// A quiet name on the floor (UI version 11): a room's. Not tappable and not a component of the page; read out after
 /// alt.
-public nonisolated struct ExtensionSceneLabel: Codable, Hashable, Sendable {
-    public var text: String
-    public var at: [Double]
-    public var height: Double?
+public struct ExtensionSceneLabel: Codable, Hashable, Sendable {
+    @DefaultEmpty public var text: String
+    @DefaultEmpty public var at: [Double]
+    @LossyOptional public var height: Double?
 
     public init(text: String = "", at: [Double] = [], height: Double? = nil) {
-        self.text = text
-        self.at = at
-        self.height = height
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case text
-        case at
-        case height
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
-        self.at = (try? c.decodeIfPresent([Double].self, forKey: .at)) ?? []
-        self.height = try? c.decodeIfPresent(Double.self, forKey: .height)
+        self._text = DefaultEmpty(wrappedValue: text)
+        self._at = DefaultEmpty(wrappedValue: at)
+        self._height = LossyOptional(wrappedValue: height)
     }
 }
 
@@ -11635,81 +7057,43 @@ public nonisolated struct ExtensionSceneLabel: Codable, Hashable, Sendable {
 /// color's named color (never both); with light on, the model lights up around it. Tapping it does its action, as a
 /// tile's. state is required when a tone other than neutral, a color or a light that is on says something, so it
 /// never rides on color or light alone. A scene has at most 16 pins with a light on.
-public nonisolated struct ExtensionScenePin: Codable, Hashable, Sendable {
-    public var id: String
-    public var at: [Double]
+public struct ExtensionScenePin: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
+    @DefaultEmpty public var at: [Double]
     /// Metres above the floor: a ceiling lamp's 2.4, an AC's 2.2. 0 when absent.
-    public var height: Double?
-    public var label: String
+    @LossyOptional public var height: Double?
+    @DefaultEmpty public var label: String
     /// In plain words: On, Off, 26 °C.
-    public var state: String?
-    public var icon: String?
-    public var tone: String?
-    public var color: String?
-    public var light: ExtensionSceneLight?
-    public var action: ExtensionAction?
+    @LossyOptional public var state: String?
+    @LossyOptional public var icon: String?
+    @LossyOptional public var tone: String?
+    @LossyOptional public var color: String?
+    @LossyOptional public var light: ExtensionSceneLight?
+    @LossyOptional public var action: ExtensionAction?
 
     public init(id: String = "", at: [Double] = [], height: Double? = nil, label: String = "", state: String? = nil, icon: String? = nil, tone: String? = nil, color: String? = nil, light: ExtensionSceneLight? = nil, action: ExtensionAction? = nil) {
-        self.id = id
-        self.at = at
-        self.height = height
-        self.label = label
-        self.state = state
-        self.icon = icon
-        self.tone = tone
-        self.color = color
-        self.light = light
-        self.action = action
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case at
-        case height
-        case label
-        case state
-        case icon
-        case tone
-        case color
-        case light
-        case action
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.at = (try? c.decodeIfPresent([Double].self, forKey: .at)) ?? []
-        self.height = try? c.decodeIfPresent(Double.self, forKey: .height)
-        self.label = (try? c.decodeIfPresent(String.self, forKey: .label)) ?? ""
-        self.state = try? c.decodeIfPresent(String.self, forKey: .state)
-        self.icon = try? c.decodeIfPresent(String.self, forKey: .icon)
-        self.tone = try? c.decodeIfPresent(String.self, forKey: .tone)
-        self.color = try? c.decodeIfPresent(String.self, forKey: .color)
-        self.light = try? c.decodeIfPresent(ExtensionSceneLight.self, forKey: .light)
-        self.action = try? c.decodeIfPresent(ExtensionAction.self, forKey: .action)
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._at = DefaultEmpty(wrappedValue: at)
+        self._height = LossyOptional(wrappedValue: height)
+        self._label = DefaultEmpty(wrappedValue: label)
+        self._state = LossyOptional(wrappedValue: state)
+        self._icon = LossyOptional(wrappedValue: icon)
+        self._tone = LossyOptional(wrappedValue: tone)
+        self._color = LossyOptional(wrappedValue: color)
+        self._light = LossyOptional(wrappedValue: light)
+        self._action = LossyOptional(wrappedValue: action)
     }
 }
 
 /// A lamp's light (UI version 11): when on, the model is lit around the pin, warm or cool. Off (the default) adds no
 /// light.
-public nonisolated struct ExtensionSceneLight: Codable, Hashable, Sendable {
-    public var on: Bool?
-    public var warmth: String?
+public struct ExtensionSceneLight: Codable, Hashable, Sendable {
+    @LossyOptional public var on: Bool?
+    @LossyOptional public var warmth: String?
 
     public init(on: Bool? = nil, warmth: String? = nil) {
-        self.on = on
-        self.warmth = warmth
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case on
-        case warmth
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.on = try? c.decodeIfPresent(Bool.self, forKey: .on)
-        self.warmth = try? c.decodeIfPresent(String.self, forKey: .warmth)
+        self._on = LossyOptional(wrappedValue: on)
+        self._warmth = LossyOptional(wrappedValue: warmth)
     }
 }
 
@@ -11724,41 +7108,41 @@ public nonisolated enum ExtensionSceneWarmth {
 /// distance/duration metadata and external https map links. Drawn as a snapshot preview in cards and inline tool
 /// views; tapping opens an interactive sheet unless static is true. An older app gets the caption, route summaries,
 /// marker rows and links.
-public nonisolated struct ExtensionMapComponent: Codable, Hashable, Sendable {
+public struct ExtensionMapComponent: Codable, Hashable, Sendable {
     /// Whether to show this item. Defaults to true. A binding can read the local view model.
-    public var visible: ExtensionBindableBoolean?
-    public var span: ExtensionComponentSpan?
+    @LossyOptional public var visible: ExtensionBindableBoolean?
+    @LossyOptional public var span: ExtensionComponentSpan?
     /// Keeps camera state across redraws of the page.
-    public var key: String?
-    public var title: String?
+    @LossyOptional public var key: String?
+    @LossyOptional public var title: String?
     /// Read out by screen readers and shown as fallback text when the map cannot be drawn.
-    public var alt: String
-    public var caption: String?
-    public var aspect: String?
-    public var viewport: ExtensionMapViewport?
-    public var markers: [ExtensionMapMarker]?
-    public var routes: [ExtensionMapRoute]?
-    public var links: [ExtensionMapLink]?
+    @DefaultEmpty public var alt: String
+    @LossyOptional public var caption: String?
+    @LossyOptional public var aspect: String?
+    @LossyOptional public var viewport: ExtensionMapViewport?
+    @LossyOptional public var markers: [ExtensionMapMarker]?
+    @LossyOptional public var routes: [ExtensionMapRoute]?
+    @LossyOptional public var links: [ExtensionMapLink]?
     /// When true, stays a non-interactive snapshot and does not open an interactive sheet.
-    public var `static`: Bool?
+    @LossyOptional public var `static`: Bool?
     /// When true (or when multiple routes/stops exist without a compact override), shows a companion route/stop list
     /// beneath the map.
-    public var showList: Bool?
+    @LossyOptional public var showList: Bool?
 
     public init(visible: ExtensionBindableBoolean? = nil, span: ExtensionComponentSpan? = nil, key: String? = nil, title: String? = nil, alt: String = "", caption: String? = nil, aspect: String? = nil, viewport: ExtensionMapViewport? = nil, markers: [ExtensionMapMarker]? = nil, routes: [ExtensionMapRoute]? = nil, links: [ExtensionMapLink]? = nil, `static`: Bool? = nil, showList: Bool? = nil) {
-        self.visible = visible
-        self.span = span
-        self.key = key
-        self.title = title
-        self.alt = alt
-        self.caption = caption
-        self.aspect = aspect
-        self.viewport = viewport
-        self.markers = markers
-        self.routes = routes
-        self.links = links
-        self.static = `static`
-        self.showList = showList
+        self._visible = LossyOptional(wrappedValue: visible)
+        self._span = LossyOptional(wrappedValue: span)
+        self._key = LossyOptional(wrappedValue: key)
+        self._title = LossyOptional(wrappedValue: title)
+        self._alt = DefaultEmpty(wrappedValue: alt)
+        self._caption = LossyOptional(wrappedValue: caption)
+        self._aspect = LossyOptional(wrappedValue: aspect)
+        self._viewport = LossyOptional(wrappedValue: viewport)
+        self._markers = LossyOptional(wrappedValue: markers)
+        self._routes = LossyOptional(wrappedValue: routes)
+        self._links = LossyOptional(wrappedValue: links)
+        self._static = LossyOptional(wrappedValue: `static`)
+        self._showList = LossyOptional(wrappedValue: showList)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -11775,23 +7159,6 @@ public nonisolated struct ExtensionMapComponent: Codable, Hashable, Sendable {
         case links
         case `static`
         case showList = "show_list"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.visible = try? c.decodeIfPresent(ExtensionBindableBoolean.self, forKey: .visible)
-        self.span = try? c.decodeIfPresent(ExtensionComponentSpan.self, forKey: .span)
-        self.key = try? c.decodeIfPresent(String.self, forKey: .key)
-        self.title = try? c.decodeIfPresent(String.self, forKey: .title)
-        self.alt = (try? c.decodeIfPresent(String.self, forKey: .alt)) ?? ""
-        self.caption = try? c.decodeIfPresent(String.self, forKey: .caption)
-        self.aspect = try? c.decodeIfPresent(String.self, forKey: .aspect)
-        self.viewport = try? c.decodeIfPresent(ExtensionMapViewport.self, forKey: .viewport)
-        self.markers = try? c.decodeIfPresent([ExtensionMapMarker].self, forKey: .markers)
-        self.routes = try? c.decodeIfPresent([ExtensionMapRoute].self, forKey: .routes)
-        self.links = try? c.decodeIfPresent([ExtensionMapLink].self, forKey: .links)
-        self.static = try? c.decodeIfPresent(Bool.self, forKey: .`static`)
-        self.showList = try? c.decodeIfPresent(Bool.self, forKey: .showList)
     }
 }
 
@@ -11815,37 +7182,28 @@ public nonisolated enum ExtensionMapMarkerKind {
 }
 
 /// A geographic point in WGS-84 (UI version 12).
-public nonisolated struct ExtensionMapCoordinate: Codable, Hashable, Sendable {
-    public var lat: Double
-    public var lon: Double
+public struct ExtensionMapCoordinate: Codable, Hashable, Sendable, LossyDefaultValue {
+    @LossyDefault public var lat: Double
+    @LossyDefault public var lon: Double
 
     public init(lat: Double = 0, lon: Double = 0) {
-        self.lat = lat
-        self.lon = lon
+        self._lat = LossyDefault(wrappedValue: lat)
+        self._lon = LossyDefault(wrappedValue: lon)
     }
 
-    enum CodingKeys: String, CodingKey {
-        case lat
-        case lon
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.lat = (try? c.decodeIfPresent(Double.self, forKey: .lat)) ?? 0
-        self.lon = (try? c.decodeIfPresent(Double.self, forKey: .lon)) ?? 0
-    }
+    public static var lossyDefault: Self { Self() }
 }
 
 /// Initial map framing in WGS-84 when not auto-fitted to markers and routes (UI version 12).
-public nonisolated struct ExtensionMapViewport: Codable, Hashable, Sendable {
-    public var center: ExtensionMapCoordinate
-    public var spanLat: Double?
-    public var spanLon: Double?
+public struct ExtensionMapViewport: Codable, Hashable, Sendable {
+    @LossyDefault public var center: ExtensionMapCoordinate
+    @LossyOptional public var spanLat: Double?
+    @LossyOptional public var spanLon: Double?
 
     public init(center: ExtensionMapCoordinate = ExtensionMapCoordinate(), spanLat: Double? = nil, spanLon: Double? = nil) {
-        self.center = center
-        self.spanLat = spanLat
-        self.spanLon = spanLon
+        self._center = LossyDefault(wrappedValue: center)
+        self._spanLat = LossyOptional(wrappedValue: spanLat)
+        self._spanLon = LossyOptional(wrappedValue: spanLon)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -11853,97 +7211,61 @@ public nonisolated struct ExtensionMapViewport: Codable, Hashable, Sendable {
         case spanLat = "span_lat"
         case spanLon = "span_lon"
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.center = (try? c.decodeIfPresent(ExtensionMapCoordinate.self, forKey: .center)) ?? ExtensionMapCoordinate()
-        self.spanLat = try? c.decodeIfPresent(Double.self, forKey: .spanLat)
-        self.spanLon = try? c.decodeIfPresent(Double.self, forKey: .spanLon)
-    }
 }
 
 /// One location pin on a map (UI version 12), in tone's role color or color's named color (never both).
-public nonisolated struct ExtensionMapMarker: Codable, Hashable, Sendable {
-    public var id: String
-    public var lat: Double
-    public var lon: Double
-    public var kind: String?
-    public var label: String
-    public var subtitle: String?
-    public var detail: String?
-    public var icon: String?
-    public var tone: String?
-    public var color: String?
-    public var action: ExtensionAction?
+public struct ExtensionMapMarker: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
+    @LossyDefault public var lat: Double
+    @LossyDefault public var lon: Double
+    @LossyOptional public var kind: String?
+    @DefaultEmpty public var label: String
+    @LossyOptional public var subtitle: String?
+    @LossyOptional public var detail: String?
+    @LossyOptional public var icon: String?
+    @LossyOptional public var tone: String?
+    @LossyOptional public var color: String?
+    @LossyOptional public var action: ExtensionAction?
 
     public init(id: String = "", lat: Double = 0, lon: Double = 0, kind: String? = nil, label: String = "", subtitle: String? = nil, detail: String? = nil, icon: String? = nil, tone: String? = nil, color: String? = nil, action: ExtensionAction? = nil) {
-        self.id = id
-        self.lat = lat
-        self.lon = lon
-        self.kind = kind
-        self.label = label
-        self.subtitle = subtitle
-        self.detail = detail
-        self.icon = icon
-        self.tone = tone
-        self.color = color
-        self.action = action
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case lat
-        case lon
-        case kind
-        case label
-        case subtitle
-        case detail
-        case icon
-        case tone
-        case color
-        case action
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.lat = (try? c.decodeIfPresent(Double.self, forKey: .lat)) ?? 0
-        self.lon = (try? c.decodeIfPresent(Double.self, forKey: .lon)) ?? 0
-        self.kind = try? c.decodeIfPresent(String.self, forKey: .kind)
-        self.label = (try? c.decodeIfPresent(String.self, forKey: .label)) ?? ""
-        self.subtitle = try? c.decodeIfPresent(String.self, forKey: .subtitle)
-        self.detail = try? c.decodeIfPresent(String.self, forKey: .detail)
-        self.icon = try? c.decodeIfPresent(String.self, forKey: .icon)
-        self.tone = try? c.decodeIfPresent(String.self, forKey: .tone)
-        self.color = try? c.decodeIfPresent(String.self, forKey: .color)
-        self.action = try? c.decodeIfPresent(ExtensionAction.self, forKey: .action)
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._lat = LossyDefault(wrappedValue: lat)
+        self._lon = LossyDefault(wrappedValue: lon)
+        self._kind = LossyOptional(wrappedValue: kind)
+        self._label = DefaultEmpty(wrappedValue: label)
+        self._subtitle = LossyOptional(wrappedValue: subtitle)
+        self._detail = LossyOptional(wrappedValue: detail)
+        self._icon = LossyOptional(wrappedValue: icon)
+        self._tone = LossyOptional(wrappedValue: tone)
+        self._color = LossyOptional(wrappedValue: color)
+        self._action = LossyOptional(wrappedValue: action)
     }
 }
 
 /// One route polyline on a map (UI version 12), in WGS-84 coordinates.
-public nonisolated struct ExtensionMapRoute: Codable, Hashable, Sendable {
-    public var id: String
-    public var label: String?
-    public var mode: String?
-    public var distanceMeters: Int?
-    public var durationSeconds: Int?
-    public var summary: String?
-    public var selected: Bool?
-    public var tone: String?
-    public var color: String?
-    public var points: [ExtensionMapCoordinate]
+public struct ExtensionMapRoute: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
+    @LossyOptional public var label: String?
+    @LossyOptional public var mode: String?
+    @LossyOptional public var distanceMeters: Int?
+    @LossyOptional public var durationSeconds: Int?
+    @LossyOptional public var summary: String?
+    @LossyOptional public var selected: Bool?
+    @LossyOptional public var tone: String?
+    @LossyOptional public var color: String?
+    @DefaultEmpty public var points: [ExtensionMapCoordinate]
 
     public init(id: String = "", label: String? = nil, mode: String? = nil, distanceMeters: Int? = nil, durationSeconds: Int? = nil, summary: String? = nil, selected: Bool? = nil, tone: String? = nil, color: String? = nil, points: [ExtensionMapCoordinate] = []) {
-        self.id = id
-        self.label = label
-        self.mode = mode
-        self.distanceMeters = distanceMeters
-        self.durationSeconds = durationSeconds
-        self.summary = summary
-        self.selected = selected
-        self.tone = tone
-        self.color = color
-        self.points = points
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._label = LossyOptional(wrappedValue: label)
+        self._mode = LossyOptional(wrappedValue: mode)
+        self._distanceMeters = LossyOptional(wrappedValue: distanceMeters)
+        self._durationSeconds = LossyOptional(wrappedValue: durationSeconds)
+        self._summary = LossyOptional(wrappedValue: summary)
+        self._selected = LossyOptional(wrappedValue: selected)
+        self._tone = LossyOptional(wrappedValue: tone)
+        self._color = LossyOptional(wrappedValue: color)
+        self._points = DefaultEmpty(wrappedValue: points)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -11958,78 +7280,38 @@ public nonisolated struct ExtensionMapRoute: Codable, Hashable, Sendable {
         case color
         case points
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.label = try? c.decodeIfPresent(String.self, forKey: .label)
-        self.mode = try? c.decodeIfPresent(String.self, forKey: .mode)
-        self.distanceMeters = try? c.decodeIfPresent(Int.self, forKey: .distanceMeters)
-        self.durationSeconds = try? c.decodeIfPresent(Int.self, forKey: .durationSeconds)
-        self.summary = try? c.decodeIfPresent(String.self, forKey: .summary)
-        self.selected = try? c.decodeIfPresent(Bool.self, forKey: .selected)
-        self.tone = try? c.decodeIfPresent(String.self, forKey: .tone)
-        self.color = try? c.decodeIfPresent(String.self, forKey: .color)
-        self.points = (try? c.decodeIfPresent([ExtensionMapCoordinate].self, forKey: .points)) ?? []
-    }
 }
 
 /// An https link shown beside or inside a map component (UI version 12).
-public nonisolated struct ExtensionMapLink: Codable, Hashable, Sendable {
-    public var title: String
-    public var url: String
+public struct ExtensionMapLink: Codable, Hashable, Sendable {
+    @DefaultEmpty public var title: String
+    @DefaultEmpty public var url: String
 
     public init(title: String = "", url: String = "") {
-        self.title = title
-        self.url = url
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case title
-        case url
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
-        self.url = (try? c.decodeIfPresent(String.self, forKey: .url)) ?? ""
+        self._title = DefaultEmpty(wrappedValue: title)
+        self._url = DefaultEmpty(wrappedValue: url)
     }
 }
 
 /// Where a picture comes from (UI version 6): an https url the app loads without credentials, or a ref the extension
 /// serves itself (ui.image) through the hub; exactly one. path is written by the hub only, for a ref: its own
 /// address, which the app loads with its device credentials. An extension that writes path is refused.
-public nonisolated struct ExtensionImageSource: Codable, Hashable, Sendable {
-    public var url: String?
-    public var ref: String?
-    public var path: String?
-    public var width: Int?
-    public var height: Int?
+public struct ExtensionImageSource: Codable, Hashable, Sendable, LossyDefaultValue {
+    @LossyOptional public var url: String?
+    @LossyOptional public var ref: String?
+    @LossyOptional public var path: String?
+    @LossyOptional public var width: Int?
+    @LossyOptional public var height: Int?
 
     public init(url: String? = nil, ref: String? = nil, path: String? = nil, width: Int? = nil, height: Int? = nil) {
-        self.url = url
-        self.ref = ref
-        self.path = path
-        self.width = width
-        self.height = height
+        self._url = LossyOptional(wrappedValue: url)
+        self._ref = LossyOptional(wrappedValue: ref)
+        self._path = LossyOptional(wrappedValue: path)
+        self._width = LossyOptional(wrappedValue: width)
+        self._height = LossyOptional(wrappedValue: height)
     }
 
-    enum CodingKeys: String, CodingKey {
-        case url
-        case ref
-        case path
-        case width
-        case height
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.url = try? c.decodeIfPresent(String.self, forKey: .url)
-        self.ref = try? c.decodeIfPresent(String.self, forKey: .ref)
-        self.path = try? c.decodeIfPresent(String.self, forKey: .path)
-        self.width = try? c.decodeIfPresent(Int.self, forKey: .width)
-        self.height = try? c.decodeIfPresent(Int.self, forKey: .height)
-    }
+    public static var lossyDefault: Self { Self() }
 }
 
 /// square 1:1, landscape 4:3 (the default), wide 16:9, portrait 3:4, auto from src's width and height (4:3 until the
@@ -12062,133 +7344,72 @@ public nonisolated enum ExtensionRowControlKind {
 /// value} (a switch "true" or "false", a slider and a stepper the number). The app shows the new value at once and
 /// puts back the old one if the action fails. A slider sends when the finger lifts, a stepper 0.6 s after the last
 /// tap.
-public nonisolated struct ExtensionRowControl: Codable, Hashable, Sendable {
-    public var kind: String
-    public var name: String
+public struct ExtensionRowControl: Codable, Hashable, Sendable {
+    @DefaultEmpty public var kind: String
+    @DefaultEmpty public var name: String
     /// switch: on or off.
-    public var on: Bool?
+    @LossyOptional public var on: Bool?
     /// slider, stepper: the value now.
-    public var value: Double?
-    public var min: Double?
-    public var max: Double?
+    @LossyOptional public var value: Double?
+    @LossyOptional public var min: Double?
+    @LossyOptional public var max: Double?
     /// More than 0 (checked by the hub); a slider's is (max - min) / 100 when absent.
-    public var step: Double?
-    public var unit: String?
+    @LossyOptional public var step: Double?
+    @LossyOptional public var unit: String?
     /// How to write the value ("22.5 °C"); else the number and unit.
-    public var display: String?
-    public var disabled: Bool?
-    public var action: ExtensionAction
+    @LossyOptional public var display: String?
+    @LossyOptional public var disabled: Bool?
+    @LossyDefault public var action: ExtensionAction
 
     public init(kind: String = "", name: String = "", on: Bool? = nil, value: Double? = nil, min: Double? = nil, max: Double? = nil, step: Double? = nil, unit: String? = nil, display: String? = nil, disabled: Bool? = nil, action: ExtensionAction = ExtensionAction()) {
-        self.kind = kind
-        self.name = name
-        self.on = on
-        self.value = value
-        self.min = min
-        self.max = max
-        self.step = step
-        self.unit = unit
-        self.display = display
-        self.disabled = disabled
-        self.action = action
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case kind
-        case name
-        case on
-        case value
-        case min
-        case max
-        case step
-        case unit
-        case display
-        case disabled
-        case action
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.kind = (try? c.decodeIfPresent(String.self, forKey: .kind)) ?? ""
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        self.on = try? c.decodeIfPresent(Bool.self, forKey: .on)
-        self.value = try? c.decodeIfPresent(Double.self, forKey: .value)
-        self.min = try? c.decodeIfPresent(Double.self, forKey: .min)
-        self.max = try? c.decodeIfPresent(Double.self, forKey: .max)
-        self.step = try? c.decodeIfPresent(Double.self, forKey: .step)
-        self.unit = try? c.decodeIfPresent(String.self, forKey: .unit)
-        self.display = try? c.decodeIfPresent(String.self, forKey: .display)
-        self.disabled = try? c.decodeIfPresent(Bool.self, forKey: .disabled)
-        self.action = (try? c.decodeIfPresent(ExtensionAction.self, forKey: .action)) ?? ExtensionAction()
+        self._kind = DefaultEmpty(wrappedValue: kind)
+        self._name = DefaultEmpty(wrappedValue: name)
+        self._on = LossyOptional(wrappedValue: on)
+        self._value = LossyOptional(wrappedValue: value)
+        self._min = LossyOptional(wrappedValue: min)
+        self._max = LossyOptional(wrappedValue: max)
+        self._step = LossyOptional(wrappedValue: step)
+        self._unit = LossyOptional(wrappedValue: unit)
+        self._display = LossyOptional(wrappedValue: display)
+        self._disabled = LossyOptional(wrappedValue: disabled)
+        self._action = LossyDefault(wrappedValue: action)
     }
 }
 
 /// One of a row's or a tile's extra actions (UI version 6): in its menu (long press, right click, the … button) and,
 /// with swipe, under a swipe from the trailing edge. confirm and push work as on any action; a destructive one has
 /// confirm.
-public nonisolated struct ExtensionRowAction: Codable, Hashable, Sendable {
-    public var title: String
-    public var icon: String?
-    public var role: String?
+public struct ExtensionRowAction: Codable, Hashable, Sendable {
+    @DefaultEmpty public var title: String
+    @LossyOptional public var icon: String?
+    @LossyOptional public var role: String?
     /// Also under a swipe. At most two of a row's actions.
-    public var swipe: Bool?
-    public var action: ExtensionAction
+    @LossyOptional public var swipe: Bool?
+    @LossyDefault public var action: ExtensionAction
 
     public init(title: String = "", icon: String? = nil, role: String? = nil, swipe: Bool? = nil, action: ExtensionAction = ExtensionAction()) {
-        self.title = title
-        self.icon = icon
-        self.role = role
-        self.swipe = swipe
-        self.action = action
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case title
-        case icon
-        case role
-        case swipe
-        case action
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
-        self.icon = try? c.decodeIfPresent(String.self, forKey: .icon)
-        self.role = try? c.decodeIfPresent(String.self, forKey: .role)
-        self.swipe = try? c.decodeIfPresent(Bool.self, forKey: .swipe)
-        self.action = (try? c.decodeIfPresent(ExtensionAction.self, forKey: .action)) ?? ExtensionAction()
+        self._title = DefaultEmpty(wrappedValue: title)
+        self._icon = LossyOptional(wrappedValue: icon)
+        self._role = LossyOptional(wrappedValue: role)
+        self._swipe = LossyOptional(wrappedValue: swipe)
+        self._action = LossyDefault(wrappedValue: action)
     }
 }
 
 /// A small trend line inside a row, a metric, a stat or a tile (UI version 6): values only, no axes. Without color or
 /// tone, the app's quiet ink.
-public nonisolated struct ExtensionSpark: Codable, Hashable, Sendable {
-    public var values: [Double]
-    public var color: String?
-    public var tone: String?
+public struct ExtensionSpark: Codable, Hashable, Sendable {
+    @DefaultEmpty public var values: [Double]
+    @LossyOptional public var color: String?
+    @LossyOptional public var tone: String?
     /// Shade under the line.
-    public var fill: Bool?
+    @LossyOptional public var fill: Bool?
 
     public init(values: [Double] = [], color: String? = nil, tone: String? = nil, fill: Bool? = nil) {
-        self.values = values
-        self.color = color
-        self.tone = tone
-        self.fill = fill
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case values
-        case color
-        case tone
-        case fill
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.values = (try? c.decodeIfPresent([Double].self, forKey: .values)) ?? []
-        self.color = try? c.decodeIfPresent(String.self, forKey: .color)
-        self.tone = try? c.decodeIfPresent(String.self, forKey: .tone)
-        self.fill = try? c.decodeIfPresent(Bool.self, forKey: .fill)
+        self._values = DefaultEmpty(wrappedValue: values)
+        self._color = LossyOptional(wrappedValue: color)
+        self._tone = LossyOptional(wrappedValue: tone)
+        self._fill = LossyOptional(wrappedValue: fill)
     }
 }
 
@@ -12203,75 +7424,40 @@ public nonisolated enum ExtensionTileWidth {
 
 /// A tile of a grid or a carousel (UI version 6): an icon or a picture, a title, a state line, a value; tapping does
 /// its action. active marks a tile that is on (a scene running, a light on) in its color.
-public nonisolated struct ExtensionTile: Codable, Hashable, Sendable {
-    public var key: String?
-    public var title: String
-    public var subtitle: String?
-    public var value: String?
+public struct ExtensionTile: Codable, Hashable, Sendable {
+    @LossyOptional public var key: String?
+    @DefaultEmpty public var title: String
+    @LossyOptional public var subtitle: String?
+    @LossyOptional public var value: String?
     /// At most one of icon and image.
-    public var icon: String?
-    public var image: ExtensionImageSource?
-    public var color: String?
-    public var badge: ExtensionBadge?
-    public var active: Bool?
-    public var spark: ExtensionSpark?
+    @LossyOptional public var icon: String?
+    @LossyOptional public var image: ExtensionImageSource?
+    @LossyOptional public var color: String?
+    @LossyOptional public var badge: ExtensionBadge?
+    @LossyOptional public var active: Bool?
+    @LossyOptional public var spark: ExtensionSpark?
     /// A switch only; the tile then has a key.
-    public var control: ExtensionRowControl?
-    public var actions: [ExtensionRowAction]?
-    public var action: ExtensionAction?
+    @LossyOptional public var control: ExtensionRowControl?
+    @LossyOptional public var actions: [ExtensionRowAction]?
+    @LossyOptional public var action: ExtensionAction?
     /// Draws the tile as a ring (UI version 9): never with an image or a spark.
-    public var gauge: ExtensionGauge?
+    @LossyOptional public var gauge: ExtensionGauge?
 
     public init(key: String? = nil, title: String = "", subtitle: String? = nil, value: String? = nil, icon: String? = nil, image: ExtensionImageSource? = nil, color: String? = nil, badge: ExtensionBadge? = nil, active: Bool? = nil, spark: ExtensionSpark? = nil, control: ExtensionRowControl? = nil, actions: [ExtensionRowAction]? = nil, action: ExtensionAction? = nil, gauge: ExtensionGauge? = nil) {
-        self.key = key
-        self.title = title
-        self.subtitle = subtitle
-        self.value = value
-        self.icon = icon
-        self.image = image
-        self.color = color
-        self.badge = badge
-        self.active = active
-        self.spark = spark
-        self.control = control
-        self.actions = actions
-        self.action = action
-        self.gauge = gauge
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case key
-        case title
-        case subtitle
-        case value
-        case icon
-        case image
-        case color
-        case badge
-        case active
-        case spark
-        case control
-        case actions
-        case action
-        case gauge
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.key = try? c.decodeIfPresent(String.self, forKey: .key)
-        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
-        self.subtitle = try? c.decodeIfPresent(String.self, forKey: .subtitle)
-        self.value = try? c.decodeIfPresent(String.self, forKey: .value)
-        self.icon = try? c.decodeIfPresent(String.self, forKey: .icon)
-        self.image = try? c.decodeIfPresent(ExtensionImageSource.self, forKey: .image)
-        self.color = try? c.decodeIfPresent(String.self, forKey: .color)
-        self.badge = try? c.decodeIfPresent(ExtensionBadge.self, forKey: .badge)
-        self.active = try? c.decodeIfPresent(Bool.self, forKey: .active)
-        self.spark = try? c.decodeIfPresent(ExtensionSpark.self, forKey: .spark)
-        self.control = try? c.decodeIfPresent(ExtensionRowControl.self, forKey: .control)
-        self.actions = try? c.decodeIfPresent([ExtensionRowAction].self, forKey: .actions)
-        self.action = try? c.decodeIfPresent(ExtensionAction.self, forKey: .action)
-        self.gauge = try? c.decodeIfPresent(ExtensionGauge.self, forKey: .gauge)
+        self._key = LossyOptional(wrappedValue: key)
+        self._title = DefaultEmpty(wrappedValue: title)
+        self._subtitle = LossyOptional(wrappedValue: subtitle)
+        self._value = LossyOptional(wrappedValue: value)
+        self._icon = LossyOptional(wrappedValue: icon)
+        self._image = LossyOptional(wrappedValue: image)
+        self._color = LossyOptional(wrappedValue: color)
+        self._badge = LossyOptional(wrappedValue: badge)
+        self._active = LossyOptional(wrappedValue: active)
+        self._spark = LossyOptional(wrappedValue: spark)
+        self._control = LossyOptional(wrappedValue: control)
+        self._actions = LossyOptional(wrappedValue: actions)
+        self._action = LossyOptional(wrappedValue: action)
+        self._gauge = LossyOptional(wrappedValue: gauge)
     }
 }
 
@@ -12279,30 +7465,17 @@ public nonisolated struct ExtensionTile: Codable, Hashable, Sendable {
 /// centre (the percentage when the tile has no value), the title below. Without color, the tile's color, else the
 /// app's accent. An older app gets the tile without it: the unit after the value, the percentage in the subtitle, the
 /// color as the tile's.
-public nonisolated struct ExtensionGauge: Codable, Hashable, Sendable {
+public struct ExtensionGauge: Codable, Hashable, Sendable {
     /// How full the ring is, 0 to 1.
-    public var ratio: Double
+    @LossyDefault public var ratio: Double
     /// A short word under the value (USD, GB, h), as a control's unit.
-    public var unit: String?
-    public var color: String?
+    @LossyOptional public var unit: String?
+    @LossyOptional public var color: String?
 
     public init(ratio: Double = 0, unit: String? = nil, color: String? = nil) {
-        self.ratio = ratio
-        self.unit = unit
-        self.color = color
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case ratio
-        case unit
-        case color
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.ratio = (try? c.decodeIfPresent(Double.self, forKey: .ratio)) ?? 0
-        self.unit = try? c.decodeIfPresent(String.self, forKey: .unit)
-        self.color = try? c.decodeIfPresent(String.self, forKey: .color)
+        self._ratio = LossyDefault(wrappedValue: ratio)
+        self._unit = LossyOptional(wrappedValue: unit)
+        self._color = LossyOptional(wrappedValue: color)
     }
 }
 
@@ -12335,24 +7508,13 @@ public nonisolated enum ExtensionSectionSpan {
 /// A link beside a section's title (UI version 8), such as the page that has all of it: pressing it calls ui.action
 /// with action (which may answer with a push) or pushes action.push. An older app on a full page gets it as the
 /// section's last row.
-public nonisolated struct ExtensionSectionLink: Codable, Hashable, Sendable {
-    public var title: String
-    public var action: ExtensionAction
+public struct ExtensionSectionLink: Codable, Hashable, Sendable {
+    @DefaultEmpty public var title: String
+    @LossyDefault public var action: ExtensionAction
 
     public init(title: String = "", action: ExtensionAction = ExtensionAction()) {
-        self.title = title
-        self.action = action
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case title
-        case action
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
-        self.action = (try? c.decodeIfPresent(ExtensionAction.self, forKey: .action)) ?? ExtensionAction()
+        self._title = DefaultEmpty(wrappedValue: title)
+        self._action = LossyDefault(wrappedValue: action)
     }
 }
 
@@ -12374,154 +7536,77 @@ public nonisolated enum ExtensionDiffSide {
 
 /// Tabs on top of the page (UI version 4): choosing calls ui.action with action and values {name: the value} (and the
 /// search's q). An older app gets a segmented, or buttons.
-public nonisolated struct ExtensionTabs: Codable, Hashable, Sendable {
-    public var name: String
-    public var value: String
-    public var items: [ExtensionTab]
-    public var action: ExtensionAction
+public struct ExtensionTabs: Codable, Hashable, Sendable {
+    @DefaultEmpty public var name: String
+    @DefaultEmpty public var value: String
+    @DefaultEmpty public var items: [ExtensionTab]
+    @LossyDefault public var action: ExtensionAction
 
     public init(name: String = "", value: String = "", items: [ExtensionTab] = [], action: ExtensionAction = ExtensionAction()) {
-        self.name = name
-        self.value = value
-        self.items = items
-        self.action = action
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case name
-        case value
-        case items
-        case action
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        self.value = (try? c.decodeIfPresent(String.self, forKey: .value)) ?? ""
-        self.items = (try? c.decodeIfPresent([ExtensionTab].self, forKey: .items)) ?? []
-        self.action = (try? c.decodeIfPresent(ExtensionAction.self, forKey: .action)) ?? ExtensionAction()
+        self._name = DefaultEmpty(wrappedValue: name)
+        self._value = DefaultEmpty(wrappedValue: value)
+        self._items = DefaultEmpty(wrappedValue: items)
+        self._action = LossyDefault(wrappedValue: action)
     }
 }
 
-public nonisolated struct ExtensionTab: Codable, Hashable, Sendable {
-    public var value: String
-    public var title: String?
-    public var badge: String?
+public struct ExtensionTab: Codable, Hashable, Sendable {
+    @DefaultEmpty public var value: String
+    @LossyOptional public var title: String?
+    @LossyOptional public var badge: String?
 
     public init(value: String = "", title: String? = nil, badge: String? = nil) {
-        self.value = value
-        self.title = title
-        self.badge = badge
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case value
-        case title
-        case badge
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.value = (try? c.decodeIfPresent(String.self, forKey: .value)) ?? ""
-        self.title = try? c.decodeIfPresent(String.self, forKey: .title)
-        self.badge = try? c.decodeIfPresent(String.self, forKey: .badge)
+        self._value = DefaultEmpty(wrappedValue: value)
+        self._title = LossyOptional(wrappedValue: title)
+        self._badge = LossyOptional(wrappedValue: badge)
     }
 }
 
 /// A label and its value in a header (Author · someone).
-public nonisolated struct ExtensionFact: Codable, Hashable, Sendable {
-    public var label: String?
-    public var value: String
-    public var icon: String?
+public struct ExtensionFact: Codable, Hashable, Sendable {
+    @LossyOptional public var label: String?
+    @DefaultEmpty public var value: String
+    @LossyOptional public var icon: String?
 
     public init(label: String? = nil, value: String = "", icon: String? = nil) {
-        self.label = label
-        self.value = value
-        self.icon = icon
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case label
-        case value
-        case icon
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.label = try? c.decodeIfPresent(String.self, forKey: .label)
-        self.value = (try? c.decodeIfPresent(String.self, forKey: .value)) ?? ""
-        self.icon = try? c.decodeIfPresent(String.self, forKey: .icon)
+        self._label = LossyOptional(wrappedValue: label)
+        self._value = DefaultEmpty(wrappedValue: value)
+        self._icon = LossyOptional(wrappedValue: icon)
     }
 }
 
-public nonisolated struct ExtensionCrumb: Codable, Hashable, Sendable {
-    public var title: String
-    public var action: ExtensionAction?
+public struct ExtensionCrumb: Codable, Hashable, Sendable {
+    @DefaultEmpty public var title: String
+    @LossyOptional public var action: ExtensionAction?
 
     public init(title: String = "", action: ExtensionAction? = nil) {
-        self.title = title
-        self.action = action
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case title
-        case action
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
-        self.action = try? c.decodeIfPresent(ExtensionAction.self, forKey: .action)
+        self._title = DefaultEmpty(wrappedValue: title)
+        self._action = LossyOptional(wrappedValue: action)
     }
 }
 
 /// A file (or a directory, kind dir) by its whole path from the root, / between names.
-public nonisolated struct ExtensionTreeEntry: Codable, Hashable, Sendable {
-    public var path: String
-    public var kind: String?
-    public var status: String?
-    public var additions: Int?
-    public var deletions: Int?
-    public var comments: Int?
-    public var badge: ExtensionBadge?
-    public var viewed: Bool?
-    public var generated: Bool?
+public struct ExtensionTreeEntry: Codable, Hashable, Sendable {
+    @DefaultEmpty public var path: String
+    @LossyOptional public var kind: String?
+    @LossyOptional public var status: String?
+    @LossyOptional public var additions: Int?
+    @LossyOptional public var deletions: Int?
+    @LossyOptional public var comments: Int?
+    @LossyOptional public var badge: ExtensionBadge?
+    @LossyOptional public var viewed: Bool?
+    @LossyOptional public var generated: Bool?
 
     public init(path: String = "", kind: String? = nil, status: String? = nil, additions: Int? = nil, deletions: Int? = nil, comments: Int? = nil, badge: ExtensionBadge? = nil, viewed: Bool? = nil, generated: Bool? = nil) {
-        self.path = path
-        self.kind = kind
-        self.status = status
-        self.additions = additions
-        self.deletions = deletions
-        self.comments = comments
-        self.badge = badge
-        self.viewed = viewed
-        self.generated = generated
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case path
-        case kind
-        case status
-        case additions
-        case deletions
-        case comments
-        case badge
-        case viewed
-        case generated
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.path = (try? c.decodeIfPresent(String.self, forKey: .path)) ?? ""
-        self.kind = try? c.decodeIfPresent(String.self, forKey: .kind)
-        self.status = try? c.decodeIfPresent(String.self, forKey: .status)
-        self.additions = try? c.decodeIfPresent(Int.self, forKey: .additions)
-        self.deletions = try? c.decodeIfPresent(Int.self, forKey: .deletions)
-        self.comments = try? c.decodeIfPresent(Int.self, forKey: .comments)
-        self.badge = try? c.decodeIfPresent(ExtensionBadge.self, forKey: .badge)
-        self.viewed = try? c.decodeIfPresent(Bool.self, forKey: .viewed)
-        self.generated = try? c.decodeIfPresent(Bool.self, forKey: .generated)
+        self._path = DefaultEmpty(wrappedValue: path)
+        self._kind = LossyOptional(wrappedValue: kind)
+        self._status = LossyOptional(wrappedValue: status)
+        self._additions = LossyOptional(wrappedValue: additions)
+        self._deletions = LossyOptional(wrappedValue: deletions)
+        self._comments = LossyOptional(wrappedValue: comments)
+        self._badge = LossyOptional(wrappedValue: badge)
+        self._viewed = LossyOptional(wrappedValue: viewed)
+        self._generated = LossyOptional(wrappedValue: generated)
     }
 }
 
@@ -12532,40 +7617,29 @@ public nonisolated enum ExtensionTreeEntryKind {
     public static let all = ["file", "dir"]
 }
 
-public nonisolated struct ExtensionLineRange: Codable, Hashable, Sendable {
-    public var start: Int
-    public var end: Int
+public struct ExtensionLineRange: Codable, Hashable, Sendable {
+    @LossyDefault public var start: Int
+    @LossyDefault public var end: Int
 
     public init(start: Int = 0, end: Int = 0) {
-        self.start = start
-        self.end = end
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case start
-        case end
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.start = (try? c.decodeIfPresent(Int.self, forKey: .start)) ?? 0
-        self.end = (try? c.decodeIfPresent(Int.self, forKey: .end)) ?? 0
+        self._start = LossyDefault(wrappedValue: start)
+        self._end = LossyDefault(wrappedValue: end)
     }
 }
 
 /// A run of a diff: where it starts in the old and the new file, and its lines (' ' both, '+' new, '-' old, '\' a
 /// note such as no newline at end of file).
-public nonisolated struct ExtensionHunk: Codable, Hashable, Sendable {
-    public var header: String?
-    public var oldStart: Int
-    public var newStart: Int
-    public var lines: [String]
+public struct ExtensionHunk: Codable, Hashable, Sendable {
+    @LossyOptional public var header: String?
+    @LossyDefault public var oldStart: Int
+    @LossyDefault public var newStart: Int
+    @DefaultEmpty public var lines: [String]
 
     public init(header: String? = nil, oldStart: Int = 0, newStart: Int = 0, lines: [String] = []) {
-        self.header = header
-        self.oldStart = oldStart
-        self.newStart = newStart
-        self.lines = lines
+        self._header = LossyOptional(wrappedValue: header)
+        self._oldStart = LossyDefault(wrappedValue: oldStart)
+        self._newStart = LossyDefault(wrappedValue: newStart)
+        self._lines = DefaultEmpty(wrappedValue: lines)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -12574,42 +7648,34 @@ public nonisolated struct ExtensionHunk: Codable, Hashable, Sendable {
         case newStart = "new_start"
         case lines
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.header = try? c.decodeIfPresent(String.self, forKey: .header)
-        self.oldStart = (try? c.decodeIfPresent(Int.self, forKey: .oldStart)) ?? 0
-        self.newStart = (try? c.decodeIfPresent(Int.self, forKey: .newStart)) ?? 0
-        self.lines = (try? c.decodeIfPresent([String].self, forKey: .lines)) ?? []
-    }
 }
 
 /// Inline comments at a line of a diff: line (and start_line for a range) on the side's numbering.
-public nonisolated struct ExtensionThread: Codable, Hashable, Sendable {
-    public var id: String?
-    public var side: String
-    public var line: Int
-    public var startLine: Int?
-    public var resolved: Bool?
-    public var outdated: Bool?
-    public var comments: [ExtensionComment]
-    public var reply: ExtensionAction?
+public struct ExtensionThread: Codable, Hashable, Sendable {
+    @LossyOptional public var id: String?
+    @DefaultEmpty public var side: String
+    @LossyDefault public var line: Int
+    @LossyOptional public var startLine: Int?
+    @LossyOptional public var resolved: Bool?
+    @LossyOptional public var outdated: Bool?
+    @DefaultEmpty public var comments: [ExtensionComment]
+    @LossyOptional public var reply: ExtensionAction?
     /// A draft of the pending review, not sent yet.
-    public var pending: Bool?
+    @LossyOptional public var pending: Bool?
     /// Resolve or reopen: values {thread: id, resolved: true or false}.
-    public var resolve: ExtensionAction?
+    @LossyOptional public var resolve: ExtensionAction?
 
     public init(id: String? = nil, side: String = "", line: Int = 0, startLine: Int? = nil, resolved: Bool? = nil, outdated: Bool? = nil, comments: [ExtensionComment] = [], reply: ExtensionAction? = nil, pending: Bool? = nil, resolve: ExtensionAction? = nil) {
-        self.id = id
-        self.side = side
-        self.line = line
-        self.startLine = startLine
-        self.resolved = resolved
-        self.outdated = outdated
-        self.comments = comments
-        self.reply = reply
-        self.pending = pending
-        self.resolve = resolve
+        self._id = LossyOptional(wrappedValue: id)
+        self._side = DefaultEmpty(wrappedValue: side)
+        self._line = LossyDefault(wrappedValue: line)
+        self._startLine = LossyOptional(wrappedValue: startLine)
+        self._resolved = LossyOptional(wrappedValue: resolved)
+        self._outdated = LossyOptional(wrappedValue: outdated)
+        self._comments = DefaultEmpty(wrappedValue: comments)
+        self._reply = LossyOptional(wrappedValue: reply)
+        self._pending = LossyOptional(wrappedValue: pending)
+        self._resolve = LossyOptional(wrappedValue: resolve)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -12624,112 +7690,64 @@ public nonisolated struct ExtensionThread: Codable, Hashable, Sendable {
         case pending
         case resolve
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = try? c.decodeIfPresent(String.self, forKey: .id)
-        self.side = (try? c.decodeIfPresent(String.self, forKey: .side)) ?? ""
-        self.line = (try? c.decodeIfPresent(Int.self, forKey: .line)) ?? 0
-        self.startLine = try? c.decodeIfPresent(Int.self, forKey: .startLine)
-        self.resolved = try? c.decodeIfPresent(Bool.self, forKey: .resolved)
-        self.outdated = try? c.decodeIfPresent(Bool.self, forKey: .outdated)
-        self.comments = (try? c.decodeIfPresent([ExtensionComment].self, forKey: .comments)) ?? []
-        self.reply = try? c.decodeIfPresent(ExtensionAction.self, forKey: .reply)
-        self.pending = try? c.decodeIfPresent(Bool.self, forKey: .pending)
-        self.resolve = try? c.decodeIfPresent(ExtensionAction.self, forKey: .resolve)
-    }
 }
 
 /// A comment: its author, when (the app draws it relative), a body in the markdown subset, a badge (Approved). An
 /// event is a quiet line (merged, pushed two commits).
-public nonisolated struct ExtensionComment: Codable, Hashable, Sendable {
-    public var id: String?
-    public var author: String
-    public var avatar: ExtensionAvatar?
-    public var at: String?
-    public var body: String?
-    public var badge: ExtensionBadge?
-    public var event: Bool?
+public struct ExtensionComment: Codable, Hashable, Sendable {
+    @LossyOptional public var id: String?
+    @DefaultEmpty public var author: String
+    @LossyOptional public var avatar: ExtensionAvatar?
+    @LossyOptional public var at: String?
+    @LossyOptional public var body: String?
+    @LossyOptional public var badge: ExtensionBadge?
+    @LossyOptional public var event: Bool?
 
     public init(id: String? = nil, author: String = "", avatar: ExtensionAvatar? = nil, at: String? = nil, body: String? = nil, badge: ExtensionBadge? = nil, event: Bool? = nil) {
-        self.id = id
-        self.author = author
-        self.avatar = avatar
-        self.at = at
-        self.body = body
-        self.badge = badge
-        self.event = event
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case author
-        case avatar
-        case at
-        case body
-        case badge
-        case event
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = try? c.decodeIfPresent(String.self, forKey: .id)
-        self.author = (try? c.decodeIfPresent(String.self, forKey: .author)) ?? ""
-        self.avatar = try? c.decodeIfPresent(ExtensionAvatar.self, forKey: .avatar)
-        self.at = try? c.decodeIfPresent(String.self, forKey: .at)
-        self.body = try? c.decodeIfPresent(String.self, forKey: .body)
-        self.badge = try? c.decodeIfPresent(ExtensionBadge.self, forKey: .badge)
-        self.event = try? c.decodeIfPresent(Bool.self, forKey: .event)
+        self._id = LossyOptional(wrappedValue: id)
+        self._author = DefaultEmpty(wrappedValue: author)
+        self._avatar = LossyOptional(wrappedValue: avatar)
+        self._at = LossyOptional(wrappedValue: at)
+        self._body = LossyOptional(wrappedValue: body)
+        self._badge = LossyOptional(wrappedValue: badge)
+        self._event = LossyOptional(wrappedValue: event)
     }
 }
 
-public nonisolated struct ExtensionComposerButton: Codable, Hashable, Sendable {
-    public var title: String
-    public var action: ExtensionAction
-    public var tone: String?
+public struct ExtensionComposerButton: Codable, Hashable, Sendable {
+    @DefaultEmpty public var title: String
+    @LossyDefault public var action: ExtensionAction
+    @LossyOptional public var tone: String?
 
     public init(title: String = "", action: ExtensionAction = ExtensionAction(), tone: String? = nil) {
-        self.title = title
-        self.action = action
-        self.tone = tone
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case title
-        case action
-        case tone
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
-        self.action = (try? c.decodeIfPresent(ExtensionAction.self, forKey: .action)) ?? ExtensionAction()
-        self.tone = try? c.decodeIfPresent(String.self, forKey: .tone)
+        self._title = DefaultEmpty(wrappedValue: title)
+        self._action = LossyDefault(wrappedValue: action)
+        self._tone = LossyOptional(wrappedValue: tone)
     }
 }
 
-public nonisolated struct ExtensionAssistantView: Codable, Hashable, Sendable {
-    public var id: String
-    public var conversation: String
-    public var version: Int64
-    public var view: ExtensionView
-    public var createdAt: String
-    public var updatedAt: String
+public struct ExtensionAssistantView: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
+    @DefaultEmpty public var conversation: String
+    @LossyDefault public var version: Int64
+    @LossyDefault public var view: ExtensionView
+    @DefaultEmpty public var createdAt: String
+    @DefaultEmpty public var updatedAt: String
     /// Fail-closed context sensitivity classification for Phase 3 HTML/MCP execution routing.
-    public var sensitivity: String?
+    @LossyOptional public var sensitivity: String?
     /// Where the card is pinned in its conversation besides where it was shown; absent for none. A conversation has
     /// at most one pinned card.
-    public var pin: ExtensionAssistantViewPin?
+    @LossyOptional public var pin: ExtensionAssistantViewPin?
 
     public init(id: String = "", conversation: String = "", version: Int64 = 0, view: ExtensionView = ExtensionView(), createdAt: String = "", updatedAt: String = "", sensitivity: String? = nil, pin: ExtensionAssistantViewPin? = nil) {
-        self.id = id
-        self.conversation = conversation
-        self.version = version
-        self.view = view
-        self.createdAt = createdAt
-        self.updatedAt = updatedAt
-        self.sensitivity = sensitivity
-        self.pin = pin
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._conversation = DefaultEmpty(wrappedValue: conversation)
+        self._version = LossyDefault(wrappedValue: version)
+        self._view = LossyDefault(wrappedValue: view)
+        self._createdAt = DefaultEmpty(wrappedValue: createdAt)
+        self._updatedAt = DefaultEmpty(wrappedValue: updatedAt)
+        self._sensitivity = LossyOptional(wrappedValue: sensitivity)
+        self._pin = LossyOptional(wrappedValue: pin)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -12741,18 +7759,6 @@ public nonisolated struct ExtensionAssistantView: Codable, Hashable, Sendable {
         case updatedAt = "updated_at"
         case sensitivity
         case pin
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.conversation = (try? c.decodeIfPresent(String.self, forKey: .conversation)) ?? ""
-        self.version = (try? c.decodeIfPresent(Int64.self, forKey: .version)) ?? 0
-        self.view = (try? c.decodeIfPresent(ExtensionView.self, forKey: .view)) ?? ExtensionView()
-        self.createdAt = (try? c.decodeIfPresent(String.self, forKey: .createdAt)) ?? ""
-        self.updatedAt = (try? c.decodeIfPresent(String.self, forKey: .updatedAt)) ?? ""
-        self.sensitivity = try? c.decodeIfPresent(String.self, forKey: .sensitivity)
-        self.pin = try? c.decodeIfPresent(ExtensionAssistantViewPin.self, forKey: .pin)
     }
 }
 
@@ -12792,39 +7798,39 @@ public nonisolated enum ExtensionAssistantViewPin: Codable, Hashable, Sendable {
     }
 }
 
-public nonisolated struct ExtensionViewAction: Codable, Hashable, Sendable {
-    public var key: String
-    public var action: String
-    public var page: String?
-    public var values: [String: String]?
-    public var clientMsgId: String
-    public var status: String
-    public var revision: Int64?
-    public var error: String?
-    public var updatedAt: String?
-    public var at: String
+public struct ExtensionViewAction: Codable, Hashable, Sendable {
+    @DefaultEmpty public var key: String
+    @DefaultEmpty public var action: String
+    @LossyOptional public var page: String?
+    @LossyOptional public var values: [String: String]?
+    @DefaultEmpty public var clientMsgId: String
+    @DefaultEmpty public var status: String
+    @LossyOptional public var revision: Int64?
+    @LossyOptional public var error: String?
+    @LossyOptional public var updatedAt: String?
+    @DefaultEmpty public var at: String
     /// Absent or action: a declared Action (action is its id). html: an HTML bridge reply (action is the html
     /// component's key, text the confirmed reply).
-    public var kind: String?
+    @LossyOptional public var kind: String?
     /// The card version the user saw and confirmed when this was committed; absent on records committed before #2019.
-    public var version: Int64?
+    @LossyOptional public var version: Int64?
     /// kind html only: the reply text the user confirmed.
-    public var text: String?
+    @LossyOptional public var text: String?
 
     public init(key: String = "", action: String = "", page: String? = nil, values: [String: String]? = nil, clientMsgId: String = "", status: String = "", revision: Int64? = nil, error: String? = nil, updatedAt: String? = nil, at: String = "", kind: String? = nil, version: Int64? = nil, text: String? = nil) {
-        self.key = key
-        self.action = action
-        self.page = page
-        self.values = values
-        self.clientMsgId = clientMsgId
-        self.status = status
-        self.revision = revision
-        self.error = error
-        self.updatedAt = updatedAt
-        self.at = at
-        self.kind = kind
-        self.version = version
-        self.text = text
+        self._key = DefaultEmpty(wrappedValue: key)
+        self._action = DefaultEmpty(wrappedValue: action)
+        self._page = LossyOptional(wrappedValue: page)
+        self._values = LossyOptional(wrappedValue: values)
+        self._clientMsgId = DefaultEmpty(wrappedValue: clientMsgId)
+        self._status = DefaultEmpty(wrappedValue: status)
+        self._revision = LossyOptional(wrappedValue: revision)
+        self._error = LossyOptional(wrappedValue: error)
+        self._updatedAt = LossyOptional(wrappedValue: updatedAt)
+        self._at = DefaultEmpty(wrappedValue: at)
+        self._kind = LossyOptional(wrappedValue: kind)
+        self._version = LossyOptional(wrappedValue: version)
+        self._text = LossyOptional(wrappedValue: text)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -12841,23 +7847,6 @@ public nonisolated struct ExtensionViewAction: Codable, Hashable, Sendable {
         case kind
         case version
         case text
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.key = (try? c.decodeIfPresent(String.self, forKey: .key)) ?? ""
-        self.action = (try? c.decodeIfPresent(String.self, forKey: .action)) ?? ""
-        self.page = try? c.decodeIfPresent(String.self, forKey: .page)
-        self.values = try? c.decodeIfPresent([String: String].self, forKey: .values)
-        self.clientMsgId = (try? c.decodeIfPresent(String.self, forKey: .clientMsgId)) ?? ""
-        self.status = (try? c.decodeIfPresent(String.self, forKey: .status)) ?? ""
-        self.revision = try? c.decodeIfPresent(Int64.self, forKey: .revision)
-        self.error = try? c.decodeIfPresent(String.self, forKey: .error)
-        self.updatedAt = try? c.decodeIfPresent(String.self, forKey: .updatedAt)
-        self.at = (try? c.decodeIfPresent(String.self, forKey: .at)) ?? ""
-        self.kind = try? c.decodeIfPresent(String.self, forKey: .kind)
-        self.version = try? c.decodeIfPresent(Int64.self, forKey: .version)
-        self.text = try? c.decodeIfPresent(String.self, forKey: .text)
     }
 }
 
@@ -12878,27 +7867,27 @@ public nonisolated enum ExtensionViewActionKind {
 
 /// The body of POST /api/v1/assistant/conversations/{id}/views/{key}/actions. The reply text and form definition are
 /// read from the stored View, never from the client.
-public nonisolated struct ExtensionViewActionInput: Codable, Hashable, Sendable {
+public struct ExtensionViewActionInput: Codable, Hashable, Sendable {
     /// A declared reply action's id.
-    public var action: String
+    @DefaultEmpty public var action: String
     /// The named page the action is on; absent for the root page.
-    public var page: String?
+    @LossyOptional public var page: String?
     /// The fields this action submits, by name.
-    public var values: [String: String]?
-    public var clientMsgId: String
+    @LossyOptional public var values: [String: String]?
+    @DefaultEmpty public var clientMsgId: String
     /// The user confirmed the action's confirm prompt natively.
-    public var confirmed: Bool?
+    @LossyOptional public var confirmed: Bool?
     /// The card version shown (and confirmed) to the user. Required when the action has confirm; a different stored
     /// version answers 409 view_changed.
-    public var expectedVersion: Int64?
+    @LossyOptional public var expectedVersion: Int64?
 
     public init(action: String = "", page: String? = nil, values: [String: String]? = nil, clientMsgId: String = "", confirmed: Bool? = nil, expectedVersion: Int64? = nil) {
-        self.action = action
-        self.page = page
-        self.values = values
-        self.clientMsgId = clientMsgId
-        self.confirmed = confirmed
-        self.expectedVersion = expectedVersion
+        self._action = DefaultEmpty(wrappedValue: action)
+        self._page = LossyOptional(wrappedValue: page)
+        self._values = LossyOptional(wrappedValue: values)
+        self._clientMsgId = DefaultEmpty(wrappedValue: clientMsgId)
+        self._confirmed = LossyOptional(wrappedValue: confirmed)
+        self._expectedVersion = LossyOptional(wrappedValue: expectedVersion)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -12908,16 +7897,6 @@ public nonisolated struct ExtensionViewActionInput: Codable, Hashable, Sendable 
         case clientMsgId = "client_msg_id"
         case confirmed
         case expectedVersion = "expected_version"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.action = (try? c.decodeIfPresent(String.self, forKey: .action)) ?? ""
-        self.page = try? c.decodeIfPresent(String.self, forKey: .page)
-        self.values = try? c.decodeIfPresent([String: String].self, forKey: .values)
-        self.clientMsgId = (try? c.decodeIfPresent(String.self, forKey: .clientMsgId)) ?? ""
-        self.confirmed = try? c.decodeIfPresent(Bool.self, forKey: .confirmed)
-        self.expectedVersion = try? c.decodeIfPresent(Int64.self, forKey: .expectedVersion)
     }
 }
 
@@ -12930,31 +7909,31 @@ public nonisolated enum ExtensionAssistantHTMLActionKind {
 
 /// The body of POST /api/v1/assistant/conversations/{id}/views/{key}/html-actions: a persona.reply / persona.open
 /// call of a keyed html component, after the user confirmed it natively.
-public nonisolated struct ExtensionAssistantHTMLActionInput: Codable, Hashable, Sendable {
-    public var kind: String
+public struct ExtensionAssistantHTMLActionInput: Codable, Hashable, Sendable {
+    @DefaultEmpty public var kind: String
     /// The key of the html component on that page of the stored card.
-    public var componentKey: String
+    @DefaultEmpty public var componentKey: String
     /// The named page the component is on; absent for the root page.
-    public var page: String?
+    @LossyOptional public var page: String?
     /// The card version that ran the HTML and was shown in the confirmation.
-    public var expectedVersion: Int64
+    @LossyDefault public var expectedVersion: Int64
     /// reply only: the text shown in full in the confirmation.
-    public var text: String?
+    @LossyOptional public var text: String?
     /// open only: an https or supported persona:// target.
-    public var url: String?
-    public var clientMsgId: String
+    @LossyOptional public var url: String?
+    @DefaultEmpty public var clientMsgId: String
     /// Always true: the call was confirmed natively, outside the HTML.
-    public var confirmed: Bool
+    @DefaultFalse public var confirmed: Bool
 
     public init(kind: String = "", componentKey: String = "", page: String? = nil, expectedVersion: Int64 = 0, text: String? = nil, url: String? = nil, clientMsgId: String = "", confirmed: Bool = false) {
-        self.kind = kind
-        self.componentKey = componentKey
-        self.page = page
-        self.expectedVersion = expectedVersion
-        self.text = text
-        self.url = url
-        self.clientMsgId = clientMsgId
-        self.confirmed = confirmed
+        self._kind = DefaultEmpty(wrappedValue: kind)
+        self._componentKey = DefaultEmpty(wrappedValue: componentKey)
+        self._page = LossyOptional(wrappedValue: page)
+        self._expectedVersion = LossyDefault(wrappedValue: expectedVersion)
+        self._text = LossyOptional(wrappedValue: text)
+        self._url = LossyOptional(wrappedValue: url)
+        self._clientMsgId = DefaultEmpty(wrappedValue: clientMsgId)
+        self._confirmed = DefaultFalse(wrappedValue: confirmed)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -12967,91 +7946,35 @@ public nonisolated struct ExtensionAssistantHTMLActionInput: Codable, Hashable, 
         case clientMsgId = "client_msg_id"
         case confirmed
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.kind = (try? c.decodeIfPresent(String.self, forKey: .kind)) ?? ""
-        self.componentKey = (try? c.decodeIfPresent(String.self, forKey: .componentKey)) ?? ""
-        self.page = try? c.decodeIfPresent(String.self, forKey: .page)
-        self.expectedVersion = (try? c.decodeIfPresent(Int64.self, forKey: .expectedVersion)) ?? 0
-        self.text = try? c.decodeIfPresent(String.self, forKey: .text)
-        self.url = try? c.decodeIfPresent(String.self, forKey: .url)
-        self.clientMsgId = (try? c.decodeIfPresent(String.self, forKey: .clientMsgId)) ?? ""
-        self.confirmed = (try? c.decodeIfPresent(Bool.self, forKey: .confirmed)) ?? false
-    }
 }
 
 /// What an html-actions open answers: the validated target to open inside the app, and the card version it was
 /// checked against.
-public nonisolated struct ExtensionAssistantHTMLOpenResult: Codable, Hashable, Sendable {
-    public var open: String
-    public var version: Int64
+public struct ExtensionAssistantHTMLOpenResult: Codable, Hashable, Sendable {
+    @DefaultEmpty public var open: String
+    @LossyDefault public var version: Int64
 
     public init(open: String = "", version: Int64 = 0) {
-        self.open = open
-        self.version = version
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case open
-        case version
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.open = (try? c.decodeIfPresent(String.self, forKey: .open)) ?? ""
-        self.version = (try? c.decodeIfPresent(Int64.self, forKey: .version)) ?? 0
-    }
-}
-
-/// 409 code view_changed: the stored card is not the version the user saw. Refresh, keep the draft and confirm again;
-/// never resubmit with the new version automatically.
-public nonisolated struct ExtensionViewChangedError: Codable, Hashable, Sendable {
-    public var error: String
-    public var code: String
-    /// The current stored version.
-    public var version: Int64
-    /// The current card, as feed.views carries it (a transcript card: id is its key, version 1).
-    public var view: ExtensionAssistantView?
-
-    public init(error: String = "", code: String = "", version: Int64 = 0, view: ExtensionAssistantView? = nil) {
-        self.error = error
-        self.code = code
-        self.version = version
-        self.view = view
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case error
-        case code
-        case version
-        case view
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.error = (try? c.decodeIfPresent(String.self, forKey: .error)) ?? ""
-        self.code = (try? c.decodeIfPresent(String.self, forKey: .code)) ?? ""
-        self.version = (try? c.decodeIfPresent(Int64.self, forKey: .version)) ?? 0
-        self.view = try? c.decodeIfPresent(ExtensionAssistantView.self, forKey: .view)
+        self._open = DefaultEmpty(wrappedValue: open)
+        self._version = LossyDefault(wrappedValue: version)
     }
 }
 
 /// Copy text on the device after a user gesture (UI version 18). A sensitive copy must not be persisted. Only clear
 /// the clipboard if it still contains this copy.
-public nonisolated struct ExtensionCopyAction: Codable, Hashable, Sendable {
-    public var text: String
-    public var sensitive: Bool?
-    public var clearAfterSeconds: Int?
-    public var label: String?
-    public var toast: String?
+public struct ExtensionCopyAction: Codable, Hashable, Sendable {
+    @DefaultEmpty public var text: String
+    @LossyOptional public var sensitive: Bool?
+    @LossyOptional public var clearAfterSeconds: Int?
+    @LossyOptional public var label: String?
+    @LossyOptional public var toast: String?
 
     public init(text: String = "", sensitive: Bool? = nil, clearAfterSeconds: Int? = nil, label: String? = nil, toast: String? = nil) {
-        self.text = text
-        self.sensitive = sensitive
-        self.clearAfterSeconds = clearAfterSeconds
-        self.label = label
-        self.toast = toast
+        self._text = DefaultEmpty(wrappedValue: text)
+        self._sensitive = LossyOptional(wrappedValue: sensitive)
+        self._clearAfterSeconds = LossyOptional(wrappedValue: clearAfterSeconds)
+        self._label = LossyOptional(wrappedValue: label)
+        self._toast = LossyOptional(wrappedValue: toast)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -13061,93 +7984,57 @@ public nonisolated struct ExtensionCopyAction: Codable, Hashable, Sendable {
         case label
         case toast
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
-        self.sensitive = try? c.decodeIfPresent(Bool.self, forKey: .sensitive)
-        self.clearAfterSeconds = try? c.decodeIfPresent(Int.self, forKey: .clearAfterSeconds)
-        self.label = try? c.decodeIfPresent(String.self, forKey: .label)
-        self.toast = try? c.decodeIfPresent(String.self, forKey: .toast)
-    }
 }
 
 /// A row, button or control calls ui.action with its id unless it declares another behavior such as navigation, set
 /// or copy.
-public nonisolated struct ExtensionAction: Codable, Hashable, Sendable {
-    public var id: String
+public struct ExtensionAction: Codable, Hashable, Sendable, LossyDefaultValue {
+    @DefaultEmpty public var id: String
     /// Ask the user first, in these words.
-    public var confirm: String?
+    @LossyOptional public var confirm: String?
     /// Send the page's fields as values.
-    public var submit: Bool?
+    @LossyOptional public var submit: Bool?
     /// Assistant only: send this text back to the same conversation. The hub reads it from the saved view, not from
     /// the client.
-    public var reply: String?
+    @LossyOptional public var reply: String?
     /// Assistant only, except that a full extension page may open persona://session/<machine>/<session>,
     /// persona://task/<id>, persona://terminal/<machine_id>, or persona://ext-terminal/<ext_id>/<target_id>: an https
     /// URL or a validated persona session, task, terminal, ext-terminal, kb or file target, opened inside the app.
-    public var open: String?
+    @LossyOptional public var open: String?
     /// Assistant only: return one page within the card.
-    public var pop: Bool?
+    @LossyOptional public var pop: Bool?
     /// Open a page on top of this one instead of calling ui.action (an app of UI version 3; an older one calls
     /// ui.action with id).
-    public var push: ExtensionPush?
+    @LossyOptional public var push: ExtensionPush?
     /// Local DataModel mutation map (UI version 14). Mutually exclusive with reply/open/push/pop; cannot combine with
     /// confirm or submit; never consumes persistent reply.
-    public var set: ExtensionSetActionTarget?
+    @LossyOptional public var set: ExtensionSetActionTarget?
     /// Ask the user for files first: the app offers the files the page's ui contribution declares in upload
     /// (manifest), uploads them to the hub, and sends this action with them; the extension gets them as files. An app
     /// that does not know it sends the action without files.
-    public var upload: Bool?
+    @LossyOptional public var upload: Bool?
     /// Local clipboard action only. The id identifies the action, never an RPC. Do not combine with other actions,
     /// confirm, submit or values.
-    public var copy: ExtensionCopyAction?
+    @LossyOptional public var copy: ExtensionCopyAction?
     /// Values the action carries (UI version 4; BindableString entries in UI version 14): sent with the page's and
     /// the component's values, these winning on a name they share. An older app sends none.
-    public var values: [String: String]?
+    @LossyOptional public var values: [String: String]?
 
     public init(id: String = "", confirm: String? = nil, submit: Bool? = nil, reply: String? = nil, open: String? = nil, pop: Bool? = nil, push: ExtensionPush? = nil, set: ExtensionSetActionTarget? = nil, upload: Bool? = nil, copy: ExtensionCopyAction? = nil, values: [String: String]? = nil) {
-        self.id = id
-        self.confirm = confirm
-        self.submit = submit
-        self.reply = reply
-        self.open = open
-        self.pop = pop
-        self.push = push
-        self.set = set
-        self.upload = upload
-        self.copy = copy
-        self.values = values
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._confirm = LossyOptional(wrappedValue: confirm)
+        self._submit = LossyOptional(wrappedValue: submit)
+        self._reply = LossyOptional(wrappedValue: reply)
+        self._open = LossyOptional(wrappedValue: open)
+        self._pop = LossyOptional(wrappedValue: pop)
+        self._push = LossyOptional(wrappedValue: push)
+        self._set = LossyOptional(wrappedValue: set)
+        self._upload = LossyOptional(wrappedValue: upload)
+        self._copy = LossyOptional(wrappedValue: copy)
+        self._values = LossyOptional(wrappedValue: values)
     }
 
-    enum CodingKeys: String, CodingKey {
-        case id
-        case confirm
-        case submit
-        case reply
-        case open
-        case pop
-        case push
-        case set
-        case upload
-        case copy
-        case values
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.confirm = try? c.decodeIfPresent(String.self, forKey: .confirm)
-        self.submit = try? c.decodeIfPresent(Bool.self, forKey: .submit)
-        self.reply = try? c.decodeIfPresent(String.self, forKey: .reply)
-        self.open = try? c.decodeIfPresent(String.self, forKey: .open)
-        self.pop = try? c.decodeIfPresent(Bool.self, forKey: .pop)
-        self.push = try? c.decodeIfPresent(ExtensionPush.self, forKey: .push)
-        self.set = try? c.decodeIfPresent(ExtensionSetActionTarget.self, forKey: .set)
-        self.upload = try? c.decodeIfPresent(Bool.self, forKey: .upload)
-        self.copy = try? c.decodeIfPresent(ExtensionCopyAction.self, forKey: .copy)
-        self.values = try? c.decodeIfPresent([String: String].self, forKey: .values)
-    }
+    public static var lossyDefault: Self { Self() }
 }
 
 /// How to present the destination (UI version 18): a page by default, or a sheet.
@@ -13189,186 +8076,98 @@ public nonisolated enum ExtensionPushPresentation: Codable, Hashable, Sendable {
 
 /// A page pushed on the navigation stack: ui.render of the extension's ui (this one when empty; a full page:
 /// extension_page, plugin_page or nav_page) with state. title is shown until the view comes.
-public nonisolated struct ExtensionPush: Codable, Hashable, Sendable {
-    public var ui: String?
-    public var presentation: ExtensionPushPresentation?
+public struct ExtensionPush: Codable, Hashable, Sendable {
+    @LossyOptional public var ui: String?
+    @LossyOptional public var presentation: ExtensionPushPresentation?
     /// Assistant only: a page in the root View.pages. Never combined with ui or state.
-    public var page: String?
-    public var state: String?
-    public var title: String?
+    @LossyOptional public var page: String?
+    @LossyOptional public var state: String?
+    @LossyOptional public var title: String?
 
     public init(ui: String? = nil, presentation: ExtensionPushPresentation? = nil, page: String? = nil, state: String? = nil, title: String? = nil) {
-        self.ui = ui
-        self.presentation = presentation
-        self.page = page
-        self.state = state
-        self.title = title
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case ui
-        case presentation
-        case page
-        case state
-        case title
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.ui = try? c.decodeIfPresent(String.self, forKey: .ui)
-        self.presentation = try? c.decodeIfPresent(ExtensionPushPresentation.self, forKey: .presentation)
-        self.page = try? c.decodeIfPresent(String.self, forKey: .page)
-        self.state = try? c.decodeIfPresent(String.self, forKey: .state)
-        self.title = try? c.decodeIfPresent(String.self, forKey: .title)
+        self._ui = LossyOptional(wrappedValue: ui)
+        self._presentation = LossyOptional(wrappedValue: presentation)
+        self._page = LossyOptional(wrappedValue: page)
+        self._state = LossyOptional(wrappedValue: state)
+        self._title = LossyOptional(wrappedValue: title)
     }
 }
 
 /// A search box on top of the page (UI version 3): the app calls ui.action with action and values {"q": the text},
 /// 0.3 s after the user stops typing.
-public nonisolated struct ExtensionSearch: Codable, Hashable, Sendable {
-    public var placeholder: String?
-    public var value: String?
-    public var action: ExtensionAction
+public struct ExtensionSearch: Codable, Hashable, Sendable {
+    @LossyOptional public var placeholder: String?
+    @LossyOptional public var value: String?
+    @LossyDefault public var action: ExtensionAction
 
     public init(placeholder: String? = nil, value: String? = nil, action: ExtensionAction = ExtensionAction()) {
-        self.placeholder = placeholder
-        self.value = value
-        self.action = action
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case placeholder
-        case value
-        case action
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.placeholder = try? c.decodeIfPresent(String.self, forKey: .placeholder)
-        self.value = try? c.decodeIfPresent(String.self, forKey: .value)
-        self.action = (try? c.decodeIfPresent(ExtensionAction.self, forKey: .action)) ?? ExtensionAction()
+        self._placeholder = LossyOptional(wrappedValue: placeholder)
+        self._value = LossyOptional(wrappedValue: value)
+        self._action = LossyDefault(wrappedValue: action)
     }
 }
 
 /// A drop-down beside the search box (UI version 3): choosing calls ui.action with action and values {name: the
 /// value} (and the search's q).
-public nonisolated struct ExtensionFilter: Codable, Hashable, Sendable {
-    public var name: String
-    public var title: String?
-    public var choices: [ExtensionChoice]
-    public var value: String
-    public var action: ExtensionAction
+public struct ExtensionFilter: Codable, Hashable, Sendable {
+    @DefaultEmpty public var name: String
+    @LossyOptional public var title: String?
+    @DefaultEmpty public var choices: [ExtensionChoice]
+    @DefaultEmpty public var value: String
+    @LossyDefault public var action: ExtensionAction
 
     public init(name: String = "", title: String? = nil, choices: [ExtensionChoice] = [], value: String = "", action: ExtensionAction = ExtensionAction()) {
-        self.name = name
-        self.title = title
-        self.choices = choices
-        self.value = value
-        self.action = action
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case name
-        case title
-        case choices
-        case value
-        case action
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        self.title = try? c.decodeIfPresent(String.self, forKey: .title)
-        self.choices = (try? c.decodeIfPresent([ExtensionChoice].self, forKey: .choices)) ?? []
-        self.value = (try? c.decodeIfPresent(String.self, forKey: .value)) ?? ""
-        self.action = (try? c.decodeIfPresent(ExtensionAction.self, forKey: .action)) ?? ExtensionAction()
+        self._name = DefaultEmpty(wrappedValue: name)
+        self._title = LossyOptional(wrappedValue: title)
+        self._choices = DefaultEmpty(wrappedValue: choices)
+        self._value = DefaultEmpty(wrappedValue: value)
+        self._action = LossyDefault(wrappedValue: action)
     }
 }
 
 /// A section's last row, Load More (UI version 3): reaching it (or tapping it) calls ui.action with action once; the
 /// extension answers the whole view, longer.
-public nonisolated struct ExtensionMore: Codable, Hashable, Sendable {
-    public var title: String?
-    public var action: ExtensionAction
+public struct ExtensionMore: Codable, Hashable, Sendable {
+    @LossyOptional public var title: String?
+    @LossyDefault public var action: ExtensionAction
 
     public init(title: String? = nil, action: ExtensionAction = ExtensionAction()) {
-        self.title = title
-        self.action = action
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case title
-        case action
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.title = try? c.decodeIfPresent(String.self, forKey: .title)
-        self.action = (try? c.decodeIfPresent(ExtensionAction.self, forKey: .action)) ?? ExtensionAction()
+        self._title = LossyOptional(wrappedValue: title)
+        self._action = LossyDefault(wrappedValue: action)
     }
 }
 
 /// A person's or a chat's picture: an https image, else up to two characters drawn as the app's initials avatar.
-public nonisolated struct ExtensionAvatar: Codable, Hashable, Sendable {
-    public var url: String?
-    public var text: String?
+public struct ExtensionAvatar: Codable, Hashable, Sendable {
+    @LossyOptional public var url: String?
+    @LossyOptional public var text: String?
     /// The extension's own picture (ui.image) through the hub, in place of url.
-    public var ref: String?
+    @LossyOptional public var ref: String?
     /// Written by the hub only, for a ref.
-    public var path: String?
+    @LossyOptional public var path: String?
 
     public init(url: String? = nil, text: String? = nil, ref: String? = nil, path: String? = nil) {
-        self.url = url
-        self.text = text
-        self.ref = ref
-        self.path = path
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case url
-        case text
-        case ref
-        case path
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.url = try? c.decodeIfPresent(String.self, forKey: .url)
-        self.text = try? c.decodeIfPresent(String.self, forKey: .text)
-        self.ref = try? c.decodeIfPresent(String.self, forKey: .ref)
-        self.path = try? c.decodeIfPresent(String.self, forKey: .path)
+        self._url = LossyOptional(wrappedValue: url)
+        self._text = LossyOptional(wrappedValue: text)
+        self._ref = LossyOptional(wrappedValue: ref)
+        self._path = LossyOptional(wrappedValue: path)
     }
 }
 
 /// A small picture at the start of a row or header: an https image the app loads without any credentials, or (UI
 /// version 6) a ref the extension serves (ui.image) through the hub; exactly one of url and ref.
-public nonisolated struct ExtensionThumbnail: Codable, Hashable, Sendable {
-    public var url: String?
-    public var aspect: String?
-    public var ref: String?
+public struct ExtensionThumbnail: Codable, Hashable, Sendable {
+    @LossyOptional public var url: String?
+    @LossyOptional public var aspect: String?
+    @LossyOptional public var ref: String?
     /// Written by the hub only, for a ref.
-    public var path: String?
+    @LossyOptional public var path: String?
 
     public init(url: String? = nil, aspect: String? = nil, ref: String? = nil, path: String? = nil) {
-        self.url = url
-        self.aspect = aspect
-        self.ref = ref
-        self.path = path
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case url
-        case aspect
-        case ref
-        case path
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.url = try? c.decodeIfPresent(String.self, forKey: .url)
-        self.aspect = try? c.decodeIfPresent(String.self, forKey: .aspect)
-        self.ref = try? c.decodeIfPresent(String.self, forKey: .ref)
-        self.path = try? c.decodeIfPresent(String.self, forKey: .path)
+        self._url = LossyOptional(wrappedValue: url)
+        self._aspect = LossyOptional(wrappedValue: aspect)
+        self._ref = LossyOptional(wrappedValue: ref)
+        self._path = LossyOptional(wrappedValue: path)
     }
 }
 
@@ -13386,341 +8185,189 @@ public nonisolated enum ExtensionTableAlign {
     public static let all = ["start", "end"]
 }
 
-public nonisolated struct ExtensionTableColumn: Codable, Hashable, Sendable {
-    public var title: String
-    public var align: String?
+public struct ExtensionTableColumn: Codable, Hashable, Sendable {
+    @DefaultEmpty public var title: String
+    @LossyOptional public var align: String?
 
     public init(title: String = "", align: String? = nil) {
-        self.title = title
-        self.align = align
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case title
-        case align
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
-        self.align = try? c.decodeIfPresent(String.self, forKey: .align)
+        self._title = DefaultEmpty(wrappedValue: title)
+        self._align = LossyOptional(wrappedValue: align)
     }
 }
 
 /// An empty state's one button.
-public nonisolated struct ExtensionEmptyButton: Codable, Hashable, Sendable {
-    public var title: String
-    public var action: ExtensionAction
+public struct ExtensionEmptyButton: Codable, Hashable, Sendable {
+    @DefaultEmpty public var title: String
+    @LossyDefault public var action: ExtensionAction
 
     public init(title: String = "", action: ExtensionAction = ExtensionAction()) {
-        self.title = title
-        self.action = action
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case title
-        case action
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
-        self.action = (try? c.decodeIfPresent(ExtensionAction.self, forKey: .action)) ?? ExtensionAction()
+        self._title = DefaultEmpty(wrappedValue: title)
+        self._action = LossyDefault(wrappedValue: action)
     }
 }
 
 /// One of an assistant card's counts (#23000): how many there are of one thing the card lists, its short label and
 /// its named color. The hub's words and color: a client draws them as they come, never counting the card's rows
 /// itself.
-public nonisolated struct ExtensionViewCount: Codable, Hashable, Sendable {
-    public var label: String
-    public var count: Int
-    public var color: String?
+public struct ExtensionViewCount: Codable, Hashable, Sendable {
+    @DefaultEmpty public var label: String
+    @LossyDefault public var count: Int
+    @LossyOptional public var color: String?
 
     public init(label: String = "", count: Int = 0, color: String? = nil) {
-        self.label = label
-        self.count = count
-        self.color = color
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case label
-        case count
-        case color
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.label = (try? c.decodeIfPresent(String.self, forKey: .label)) ?? ""
-        self.count = (try? c.decodeIfPresent(Int.self, forKey: .count)) ?? 0
-        self.color = try? c.decodeIfPresent(String.self, forKey: .color)
+        self._label = DefaultEmpty(wrappedValue: label)
+        self._count = LossyDefault(wrappedValue: count)
+        self._color = LossyOptional(wrappedValue: color)
     }
 }
 
-public nonisolated struct ExtensionBadge: Codable, Hashable, Sendable {
-    public var text: String
-    public var tone: String?
-    public var color: String?
+public struct ExtensionBadge: Codable, Hashable, Sendable {
+    @DefaultEmpty public var text: String
+    @LossyOptional public var tone: String?
+    @LossyOptional public var color: String?
 
     public init(text: String = "", tone: String? = nil, color: String? = nil) {
-        self.text = text
-        self.tone = tone
-        self.color = color
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case text
-        case tone
-        case color
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
-        self.tone = try? c.decodeIfPresent(String.self, forKey: .tone)
-        self.color = try? c.decodeIfPresent(String.self, forKey: .color)
+        self._text = DefaultEmpty(wrappedValue: text)
+        self._tone = LossyOptional(wrappedValue: tone)
+        self._color = LossyOptional(wrappedValue: color)
     }
 }
 
-public nonisolated struct ExtensionChoice: Codable, Hashable, Sendable {
-    public var value: String
-    public var title: String?
+public struct ExtensionChoice: Codable, Hashable, Sendable {
+    @DefaultEmpty public var value: String
+    @LossyOptional public var title: String?
 
     public init(value: String = "", title: String? = nil) {
-        self.value = value
-        self.title = title
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case value
-        case title
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.value = (try? c.decodeIfPresent(String.self, forKey: .value)) ?? ""
-        self.title = try? c.decodeIfPresent(String.self, forKey: .title)
+        self._value = DefaultEmpty(wrappedValue: value)
+        self._title = LossyOptional(wrappedValue: title)
     }
 }
 
 /// One line, or one color of bars. No tone and no color: the app's own colors, in order. At most 120 points (240 for
 /// a candlestick, checked by the hub).
-public nonisolated struct ExtensionChartSeries: Codable, Hashable, Sendable {
-    public var name: String?
-    public var tone: String?
-    public var points: [ExtensionChartPoint]
-    public var color: String?
+public struct ExtensionChartSeries: Codable, Hashable, Sendable {
+    @LossyOptional public var name: String?
+    @LossyOptional public var tone: String?
+    @DefaultEmpty public var points: [ExtensionChartPoint]
+    @LossyOptional public var color: String?
     /// bar, line and area charts: this series' own kind; the chart's kind when left out.
-    public var kind: ExtensionChartSeriesKind?
+    @LossyOptional public var kind: ExtensionChartSeriesKind?
     /// bar, line and area charts: the value axis of this series; left when left out.
-    public var axis: ExtensionChartAxis?
+    @LossyOptional public var axis: ExtensionChartAxis?
 
     public init(name: String? = nil, tone: String? = nil, points: [ExtensionChartPoint] = [], color: String? = nil, kind: ExtensionChartSeriesKind? = nil, axis: ExtensionChartAxis? = nil) {
-        self.name = name
-        self.tone = tone
-        self.points = points
-        self.color = color
-        self.kind = kind
-        self.axis = axis
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case name
-        case tone
-        case points
-        case color
-        case kind
-        case axis
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.name = try? c.decodeIfPresent(String.self, forKey: .name)
-        self.tone = try? c.decodeIfPresent(String.self, forKey: .tone)
-        self.points = (try? c.decodeIfPresent([ExtensionChartPoint].self, forKey: .points)) ?? []
-        self.color = try? c.decodeIfPresent(String.self, forKey: .color)
-        self.kind = try? c.decodeIfPresent(ExtensionChartSeriesKind.self, forKey: .kind)
-        self.axis = try? c.decodeIfPresent(ExtensionChartAxis.self, forKey: .axis)
+        self._name = LossyOptional(wrappedValue: name)
+        self._tone = LossyOptional(wrappedValue: tone)
+        self._points = DefaultEmpty(wrappedValue: points)
+        self._color = LossyOptional(wrappedValue: color)
+        self._kind = LossyOptional(wrappedValue: kind)
+        self._axis = LossyOptional(wrappedValue: axis)
     }
 }
 
 /// A dashed line at a value on one axis (UI version 17): a goal, a limit.
-public nonisolated struct ExtensionChartReferenceLine: Codable, Hashable, Sendable {
-    public var value: Double
-    public var label: String?
-    public var tone: String?
-    public var axis: ExtensionChartAxis?
+public struct ExtensionChartReferenceLine: Codable, Hashable, Sendable {
+    @LossyDefault public var value: Double
+    @LossyOptional public var label: String?
+    @LossyOptional public var tone: String?
+    @LossyOptional public var axis: ExtensionChartAxis?
 
     public init(value: Double = 0, label: String? = nil, tone: String? = nil, axis: ExtensionChartAxis? = nil) {
-        self.value = value
-        self.label = label
-        self.tone = tone
-        self.axis = axis
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case value
-        case label
-        case tone
-        case axis
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.value = (try? c.decodeIfPresent(Double.self, forKey: .value)) ?? 0
-        self.label = try? c.decodeIfPresent(String.self, forKey: .label)
-        self.tone = try? c.decodeIfPresent(String.self, forKey: .tone)
-        self.axis = try? c.decodeIfPresent(ExtensionChartAxis.self, forKey: .axis)
+        self._value = LossyDefault(wrappedValue: value)
+        self._label = LossyOptional(wrappedValue: label)
+        self._tone = LossyOptional(wrappedValue: tone)
+        self._axis = LossyOptional(wrappedValue: axis)
     }
 }
 
 /// A shaded range from one value to a higher one on one axis (UI version 17): a normal range. It does not stretch the
 /// axis.
-public nonisolated struct ExtensionChartReferenceBand: Codable, Hashable, Sendable {
-    public var from: Double
-    public var to: Double
-    public var label: String?
-    public var tone: String?
-    public var axis: ExtensionChartAxis?
+public struct ExtensionChartReferenceBand: Codable, Hashable, Sendable {
+    @LossyDefault public var from: Double
+    @LossyDefault public var to: Double
+    @LossyOptional public var label: String?
+    @LossyOptional public var tone: String?
+    @LossyOptional public var axis: ExtensionChartAxis?
 
     public init(from: Double = 0, to: Double = 0, label: String? = nil, tone: String? = nil, axis: ExtensionChartAxis? = nil) {
-        self.from = from
-        self.to = to
-        self.label = label
-        self.tone = tone
-        self.axis = axis
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case from
-        case to
-        case label
-        case tone
-        case axis
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.from = (try? c.decodeIfPresent(Double.self, forKey: .from)) ?? 0
-        self.to = (try? c.decodeIfPresent(Double.self, forKey: .to)) ?? 0
-        self.label = try? c.decodeIfPresent(String.self, forKey: .label)
-        self.tone = try? c.decodeIfPresent(String.self, forKey: .tone)
-        self.axis = try? c.decodeIfPresent(ExtensionChartAxis.self, forKey: .axis)
+        self._from = LossyDefault(wrappedValue: from)
+        self._to = LossyDefault(wrappedValue: to)
+        self._label = LossyOptional(wrappedValue: label)
+        self._tone = LossyOptional(wrappedValue: tone)
+        self._axis = LossyOptional(wrappedValue: axis)
     }
 }
 
 /// A value at a label (a day, a model); display is how to write it ("¥1.20"), else the app writes value with the
 /// unit.
-public nonisolated struct ExtensionChartPoint: Codable, Hashable, Sendable {
-    public var label: String
-    public var value: Double
-    public var display: String?
-    public var open: Double?
-    public var high: Double?
-    public var low: Double?
-    public var close: Double?
-    public var volume: Double?
+public struct ExtensionChartPoint: Codable, Hashable, Sendable {
+    @DefaultEmpty public var label: String
+    @LossyDefault public var value: Double
+    @LossyOptional public var display: String?
+    @LossyOptional public var open: Double?
+    @LossyOptional public var high: Double?
+    @LossyOptional public var low: Double?
+    @LossyOptional public var close: Double?
+    @LossyOptional public var volume: Double?
     /// No reading at this label (UI version 17): a gap, not a zero. value is then 0 and not drawn.
-    public var missing: Bool?
+    @LossyOptional public var missing: Bool?
 
     public init(label: String = "", value: Double = 0, display: String? = nil, open: Double? = nil, high: Double? = nil, low: Double? = nil, close: Double? = nil, volume: Double? = nil, missing: Bool? = nil) {
-        self.label = label
-        self.value = value
-        self.display = display
-        self.open = open
-        self.high = high
-        self.low = low
-        self.close = close
-        self.volume = volume
-        self.missing = missing
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case label
-        case value
-        case display
-        case open
-        case high
-        case low
-        case close
-        case volume
-        case missing
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.label = (try? c.decodeIfPresent(String.self, forKey: .label)) ?? ""
-        self.value = (try? c.decodeIfPresent(Double.self, forKey: .value)) ?? 0
-        self.display = try? c.decodeIfPresent(String.self, forKey: .display)
-        self.open = try? c.decodeIfPresent(Double.self, forKey: .open)
-        self.high = try? c.decodeIfPresent(Double.self, forKey: .high)
-        self.low = try? c.decodeIfPresent(Double.self, forKey: .low)
-        self.close = try? c.decodeIfPresent(Double.self, forKey: .close)
-        self.volume = try? c.decodeIfPresent(Double.self, forKey: .volume)
-        self.missing = try? c.decodeIfPresent(Bool.self, forKey: .missing)
+        self._label = DefaultEmpty(wrappedValue: label)
+        self._value = LossyDefault(wrappedValue: value)
+        self._display = LossyOptional(wrappedValue: display)
+        self._open = LossyOptional(wrappedValue: open)
+        self._high = LossyOptional(wrappedValue: high)
+        self._low = LossyOptional(wrappedValue: low)
+        self._close = LossyOptional(wrappedValue: close)
+        self._volume = LossyOptional(wrappedValue: volume)
+        self._missing = LossyOptional(wrappedValue: missing)
     }
 }
 
-public nonisolated struct ExtensionStat: Codable, Hashable, Sendable {
-    public var label: String
-    public var value: String
-    public var detail: String?
-    public var tone: String?
-    public var spark: ExtensionSpark?
+public struct ExtensionStat: Codable, Hashable, Sendable {
+    @DefaultEmpty public var label: String
+    @DefaultEmpty public var value: String
+    @LossyOptional public var detail: String?
+    @LossyOptional public var tone: String?
+    @LossyOptional public var spark: ExtensionSpark?
 
     public init(label: String = "", value: String = "", detail: String? = nil, tone: String? = nil, spark: ExtensionSpark? = nil) {
-        self.label = label
-        self.value = value
-        self.detail = detail
-        self.tone = tone
-        self.spark = spark
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case label
-        case value
-        case detail
-        case tone
-        case spark
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.label = (try? c.decodeIfPresent(String.self, forKey: .label)) ?? ""
-        self.value = (try? c.decodeIfPresent(String.self, forKey: .value)) ?? ""
-        self.detail = try? c.decodeIfPresent(String.self, forKey: .detail)
-        self.tone = try? c.decodeIfPresent(String.self, forKey: .tone)
-        self.spark = try? c.decodeIfPresent(ExtensionSpark.self, forKey: .spark)
+        self._label = DefaultEmpty(wrappedValue: label)
+        self._value = DefaultEmpty(wrappedValue: value)
+        self._detail = LossyOptional(wrappedValue: detail)
+        self._tone = LossyOptional(wrappedValue: tone)
+        self._spark = LossyOptional(wrappedValue: spark)
     }
 }
 
 /// What ui.action answers: a view, a short message, navigation, a scoped conversation intent or nothing (draw again).
-public nonisolated struct ExtensionActionResult: Codable, Hashable, Sendable {
-    public var view: ExtensionView?
-    public var toast: String?
-    public var protectedCopy: ExtensionProtectedCopy?
-    public var conversation: ExtensionConversationIntent?
-    public var openUrl: String?
+public struct ExtensionActionResult: Codable, Hashable, Sendable {
+    @LossyOptional public var view: ExtensionView?
+    @LossyOptional public var toast: String?
+    @LossyOptional public var protectedCopy: ExtensionProtectedCopy?
+    @LossyOptional public var conversation: ExtensionConversationIntent?
+    @LossyOptional public var openUrl: String?
     /// Then open this page on top (after a submit: list, detail, edit).
-    public var push: ExtensionPush?
+    @LossyOptional public var push: ExtensionPush?
     /// Then go back a page; the page below is drawn again.
-    public var pop: Bool?
+    @LossyOptional public var pop: Bool?
     /// Lines of a file a diff's context asked for: the page is not drawn again.
-    public var lines: ExtensionFileLines?
+    @LossyOptional public var lines: ExtensionFileLines?
     /// Components to put in place of those with the same key on the page (each has a key): the rest is not drawn
     /// again.
-    public var items: [ExtensionComponent]?
+    @LossyOptional public var items: [ExtensionComponent]?
 
     public init(view: ExtensionView? = nil, toast: String? = nil, protectedCopy: ExtensionProtectedCopy? = nil, conversation: ExtensionConversationIntent? = nil, openUrl: String? = nil, push: ExtensionPush? = nil, pop: Bool? = nil, lines: ExtensionFileLines? = nil, items: [ExtensionComponent]? = nil) {
-        self.view = view
-        self.toast = toast
-        self.protectedCopy = protectedCopy
-        self.conversation = conversation
-        self.openUrl = openUrl
-        self.push = push
-        self.pop = pop
-        self.lines = lines
-        self.items = items
+        self._view = LossyOptional(wrappedValue: view)
+        self._toast = LossyOptional(wrappedValue: toast)
+        self._protectedCopy = LossyOptional(wrappedValue: protectedCopy)
+        self._conversation = LossyOptional(wrappedValue: conversation)
+        self._openUrl = LossyOptional(wrappedValue: openUrl)
+        self._push = LossyOptional(wrappedValue: push)
+        self._pop = LossyOptional(wrappedValue: pop)
+        self._lines = LossyOptional(wrappedValue: lines)
+        self._items = LossyOptional(wrappedValue: items)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -13734,89 +8381,42 @@ public nonisolated struct ExtensionActionResult: Codable, Hashable, Sendable {
         case lines
         case items
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.view = try? c.decodeIfPresent(ExtensionView.self, forKey: .view)
-        self.toast = try? c.decodeIfPresent(String.self, forKey: .toast)
-        self.protectedCopy = try? c.decodeIfPresent(ExtensionProtectedCopy.self, forKey: .protectedCopy)
-        self.conversation = try? c.decodeIfPresent(ExtensionConversationIntent.self, forKey: .conversation)
-        self.openUrl = try? c.decodeIfPresent(String.self, forKey: .openUrl)
-        self.push = try? c.decodeIfPresent(ExtensionPush.self, forKey: .push)
-        self.pop = try? c.decodeIfPresent(Bool.self, forKey: .pop)
-        self.lines = try? c.decodeIfPresent(ExtensionFileLines.self, forKey: .lines)
-        self.items = try? c.decodeIfPresent([ExtensionComponent].self, forKey: .items)
-    }
 }
 
 /// Lines of one side of a file from start (1 the first), as many as the extension has at hand (all of it, say); total
 /// is how many the file has.
-public nonisolated struct ExtensionFileLines: Codable, Hashable, Sendable {
-    public var path: String
-    public var side: String?
-    public var start: Int
-    public var lines: [String]
-    public var total: Int?
+public struct ExtensionFileLines: Codable, Hashable, Sendable {
+    @DefaultEmpty public var path: String
+    @LossyOptional public var side: String?
+    @LossyDefault public var start: Int
+    @DefaultEmpty public var lines: [String]
+    @LossyOptional public var total: Int?
 
     public init(path: String = "", side: String? = nil, start: Int = 0, lines: [String] = [], total: Int? = nil) {
-        self.path = path
-        self.side = side
-        self.start = start
-        self.lines = lines
-        self.total = total
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case path
-        case side
-        case start
-        case lines
-        case total
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.path = (try? c.decodeIfPresent(String.self, forKey: .path)) ?? ""
-        self.side = try? c.decodeIfPresent(String.self, forKey: .side)
-        self.start = (try? c.decodeIfPresent(Int.self, forKey: .start)) ?? 0
-        self.lines = (try? c.decodeIfPresent([String].self, forKey: .lines)) ?? []
-        self.total = try? c.decodeIfPresent(Int.self, forKey: .total)
+        self._path = DefaultEmpty(wrappedValue: path)
+        self._side = LossyOptional(wrappedValue: side)
+        self._start = LossyDefault(wrappedValue: start)
+        self._lines = DefaultEmpty(wrappedValue: lines)
+        self._total = LossyOptional(wrappedValue: total)
     }
 }
 
 /// The pending review (UI version 5): a bar at the page's foot saying how many drafts there are, a summary box (name)
 /// and buttons (comment, approve, request changes) that send them all, discard throws them away. An older app gets a
 /// text and a composer on top.
-public nonisolated struct ExtensionReview: Codable, Hashable, Sendable {
-    public var count: Int
-    public var name: String
-    public var placeholder: String?
-    public var buttons: [ExtensionComposerButton]
-    public var discard: ExtensionAction?
+public struct ExtensionReview: Codable, Hashable, Sendable {
+    @LossyDefault public var count: Int
+    @DefaultEmpty public var name: String
+    @LossyOptional public var placeholder: String?
+    @DefaultEmpty public var buttons: [ExtensionComposerButton]
+    @LossyOptional public var discard: ExtensionAction?
 
     public init(count: Int = 0, name: String = "", placeholder: String? = nil, buttons: [ExtensionComposerButton] = [], discard: ExtensionAction? = nil) {
-        self.count = count
-        self.name = name
-        self.placeholder = placeholder
-        self.buttons = buttons
-        self.discard = discard
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case count
-        case name
-        case placeholder
-        case buttons
-        case discard
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.count = (try? c.decodeIfPresent(Int.self, forKey: .count)) ?? 0
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        self.placeholder = try? c.decodeIfPresent(String.self, forKey: .placeholder)
-        self.buttons = (try? c.decodeIfPresent([ExtensionComposerButton].self, forKey: .buttons)) ?? []
-        self.discard = try? c.decodeIfPresent(ExtensionAction.self, forKey: .discard)
+        self._count = LossyDefault(wrappedValue: count)
+        self._name = DefaultEmpty(wrappedValue: name)
+        self._placeholder = LossyOptional(wrappedValue: placeholder)
+        self._buttons = DefaultEmpty(wrappedValue: buttons)
+        self._discard = LossyOptional(wrappedValue: discard)
     }
 }
 
@@ -13832,102 +8432,51 @@ public nonisolated enum ExtensionPersonaCardKind {
 
 /// The assistant's ```persona-card block (#886): one JSON object. Joins the components in #1850; this form keeps
 /// drawing.
-public nonisolated struct ExtensionPersonaCard: Codable, Hashable, Sendable {
-    public var type: String
-    public var title: String?
-    public var subtitle: String?
-    public var value: Double?
-    public var unit: String?
-    public var note: String?
-    public var total: ExtensionCardAmount?
-    public var segments: [ExtensionCardPart]?
-    public var rest: ExtensionCardPart?
-    public var points: [ExtensionCardPart]?
+public struct ExtensionPersonaCard: Codable, Hashable, Sendable {
+    @DefaultEmpty public var type: String
+    @LossyOptional public var title: String?
+    @LossyOptional public var subtitle: String?
+    @LossyOptional public var value: Double?
+    @LossyOptional public var unit: String?
+    @LossyOptional public var note: String?
+    @LossyOptional public var total: ExtensionCardAmount?
+    @LossyOptional public var segments: [ExtensionCardPart]?
+    @LossyOptional public var rest: ExtensionCardPart?
+    @LossyOptional public var points: [ExtensionCardPart]?
 
     public init(type: String = "", title: String? = nil, subtitle: String? = nil, value: Double? = nil, unit: String? = nil, note: String? = nil, total: ExtensionCardAmount? = nil, segments: [ExtensionCardPart]? = nil, rest: ExtensionCardPart? = nil, points: [ExtensionCardPart]? = nil) {
-        self.type = type
-        self.title = title
-        self.subtitle = subtitle
-        self.value = value
-        self.unit = unit
-        self.note = note
-        self.total = total
-        self.segments = segments
-        self.rest = rest
-        self.points = points
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case type
-        case title
-        case subtitle
-        case value
-        case unit
-        case note
-        case total
-        case segments
-        case rest
-        case points
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.type = (try? c.decodeIfPresent(String.self, forKey: .type)) ?? ""
-        self.title = try? c.decodeIfPresent(String.self, forKey: .title)
-        self.subtitle = try? c.decodeIfPresent(String.self, forKey: .subtitle)
-        self.value = try? c.decodeIfPresent(Double.self, forKey: .value)
-        self.unit = try? c.decodeIfPresent(String.self, forKey: .unit)
-        self.note = try? c.decodeIfPresent(String.self, forKey: .note)
-        self.total = try? c.decodeIfPresent(ExtensionCardAmount.self, forKey: .total)
-        self.segments = try? c.decodeIfPresent([ExtensionCardPart].self, forKey: .segments)
-        self.rest = try? c.decodeIfPresent(ExtensionCardPart.self, forKey: .rest)
-        self.points = try? c.decodeIfPresent([ExtensionCardPart].self, forKey: .points)
+        self._type = DefaultEmpty(wrappedValue: type)
+        self._title = LossyOptional(wrappedValue: title)
+        self._subtitle = LossyOptional(wrappedValue: subtitle)
+        self._value = LossyOptional(wrappedValue: value)
+        self._unit = LossyOptional(wrappedValue: unit)
+        self._note = LossyOptional(wrappedValue: note)
+        self._total = LossyOptional(wrappedValue: total)
+        self._segments = LossyOptional(wrappedValue: segments)
+        self._rest = LossyOptional(wrappedValue: rest)
+        self._points = LossyOptional(wrappedValue: points)
     }
 }
 
-public nonisolated struct ExtensionCardAmount: Codable, Hashable, Sendable {
-    public var value: Double
-    public var unit: String?
+public struct ExtensionCardAmount: Codable, Hashable, Sendable {
+    @LossyDefault public var value: Double
+    @LossyOptional public var unit: String?
 
     public init(value: Double = 0, unit: String? = nil) {
-        self.value = value
-        self.unit = unit
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case value
-        case unit
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.value = (try? c.decodeIfPresent(Double.self, forKey: .value)) ?? 0
-        self.unit = try? c.decodeIfPresent(String.self, forKey: .unit)
+        self._value = LossyDefault(wrappedValue: value)
+        self._unit = LossyOptional(wrappedValue: unit)
     }
 }
 
-public nonisolated struct ExtensionCardPart: Codable, Hashable, Sendable {
-    public var label: String
-    public var value: Double
-    public var note: String?
+public struct ExtensionCardPart: Codable, Hashable, Sendable {
+    @DefaultEmpty public var label: String
+    @LossyDefault public var value: Double
+    @LossyOptional public var note: String?
 
     public init(label: String = "", value: Double = 0, note: String? = nil) {
-        self.label = label
-        self.value = value
-        self.note = note
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case label
-        case value
-        case note
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.label = (try? c.decodeIfPresent(String.self, forKey: .label)) ?? ""
-        self.value = (try? c.decodeIfPresent(Double.self, forKey: .value)) ?? 0
-        self.note = try? c.decodeIfPresent(String.self, forKey: .note)
+        self._label = DefaultEmpty(wrappedValue: label)
+        self._value = LossyDefault(wrappedValue: value)
+        self._note = LossyOptional(wrappedValue: note)
     }
 }
 
@@ -13948,7 +8497,7 @@ public nonisolated enum ExtensionViewSensitivity {
 
 /// Bounded client-local reactive data store for UI version 14 (max 32 KB UTF-8, <= 128 keys total recursively, max
 /// depth 4, max array length 256, leaf primitives only).
-public nonisolated struct ExtensionDataModel: Codable, Hashable, Sendable {
+public nonisolated struct ExtensionDataModel: Codable, Hashable, Sendable, LossyDefaultValue {
     /// Extra keys stay at this object's level on the wire; declared fields always win.
     public var additionalProperties: [String: JSONValue]
 
@@ -13964,6 +8513,8 @@ public nonisolated struct ExtensionDataModel: Codable, Hashable, Sendable {
         var container = encoder.singleValueContainer()
         try container.encode(additionalProperties)
     }
+
+    public static var lossyDefault: Self { Self() }
 }
 
 /// Exact allowlist of 28 deterministic pure expression operators (UI version 14).
@@ -14006,26 +8557,17 @@ public typealias ExtensionExprArg = JSONValue
 
 /// Deterministic allowlisted expression call node (UI version 14): {"$expr": [op, ...args]} (array length 1..16, max
 /// AST depth 8, max 200 nodes).
-public nonisolated struct ExtensionExprCall: Codable, Hashable, Sendable {
-    public var expr: [ExtensionExprArg]
+public struct ExtensionExprCall: Codable, Hashable, Sendable {
+    @DefaultEmpty public var expr: [ExtensionExprArg]
 
     public init(expr: [ExtensionExprArg] = []) {
-        self.expr = expr
+        self._expr = DefaultEmpty(wrappedValue: expr)
     }
 
     enum CodingKeys: String, CodingKey {
         case expr = "$expr"
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.expr = (try? c.decodeIfPresent([ExtensionExprArg].self, forKey: .expr)) ?? []
-    }
 }
-
-/// Deterministic allowlisted expression AST node (max AST depth 8, max 200 nodes). Form: {"$expr": [op, ...args]} or
-/// JSON scalar.
-public typealias ExtensionExprNode = JSONValue
 
 /// String literal (<= 2000 chars) or $expr binding (UI version 14).
 public typealias ExtensionBindableString = JSONValue
@@ -14088,23 +8630,23 @@ public nonisolated struct ExtensionCellID: RawRepresentable, Codable, Hashable, 
 }
 
 /// One cell of a cell_strip or matrix_grid (UI version 14).
-public nonisolated struct ExtensionCellItem: Codable, Hashable, Sendable {
-    public var id: ExtensionCellID?
-    public var label: ExtensionBindableString
-    public var value: ExtensionBindableString?
-    public var tone: ExtensionBindableTone?
-    public var color: ExtensionBindableColor?
-    public var active: ExtensionBindableBoolean?
-    public var widthRatio: ExtensionBindableNumber?
+public struct ExtensionCellItem: Codable, Hashable, Sendable {
+    @LossyOptional public var id: ExtensionCellID?
+    @LossyDefault public var label: ExtensionBindableString
+    @LossyOptional public var value: ExtensionBindableString?
+    @LossyOptional public var tone: ExtensionBindableTone?
+    @LossyOptional public var color: ExtensionBindableColor?
+    @LossyOptional public var active: ExtensionBindableBoolean?
+    @LossyOptional public var widthRatio: ExtensionBindableNumber?
 
     public init(id: ExtensionCellID? = nil, label: ExtensionBindableString = .null, value: ExtensionBindableString? = nil, tone: ExtensionBindableTone? = nil, color: ExtensionBindableColor? = nil, active: ExtensionBindableBoolean? = nil, widthRatio: ExtensionBindableNumber? = nil) {
-        self.id = id
-        self.label = label
-        self.value = value
-        self.tone = tone
-        self.color = color
-        self.active = active
-        self.widthRatio = widthRatio
+        self._id = LossyOptional(wrappedValue: id)
+        self._label = LossyDefault(wrappedValue: label)
+        self._value = LossyOptional(wrappedValue: value)
+        self._tone = LossyOptional(wrappedValue: tone)
+        self._color = LossyOptional(wrappedValue: color)
+        self._active = LossyOptional(wrappedValue: active)
+        self._widthRatio = LossyOptional(wrappedValue: widthRatio)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -14116,81 +8658,51 @@ public nonisolated struct ExtensionCellItem: Codable, Hashable, Sendable {
         case active
         case widthRatio = "width_ratio"
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = try? c.decodeIfPresent(ExtensionCellID.self, forKey: .id)
-        self.label = (try? c.decodeIfPresent(ExtensionBindableString.self, forKey: .label)) ?? .null
-        self.value = try? c.decodeIfPresent(ExtensionBindableString.self, forKey: .value)
-        self.tone = try? c.decodeIfPresent(ExtensionBindableTone.self, forKey: .tone)
-        self.color = try? c.decodeIfPresent(ExtensionBindableColor.self, forKey: .color)
-        self.active = try? c.decodeIfPresent(ExtensionBindableBoolean.self, forKey: .active)
-        self.widthRatio = try? c.decodeIfPresent(ExtensionBindableNumber.self, forKey: .widthRatio)
-    }
 }
 
 /// A horizontal strip of proportional or uniform cells for byte masks, SIMD lanes, cache lines and traffic splits (UI
 /// version 14).
-public nonisolated struct ExtensionCellStripComponent: Codable, Hashable, Sendable {
+public struct ExtensionCellStripComponent: Codable, Hashable, Sendable {
     /// Whether to show this item. Defaults to true. A binding can read the local view model.
-    public var visible: ExtensionBindableBoolean?
-    public var span: ExtensionComponentSpan?
-    public var key: String?
-    public var title: String?
-    public var caption: String?
-    public var cells: [ExtensionCellItem]
+    @LossyOptional public var visible: ExtensionBindableBoolean?
+    @LossyOptional public var span: ExtensionComponentSpan?
+    @LossyOptional public var key: String?
+    @LossyOptional public var title: String?
+    @LossyOptional public var caption: String?
+    @DefaultEmpty public var cells: [ExtensionCellItem]
 
     public init(visible: ExtensionBindableBoolean? = nil, span: ExtensionComponentSpan? = nil, key: String? = nil, title: String? = nil, caption: String? = nil, cells: [ExtensionCellItem] = []) {
-        self.visible = visible
-        self.span = span
-        self.key = key
-        self.title = title
-        self.caption = caption
-        self.cells = cells
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case visible
-        case span
-        case key
-        case title
-        case caption
-        case cells
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.visible = try? c.decodeIfPresent(ExtensionBindableBoolean.self, forKey: .visible)
-        self.span = try? c.decodeIfPresent(ExtensionComponentSpan.self, forKey: .span)
-        self.key = try? c.decodeIfPresent(String.self, forKey: .key)
-        self.title = try? c.decodeIfPresent(String.self, forKey: .title)
-        self.caption = try? c.decodeIfPresent(String.self, forKey: .caption)
-        self.cells = (try? c.decodeIfPresent([ExtensionCellItem].self, forKey: .cells)) ?? []
+        self._visible = LossyOptional(wrappedValue: visible)
+        self._span = LossyOptional(wrappedValue: span)
+        self._key = LossyOptional(wrappedValue: key)
+        self._title = LossyOptional(wrappedValue: title)
+        self._caption = LossyOptional(wrappedValue: caption)
+        self._cells = DefaultEmpty(wrappedValue: cells)
     }
 }
 
 /// A 2D grid of cells with optional row and column labels for matrices, attention weights and memory layouts (UI
 /// version 14).
-public nonisolated struct ExtensionMatrixGridComponent: Codable, Hashable, Sendable {
+public struct ExtensionMatrixGridComponent: Codable, Hashable, Sendable {
     /// Whether to show this item. Defaults to true. A binding can read the local view model.
-    public var visible: ExtensionBindableBoolean?
-    public var span: ExtensionComponentSpan?
-    public var key: String?
-    public var title: String?
-    public var columns: Int
-    public var rowLabels: [ExtensionBindableString]?
-    public var colLabels: [ExtensionBindableString]?
-    public var cells: [ExtensionCellItem]
+    @LossyOptional public var visible: ExtensionBindableBoolean?
+    @LossyOptional public var span: ExtensionComponentSpan?
+    @LossyOptional public var key: String?
+    @LossyOptional public var title: String?
+    @LossyDefault public var columns: Int
+    @LossyOptional public var rowLabels: [ExtensionBindableString]?
+    @LossyOptional public var colLabels: [ExtensionBindableString]?
+    @DefaultEmpty public var cells: [ExtensionCellItem]
 
     public init(visible: ExtensionBindableBoolean? = nil, span: ExtensionComponentSpan? = nil, key: String? = nil, title: String? = nil, columns: Int = 0, rowLabels: [ExtensionBindableString]? = nil, colLabels: [ExtensionBindableString]? = nil, cells: [ExtensionCellItem] = []) {
-        self.visible = visible
-        self.span = span
-        self.key = key
-        self.title = title
-        self.columns = columns
-        self.rowLabels = rowLabels
-        self.colLabels = colLabels
-        self.cells = cells
+        self._visible = LossyOptional(wrappedValue: visible)
+        self._span = LossyOptional(wrappedValue: span)
+        self._key = LossyOptional(wrappedValue: key)
+        self._title = LossyOptional(wrappedValue: title)
+        self._columns = LossyDefault(wrappedValue: columns)
+        self._rowLabels = LossyOptional(wrappedValue: rowLabels)
+        self._colLabels = LossyOptional(wrappedValue: colLabels)
+        self._cells = DefaultEmpty(wrappedValue: cells)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -14203,23 +8715,11 @@ public nonisolated struct ExtensionMatrixGridComponent: Codable, Hashable, Senda
         case colLabels = "col_labels"
         case cells
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.visible = try? c.decodeIfPresent(ExtensionBindableBoolean.self, forKey: .visible)
-        self.span = try? c.decodeIfPresent(ExtensionComponentSpan.self, forKey: .span)
-        self.key = try? c.decodeIfPresent(String.self, forKey: .key)
-        self.title = try? c.decodeIfPresent(String.self, forKey: .title)
-        self.columns = (try? c.decodeIfPresent(Int.self, forKey: .columns)) ?? 0
-        self.rowLabels = try? c.decodeIfPresent([ExtensionBindableString].self, forKey: .rowLabels)
-        self.colLabels = try? c.decodeIfPresent([ExtensionBindableString].self, forKey: .colLabels)
-        self.cells = (try? c.decodeIfPresent([ExtensionCellItem].self, forKey: .cells)) ?? []
-    }
 }
 
 /// Allowlisted vector primitive kind inside a diagram component (UI version 14).
 /// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
-public nonisolated enum ExtensionDiagramNodeKind: Codable, Hashable, Sendable {
+public nonisolated enum ExtensionDiagramNodeKind: Codable, Hashable, Sendable, LossyDefaultValue {
     case rect
     case circle
     case line
@@ -14264,6 +8764,8 @@ public nonisolated enum ExtensionDiagramNodeKind: Codable, Hashable, Sendable {
         var c = encoder.singleValueContainer()
         try c.encode(rawValue)
     }
+
+    public static var lossyDefault: Self { .unknown("") }
 }
 
 /// Horizontal text alignment inside a diagram node (UI version 14).
@@ -14276,47 +8778,47 @@ public nonisolated enum ExtensionDiagramTextAnchor {
 
 /// One declarative vector node inside a diagram component (UI version 14). No scripts, external href/url() or
 /// foreignObject.
-public nonisolated struct ExtensionDiagramNode: Codable, Hashable, Sendable {
-    public var kind: ExtensionDiagramNodeKind
-    public var x: ExtensionBindableNumber?
-    public var y: ExtensionBindableNumber?
-    public var x2: ExtensionBindableNumber?
-    public var y2: ExtensionBindableNumber?
-    public var w: ExtensionBindableNumber?
-    public var h: ExtensionBindableNumber?
-    public var r: ExtensionBindableNumber?
-    public var rx: ExtensionBindableNumber?
-    public var d: String?
-    public var text: ExtensionBindableString?
-    public var textAnchor: String?
-    public var fillTone: ExtensionBindableTone?
-    public var fillColor: ExtensionBindableColor?
-    public var strokeTone: ExtensionBindableTone?
-    public var strokeColor: ExtensionBindableColor?
-    public var strokeWidth: ExtensionBindableNumber?
-    public var opacity: ExtensionBindableNumber?
-    public var children: [ExtensionDiagramNode]?
+public struct ExtensionDiagramNode: Codable, Hashable, Sendable {
+    @LossyDefault public var kind: ExtensionDiagramNodeKind
+    @LossyOptional public var x: ExtensionBindableNumber?
+    @LossyOptional public var y: ExtensionBindableNumber?
+    @LossyOptional public var x2: ExtensionBindableNumber?
+    @LossyOptional public var y2: ExtensionBindableNumber?
+    @LossyOptional public var w: ExtensionBindableNumber?
+    @LossyOptional public var h: ExtensionBindableNumber?
+    @LossyOptional public var r: ExtensionBindableNumber?
+    @LossyOptional public var rx: ExtensionBindableNumber?
+    @LossyOptional public var d: String?
+    @LossyOptional public var text: ExtensionBindableString?
+    @LossyOptional public var textAnchor: String?
+    @LossyOptional public var fillTone: ExtensionBindableTone?
+    @LossyOptional public var fillColor: ExtensionBindableColor?
+    @LossyOptional public var strokeTone: ExtensionBindableTone?
+    @LossyOptional public var strokeColor: ExtensionBindableColor?
+    @LossyOptional public var strokeWidth: ExtensionBindableNumber?
+    @LossyOptional public var opacity: ExtensionBindableNumber?
+    @LossyOptional public var children: [ExtensionDiagramNode]?
 
     public init(kind: ExtensionDiagramNodeKind = .unknown(""), x: ExtensionBindableNumber? = nil, y: ExtensionBindableNumber? = nil, x2: ExtensionBindableNumber? = nil, y2: ExtensionBindableNumber? = nil, w: ExtensionBindableNumber? = nil, h: ExtensionBindableNumber? = nil, r: ExtensionBindableNumber? = nil, rx: ExtensionBindableNumber? = nil, d: String? = nil, text: ExtensionBindableString? = nil, textAnchor: String? = nil, fillTone: ExtensionBindableTone? = nil, fillColor: ExtensionBindableColor? = nil, strokeTone: ExtensionBindableTone? = nil, strokeColor: ExtensionBindableColor? = nil, strokeWidth: ExtensionBindableNumber? = nil, opacity: ExtensionBindableNumber? = nil, children: [ExtensionDiagramNode]? = nil) {
-        self.kind = kind
-        self.x = x
-        self.y = y
-        self.x2 = x2
-        self.y2 = y2
-        self.w = w
-        self.h = h
-        self.r = r
-        self.rx = rx
-        self.d = d
-        self.text = text
-        self.textAnchor = textAnchor
-        self.fillTone = fillTone
-        self.fillColor = fillColor
-        self.strokeTone = strokeTone
-        self.strokeColor = strokeColor
-        self.strokeWidth = strokeWidth
-        self.opacity = opacity
-        self.children = children
+        self._kind = LossyDefault(wrappedValue: kind)
+        self._x = LossyOptional(wrappedValue: x)
+        self._y = LossyOptional(wrappedValue: y)
+        self._x2 = LossyOptional(wrappedValue: x2)
+        self._y2 = LossyOptional(wrappedValue: y2)
+        self._w = LossyOptional(wrappedValue: w)
+        self._h = LossyOptional(wrappedValue: h)
+        self._r = LossyOptional(wrappedValue: r)
+        self._rx = LossyOptional(wrappedValue: rx)
+        self._d = LossyOptional(wrappedValue: d)
+        self._text = LossyOptional(wrappedValue: text)
+        self._textAnchor = LossyOptional(wrappedValue: textAnchor)
+        self._fillTone = LossyOptional(wrappedValue: fillTone)
+        self._fillColor = LossyOptional(wrappedValue: fillColor)
+        self._strokeTone = LossyOptional(wrappedValue: strokeTone)
+        self._strokeColor = LossyOptional(wrappedValue: strokeColor)
+        self._strokeWidth = LossyOptional(wrappedValue: strokeWidth)
+        self._opacity = LossyOptional(wrappedValue: opacity)
+        self._children = LossyOptional(wrappedValue: children)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -14340,50 +8842,27 @@ public nonisolated struct ExtensionDiagramNode: Codable, Hashable, Sendable {
         case opacity
         case children
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.kind = (try? c.decodeIfPresent(ExtensionDiagramNodeKind.self, forKey: .kind)) ?? .unknown("")
-        self.x = try? c.decodeIfPresent(ExtensionBindableNumber.self, forKey: .x)
-        self.y = try? c.decodeIfPresent(ExtensionBindableNumber.self, forKey: .y)
-        self.x2 = try? c.decodeIfPresent(ExtensionBindableNumber.self, forKey: .x2)
-        self.y2 = try? c.decodeIfPresent(ExtensionBindableNumber.self, forKey: .y2)
-        self.w = try? c.decodeIfPresent(ExtensionBindableNumber.self, forKey: .w)
-        self.h = try? c.decodeIfPresent(ExtensionBindableNumber.self, forKey: .h)
-        self.r = try? c.decodeIfPresent(ExtensionBindableNumber.self, forKey: .r)
-        self.rx = try? c.decodeIfPresent(ExtensionBindableNumber.self, forKey: .rx)
-        self.d = try? c.decodeIfPresent(String.self, forKey: .d)
-        self.text = try? c.decodeIfPresent(ExtensionBindableString.self, forKey: .text)
-        self.textAnchor = try? c.decodeIfPresent(String.self, forKey: .textAnchor)
-        self.fillTone = try? c.decodeIfPresent(ExtensionBindableTone.self, forKey: .fillTone)
-        self.fillColor = try? c.decodeIfPresent(ExtensionBindableColor.self, forKey: .fillColor)
-        self.strokeTone = try? c.decodeIfPresent(ExtensionBindableTone.self, forKey: .strokeTone)
-        self.strokeColor = try? c.decodeIfPresent(ExtensionBindableColor.self, forKey: .strokeColor)
-        self.strokeWidth = try? c.decodeIfPresent(ExtensionBindableNumber.self, forKey: .strokeWidth)
-        self.opacity = try? c.decodeIfPresent(ExtensionBindableNumber.self, forKey: .opacity)
-        self.children = try? c.decodeIfPresent([ExtensionDiagramNode].self, forKey: .children)
-    }
 }
 
 /// An allowlisted declarative vector diagram rendered natively on every client (UI version 14).
-public nonisolated struct ExtensionDiagramComponent: Codable, Hashable, Sendable {
+public struct ExtensionDiagramComponent: Codable, Hashable, Sendable {
     /// Whether to show this item. Defaults to true. A binding can read the local view model.
-    public var visible: ExtensionBindableBoolean?
-    public var span: ExtensionComponentSpan?
-    public var key: String?
-    public var alt: String
-    public var viewBox: [Double]
-    public var aspect: String?
-    public var nodes: [ExtensionDiagramNode]
+    @LossyOptional public var visible: ExtensionBindableBoolean?
+    @LossyOptional public var span: ExtensionComponentSpan?
+    @LossyOptional public var key: String?
+    @DefaultEmpty public var alt: String
+    @DefaultEmpty public var viewBox: [Double]
+    @LossyOptional public var aspect: String?
+    @DefaultEmpty public var nodes: [ExtensionDiagramNode]
 
     public init(visible: ExtensionBindableBoolean? = nil, span: ExtensionComponentSpan? = nil, key: String? = nil, alt: String = "", viewBox: [Double] = [], aspect: String? = nil, nodes: [ExtensionDiagramNode] = []) {
-        self.visible = visible
-        self.span = span
-        self.key = key
-        self.alt = alt
-        self.viewBox = viewBox
-        self.aspect = aspect
-        self.nodes = nodes
+        self._visible = LossyOptional(wrappedValue: visible)
+        self._span = LossyOptional(wrappedValue: span)
+        self._key = LossyOptional(wrappedValue: key)
+        self._alt = DefaultEmpty(wrappedValue: alt)
+        self._viewBox = DefaultEmpty(wrappedValue: viewBox)
+        self._aspect = LossyOptional(wrappedValue: aspect)
+        self._nodes = DefaultEmpty(wrappedValue: nodes)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -14395,22 +8874,11 @@ public nonisolated struct ExtensionDiagramComponent: Codable, Hashable, Sendable
         case aspect
         case nodes
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.visible = try? c.decodeIfPresent(ExtensionBindableBoolean.self, forKey: .visible)
-        self.span = try? c.decodeIfPresent(ExtensionComponentSpan.self, forKey: .span)
-        self.key = try? c.decodeIfPresent(String.self, forKey: .key)
-        self.alt = (try? c.decodeIfPresent(String.self, forKey: .alt)) ?? ""
-        self.viewBox = (try? c.decodeIfPresent([Double].self, forKey: .viewBox)) ?? []
-        self.aspect = try? c.decodeIfPresent(String.self, forKey: .aspect)
-        self.nodes = (try? c.decodeIfPresent([ExtensionDiagramNode].self, forKey: .nodes)) ?? []
-    }
 }
 
 /// Node kind inside a structured formula component (UI version 14).
 /// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
-public nonisolated enum ExtensionFormulaTermKind: Codable, Hashable, Sendable {
+public nonisolated enum ExtensionFormulaTermKind: Codable, Hashable, Sendable, LossyDefaultValue {
     case symbol
     case op
     case value
@@ -14452,94 +8920,52 @@ public nonisolated enum ExtensionFormulaTermKind: Codable, Hashable, Sendable {
         var c = encoder.singleValueContainer()
         try c.encode(rawValue)
     }
+
+    public static var lossyDefault: Self { .unknown("") }
 }
 
 /// One structured term of a formula (UI version 14).
-public nonisolated struct ExtensionFormulaTerm: Codable, Hashable, Sendable {
-    public var kind: ExtensionFormulaTermKind
-    public var text: ExtensionBindableString?
-    public var sub: ExtensionBindableString?
-    public var sup: ExtensionBindableString?
-    public var tone: ExtensionBindableTone?
-    public var color: ExtensionBindableColor?
-    public var num: [ExtensionFormulaTerm]?
-    public var den: [ExtensionFormulaTerm]?
-    public var children: [ExtensionFormulaTerm]?
+public struct ExtensionFormulaTerm: Codable, Hashable, Sendable {
+    @LossyDefault public var kind: ExtensionFormulaTermKind
+    @LossyOptional public var text: ExtensionBindableString?
+    @LossyOptional public var sub: ExtensionBindableString?
+    @LossyOptional public var sup: ExtensionBindableString?
+    @LossyOptional public var tone: ExtensionBindableTone?
+    @LossyOptional public var color: ExtensionBindableColor?
+    @LossyOptional public var num: [ExtensionFormulaTerm]?
+    @LossyOptional public var den: [ExtensionFormulaTerm]?
+    @LossyOptional public var children: [ExtensionFormulaTerm]?
 
     public init(kind: ExtensionFormulaTermKind = .unknown(""), text: ExtensionBindableString? = nil, sub: ExtensionBindableString? = nil, sup: ExtensionBindableString? = nil, tone: ExtensionBindableTone? = nil, color: ExtensionBindableColor? = nil, num: [ExtensionFormulaTerm]? = nil, den: [ExtensionFormulaTerm]? = nil, children: [ExtensionFormulaTerm]? = nil) {
-        self.kind = kind
-        self.text = text
-        self.sub = sub
-        self.sup = sup
-        self.tone = tone
-        self.color = color
-        self.num = num
-        self.den = den
-        self.children = children
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case kind
-        case text
-        case sub
-        case sup
-        case tone
-        case color
-        case num
-        case den
-        case children
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.kind = (try? c.decodeIfPresent(ExtensionFormulaTermKind.self, forKey: .kind)) ?? .unknown("")
-        self.text = try? c.decodeIfPresent(ExtensionBindableString.self, forKey: .text)
-        self.sub = try? c.decodeIfPresent(ExtensionBindableString.self, forKey: .sub)
-        self.sup = try? c.decodeIfPresent(ExtensionBindableString.self, forKey: .sup)
-        self.tone = try? c.decodeIfPresent(ExtensionBindableTone.self, forKey: .tone)
-        self.color = try? c.decodeIfPresent(ExtensionBindableColor.self, forKey: .color)
-        self.num = try? c.decodeIfPresent([ExtensionFormulaTerm].self, forKey: .num)
-        self.den = try? c.decodeIfPresent([ExtensionFormulaTerm].self, forKey: .den)
-        self.children = try? c.decodeIfPresent([ExtensionFormulaTerm].self, forKey: .children)
+        self._kind = LossyDefault(wrappedValue: kind)
+        self._text = LossyOptional(wrappedValue: text)
+        self._sub = LossyOptional(wrappedValue: sub)
+        self._sup = LossyOptional(wrappedValue: sup)
+        self._tone = LossyOptional(wrappedValue: tone)
+        self._color = LossyOptional(wrappedValue: color)
+        self._num = LossyOptional(wrappedValue: num)
+        self._den = LossyOptional(wrappedValue: den)
+        self._children = LossyOptional(wrappedValue: children)
     }
 }
 
 /// A structured mathematical or compute formula block with live $expr-bound values (UI version 14).
-public nonisolated struct ExtensionFormulaComponent: Codable, Hashable, Sendable {
+public struct ExtensionFormulaComponent: Codable, Hashable, Sendable {
     /// Whether to show this item. Defaults to true. A binding can read the local view model.
-    public var visible: ExtensionBindableBoolean?
-    public var span: ExtensionComponentSpan?
-    public var key: String?
-    public var title: String?
-    public var terms: [ExtensionFormulaTerm]
-    public var caption: String?
+    @LossyOptional public var visible: ExtensionBindableBoolean?
+    @LossyOptional public var span: ExtensionComponentSpan?
+    @LossyOptional public var key: String?
+    @LossyOptional public var title: String?
+    @DefaultEmpty public var terms: [ExtensionFormulaTerm]
+    @LossyOptional public var caption: String?
 
     public init(visible: ExtensionBindableBoolean? = nil, span: ExtensionComponentSpan? = nil, key: String? = nil, title: String? = nil, terms: [ExtensionFormulaTerm] = [], caption: String? = nil) {
-        self.visible = visible
-        self.span = span
-        self.key = key
-        self.title = title
-        self.terms = terms
-        self.caption = caption
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case visible
-        case span
-        case key
-        case title
-        case terms
-        case caption
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.visible = try? c.decodeIfPresent(ExtensionBindableBoolean.self, forKey: .visible)
-        self.span = try? c.decodeIfPresent(ExtensionComponentSpan.self, forKey: .span)
-        self.key = try? c.decodeIfPresent(String.self, forKey: .key)
-        self.title = try? c.decodeIfPresent(String.self, forKey: .title)
-        self.terms = (try? c.decodeIfPresent([ExtensionFormulaTerm].self, forKey: .terms)) ?? []
-        self.caption = try? c.decodeIfPresent(String.self, forKey: .caption)
+        self._visible = LossyOptional(wrappedValue: visible)
+        self._span = LossyOptional(wrappedValue: span)
+        self._key = LossyOptional(wrappedValue: key)
+        self._title = LossyOptional(wrappedValue: title)
+        self._terms = DefaultEmpty(wrappedValue: terms)
+        self._caption = LossyOptional(wrappedValue: caption)
     }
 }
 
@@ -14554,85 +8980,45 @@ public nonisolated enum ExtensionControlBarKind {
 public typealias ExtensionControlBarValue = JSONValue
 
 /// One selectable pill option of a control_bar (UI version 14).
-public nonisolated struct ExtensionControlBarOption: Codable, Hashable, Sendable {
-    public var label: String
-    public var value: ExtensionControlBarValue
+public struct ExtensionControlBarOption: Codable, Hashable, Sendable {
+    @DefaultEmpty public var label: String
+    @LossyDefault public var value: ExtensionControlBarValue
 
     public init(label: String = "", value: ExtensionControlBarValue = .null) {
-        self.label = label
-        self.value = value
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case label
-        case value
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.label = (try? c.decodeIfPresent(String.self, forKey: .label)) ?? ""
-        self.value = (try? c.decodeIfPresent(ExtensionControlBarValue.self, forKey: .value)) ?? .null
+        self._label = DefaultEmpty(wrappedValue: label)
+        self._value = LossyDefault(wrappedValue: value)
     }
 }
 
 /// A client-local reactive control bar (pills or slider) bound to a View.model key with zero Hub roundtrip (UI
 /// version 14).
-public nonisolated struct ExtensionControlBarComponent: Codable, Hashable, Sendable {
+public struct ExtensionControlBarComponent: Codable, Hashable, Sendable {
     /// Whether to show this item. Defaults to true. A binding can read the local view model.
-    public var visible: ExtensionBindableBoolean?
-    public var span: ExtensionComponentSpan?
-    public var key: String?
-    public var kind: String
-    public var label: String?
-    public var bind: String
-    public var options: [ExtensionControlBarOption]?
-    public var min: Double?
-    public var max: Double?
+    @LossyOptional public var visible: ExtensionBindableBoolean?
+    @LossyOptional public var span: ExtensionComponentSpan?
+    @LossyOptional public var key: String?
+    @DefaultEmpty public var kind: String
+    @LossyOptional public var label: String?
+    @DefaultEmpty public var bind: String
+    @LossyOptional public var options: [ExtensionControlBarOption]?
+    @LossyOptional public var min: Double?
+    @LossyOptional public var max: Double?
     /// Positive step size (> 0, checked by the hub).
-    public var step: Double?
-    public var unit: String?
+    @LossyOptional public var step: Double?
+    @LossyOptional public var unit: String?
 
     public init(visible: ExtensionBindableBoolean? = nil, span: ExtensionComponentSpan? = nil, key: String? = nil, kind: String = "", label: String? = nil, bind: String = "", options: [ExtensionControlBarOption]? = nil, min: Double? = nil, max: Double? = nil, step: Double? = nil, unit: String? = nil) {
-        self.visible = visible
-        self.span = span
-        self.key = key
-        self.kind = kind
-        self.label = label
-        self.bind = bind
-        self.options = options
-        self.min = min
-        self.max = max
-        self.step = step
-        self.unit = unit
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case visible
-        case span
-        case key
-        case kind
-        case label
-        case bind
-        case options
-        case min
-        case max
-        case step
-        case unit
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.visible = try? c.decodeIfPresent(ExtensionBindableBoolean.self, forKey: .visible)
-        self.span = try? c.decodeIfPresent(ExtensionComponentSpan.self, forKey: .span)
-        self.key = try? c.decodeIfPresent(String.self, forKey: .key)
-        self.kind = (try? c.decodeIfPresent(String.self, forKey: .kind)) ?? ""
-        self.label = try? c.decodeIfPresent(String.self, forKey: .label)
-        self.bind = (try? c.decodeIfPresent(String.self, forKey: .bind)) ?? ""
-        self.options = try? c.decodeIfPresent([ExtensionControlBarOption].self, forKey: .options)
-        self.min = try? c.decodeIfPresent(Double.self, forKey: .min)
-        self.max = try? c.decodeIfPresent(Double.self, forKey: .max)
-        self.step = try? c.decodeIfPresent(Double.self, forKey: .step)
-        self.unit = try? c.decodeIfPresent(String.self, forKey: .unit)
+        self._visible = LossyOptional(wrappedValue: visible)
+        self._span = LossyOptional(wrappedValue: span)
+        self._key = LossyOptional(wrappedValue: key)
+        self._kind = DefaultEmpty(wrappedValue: kind)
+        self._label = LossyOptional(wrappedValue: label)
+        self._bind = DefaultEmpty(wrappedValue: bind)
+        self._options = LossyOptional(wrappedValue: options)
+        self._min = LossyOptional(wrappedValue: min)
+        self._max = LossyOptional(wrappedValue: max)
+        self._step = LossyOptional(wrappedValue: step)
+        self._unit = LossyOptional(wrappedValue: unit)
     }
 }
 
@@ -14663,104 +9049,68 @@ public nonisolated enum ExtensionMessagingCapability {
 
 /// A message box mode besides plain (docs "7. Composer modes"): what is sent is handled by the extension (encoded,
 /// sealed).
-public nonisolated struct ExtensionMessagingComposerMode: Codable, Hashable, Sendable {
-    public var id: String
-    public var title: String
+public struct ExtensionMessagingComposerMode: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
+    @DefaultEmpty public var title: String
     /// A name from the fixed icon set (NavIcon), or lock / shield; an unknown one draws as the default.
-    public var icon: String?
+    @LossyOptional public var icon: String?
     /// One line over the box while the mode is chosen.
-    public var description: String?
+    @LossyOptional public var description: String?
     /// Pictures and files can go with it.
-    public var attachments: Bool
+    @DefaultFalse public var attachments: Bool
     /// @ works in it.
-    public var mentions: Bool
+    @DefaultFalse public var mentions: Bool
     /// Sending takes a compose step first (POST compose → token or a view to fill).
-    public var prepare: Bool?
+    @LossyOptional public var prepare: Bool?
     /// It can go into a thread (reply_to + thread).
-    public var threads: Bool?
+    @LossyOptional public var threads: Bool?
 
     public init(id: String = "", title: String = "", icon: String? = nil, description: String? = nil, attachments: Bool = false, mentions: Bool = false, prepare: Bool? = nil, threads: Bool? = nil) {
-        self.id = id
-        self.title = title
-        self.icon = icon
-        self.description = description
-        self.attachments = attachments
-        self.mentions = mentions
-        self.prepare = prepare
-        self.threads = threads
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case title
-        case icon
-        case description
-        case attachments
-        case mentions
-        case prepare
-        case threads
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
-        self.icon = try? c.decodeIfPresent(String.self, forKey: .icon)
-        self.description = try? c.decodeIfPresent(String.self, forKey: .description)
-        self.attachments = (try? c.decodeIfPresent(Bool.self, forKey: .attachments)) ?? false
-        self.mentions = (try? c.decodeIfPresent(Bool.self, forKey: .mentions)) ?? false
-        self.prepare = try? c.decodeIfPresent(Bool.self, forKey: .prepare)
-        self.threads = try? c.decodeIfPresent(Bool.self, forKey: .threads)
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._title = DefaultEmpty(wrappedValue: title)
+        self._icon = LossyOptional(wrappedValue: icon)
+        self._description = LossyOptional(wrappedValue: description)
+        self._attachments = DefaultFalse(wrappedValue: attachments)
+        self._mentions = DefaultFalse(wrappedValue: mentions)
+        self._prepare = LossyOptional(wrappedValue: prepare)
+        self._threads = LossyOptional(wrappedValue: threads)
     }
 }
 
 /// Links the source opens when tapped in the apps.
-public nonisolated struct ExtensionMessagingLink: Codable, Hashable, Sendable {
-    public var hosts: [String]
+public struct ExtensionMessagingLink: Codable, Hashable, Sendable {
+    @DefaultEmpty public var hosts: [String]
     /// Path prefixes; none is any path.
-    public var paths: [String]?
-    public var opens: String
+    @LossyOptional public var paths: [String]?
+    @DefaultEmpty public var opens: String
 
     public init(hosts: [String] = [], paths: [String]? = nil, opens: String = "") {
-        self.hosts = hosts
-        self.paths = paths
-        self.opens = opens
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case hosts
-        case paths
-        case opens
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.hosts = (try? c.decodeIfPresent([String].self, forKey: .hosts)) ?? []
-        self.paths = try? c.decodeIfPresent([String].self, forKey: .paths)
-        self.opens = (try? c.decodeIfPresent(String.self, forKey: .opens)) ?? ""
+        self._hosts = DefaultEmpty(wrappedValue: hosts)
+        self._paths = LossyOptional(wrappedValue: paths)
+        self._opens = DefaultEmpty(wrappedValue: opens)
     }
 }
 
 /// The manifest's contributes.messaging[]: one messaging source (docs "2. Manifest").
-public nonisolated struct ExtensionMessagingItem: Codable, Hashable, Sendable {
-    public var id: String
-    public var name: String
-    public var icon: String?
+public struct ExtensionMessagingItem: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
+    @DefaultEmpty public var name: String
+    @LossyOptional public var icon: String?
     /// MessagingCapability values; one this hub does not know is kept (a newer extension), the apps ignore it.
-    public var capabilities: [String]?
-    public var composerModes: [ExtensionMessagingComposerMode]?
+    @LossyOptional public var capabilities: [String]?
+    @LossyOptional public var composerModes: [ExtensionMessagingComposerMode]?
     /// A ui contribution (extension_page) of the same extension.
-    public var settingsUi: String?
-    public var links: [ExtensionMessagingLink]?
+    @LossyOptional public var settingsUi: String?
+    @LossyOptional public var links: [ExtensionMessagingLink]?
 
     public init(id: String = "", name: String = "", icon: String? = nil, capabilities: [String]? = nil, composerModes: [ExtensionMessagingComposerMode]? = nil, settingsUi: String? = nil, links: [ExtensionMessagingLink]? = nil) {
-        self.id = id
-        self.name = name
-        self.icon = icon
-        self.capabilities = capabilities
-        self.composerModes = composerModes
-        self.settingsUi = settingsUi
-        self.links = links
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._name = DefaultEmpty(wrappedValue: name)
+        self._icon = LossyOptional(wrappedValue: icon)
+        self._capabilities = LossyOptional(wrappedValue: capabilities)
+        self._composerModes = LossyOptional(wrappedValue: composerModes)
+        self._settingsUi = LossyOptional(wrappedValue: settingsUi)
+        self._links = LossyOptional(wrappedValue: links)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -14772,39 +9122,28 @@ public nonisolated struct ExtensionMessagingItem: Codable, Hashable, Sendable {
         case settingsUi = "settings_ui"
         case links
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        self.icon = try? c.decodeIfPresent(String.self, forKey: .icon)
-        self.capabilities = try? c.decodeIfPresent([String].self, forKey: .capabilities)
-        self.composerModes = try? c.decodeIfPresent([ExtensionMessagingComposerMode].self, forKey: .composerModes)
-        self.settingsUi = try? c.decodeIfPresent(String.self, forKey: .settingsUi)
-        self.links = try? c.decodeIfPresent([ExtensionMessagingLink].self, forKey: .links)
-    }
 }
 
 /// GET /api/v1/messaging: an enabled source, its manifest item and the extension it is in.
-public nonisolated struct ExtensionMessagingSource: Codable, Hashable, Sendable {
-    public var `extension`: String
-    public var id: String
-    public var name: String
-    public var icon: String?
-    public var capabilities: [String]?
-    public var composerModes: [ExtensionMessagingComposerMode]?
-    public var settingsUi: String?
-    public var links: [ExtensionMessagingLink]?
+public struct ExtensionMessagingSource: Codable, Hashable, Sendable {
+    @DefaultEmpty public var `extension`: String
+    @DefaultEmpty public var id: String
+    @DefaultEmpty public var name: String
+    @LossyOptional public var icon: String?
+    @LossyOptional public var capabilities: [String]?
+    @LossyOptional public var composerModes: [ExtensionMessagingComposerMode]?
+    @LossyOptional public var settingsUi: String?
+    @LossyOptional public var links: [ExtensionMessagingLink]?
 
     public init(`extension`: String = "", id: String = "", name: String = "", icon: String? = nil, capabilities: [String]? = nil, composerModes: [ExtensionMessagingComposerMode]? = nil, settingsUi: String? = nil, links: [ExtensionMessagingLink]? = nil) {
-        self.extension = `extension`
-        self.id = id
-        self.name = name
-        self.icon = icon
-        self.capabilities = capabilities
-        self.composerModes = composerModes
-        self.settingsUi = settingsUi
-        self.links = links
+        self._extension = DefaultEmpty(wrappedValue: `extension`)
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._name = DefaultEmpty(wrappedValue: name)
+        self._icon = LossyOptional(wrappedValue: icon)
+        self._capabilities = LossyOptional(wrappedValue: capabilities)
+        self._composerModes = LossyOptional(wrappedValue: composerModes)
+        self._settingsUi = LossyOptional(wrappedValue: settingsUi)
+        self._links = LossyOptional(wrappedValue: links)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -14817,290 +9156,30 @@ public nonisolated struct ExtensionMessagingSource: Codable, Hashable, Sendable 
         case settingsUi = "settings_ui"
         case links
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.extension = (try? c.decodeIfPresent(String.self, forKey: .`extension`)) ?? ""
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        self.icon = try? c.decodeIfPresent(String.self, forKey: .icon)
-        self.capabilities = try? c.decodeIfPresent([String].self, forKey: .capabilities)
-        self.composerModes = try? c.decodeIfPresent([ExtensionMessagingComposerMode].self, forKey: .composerModes)
-        self.settingsUi = try? c.decodeIfPresent(String.self, forKey: .settingsUi)
-        self.links = try? c.decodeIfPresent([ExtensionMessagingLink].self, forKey: .links)
-    }
 }
 
-public nonisolated struct ExtensionMessagingSources: Codable, Hashable, Sendable {
-    public var sources: [ExtensionMessagingSource]
+public struct ExtensionMessagingSources: Codable, Hashable, Sendable {
+    @DefaultEmpty public var sources: [ExtensionMessagingSource]
 
     public init(sources: [ExtensionMessagingSource] = []) {
-        self.sources = sources
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case sources
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.sources = (try? c.decodeIfPresent([ExtensionMessagingSource].self, forKey: .sources)) ?? []
+        self._sources = DefaultEmpty(wrappedValue: sources)
     }
 }
 
-/// GET status: whether the source is set up and signed in, and the composer modes usable now.
-public nonisolated struct ExtensionMessagingStatus: Codable, Hashable, Sendable {
-    public var configured: Bool
-    public var connected: Bool
-    public var signedIn: Bool
-    public var name: String?
-    public var error: String?
-    public var modes: [String]?
-
-    public init(configured: Bool = false, connected: Bool = false, signedIn: Bool = false, name: String? = nil, error: String? = nil, modes: [String]? = nil) {
-        self.configured = configured
-        self.connected = connected
-        self.signedIn = signedIn
-        self.name = name
-        self.error = error
-        self.modes = modes
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case configured
-        case connected
-        case signedIn = "signed_in"
-        case name
-        case error
-        case modes
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.configured = (try? c.decodeIfPresent(Bool.self, forKey: .configured)) ?? false
-        self.connected = (try? c.decodeIfPresent(Bool.self, forKey: .connected)) ?? false
-        self.signedIn = (try? c.decodeIfPresent(Bool.self, forKey: .signedIn)) ?? false
-        self.name = try? c.decodeIfPresent(String.self, forKey: .name)
-        self.error = try? c.decodeIfPresent(String.self, forKey: .error)
-        self.modes = try? c.decodeIfPresent([String].self, forKey: .modes)
-    }
-}
-
-/// GET me: who the account is now (the outbox keys sends by it).
-public nonisolated struct ExtensionMessagingMe: Codable, Hashable, Sendable {
-    public var account: String
-    public var userId: String
-    public var name: String?
-
-    public init(account: String = "", userId: String = "", name: String? = nil) {
-        self.account = account
-        self.userId = userId
-        self.name = name
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case account
-        case userId = "user_id"
-        case name
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.account = (try? c.decodeIfPresent(String.self, forKey: .account)) ?? ""
-        self.userId = (try? c.decodeIfPresent(String.self, forKey: .userId)) ?? ""
-        self.name = try? c.decodeIfPresent(String.self, forKey: .name)
-    }
-}
-
-public nonisolated struct ExtensionMessagingAccount: Codable, Hashable, Sendable {
-    public var id: String
-    public var name: String?
-    public var avatar: String?
+public struct ExtensionMessagingPerson: Codable, Hashable, Sendable, LossyDefaultValue {
+    @LossyOptional public var id: String?
+    @DefaultEmpty public var name: String
+    @LossyOptional public var avatar: String?
     /// Hub-supplied avatar path derived from avatar. Old sources supply only avatar.
-    public var avatarUrl: String?
-    public var tenant: String?
-    public var signedIn: Bool
-    public var unread: Int?
-
-    public init(id: String = "", name: String? = nil, avatar: String? = nil, avatarUrl: String? = nil, tenant: String? = nil, signedIn: Bool = false, unread: Int? = nil) {
-        self.id = id
-        self.name = name
-        self.avatar = avatar
-        self.avatarUrl = avatarUrl
-        self.tenant = tenant
-        self.signedIn = signedIn
-        self.unread = unread
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case name
-        case avatar
-        case avatarUrl = "avatar_url"
-        case tenant
-        case signedIn = "signed_in"
-        case unread
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.name = try? c.decodeIfPresent(String.self, forKey: .name)
-        self.avatar = try? c.decodeIfPresent(String.self, forKey: .avatar)
-        self.avatarUrl = try? c.decodeIfPresent(String.self, forKey: .avatarUrl)
-        self.tenant = try? c.decodeIfPresent(String.self, forKey: .tenant)
-        self.signedIn = (try? c.decodeIfPresent(Bool.self, forKey: .signedIn)) ?? false
-        self.unread = try? c.decodeIfPresent(Int.self, forKey: .unread)
-    }
-}
-
-public nonisolated struct ExtensionMessagingAccounts: Codable, Hashable, Sendable {
-    public var accounts: [ExtensionMessagingAccount]
-    public var `default`: String?
-
-    public init(accounts: [ExtensionMessagingAccount] = [], `default`: String? = nil) {
-        self.accounts = accounts
-        self.default = `default`
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case accounts
-        case `default`
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.accounts = (try? c.decodeIfPresent([ExtensionMessagingAccount].self, forKey: .accounts)) ?? []
-        self.default = try? c.decodeIfPresent(String.self, forKey: .`default`)
-    }
-}
-
-/// Values of MessagingConversationKind.
-public nonisolated enum ExtensionMessagingConversationKind {
-    public static let direct = "direct"
-    public static let group = "group"
-    public static let topicGroup = "topic_group"
-    public static let bot = "bot"
-    public static let all = ["direct", "group", "topic_group", "bot"]
-}
-
-public nonisolated struct ExtensionMessagingConversation: Codable, Hashable, Sendable {
-    public var id: String
-    public var name: String
-    public var avatar: String?
-    /// Hub-supplied avatar path derived from avatar. Old sources supply only avatar.
-    public var avatarUrl: String?
-    public var kind: String
-    public var unread: Int
-    public var markedUnread: Bool?
-    public var mentioned: Bool?
-    public var muted: Bool?
-    public var pinned: Bool?
-    public var preview: String
-    public var previewSender: String?
-    public var previewMine: Bool?
-    public var updatedAt: String?
-    public var readPosition: String?
-    public var mentionPosition: String?
-
-    public init(id: String = "", name: String = "", avatar: String? = nil, avatarUrl: String? = nil, kind: String = "", unread: Int = 0, markedUnread: Bool? = nil, mentioned: Bool? = nil, muted: Bool? = nil, pinned: Bool? = nil, preview: String = "", previewSender: String? = nil, previewMine: Bool? = nil, updatedAt: String? = nil, readPosition: String? = nil, mentionPosition: String? = nil) {
-        self.id = id
-        self.name = name
-        self.avatar = avatar
-        self.avatarUrl = avatarUrl
-        self.kind = kind
-        self.unread = unread
-        self.markedUnread = markedUnread
-        self.mentioned = mentioned
-        self.muted = muted
-        self.pinned = pinned
-        self.preview = preview
-        self.previewSender = previewSender
-        self.previewMine = previewMine
-        self.updatedAt = updatedAt
-        self.readPosition = readPosition
-        self.mentionPosition = mentionPosition
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case name
-        case avatar
-        case avatarUrl = "avatar_url"
-        case kind
-        case unread
-        case markedUnread = "marked_unread"
-        case mentioned
-        case muted
-        case pinned
-        case preview
-        case previewSender = "preview_sender"
-        case previewMine = "preview_mine"
-        case updatedAt = "updated_at"
-        case readPosition = "read_position"
-        case mentionPosition = "mention_position"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        self.avatar = try? c.decodeIfPresent(String.self, forKey: .avatar)
-        self.avatarUrl = try? c.decodeIfPresent(String.self, forKey: .avatarUrl)
-        self.kind = (try? c.decodeIfPresent(String.self, forKey: .kind)) ?? ""
-        self.unread = (try? c.decodeIfPresent(Int.self, forKey: .unread)) ?? 0
-        self.markedUnread = try? c.decodeIfPresent(Bool.self, forKey: .markedUnread)
-        self.mentioned = try? c.decodeIfPresent(Bool.self, forKey: .mentioned)
-        self.muted = try? c.decodeIfPresent(Bool.self, forKey: .muted)
-        self.pinned = try? c.decodeIfPresent(Bool.self, forKey: .pinned)
-        self.preview = (try? c.decodeIfPresent(String.self, forKey: .preview)) ?? ""
-        self.previewSender = try? c.decodeIfPresent(String.self, forKey: .previewSender)
-        self.previewMine = try? c.decodeIfPresent(Bool.self, forKey: .previewMine)
-        self.updatedAt = try? c.decodeIfPresent(String.self, forKey: .updatedAt)
-        self.readPosition = try? c.decodeIfPresent(String.self, forKey: .readPosition)
-        self.mentionPosition = try? c.decodeIfPresent(String.self, forKey: .mentionPosition)
-    }
-}
-
-public nonisolated struct ExtensionMessagingConversationPage: Codable, Hashable, Sendable {
-    public var account: String?
-    public var conversations: [ExtensionMessagingConversation]
-    public var nextCursor: String?
-
-    public init(account: String? = nil, conversations: [ExtensionMessagingConversation] = [], nextCursor: String? = nil) {
-        self.account = account
-        self.conversations = conversations
-        self.nextCursor = nextCursor
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case account
-        case conversations
-        case nextCursor = "next_cursor"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.account = try? c.decodeIfPresent(String.self, forKey: .account)
-        self.conversations = (try? c.decodeIfPresent([ExtensionMessagingConversation].self, forKey: .conversations)) ?? []
-        self.nextCursor = try? c.decodeIfPresent(String.self, forKey: .nextCursor)
-    }
-}
-
-public nonisolated struct ExtensionMessagingPerson: Codable, Hashable, Sendable {
-    public var id: String?
-    public var name: String
-    public var avatar: String?
-    /// Hub-supplied avatar path derived from avatar. Old sources supply only avatar.
-    public var avatarUrl: String?
-    public var kind: String?
+    @LossyOptional public var avatarUrl: String?
+    @LossyOptional public var kind: String?
 
     public init(id: String? = nil, name: String = "", avatar: String? = nil, avatarUrl: String? = nil, kind: String? = nil) {
-        self.id = id
-        self.name = name
-        self.avatar = avatar
-        self.avatarUrl = avatarUrl
-        self.kind = kind
+        self._id = LossyOptional(wrappedValue: id)
+        self._name = DefaultEmpty(wrappedValue: name)
+        self._avatar = LossyOptional(wrappedValue: avatar)
+        self._avatarUrl = LossyOptional(wrappedValue: avatarUrl)
+        self._kind = LossyOptional(wrappedValue: kind)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -15111,44 +9190,20 @@ public nonisolated struct ExtensionMessagingPerson: Codable, Hashable, Sendable 
         case kind
     }
 
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = try? c.decodeIfPresent(String.self, forKey: .id)
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        self.avatar = try? c.decodeIfPresent(String.self, forKey: .avatar)
-        self.avatarUrl = try? c.decodeIfPresent(String.self, forKey: .avatarUrl)
-        self.kind = try? c.decodeIfPresent(String.self, forKey: .kind)
-    }
+    public static var lossyDefault: Self { Self() }
 }
 
-public nonisolated struct ExtensionMessagingMembers: Codable, Hashable, Sendable {
-    public var members: [ExtensionMessagingPerson]
-
-    public init(members: [ExtensionMessagingPerson] = []) {
-        self.members = members
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case members
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.members = (try? c.decodeIfPresent([ExtensionMessagingPerson].self, forKey: .members)) ?? []
-    }
-}
-
-public nonisolated struct ExtensionMessagingReplyTo: Codable, Hashable, Sendable {
-    public var id: String
-    public var senderName: String?
-    public var summary: String
-    public var recalled: Bool?
+public struct ExtensionMessagingReplyTo: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
+    @LossyOptional public var senderName: String?
+    @DefaultEmpty public var summary: String
+    @LossyOptional public var recalled: Bool?
 
     public init(id: String = "", senderName: String? = nil, summary: String = "", recalled: Bool? = nil) {
-        self.id = id
-        self.senderName = senderName
-        self.summary = summary
-        self.recalled = recalled
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._senderName = LossyOptional(wrappedValue: senderName)
+        self._summary = DefaultEmpty(wrappedValue: summary)
+        self._recalled = LossyOptional(wrappedValue: recalled)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -15157,135 +9212,76 @@ public nonisolated struct ExtensionMessagingReplyTo: Codable, Hashable, Sendable
         case summary
         case recalled
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.senderName = try? c.decodeIfPresent(String.self, forKey: .senderName)
-        self.summary = (try? c.decodeIfPresent(String.self, forKey: .summary)) ?? ""
-        self.recalled = try? c.decodeIfPresent(Bool.self, forKey: .recalled)
-    }
 }
 
-public nonisolated struct ExtensionMessagingThread: Codable, Hashable, Sendable {
-    public var count: Int
-    public var latestAt: String?
+public struct ExtensionMessagingThread: Codable, Hashable, Sendable {
+    @LossyDefault public var count: Int
+    @LossyOptional public var latestAt: String?
 
     public init(count: Int = 0, latestAt: String? = nil) {
-        self.count = count
-        self.latestAt = latestAt
+        self._count = LossyDefault(wrappedValue: count)
+        self._latestAt = LossyOptional(wrappedValue: latestAt)
     }
 
     enum CodingKeys: String, CodingKey {
         case count
         case latestAt = "latest_at"
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.count = (try? c.decodeIfPresent(Int.self, forKey: .count)) ?? 0
-        self.latestAt = try? c.decodeIfPresent(String.self, forKey: .latestAt)
-    }
 }
 
-public nonisolated struct ExtensionMessagingReaction: Codable, Hashable, Sendable {
-    public var key: String
-    public var count: Int
-    public var mine: Bool?
-    public var users: [String]?
+public struct ExtensionMessagingReaction: Codable, Hashable, Sendable {
+    @DefaultEmpty public var key: String
+    @LossyDefault public var count: Int
+    @LossyOptional public var mine: Bool?
+    @LossyOptional public var users: [String]?
 
     public init(key: String = "", count: Int = 0, mine: Bool? = nil, users: [String]? = nil) {
-        self.key = key
-        self.count = count
-        self.mine = mine
-        self.users = users
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case key
-        case count
-        case mine
-        case users
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.key = (try? c.decodeIfPresent(String.self, forKey: .key)) ?? ""
-        self.count = (try? c.decodeIfPresent(Int.self, forKey: .count)) ?? 0
-        self.mine = try? c.decodeIfPresent(Bool.self, forKey: .mine)
-        self.users = try? c.decodeIfPresent([String].self, forKey: .users)
+        self._key = DefaultEmpty(wrappedValue: key)
+        self._count = LossyDefault(wrappedValue: count)
+        self._mine = LossyOptional(wrappedValue: mine)
+        self._users = LossyOptional(wrappedValue: users)
     }
 }
 
 /// A mode supported by the message source.
-public nonisolated struct ExtensionMessagingDecoration: Codable, Hashable, Sendable {
-    public var text: String
-    public var icon: String?
-    public var tone: String?
+public struct ExtensionMessagingDecoration: Codable, Hashable, Sendable {
+    @DefaultEmpty public var text: String
+    @LossyOptional public var icon: String?
+    @LossyOptional public var tone: String?
 
     public init(text: String = "", icon: String? = nil, tone: String? = nil) {
-        self.text = text
-        self.icon = icon
-        self.tone = tone
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case text
-        case icon
-        case tone
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
-        self.icon = try? c.decodeIfPresent(String.self, forKey: .icon)
-        self.tone = try? c.decodeIfPresent(String.self, forKey: .tone)
+        self._text = DefaultEmpty(wrappedValue: text)
+        self._icon = LossyOptional(wrappedValue: icon)
+        self._tone = LossyOptional(wrappedValue: tone)
     }
 }
 
 /// An action of the extension's on a message, in its long-press menu: POST messages/{id}/actions/{id}.
-public nonisolated struct ExtensionMessagingAction: Codable, Hashable, Sendable {
-    public var id: String
-    public var title: String
-    public var icon: String?
-    public var destructive: Bool?
-    public var confirm: String?
+public struct ExtensionMessagingAction: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
+    @DefaultEmpty public var title: String
+    @LossyOptional public var icon: String?
+    @LossyOptional public var destructive: Bool?
+    @LossyOptional public var confirm: String?
 
     public init(id: String = "", title: String = "", icon: String? = nil, destructive: Bool? = nil, confirm: String? = nil) {
-        self.id = id
-        self.title = title
-        self.icon = icon
-        self.destructive = destructive
-        self.confirm = confirm
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case title
-        case icon
-        case destructive
-        case confirm
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
-        self.icon = try? c.decodeIfPresent(String.self, forKey: .icon)
-        self.destructive = try? c.decodeIfPresent(Bool.self, forKey: .destructive)
-        self.confirm = try? c.decodeIfPresent(String.self, forKey: .confirm)
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._title = DefaultEmpty(wrappedValue: title)
+        self._icon = LossyOptional(wrappedValue: icon)
+        self._destructive = LossyOptional(wrappedValue: destructive)
+        self._confirm = LossyOptional(wrappedValue: confirm)
     }
 }
 
-public nonisolated struct ExtensionMessagingEditVersion: Codable, Hashable, Sendable {
-    public var editedAt: String?
-    public var text: String
-    public var parts: [ExtensionMessagingPart]?
+public struct ExtensionMessagingEditVersion: Codable, Hashable, Sendable {
+    @LossyOptional public var editedAt: String?
+    @DefaultEmpty public var text: String
+    @LossyOptional public var parts: [ExtensionMessagingPart]?
 
     public init(editedAt: String? = nil, text: String = "", parts: [ExtensionMessagingPart]? = nil) {
-        self.editedAt = editedAt
-        self.text = text
-        self.parts = parts
+        self._editedAt = LossyOptional(wrappedValue: editedAt)
+        self._text = DefaultEmpty(wrappedValue: text)
+        self._parts = LossyOptional(wrappedValue: parts)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -15293,67 +9289,60 @@ public nonisolated struct ExtensionMessagingEditVersion: Codable, Hashable, Send
         case text
         case parts
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.editedAt = try? c.decodeIfPresent(String.self, forKey: .editedAt)
-        self.text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
-        self.parts = try? c.decodeIfPresent([ExtensionMessagingPart].self, forKey: .parts)
-    }
 }
 
-public nonisolated struct ExtensionMessagingMessage: Codable, Hashable, Sendable {
-    public var id: String
-    public var position: String
-    public var createdAt: String?
-    public var sender: ExtensionMessagingPerson
-    public var mine: Bool
-    public var clientId: String?
-    public var state: String?
-    public var parts: [ExtensionMessagingPart]
-    public var text: String
-    public var replyTo: ExtensionMessagingReplyTo?
-    public var thread: ExtensionMessagingThread?
-    public var reactions: [ExtensionMessagingReaction]?
-    public var edited: Bool?
-    public var editHistory: [ExtensionMessagingEditVersion]?
-    public var recalled: Bool?
-    public var decorations: [ExtensionMessagingDecoration]?
+public struct ExtensionMessagingMessage: Codable, Hashable, Sendable {
+    @DefaultEmpty public var id: String
+    @DefaultEmpty public var position: String
+    @LossyOptional public var createdAt: String?
+    @LossyDefault public var sender: ExtensionMessagingPerson
+    @DefaultFalse public var mine: Bool
+    @LossyOptional public var clientId: String?
+    @LossyOptional public var state: String?
+    @DefaultEmpty public var parts: [ExtensionMessagingPart]
+    @DefaultEmpty public var text: String
+    @LossyOptional public var replyTo: ExtensionMessagingReplyTo?
+    @LossyOptional public var thread: ExtensionMessagingThread?
+    @LossyOptional public var reactions: [ExtensionMessagingReaction]?
+    @LossyOptional public var edited: Bool?
+    @LossyOptional public var editHistory: [ExtensionMessagingEditVersion]?
+    @LossyOptional public var recalled: Bool?
+    @LossyOptional public var decorations: [ExtensionMessagingDecoration]?
     /// The body must not be written to disk (an opened sealed message): caches keep private_text.
-    public var `private`: Bool?
-    public var privateText: String?
-    public var actions: [ExtensionMessagingAction]?
-    public var canPin: Bool?
-    public var canUnpin: Bool?
-    public var canReply: Bool?
-    public var canReact: Bool?
-    public var read: Bool?
+    @LossyOptional public var `private`: Bool?
+    @LossyOptional public var privateText: String?
+    @LossyOptional public var actions: [ExtensionMessagingAction]?
+    @LossyOptional public var canPin: Bool?
+    @LossyOptional public var canUnpin: Bool?
+    @LossyOptional public var canReply: Bool?
+    @LossyOptional public var canReact: Bool?
+    @LossyOptional public var read: Bool?
 
     public init(id: String = "", position: String = "", createdAt: String? = nil, sender: ExtensionMessagingPerson = ExtensionMessagingPerson(), mine: Bool = false, clientId: String? = nil, state: String? = nil, parts: [ExtensionMessagingPart] = [], text: String = "", replyTo: ExtensionMessagingReplyTo? = nil, thread: ExtensionMessagingThread? = nil, reactions: [ExtensionMessagingReaction]? = nil, edited: Bool? = nil, editHistory: [ExtensionMessagingEditVersion]? = nil, recalled: Bool? = nil, decorations: [ExtensionMessagingDecoration]? = nil, `private`: Bool? = nil, privateText: String? = nil, actions: [ExtensionMessagingAction]? = nil, canPin: Bool? = nil, canUnpin: Bool? = nil, canReply: Bool? = nil, canReact: Bool? = nil, read: Bool? = nil) {
-        self.id = id
-        self.position = position
-        self.createdAt = createdAt
-        self.sender = sender
-        self.mine = mine
-        self.clientId = clientId
-        self.state = state
-        self.parts = parts
-        self.text = text
-        self.replyTo = replyTo
-        self.thread = thread
-        self.reactions = reactions
-        self.edited = edited
-        self.editHistory = editHistory
-        self.recalled = recalled
-        self.decorations = decorations
-        self.private = `private`
-        self.privateText = privateText
-        self.actions = actions
-        self.canPin = canPin
-        self.canUnpin = canUnpin
-        self.canReply = canReply
-        self.canReact = canReact
-        self.read = read
+        self._id = DefaultEmpty(wrappedValue: id)
+        self._position = DefaultEmpty(wrappedValue: position)
+        self._createdAt = LossyOptional(wrappedValue: createdAt)
+        self._sender = LossyDefault(wrappedValue: sender)
+        self._mine = DefaultFalse(wrappedValue: mine)
+        self._clientId = LossyOptional(wrappedValue: clientId)
+        self._state = LossyOptional(wrappedValue: state)
+        self._parts = DefaultEmpty(wrappedValue: parts)
+        self._text = DefaultEmpty(wrappedValue: text)
+        self._replyTo = LossyOptional(wrappedValue: replyTo)
+        self._thread = LossyOptional(wrappedValue: thread)
+        self._reactions = LossyOptional(wrappedValue: reactions)
+        self._edited = LossyOptional(wrappedValue: edited)
+        self._editHistory = LossyOptional(wrappedValue: editHistory)
+        self._recalled = LossyOptional(wrappedValue: recalled)
+        self._decorations = LossyOptional(wrappedValue: decorations)
+        self._private = LossyOptional(wrappedValue: `private`)
+        self._privateText = LossyOptional(wrappedValue: privateText)
+        self._actions = LossyOptional(wrappedValue: actions)
+        self._canPin = LossyOptional(wrappedValue: canPin)
+        self._canUnpin = LossyOptional(wrappedValue: canUnpin)
+        self._canReply = LossyOptional(wrappedValue: canReply)
+        self._canReact = LossyOptional(wrappedValue: canReact)
+        self._read = LossyOptional(wrappedValue: read)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -15382,102 +9371,6 @@ public nonisolated struct ExtensionMessagingMessage: Codable, Hashable, Sendable
         case canReact = "can_react"
         case read
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.position = (try? c.decodeIfPresent(String.self, forKey: .position)) ?? ""
-        self.createdAt = try? c.decodeIfPresent(String.self, forKey: .createdAt)
-        self.sender = (try? c.decodeIfPresent(ExtensionMessagingPerson.self, forKey: .sender)) ?? ExtensionMessagingPerson()
-        self.mine = (try? c.decodeIfPresent(Bool.self, forKey: .mine)) ?? false
-        self.clientId = try? c.decodeIfPresent(String.self, forKey: .clientId)
-        self.state = try? c.decodeIfPresent(String.self, forKey: .state)
-        self.parts = (try? c.decodeIfPresent([ExtensionMessagingPart].self, forKey: .parts)) ?? []
-        self.text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
-        self.replyTo = try? c.decodeIfPresent(ExtensionMessagingReplyTo.self, forKey: .replyTo)
-        self.thread = try? c.decodeIfPresent(ExtensionMessagingThread.self, forKey: .thread)
-        self.reactions = try? c.decodeIfPresent([ExtensionMessagingReaction].self, forKey: .reactions)
-        self.edited = try? c.decodeIfPresent(Bool.self, forKey: .edited)
-        self.editHistory = try? c.decodeIfPresent([ExtensionMessagingEditVersion].self, forKey: .editHistory)
-        self.recalled = try? c.decodeIfPresent(Bool.self, forKey: .recalled)
-        self.decorations = try? c.decodeIfPresent([ExtensionMessagingDecoration].self, forKey: .decorations)
-        self.private = try? c.decodeIfPresent(Bool.self, forKey: .`private`)
-        self.privateText = try? c.decodeIfPresent(String.self, forKey: .privateText)
-        self.actions = try? c.decodeIfPresent([ExtensionMessagingAction].self, forKey: .actions)
-        self.canPin = try? c.decodeIfPresent(Bool.self, forKey: .canPin)
-        self.canUnpin = try? c.decodeIfPresent(Bool.self, forKey: .canUnpin)
-        self.canReply = try? c.decodeIfPresent(Bool.self, forKey: .canReply)
-        self.canReact = try? c.decodeIfPresent(Bool.self, forKey: .canReact)
-        self.read = try? c.decodeIfPresent(Bool.self, forKey: .read)
-    }
-}
-
-public nonisolated struct ExtensionMessagingMessagePage: Codable, Hashable, Sendable {
-    public var account: String?
-    public var messages: [ExtensionMessagingMessage]
-    public var hasOlder: Bool
-    public var hasNewer: Bool?
-    public var olderCursor: String?
-    public var newerCursor: String?
-    public var root: ExtensionMessagingMessage?
-    /// The conversation is a topic group and messages are its topics' roots.
-    public var topic: Bool?
-
-    public init(account: String? = nil, messages: [ExtensionMessagingMessage] = [], hasOlder: Bool = false, hasNewer: Bool? = nil, olderCursor: String? = nil, newerCursor: String? = nil, root: ExtensionMessagingMessage? = nil, topic: Bool? = nil) {
-        self.account = account
-        self.messages = messages
-        self.hasOlder = hasOlder
-        self.hasNewer = hasNewer
-        self.olderCursor = olderCursor
-        self.newerCursor = newerCursor
-        self.root = root
-        self.topic = topic
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case account
-        case messages
-        case hasOlder = "has_older"
-        case hasNewer = "has_newer"
-        case olderCursor = "older_cursor"
-        case newerCursor = "newer_cursor"
-        case root
-        case topic
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.account = try? c.decodeIfPresent(String.self, forKey: .account)
-        self.messages = (try? c.decodeIfPresent([ExtensionMessagingMessage].self, forKey: .messages)) ?? []
-        self.hasOlder = (try? c.decodeIfPresent(Bool.self, forKey: .hasOlder)) ?? false
-        self.hasNewer = try? c.decodeIfPresent(Bool.self, forKey: .hasNewer)
-        self.olderCursor = try? c.decodeIfPresent(String.self, forKey: .olderCursor)
-        self.newerCursor = try? c.decodeIfPresent(String.self, forKey: .newerCursor)
-        self.root = try? c.decodeIfPresent(ExtensionMessagingMessage.self, forKey: .root)
-        self.topic = try? c.decodeIfPresent(Bool.self, forKey: .topic)
-    }
-}
-
-/// GET messages/{id}.
-public nonisolated struct ExtensionMessagingMessageAnswer: Codable, Hashable, Sendable {
-    public var account: String?
-    public var message: ExtensionMessagingMessage
-
-    public init(account: String? = nil, message: ExtensionMessagingMessage = ExtensionMessagingMessage()) {
-        self.account = account
-        self.message = message
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case account
-        case message
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.account = try? c.decodeIfPresent(String.self, forKey: .account)
-        self.message = (try? c.decodeIfPresent(ExtensionMessagingMessage.self, forKey: .message)) ?? ExtensionMessagingMessage()
-    }
 }
 
 /// Values of MessagingMarks.
@@ -15502,95 +9395,52 @@ public nonisolated enum ExtensionMessagingBlock {
     public static let all = ["paragraph", "heading1", "heading2", "heading3", "quote", "code", "list_item"]
 }
 
-public nonisolated struct ExtensionMessagingList: Codable, Hashable, Sendable {
-    public var ordered: Bool
-    public var level: Int?
-    public var start: Int?
+public struct ExtensionMessagingList: Codable, Hashable, Sendable {
+    @DefaultFalse public var ordered: Bool
+    @LossyOptional public var level: Int?
+    @LossyOptional public var start: Int?
 
     public init(ordered: Bool = false, level: Int? = nil, start: Int? = nil) {
-        self.ordered = ordered
-        self.level = level
-        self.start = start
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case ordered
-        case level
-        case start
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.ordered = (try? c.decodeIfPresent(Bool.self, forKey: .ordered)) ?? false
-        self.level = try? c.decodeIfPresent(Int.self, forKey: .level)
-        self.start = try? c.decodeIfPresent(Int.self, forKey: .start)
+        self._ordered = DefaultFalse(wrappedValue: ordered)
+        self._level = LossyOptional(wrappedValue: level)
+        self._start = LossyOptional(wrappedValue: start)
     }
 }
 
-public nonisolated struct ExtensionMessagingMediaSize: Codable, Hashable, Sendable {
-    public var media: String
-    public var width: Int?
-    public var height: Int?
+public struct ExtensionMessagingMediaSize: Codable, Hashable, Sendable {
+    @DefaultEmpty public var media: String
+    @LossyOptional public var width: Int?
+    @LossyOptional public var height: Int?
 
     public init(media: String = "", width: Int? = nil, height: Int? = nil) {
-        self.media = media
-        self.width = width
-        self.height = height
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case media
-        case width
-        case height
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.media = (try? c.decodeIfPresent(String.self, forKey: .media)) ?? ""
-        self.width = try? c.decodeIfPresent(Int.self, forKey: .width)
-        self.height = try? c.decodeIfPresent(Int.self, forKey: .height)
+        self._media = DefaultEmpty(wrappedValue: media)
+        self._width = LossyOptional(wrappedValue: width)
+        self._height = LossyOptional(wrappedValue: height)
     }
 }
 
-public nonisolated struct ExtensionMessagingField: Codable, Hashable, Sendable {
-    public var label: String
-    public var value: String
+public struct ExtensionMessagingField: Codable, Hashable, Sendable {
+    @DefaultEmpty public var label: String
+    @DefaultEmpty public var value: String
 
     public init(label: String = "", value: String = "") {
-        self.label = label
-        self.value = value
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case label
-        case value
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.label = (try? c.decodeIfPresent(String.self, forKey: .label)) ?? ""
-        self.value = (try? c.decodeIfPresent(String.self, forKey: .value)) ?? ""
+        self._label = DefaultEmpty(wrappedValue: label)
+        self._value = DefaultEmpty(wrappedValue: value)
     }
 }
 
-public nonisolated struct ExtensionMessagingPreview: Codable, Hashable, Sendable {
-    public var senderName: String?
-    public var text: String
+public struct ExtensionMessagingPreview: Codable, Hashable, Sendable {
+    @LossyOptional public var senderName: String?
+    @DefaultEmpty public var text: String
 
     public init(senderName: String? = nil, text: String = "") {
-        self.senderName = senderName
-        self.text = text
+        self._senderName = LossyOptional(wrappedValue: senderName)
+        self._text = DefaultEmpty(wrappedValue: text)
     }
 
     enum CodingKeys: String, CodingKey {
         case senderName = "sender_name"
         case text
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.senderName = try? c.decodeIfPresent(String.self, forKey: .senderName)
-        self.text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
     }
 }
 
@@ -15991,22 +9841,22 @@ public nonisolated enum ExtensionMessagingPart: Codable, Hashable, Sendable {
     }
 }
 
-public nonisolated struct ExtensionMessagingTextPart: Codable, Hashable, Sendable {
-    public var text: String
-    public var marks: [String]?
-    public var url: String?
-    public var block: String?
-    public var list: ExtensionMessagingList?
+public struct ExtensionMessagingTextPart: Codable, Hashable, Sendable {
+    @DefaultEmpty public var text: String
+    @LossyOptional public var marks: [String]?
+    @LossyOptional public var url: String?
+    @LossyOptional public var block: String?
+    @LossyOptional public var list: ExtensionMessagingList?
     /// Consecutive text parts with the same block_id are one block; another id starts another.
-    public var blockId: String?
+    @LossyOptional public var blockId: String?
 
     public init(text: String = "", marks: [String]? = nil, url: String? = nil, block: String? = nil, list: ExtensionMessagingList? = nil, blockId: String? = nil) {
-        self.text = text
-        self.marks = marks
-        self.url = url
-        self.block = block
-        self.list = list
-        self.blockId = blockId
+        self._text = DefaultEmpty(wrappedValue: text)
+        self._marks = LossyOptional(wrappedValue: marks)
+        self._url = LossyOptional(wrappedValue: url)
+        self._block = LossyOptional(wrappedValue: block)
+        self._list = LossyOptional(wrappedValue: list)
+        self._blockId = LossyOptional(wrappedValue: blockId)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -16017,34 +9867,24 @@ public nonisolated struct ExtensionMessagingTextPart: Codable, Hashable, Sendabl
         case list
         case blockId = "block_id"
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
-        self.marks = try? c.decodeIfPresent([String].self, forKey: .marks)
-        self.url = try? c.decodeIfPresent(String.self, forKey: .url)
-        self.block = try? c.decodeIfPresent(String.self, forKey: .block)
-        self.list = try? c.decodeIfPresent(ExtensionMessagingList.self, forKey: .list)
-        self.blockId = try? c.decodeIfPresent(String.self, forKey: .blockId)
-    }
 }
 
-public nonisolated struct ExtensionMessagingMentionPart: Codable, Hashable, Sendable {
-    public var text: String
-    public var userId: String?
-    public var all: Bool?
-    public var block: String?
-    public var list: ExtensionMessagingList?
+public struct ExtensionMessagingMentionPart: Codable, Hashable, Sendable {
+    @DefaultEmpty public var text: String
+    @LossyOptional public var userId: String?
+    @LossyOptional public var all: Bool?
+    @LossyOptional public var block: String?
+    @LossyOptional public var list: ExtensionMessagingList?
     /// The block it is in, as a text part's block_id.
-    public var blockId: String?
+    @LossyOptional public var blockId: String?
 
     public init(text: String = "", userId: String? = nil, all: Bool? = nil, block: String? = nil, list: ExtensionMessagingList? = nil, blockId: String? = nil) {
-        self.text = text
-        self.userId = userId
-        self.all = all
-        self.block = block
-        self.list = list
-        self.blockId = blockId
+        self._text = DefaultEmpty(wrappedValue: text)
+        self._userId = LossyOptional(wrappedValue: userId)
+        self._all = LossyOptional(wrappedValue: all)
+        self._block = LossyOptional(wrappedValue: block)
+        self._list = LossyOptional(wrappedValue: list)
+        self._blockId = LossyOptional(wrappedValue: blockId)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -16055,32 +9895,22 @@ public nonisolated struct ExtensionMessagingMentionPart: Codable, Hashable, Send
         case list
         case blockId = "block_id"
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
-        self.userId = try? c.decodeIfPresent(String.self, forKey: .userId)
-        self.all = try? c.decodeIfPresent(Bool.self, forKey: .all)
-        self.block = try? c.decodeIfPresent(String.self, forKey: .block)
-        self.list = try? c.decodeIfPresent(ExtensionMessagingList.self, forKey: .list)
-        self.blockId = try? c.decodeIfPresent(String.self, forKey: .blockId)
-    }
 }
 
-public nonisolated struct ExtensionMessagingLinkPart: Codable, Hashable, Sendable {
-    public var text: String
-    public var url: String
-    public var block: String?
-    public var list: ExtensionMessagingList?
+public struct ExtensionMessagingLinkPart: Codable, Hashable, Sendable {
+    @DefaultEmpty public var text: String
+    @DefaultEmpty public var url: String
+    @LossyOptional public var block: String?
+    @LossyOptional public var list: ExtensionMessagingList?
     /// The block it is in, as a text part's block_id.
-    public var blockId: String?
+    @LossyOptional public var blockId: String?
 
     public init(text: String = "", url: String = "", block: String? = nil, list: ExtensionMessagingList? = nil, blockId: String? = nil) {
-        self.text = text
-        self.url = url
-        self.block = block
-        self.list = list
-        self.blockId = blockId
+        self._text = DefaultEmpty(wrappedValue: text)
+        self._url = DefaultEmpty(wrappedValue: url)
+        self._block = LossyOptional(wrappedValue: block)
+        self._list = LossyOptional(wrappedValue: list)
+        self._blockId = LossyOptional(wrappedValue: blockId)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -16090,31 +9920,22 @@ public nonisolated struct ExtensionMessagingLinkPart: Codable, Hashable, Sendabl
         case list
         case blockId = "block_id"
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
-        self.url = (try? c.decodeIfPresent(String.self, forKey: .url)) ?? ""
-        self.block = try? c.decodeIfPresent(String.self, forKey: .block)
-        self.list = try? c.decodeIfPresent(ExtensionMessagingList.self, forKey: .list)
-        self.blockId = try? c.decodeIfPresent(String.self, forKey: .blockId)
-    }
 }
 
-public nonisolated struct ExtensionMessagingEmojiPart: Codable, Hashable, Sendable {
-    public var key: String
-    public var text: String
-    public var block: String?
-    public var list: ExtensionMessagingList?
+public struct ExtensionMessagingEmojiPart: Codable, Hashable, Sendable {
+    @DefaultEmpty public var key: String
+    @DefaultEmpty public var text: String
+    @LossyOptional public var block: String?
+    @LossyOptional public var list: ExtensionMessagingList?
     /// The block it is in, as a text part's block_id.
-    public var blockId: String?
+    @LossyOptional public var blockId: String?
 
     public init(key: String = "", text: String = "", block: String? = nil, list: ExtensionMessagingList? = nil, blockId: String? = nil) {
-        self.key = key
-        self.text = text
-        self.block = block
-        self.list = list
-        self.blockId = blockId
+        self._key = DefaultEmpty(wrappedValue: key)
+        self._text = DefaultEmpty(wrappedValue: text)
+        self._block = LossyOptional(wrappedValue: block)
+        self._list = LossyOptional(wrappedValue: list)
+        self._blockId = LossyOptional(wrappedValue: blockId)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -16124,123 +9945,65 @@ public nonisolated struct ExtensionMessagingEmojiPart: Codable, Hashable, Sendab
         case list
         case blockId = "block_id"
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.key = (try? c.decodeIfPresent(String.self, forKey: .key)) ?? ""
-        self.text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
-        self.block = try? c.decodeIfPresent(String.self, forKey: .block)
-        self.list = try? c.decodeIfPresent(ExtensionMessagingList.self, forKey: .list)
-        self.blockId = try? c.decodeIfPresent(String.self, forKey: .blockId)
-    }
 }
 
-public nonisolated struct ExtensionMessagingStickerPart: Codable, Hashable, Sendable {
-    public var media: String
-    public var width: Int?
-    public var height: Int?
-    public var text: String?
+public struct ExtensionMessagingStickerPart: Codable, Hashable, Sendable {
+    @DefaultEmpty public var media: String
+    @LossyOptional public var width: Int?
+    @LossyOptional public var height: Int?
+    @LossyOptional public var text: String?
 
     public init(media: String = "", width: Int? = nil, height: Int? = nil, text: String? = nil) {
-        self.media = media
-        self.width = width
-        self.height = height
-        self.text = text
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case media
-        case width
-        case height
-        case text
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.media = (try? c.decodeIfPresent(String.self, forKey: .media)) ?? ""
-        self.width = try? c.decodeIfPresent(Int.self, forKey: .width)
-        self.height = try? c.decodeIfPresent(Int.self, forKey: .height)
-        self.text = try? c.decodeIfPresent(String.self, forKey: .text)
+        self._media = DefaultEmpty(wrappedValue: media)
+        self._width = LossyOptional(wrappedValue: width)
+        self._height = LossyOptional(wrappedValue: height)
+        self._text = LossyOptional(wrappedValue: text)
     }
 }
 
-public nonisolated struct ExtensionMessagingImagePart: Codable, Hashable, Sendable {
-    public var media: String
-    public var width: Int?
-    public var height: Int?
-    public var text: String?
+public struct ExtensionMessagingImagePart: Codable, Hashable, Sendable {
+    @DefaultEmpty public var media: String
+    @LossyOptional public var width: Int?
+    @LossyOptional public var height: Int?
+    @LossyOptional public var text: String?
 
     public init(media: String = "", width: Int? = nil, height: Int? = nil, text: String? = nil) {
-        self.media = media
-        self.width = width
-        self.height = height
-        self.text = text
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case media
-        case width
-        case height
-        case text
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.media = (try? c.decodeIfPresent(String.self, forKey: .media)) ?? ""
-        self.width = try? c.decodeIfPresent(Int.self, forKey: .width)
-        self.height = try? c.decodeIfPresent(Int.self, forKey: .height)
-        self.text = try? c.decodeIfPresent(String.self, forKey: .text)
+        self._media = DefaultEmpty(wrappedValue: media)
+        self._width = LossyOptional(wrappedValue: width)
+        self._height = LossyOptional(wrappedValue: height)
+        self._text = LossyOptional(wrappedValue: text)
     }
 }
 
-public nonisolated struct ExtensionMessagingFilePart: Codable, Hashable, Sendable {
-    public var name: String
-    public var media: String?
-    public var size: Int64?
-    public var ext: String?
-    public var expired: Bool?
-    public var text: String?
+public struct ExtensionMessagingFilePart: Codable, Hashable, Sendable {
+    @DefaultEmpty public var name: String
+    @LossyOptional public var media: String?
+    @LossyOptional public var size: Int64?
+    @LossyOptional public var ext: String?
+    @LossyOptional public var expired: Bool?
+    @LossyOptional public var text: String?
 
     public init(name: String = "", media: String? = nil, size: Int64? = nil, ext: String? = nil, expired: Bool? = nil, text: String? = nil) {
-        self.name = name
-        self.media = media
-        self.size = size
-        self.ext = ext
-        self.expired = expired
-        self.text = text
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case name
-        case media
-        case size
-        case ext
-        case expired
-        case text
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        self.media = try? c.decodeIfPresent(String.self, forKey: .media)
-        self.size = try? c.decodeIfPresent(Int64.self, forKey: .size)
-        self.ext = try? c.decodeIfPresent(String.self, forKey: .ext)
-        self.expired = try? c.decodeIfPresent(Bool.self, forKey: .expired)
-        self.text = try? c.decodeIfPresent(String.self, forKey: .text)
+        self._name = DefaultEmpty(wrappedValue: name)
+        self._media = LossyOptional(wrappedValue: media)
+        self._size = LossyOptional(wrappedValue: size)
+        self._ext = LossyOptional(wrappedValue: ext)
+        self._expired = LossyOptional(wrappedValue: expired)
+        self._text = LossyOptional(wrappedValue: text)
     }
 }
 
-public nonisolated struct ExtensionMessagingVideoPart: Codable, Hashable, Sendable {
-    public var media: String
-    public var durationMs: Int?
-    public var poster: ExtensionMessagingMediaSize?
-    public var text: String?
+public struct ExtensionMessagingVideoPart: Codable, Hashable, Sendable {
+    @DefaultEmpty public var media: String
+    @LossyOptional public var durationMs: Int?
+    @LossyOptional public var poster: ExtensionMessagingMediaSize?
+    @LossyOptional public var text: String?
 
     public init(media: String = "", durationMs: Int? = nil, poster: ExtensionMessagingMediaSize? = nil, text: String? = nil) {
-        self.media = media
-        self.durationMs = durationMs
-        self.poster = poster
-        self.text = text
+        self._media = DefaultEmpty(wrappedValue: media)
+        self._durationMs = LossyOptional(wrappedValue: durationMs)
+        self._poster = LossyOptional(wrappedValue: poster)
+        self._text = LossyOptional(wrappedValue: text)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -16249,25 +10012,17 @@ public nonisolated struct ExtensionMessagingVideoPart: Codable, Hashable, Sendab
         case poster
         case text
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.media = (try? c.decodeIfPresent(String.self, forKey: .media)) ?? ""
-        self.durationMs = try? c.decodeIfPresent(Int.self, forKey: .durationMs)
-        self.poster = try? c.decodeIfPresent(ExtensionMessagingMediaSize.self, forKey: .poster)
-        self.text = try? c.decodeIfPresent(String.self, forKey: .text)
-    }
 }
 
-public nonisolated struct ExtensionMessagingAudioPart: Codable, Hashable, Sendable {
-    public var media: String
-    public var durationMs: Int?
-    public var text: String?
+public struct ExtensionMessagingAudioPart: Codable, Hashable, Sendable {
+    @DefaultEmpty public var media: String
+    @LossyOptional public var durationMs: Int?
+    @LossyOptional public var text: String?
 
     public init(media: String = "", durationMs: Int? = nil, text: String? = nil) {
-        self.media = media
-        self.durationMs = durationMs
-        self.text = text
+        self._media = DefaultEmpty(wrappedValue: media)
+        self._durationMs = LossyOptional(wrappedValue: durationMs)
+        self._text = LossyOptional(wrappedValue: text)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -16275,1208 +10030,85 @@ public nonisolated struct ExtensionMessagingAudioPart: Codable, Hashable, Sendab
         case durationMs = "duration_ms"
         case text
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.media = (try? c.decodeIfPresent(String.self, forKey: .media)) ?? ""
-        self.durationMs = try? c.decodeIfPresent(Int.self, forKey: .durationMs)
-        self.text = try? c.decodeIfPresent(String.self, forKey: .text)
-    }
 }
 
-public nonisolated struct ExtensionMessagingCodePart: Codable, Hashable, Sendable {
-    public var text: String
-    public var language: String?
+public struct ExtensionMessagingCodePart: Codable, Hashable, Sendable {
+    @DefaultEmpty public var text: String
+    @LossyOptional public var language: String?
 
     public init(text: String = "", language: String? = nil) {
-        self.text = text
-        self.language = language
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case text
-        case language
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
-        self.language = try? c.decodeIfPresent(String.self, forKey: .language)
+        self._text = DefaultEmpty(wrappedValue: text)
+        self._language = LossyOptional(wrappedValue: language)
     }
 }
 
-public nonisolated struct ExtensionMessagingDividerPart: Codable, Hashable, Sendable {
-    public var text: String?
+public struct ExtensionMessagingDividerPart: Codable, Hashable, Sendable {
+    @LossyOptional public var text: String?
 
     public init(text: String? = nil) {
-        self.text = text
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case text
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.text = try? c.decodeIfPresent(String.self, forKey: .text)
+        self._text = LossyOptional(wrappedValue: text)
     }
 }
 
 /// A card: the source's card turned into a declarative View by the extension; fallback when it cannot be drawn.
-public nonisolated struct ExtensionMessagingCardPart: Codable, Hashable, Sendable {
-    public var view: ExtensionView
+public struct ExtensionMessagingCardPart: Codable, Hashable, Sendable {
+    @LossyDefault public var view: ExtensionView
     /// The fallback: what to show when the view cannot be drawn.
-    public var text: String?
+    @LossyOptional public var text: String?
 
     public init(view: ExtensionView = ExtensionView(), text: String? = nil) {
-        self.view = view
-        self.text = text
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case view
-        case text
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.view = (try? c.decodeIfPresent(ExtensionView.self, forKey: .view)) ?? ExtensionView()
-        self.text = try? c.decodeIfPresent(String.self, forKey: .text)
+        self._view = LossyDefault(wrappedValue: view)
+        self._text = LossyOptional(wrappedValue: text)
     }
 }
 
 /// Forwarded messages, merged: the messages (at most 50) or only previews of them.
-public nonisolated struct ExtensionMessagingForwardPart: Codable, Hashable, Sendable {
-    public var title: String
-    public var messages: [ExtensionMessagingMessage]?
-    public var previews: [ExtensionMessagingPreview]?
-    public var count: Int?
-    public var text: String?
+public struct ExtensionMessagingForwardPart: Codable, Hashable, Sendable {
+    @DefaultEmpty public var title: String
+    @LossyOptional public var messages: [ExtensionMessagingMessage]?
+    @LossyOptional public var previews: [ExtensionMessagingPreview]?
+    @LossyOptional public var count: Int?
+    @LossyOptional public var text: String?
 
     public init(title: String = "", messages: [ExtensionMessagingMessage]? = nil, previews: [ExtensionMessagingPreview]? = nil, count: Int? = nil, text: String? = nil) {
-        self.title = title
-        self.messages = messages
-        self.previews = previews
-        self.count = count
-        self.text = text
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case title
-        case messages
-        case previews
-        case count
-        case text
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
-        self.messages = try? c.decodeIfPresent([ExtensionMessagingMessage].self, forKey: .messages)
-        self.previews = try? c.decodeIfPresent([ExtensionMessagingPreview].self, forKey: .previews)
-        self.count = try? c.decodeIfPresent(Int.self, forKey: .count)
-        self.text = try? c.decodeIfPresent(String.self, forKey: .text)
+        self._title = DefaultEmpty(wrappedValue: title)
+        self._messages = LossyOptional(wrappedValue: messages)
+        self._previews = LossyOptional(wrappedValue: previews)
+        self._count = LossyOptional(wrappedValue: count)
+        self._text = LossyOptional(wrappedValue: text)
     }
 }
 
 /// Something shared as a card: a group, a person, an event, a meeting, a vote.
-public nonisolated struct ExtensionMessagingSharePart: Codable, Hashable, Sendable {
-    public var title: String
-    public var subtitle: String?
-    public var image: ExtensionMessagingMediaSize?
-    public var fields: [ExtensionMessagingField]?
-    public var url: String?
-    public var text: String?
+public struct ExtensionMessagingSharePart: Codable, Hashable, Sendable {
+    @DefaultEmpty public var title: String
+    @LossyOptional public var subtitle: String?
+    @LossyOptional public var image: ExtensionMessagingMediaSize?
+    @LossyOptional public var fields: [ExtensionMessagingField]?
+    @LossyOptional public var url: String?
+    @LossyOptional public var text: String?
 
     public init(title: String = "", subtitle: String? = nil, image: ExtensionMessagingMediaSize? = nil, fields: [ExtensionMessagingField]? = nil, url: String? = nil, text: String? = nil) {
-        self.title = title
-        self.subtitle = subtitle
-        self.image = image
-        self.fields = fields
-        self.url = url
-        self.text = text
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case title
-        case subtitle
-        case image
-        case fields
-        case url
-        case text
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
-        self.subtitle = try? c.decodeIfPresent(String.self, forKey: .subtitle)
-        self.image = try? c.decodeIfPresent(ExtensionMessagingMediaSize.self, forKey: .image)
-        self.fields = try? c.decodeIfPresent([ExtensionMessagingField].self, forKey: .fields)
-        self.url = try? c.decodeIfPresent(String.self, forKey: .url)
-        self.text = try? c.decodeIfPresent(String.self, forKey: .text)
+        self._title = DefaultEmpty(wrappedValue: title)
+        self._subtitle = LossyOptional(wrappedValue: subtitle)
+        self._image = LossyOptional(wrappedValue: image)
+        self._fields = LossyOptional(wrappedValue: fields)
+        self._url = LossyOptional(wrappedValue: url)
+        self._text = LossyOptional(wrappedValue: text)
     }
 }
 
-public nonisolated struct ExtensionMessagingSystemPart: Codable, Hashable, Sendable {
-    public var text: String
+public struct ExtensionMessagingSystemPart: Codable, Hashable, Sendable {
+    @DefaultEmpty public var text: String
 
     public init(text: String = "") {
-        self.text = text
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case text
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
-    }
-}
-
-public nonisolated struct ExtensionMessagingMention: Codable, Hashable, Sendable {
-    public var userId: String
-    public var name: String
-
-    public init(userId: String = "", name: String = "") {
-        self.userId = userId
-        self.name = name
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case userId = "user_id"
-        case name
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.userId = (try? c.decodeIfPresent(String.self, forKey: .userId)) ?? ""
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-    }
-}
-
-/// POST conversations/{id}/messages (docs "6. Sending").
-public nonisolated struct ExtensionMessagingOutgoing: Codable, Hashable, Sendable {
-    public var clientId: String
-    public var text: String
-    public var mentions: [ExtensionMessagingMention]?
-    public var replyTo: String?
-    public var thread: Bool?
-    public var mode: String?
-    public var prepared: String?
-    /// GET me's user_id: not sent (409 account_changed) when the account is someone else's now.
-    public var expectUser: String?
-
-    public init(clientId: String = "", text: String = "", mentions: [ExtensionMessagingMention]? = nil, replyTo: String? = nil, thread: Bool? = nil, mode: String? = nil, prepared: String? = nil, expectUser: String? = nil) {
-        self.clientId = clientId
-        self.text = text
-        self.mentions = mentions
-        self.replyTo = replyTo
-        self.thread = thread
-        self.mode = mode
-        self.prepared = prepared
-        self.expectUser = expectUser
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case clientId = "client_id"
-        case text
-        case mentions
-        case replyTo = "reply_to"
-        case thread
-        case mode
-        case prepared
-        case expectUser = "expect_user"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.clientId = (try? c.decodeIfPresent(String.self, forKey: .clientId)) ?? ""
-        self.text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
-        self.mentions = try? c.decodeIfPresent([ExtensionMessagingMention].self, forKey: .mentions)
-        self.replyTo = try? c.decodeIfPresent(String.self, forKey: .replyTo)
-        self.thread = try? c.decodeIfPresent(Bool.self, forKey: .thread)
-        self.mode = try? c.decodeIfPresent(String.self, forKey: .mode)
-        self.prepared = try? c.decodeIfPresent(String.self, forKey: .prepared)
-        self.expectUser = try? c.decodeIfPresent(String.self, forKey: .expectUser)
-    }
-}
-
-public nonisolated struct ExtensionMessagingSendReceipt: Codable, Hashable, Sendable {
-    public var messageId: String?
-
-    public init(messageId: String? = nil) {
-        self.messageId = messageId
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case messageId = "message_id"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.messageId = try? c.decodeIfPresent(String.self, forKey: .messageId)
-    }
-}
-
-/// POST conversations/{id}/compose: a mode that prepares before sending.
-public nonisolated struct ExtensionMessagingCompose: Codable, Hashable, Sendable {
-    public var mode: String
-    public var text: String
-    public var replyTo: String?
-    public var values: [String: String]?
-
-    public init(mode: String = "", text: String = "", replyTo: String? = nil, values: [String: String]? = nil) {
-        self.mode = mode
-        self.text = text
-        self.replyTo = replyTo
-        self.values = values
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case mode
-        case text
-        case replyTo = "reply_to"
-        case values
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.mode = (try? c.decodeIfPresent(String.self, forKey: .mode)) ?? ""
-        self.text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
-        self.replyTo = try? c.decodeIfPresent(String.self, forKey: .replyTo)
-        self.values = try? c.decodeIfPresent([String: String].self, forKey: .values)
-    }
-}
-
-/// Ready to send with token, or a view (declarative UI) the user fills first.
-public nonisolated struct ExtensionMessagingComposeAnswer: Codable, Hashable, Sendable {
-    public var ready: Bool?
-    public var token: String?
-    public var view: ExtensionView?
-
-    public init(ready: Bool? = nil, token: String? = nil, view: ExtensionView? = nil) {
-        self.ready = ready
-        self.token = token
-        self.view = view
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case ready
-        case token
-        case view
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.ready = try? c.decodeIfPresent(Bool.self, forKey: .ready)
-        self.token = try? c.decodeIfPresent(String.self, forKey: .token)
-        self.view = try? c.decodeIfPresent(ExtensionView.self, forKey: .view)
-    }
-}
-
-public nonisolated struct ExtensionMessagingReadReport: Codable, Hashable, Sendable {
-    public var position: String
-    public var messageIds: [String]?
-
-    public init(position: String = "", messageIds: [String]? = nil) {
-        self.position = position
-        self.messageIds = messageIds
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case position
-        case messageIds = "message_ids"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.position = (try? c.decodeIfPresent(String.self, forKey: .position)) ?? ""
-        self.messageIds = try? c.decodeIfPresent([String].self, forKey: .messageIds)
-    }
-}
-
-public nonisolated struct ExtensionMessagingReadState: Codable, Hashable, Sendable {
-    public var messageId: String
-    public var read: Int
-    public var unread: Int
-
-    public init(messageId: String = "", read: Int = 0, unread: Int = 0) {
-        self.messageId = messageId
-        self.read = read
-        self.unread = unread
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case messageId = "message_id"
-        case read
-        case unread
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.messageId = (try? c.decodeIfPresent(String.self, forKey: .messageId)) ?? ""
-        self.read = (try? c.decodeIfPresent(Int.self, forKey: .read)) ?? 0
-        self.unread = (try? c.decodeIfPresent(Int.self, forKey: .unread)) ?? 0
-    }
-}
-
-public nonisolated struct ExtensionMessagingReadStates: Codable, Hashable, Sendable {
-    public var states: [ExtensionMessagingReadState]
-
-    public init(states: [ExtensionMessagingReadState] = []) {
-        self.states = states
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case states
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.states = (try? c.decodeIfPresent([ExtensionMessagingReadState].self, forKey: .states)) ?? []
-    }
-}
-
-public nonisolated struct ExtensionMessagingChatPin: Codable, Hashable, Sendable {
-    public var id: String
-    public var messageId: String
-    public var message: ExtensionMessagingMessage?
-    public var operatorName: String?
-    public var createdAt: String?
-
-    public init(id: String = "", messageId: String = "", message: ExtensionMessagingMessage? = nil, operatorName: String? = nil, createdAt: String? = nil) {
-        self.id = id
-        self.messageId = messageId
-        self.message = message
-        self.operatorName = operatorName
-        self.createdAt = createdAt
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case messageId = "message_id"
-        case message
-        case operatorName = "operator_name"
-        case createdAt = "created_at"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.messageId = (try? c.decodeIfPresent(String.self, forKey: .messageId)) ?? ""
-        self.message = try? c.decodeIfPresent(ExtensionMessagingMessage.self, forKey: .message)
-        self.operatorName = try? c.decodeIfPresent(String.self, forKey: .operatorName)
-        self.createdAt = try? c.decodeIfPresent(String.self, forKey: .createdAt)
-    }
-}
-
-public nonisolated struct ExtensionMessagingChatPins: Codable, Hashable, Sendable {
-    public var account: String?
-    public var items: [ExtensionMessagingChatPin]
-    public var nextCursor: String?
-    public var total: Int?
-
-    public init(account: String? = nil, items: [ExtensionMessagingChatPin] = [], nextCursor: String? = nil, total: Int? = nil) {
-        self.account = account
-        self.items = items
-        self.nextCursor = nextCursor
-        self.total = total
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case account
-        case items
-        case nextCursor = "next_cursor"
-        case total
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.account = try? c.decodeIfPresent(String.self, forKey: .account)
-        self.items = (try? c.decodeIfPresent([ExtensionMessagingChatPin].self, forKey: .items)) ?? []
-        self.nextCursor = try? c.decodeIfPresent(String.self, forKey: .nextCursor)
-        self.total = try? c.decodeIfPresent(Int.self, forKey: .total)
-    }
-}
-
-public nonisolated struct ExtensionMessagingPinTarget: Codable, Hashable, Sendable {
-    public var message: ExtensionMessagingMessage
-    public var root: ExtensionMessagingMessage?
-    public var page: ExtensionMessagingMessagePage
-
-    public init(message: ExtensionMessagingMessage = ExtensionMessagingMessage(), root: ExtensionMessagingMessage? = nil, page: ExtensionMessagingMessagePage = ExtensionMessagingMessagePage()) {
-        self.message = message
-        self.root = root
-        self.page = page
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case message
-        case root
-        case page
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.message = (try? c.decodeIfPresent(ExtensionMessagingMessage.self, forKey: .message)) ?? ExtensionMessagingMessage()
-        self.root = try? c.decodeIfPresent(ExtensionMessagingMessage.self, forKey: .root)
-        self.page = (try? c.decodeIfPresent(ExtensionMessagingMessagePage.self, forKey: .page)) ?? ExtensionMessagingMessagePage()
-    }
-}
-
-public nonisolated struct ExtensionMessagingPinTargetAnswer: Codable, Hashable, Sendable {
-    public var account: String?
-    public var target: ExtensionMessagingPinTarget
-
-    public init(account: String? = nil, target: ExtensionMessagingPinTarget = ExtensionMessagingPinTarget()) {
-        self.account = account
-        self.target = target
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case account
-        case target
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.account = try? c.decodeIfPresent(String.self, forKey: .account)
-        self.target = (try? c.decodeIfPresent(ExtensionMessagingPinTarget.self, forKey: .target)) ?? ExtensionMessagingPinTarget()
-    }
-}
-
-public nonisolated struct ExtensionMessagingPinAnswer: Codable, Hashable, Sendable {
-    public var account: String?
-    public var pinned: Bool
-
-    public init(account: String? = nil, pinned: Bool = false) {
-        self.account = account
-        self.pinned = pinned
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case account
-        case pinned
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.account = try? c.decodeIfPresent(String.self, forKey: .account)
-        self.pinned = (try? c.decodeIfPresent(Bool.self, forKey: .pinned)) ?? false
-    }
-}
-
-public nonisolated struct ExtensionMessagingEmoji: Codable, Hashable, Sendable {
-    public var label: String
-    public var url: String?
-
-    public init(label: String = "", url: String? = nil) {
-        self.label = label
-        self.url = url
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case label
-        case url
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.label = (try? c.decodeIfPresent(String.self, forKey: .label)) ?? ""
-        self.url = try? c.decodeIfPresent(String.self, forKey: .url)
-    }
-}
-
-public nonisolated struct ExtensionMessagingEmojiGroup: Codable, Hashable, Sendable {
-    public var title: String
-    public var keys: [String]
-
-    public init(title: String = "", keys: [String] = []) {
-        self.title = title
-        self.keys = keys
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case title
-        case keys
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
-        self.keys = (try? c.decodeIfPresent([String].self, forKey: .keys)) ?? []
-    }
-}
-
-public nonisolated struct ExtensionMessagingEmojis: Codable, Hashable, Sendable {
-    public var emojis: [String: ExtensionMessagingEmoji]
-    public var groups: [ExtensionMessagingEmojiGroup]?
-
-    public init(emojis: [String: ExtensionMessagingEmoji] = [:], groups: [ExtensionMessagingEmojiGroup]? = nil) {
-        self.emojis = emojis
-        self.groups = groups
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case emojis
-        case groups
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.emojis = (try? c.decodeIfPresent([String: ExtensionMessagingEmoji].self, forKey: .emojis)) ?? [:]
-        self.groups = try? c.decodeIfPresent([ExtensionMessagingEmojiGroup].self, forKey: .groups)
-    }
-}
-
-public nonisolated struct ExtensionMessagingQuickReactions: Codable, Hashable, Sendable {
-    public var keys: [String]
-
-    public init(keys: [String] = []) {
-        self.keys = keys
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case keys
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.keys = (try? c.decodeIfPresent([String].self, forKey: .keys)) ?? []
-    }
-}
-
-public nonisolated struct ExtensionMessagingURLPreview: Codable, Hashable, Sendable {
-    public var url: String
-    public var title: String?
-    public var host: String?
-    public var summary: String?
-    public var image: ExtensionMessagingMediaSize?
-    public var author: ExtensionMessagingPerson?
-
-    public init(url: String = "", title: String? = nil, host: String? = nil, summary: String? = nil, image: ExtensionMessagingMediaSize? = nil, author: ExtensionMessagingPerson? = nil) {
-        self.url = url
-        self.title = title
-        self.host = host
-        self.summary = summary
-        self.image = image
-        self.author = author
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case url
-        case title
-        case host
-        case summary
-        case image
-        case author
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.url = (try? c.decodeIfPresent(String.self, forKey: .url)) ?? ""
-        self.title = try? c.decodeIfPresent(String.self, forKey: .title)
-        self.host = try? c.decodeIfPresent(String.self, forKey: .host)
-        self.summary = try? c.decodeIfPresent(String.self, forKey: .summary)
-        self.image = try? c.decodeIfPresent(ExtensionMessagingMediaSize.self, forKey: .image)
-        self.author = try? c.decodeIfPresent(ExtensionMessagingPerson.self, forKey: .author)
-    }
-}
-
-public nonisolated struct ExtensionMessagingProfileField: Codable, Hashable, Sendable {
-    public var label: String
-    public var value: String
-    public var url: String?
-    /// Another person's id: tapping the row opens their profile.
-    public var person: String?
-
-    public init(label: String = "", value: String = "", url: String? = nil, person: String? = nil) {
-        self.label = label
-        self.value = value
-        self.url = url
-        self.person = person
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case label
-        case value
-        case url
-        case person
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.label = (try? c.decodeIfPresent(String.self, forKey: .label)) ?? ""
-        self.value = (try? c.decodeIfPresent(String.self, forKey: .value)) ?? ""
-        self.url = try? c.decodeIfPresent(String.self, forKey: .url)
-        self.person = try? c.decodeIfPresent(String.self, forKey: .person)
-    }
-}
-
-public nonisolated struct ExtensionMessagingProfile: Codable, Hashable, Sendable {
-    public var id: String
-    public var name: String
-    public var avatar: String?
-    /// Hub-supplied avatar path derived from avatar. Old sources supply only avatar.
-    public var avatarUrl: String?
-    public var cover: String?
-    public var kind: String?
-    public var subtitle: String?
-    public var status: String?
-    public var description: String?
-    public var fields: [ExtensionMessagingProfileField]?
-    public var canChat: Bool?
-
-    public init(id: String = "", name: String = "", avatar: String? = nil, avatarUrl: String? = nil, cover: String? = nil, kind: String? = nil, subtitle: String? = nil, status: String? = nil, description: String? = nil, fields: [ExtensionMessagingProfileField]? = nil, canChat: Bool? = nil) {
-        self.id = id
-        self.name = name
-        self.avatar = avatar
-        self.avatarUrl = avatarUrl
-        self.cover = cover
-        self.kind = kind
-        self.subtitle = subtitle
-        self.status = status
-        self.description = description
-        self.fields = fields
-        self.canChat = canChat
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case name
-        case avatar
-        case avatarUrl = "avatar_url"
-        case cover
-        case kind
-        case subtitle
-        case status
-        case description
-        case fields
-        case canChat = "can_chat"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        self.avatar = try? c.decodeIfPresent(String.self, forKey: .avatar)
-        self.avatarUrl = try? c.decodeIfPresent(String.self, forKey: .avatarUrl)
-        self.cover = try? c.decodeIfPresent(String.self, forKey: .cover)
-        self.kind = try? c.decodeIfPresent(String.self, forKey: .kind)
-        self.subtitle = try? c.decodeIfPresent(String.self, forKey: .subtitle)
-        self.status = try? c.decodeIfPresent(String.self, forKey: .status)
-        self.description = try? c.decodeIfPresent(String.self, forKey: .description)
-        self.fields = try? c.decodeIfPresent([ExtensionMessagingProfileField].self, forKey: .fields)
-        self.canChat = try? c.decodeIfPresent(Bool.self, forKey: .canChat)
-    }
-}
-
-public nonisolated struct ExtensionMessagingChatOpened: Codable, Hashable, Sendable {
-    public var conversationId: String
-
-    public init(conversationId: String = "") {
-        self.conversationId = conversationId
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case conversationId = "conversation_id"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.conversationId = (try? c.decodeIfPresent(String.self, forKey: .conversationId)) ?? ""
-    }
-}
-
-/// Values of MessagingDocBlockKind.
-public nonisolated enum ExtensionMessagingDocBlockKind {
-    public static let heading = "heading"
-    public static let paragraph = "paragraph"
-    public static let list = "list"
-    public static let quote = "quote"
-    public static let code = "code"
-    public static let callout = "callout"
-    public static let table = "table"
-    public static let image = "image"
-    public static let divider = "divider"
-    public static let embed = "embed"
-    public static let all = ["heading", "paragraph", "list", "quote", "code", "callout", "table", "image", "divider", "embed"]
-}
-
-/// A block of a document. Inline content is parts (text / mention / link / emoji); list items and table cells are
-/// blocks.
-public nonisolated struct ExtensionMessagingDocBlock: Codable, Hashable, Sendable {
-    public var id: String?
-    public var kind: String
-    public var level: Int?
-    public var ordered: Bool?
-    public var language: String?
-    public var parts: [ExtensionMessagingPart]?
-    public var items: [ExtensionMessagingDocBlock]?
-    public var rows: [[ExtensionMessagingDocBlock]]?
-    public var image: ExtensionMessagingMediaSize?
-    public var title: String?
-    public var url: String?
-
-    public init(id: String? = nil, kind: String = "", level: Int? = nil, ordered: Bool? = nil, language: String? = nil, parts: [ExtensionMessagingPart]? = nil, items: [ExtensionMessagingDocBlock]? = nil, rows: [[ExtensionMessagingDocBlock]]? = nil, image: ExtensionMessagingMediaSize? = nil, title: String? = nil, url: String? = nil) {
-        self.id = id
-        self.kind = kind
-        self.level = level
-        self.ordered = ordered
-        self.language = language
-        self.parts = parts
-        self.items = items
-        self.rows = rows
-        self.image = image
-        self.title = title
-        self.url = url
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case kind
-        case level
-        case ordered
-        case language
-        case parts
-        case items
-        case rows
-        case image
-        case title
-        case url
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = try? c.decodeIfPresent(String.self, forKey: .id)
-        self.kind = (try? c.decodeIfPresent(String.self, forKey: .kind)) ?? ""
-        self.level = try? c.decodeIfPresent(Int.self, forKey: .level)
-        self.ordered = try? c.decodeIfPresent(Bool.self, forKey: .ordered)
-        self.language = try? c.decodeIfPresent(String.self, forKey: .language)
-        self.parts = try? c.decodeIfPresent([ExtensionMessagingPart].self, forKey: .parts)
-        self.items = try? c.decodeIfPresent([ExtensionMessagingDocBlock].self, forKey: .items)
-        self.rows = try? c.decodeIfPresent([[ExtensionMessagingDocBlock]].self, forKey: .rows)
-        self.image = try? c.decodeIfPresent(ExtensionMessagingMediaSize.self, forKey: .image)
-        self.title = try? c.decodeIfPresent(String.self, forKey: .title)
-        self.url = try? c.decodeIfPresent(String.self, forKey: .url)
-    }
-}
-
-public nonisolated struct ExtensionMessagingDocPermission: Codable, Hashable, Sendable {
-    public var copy: Bool?
-    public var export: Bool?
-
-    public init(copy: Bool? = nil, export: Bool? = nil) {
-        self.copy = copy
-        self.export = export
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case copy
-        case export
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.copy = try? c.decodeIfPresent(Bool.self, forKey: .copy)
-        self.export = try? c.decodeIfPresent(Bool.self, forKey: .export)
-    }
-}
-
-public nonisolated struct ExtensionMessagingDocument: Codable, Hashable, Sendable {
-    public var title: String
-    public var url: String
-    public var blocks: [ExtensionMessagingDocBlock]
-    public var permission: ExtensionMessagingDocPermission?
-    public var partial: Bool?
-
-    public init(title: String = "", url: String = "", blocks: [ExtensionMessagingDocBlock] = [], permission: ExtensionMessagingDocPermission? = nil, partial: Bool? = nil) {
-        self.title = title
-        self.url = url
-        self.blocks = blocks
-        self.permission = permission
-        self.partial = partial
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case title
-        case url
-        case blocks
-        case permission
-        case partial
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
-        self.url = (try? c.decodeIfPresent(String.self, forKey: .url)) ?? ""
-        self.blocks = (try? c.decodeIfPresent([ExtensionMessagingDocBlock].self, forKey: .blocks)) ?? []
-        self.permission = try? c.decodeIfPresent(ExtensionMessagingDocPermission.self, forKey: .permission)
-        self.partial = try? c.decodeIfPresent(Bool.self, forKey: .partial)
-    }
-}
-
-public nonisolated struct ExtensionMessagingCommentReply: Codable, Hashable, Sendable {
-    public var id: String
-    public var author: ExtensionMessagingPerson
-    public var parts: [ExtensionMessagingPart]
-    public var createdAt: String?
-    public var edited: Bool?
-
-    public init(id: String = "", author: ExtensionMessagingPerson = ExtensionMessagingPerson(), parts: [ExtensionMessagingPart] = [], createdAt: String? = nil, edited: Bool? = nil) {
-        self.id = id
-        self.author = author
-        self.parts = parts
-        self.createdAt = createdAt
-        self.edited = edited
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case author
-        case parts
-        case createdAt = "created_at"
-        case edited
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.author = (try? c.decodeIfPresent(ExtensionMessagingPerson.self, forKey: .author)) ?? ExtensionMessagingPerson()
-        self.parts = (try? c.decodeIfPresent([ExtensionMessagingPart].self, forKey: .parts)) ?? []
-        self.createdAt = try? c.decodeIfPresent(String.self, forKey: .createdAt)
-        self.edited = try? c.decodeIfPresent(Bool.self, forKey: .edited)
-    }
-}
-
-public nonisolated struct ExtensionMessagingCommentThread: Codable, Hashable, Sendable {
-    public var id: String
-    public var quote: String?
-    public var blockId: String?
-    public var resolved: Bool
-    public var replies: [ExtensionMessagingCommentReply]
-
-    public init(id: String = "", quote: String? = nil, blockId: String? = nil, resolved: Bool = false, replies: [ExtensionMessagingCommentReply] = []) {
-        self.id = id
-        self.quote = quote
-        self.blockId = blockId
-        self.resolved = resolved
-        self.replies = replies
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case quote
-        case blockId = "block_id"
-        case resolved
-        case replies
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.quote = try? c.decodeIfPresent(String.self, forKey: .quote)
-        self.blockId = try? c.decodeIfPresent(String.self, forKey: .blockId)
-        self.resolved = (try? c.decodeIfPresent(Bool.self, forKey: .resolved)) ?? false
-        self.replies = (try? c.decodeIfPresent([ExtensionMessagingCommentReply].self, forKey: .replies)) ?? []
-    }
-}
-
-public nonisolated struct ExtensionMessagingCommentThreads: Codable, Hashable, Sendable {
-    public var threads: [ExtensionMessagingCommentThread]
-
-    public init(threads: [ExtensionMessagingCommentThread] = []) {
-        self.threads = threads
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case threads
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.threads = (try? c.decodeIfPresent([ExtensionMessagingCommentThread].self, forKey: .threads)) ?? []
-    }
-}
-
-/// POST documents/comments and …/{thread}/replies.
-public nonisolated struct ExtensionMessagingCommentWrite: Codable, Hashable, Sendable {
-    public var url: String
-    public var parts: [ExtensionMessagingPart]
-    public var mentions: [ExtensionMessagingMention]?
-    public var quote: String?
-    public var blockId: String?
-    public var clientId: String
-
-    public init(url: String = "", parts: [ExtensionMessagingPart] = [], mentions: [ExtensionMessagingMention]? = nil, quote: String? = nil, blockId: String? = nil, clientId: String = "") {
-        self.url = url
-        self.parts = parts
-        self.mentions = mentions
-        self.quote = quote
-        self.blockId = blockId
-        self.clientId = clientId
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case url
-        case parts
-        case mentions
-        case quote
-        case blockId = "block_id"
-        case clientId = "client_id"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.url = (try? c.decodeIfPresent(String.self, forKey: .url)) ?? ""
-        self.parts = (try? c.decodeIfPresent([ExtensionMessagingPart].self, forKey: .parts)) ?? []
-        self.mentions = try? c.decodeIfPresent([ExtensionMessagingMention].self, forKey: .mentions)
-        self.quote = try? c.decodeIfPresent(String.self, forKey: .quote)
-        self.blockId = try? c.decodeIfPresent(String.self, forKey: .blockId)
-        self.clientId = (try? c.decodeIfPresent(String.self, forKey: .clientId)) ?? ""
-    }
-}
-
-/// POST documents/comments/{thread}/resolve: resolved false opens it again.
-public nonisolated struct ExtensionMessagingResolve: Codable, Hashable, Sendable {
-    public var url: String
-    public var resolved: Bool
-
-    public init(url: String = "", resolved: Bool = false) {
-        self.url = url
-        self.resolved = resolved
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case url
-        case resolved
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.url = (try? c.decodeIfPresent(String.self, forKey: .url)) ?? ""
-        self.resolved = (try? c.decodeIfPresent(Bool.self, forKey: .resolved)) ?? false
-    }
-}
-
-public nonisolated struct ExtensionMessagingPostImage: Codable, Hashable, Sendable {
-    public var media: String
-    public var width: Int?
-    public var height: Int?
-
-    public init(media: String = "", width: Int? = nil, height: Int? = nil) {
-        self.media = media
-        self.width = width
-        self.height = height
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case media
-        case width
-        case height
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.media = (try? c.decodeIfPresent(String.self, forKey: .media)) ?? ""
-        self.width = try? c.decodeIfPresent(Int.self, forKey: .width)
-        self.height = try? c.decodeIfPresent(Int.self, forKey: .height)
-    }
-}
-
-public nonisolated struct ExtensionMessagingPost: Codable, Hashable, Sendable {
-    public var id: String
-    public var author: ExtensionMessagingPerson
-    public var parts: [ExtensionMessagingPart]
-    public var images: [ExtensionMessagingPostImage]?
-    public var reactions: [ExtensionMessagingReaction]?
-    public var commentCount: Int?
-    public var createdAt: String?
-    public var categories: [String]?
-
-    public init(id: String = "", author: ExtensionMessagingPerson = ExtensionMessagingPerson(), parts: [ExtensionMessagingPart] = [], images: [ExtensionMessagingPostImage]? = nil, reactions: [ExtensionMessagingReaction]? = nil, commentCount: Int? = nil, createdAt: String? = nil, categories: [String]? = nil) {
-        self.id = id
-        self.author = author
-        self.parts = parts
-        self.images = images
-        self.reactions = reactions
-        self.commentCount = commentCount
-        self.createdAt = createdAt
-        self.categories = categories
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case author
-        case parts
-        case images
-        case reactions
-        case commentCount = "comment_count"
-        case createdAt = "created_at"
-        case categories
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.author = (try? c.decodeIfPresent(ExtensionMessagingPerson.self, forKey: .author)) ?? ExtensionMessagingPerson()
-        self.parts = (try? c.decodeIfPresent([ExtensionMessagingPart].self, forKey: .parts)) ?? []
-        self.images = try? c.decodeIfPresent([ExtensionMessagingPostImage].self, forKey: .images)
-        self.reactions = try? c.decodeIfPresent([ExtensionMessagingReaction].self, forKey: .reactions)
-        self.commentCount = try? c.decodeIfPresent(Int.self, forKey: .commentCount)
-        self.createdAt = try? c.decodeIfPresent(String.self, forKey: .createdAt)
-        self.categories = try? c.decodeIfPresent([String].self, forKey: .categories)
-    }
-}
-
-public nonisolated struct ExtensionMessagingPostComment: Codable, Hashable, Sendable {
-    public var id: String
-    public var author: ExtensionMessagingPerson
-    public var parts: [ExtensionMessagingPart]
-    public var createdAt: String?
-    public var hot: Bool?
-
-    public init(id: String = "", author: ExtensionMessagingPerson = ExtensionMessagingPerson(), parts: [ExtensionMessagingPart] = [], createdAt: String? = nil, hot: Bool? = nil) {
-        self.id = id
-        self.author = author
-        self.parts = parts
-        self.createdAt = createdAt
-        self.hot = hot
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case author
-        case parts
-        case createdAt = "created_at"
-        case hot
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.author = (try? c.decodeIfPresent(ExtensionMessagingPerson.self, forKey: .author)) ?? ExtensionMessagingPerson()
-        self.parts = (try? c.decodeIfPresent([ExtensionMessagingPart].self, forKey: .parts)) ?? []
-        self.createdAt = try? c.decodeIfPresent(String.self, forKey: .createdAt)
-        self.hot = try? c.decodeIfPresent(Bool.self, forKey: .hot)
-    }
-}
-
-public nonisolated struct ExtensionMessagingPostComments: Codable, Hashable, Sendable {
-    public var comments: [ExtensionMessagingPostComment]
-
-    public init(comments: [ExtensionMessagingPostComment] = []) {
-        self.comments = comments
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case comments
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.comments = (try? c.decodeIfPresent([ExtensionMessagingPostComment].self, forKey: .comments)) ?? []
-    }
-}
-
-/// The event messaging.changed (and the WebSocket {type: messaging, …} the hub pushes with it).
-public nonisolated struct ExtensionMessagingChanged: Codable, Hashable, Sendable {
-    public var source: String
-    public var conversations: [String]?
-    public var account: String?
-    public var settingsChanged: Bool?
-
-    public init(source: String = "", conversations: [String]? = nil, account: String? = nil, settingsChanged: Bool? = nil) {
-        self.source = source
-        self.conversations = conversations
-        self.account = account
-        self.settingsChanged = settingsChanged
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case source
-        case conversations
-        case account
-        case settingsChanged = "settings_changed"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.source = (try? c.decodeIfPresent(String.self, forKey: .source)) ?? ""
-        self.conversations = try? c.decodeIfPresent([String].self, forKey: .conversations)
-        self.account = try? c.decodeIfPresent(String.self, forKey: .account)
-        self.settingsChanged = try? c.decodeIfPresent(Bool.self, forKey: .settingsChanged)
-    }
-}
-
-/// Where an inbox item or a notification opens: a conversation of a source, and where in it.
-public nonisolated struct ExtensionMessagingConversationRef: Codable, Hashable, Sendable {
-    public var source: String
-    public var id: String
-    public var account: String?
-    public var startPosition: String?
-    public var readPosition: String?
-    public var mentionPosition: String?
-
-    public init(source: String = "", id: String = "", account: String? = nil, startPosition: String? = nil, readPosition: String? = nil, mentionPosition: String? = nil) {
-        self.source = source
-        self.id = id
-        self.account = account
-        self.startPosition = startPosition
-        self.readPosition = readPosition
-        self.mentionPosition = mentionPosition
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case source
-        case id
-        case account
-        case startPosition = "start_position"
-        case readPosition = "read_position"
-        case mentionPosition = "mention_position"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.source = (try? c.decodeIfPresent(String.self, forKey: .source)) ?? ""
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.account = try? c.decodeIfPresent(String.self, forKey: .account)
-        self.startPosition = try? c.decodeIfPresent(String.self, forKey: .startPosition)
-        self.readPosition = try? c.decodeIfPresent(String.self, forKey: .readPosition)
-        self.mentionPosition = try? c.decodeIfPresent(String.self, forKey: .mentionPosition)
-    }
-}
-
-/// An error answer. code is one of the codes the apps act on (docs "4. API"); view comes with input_required.
-public nonisolated struct ExtensionMessagingError: Codable, Hashable, Sendable {
-    public var error: String
-    public var code: String?
-    public var view: ExtensionView?
-
-    public init(error: String = "", code: String? = nil, view: ExtensionView? = nil) {
-        self.error = error
-        self.code = code
-        self.view = view
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case error
-        case code
-        case view
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.error = (try? c.decodeIfPresent(String.self, forKey: .error)) ?? ""
-        self.code = try? c.decodeIfPresent(String.self, forKey: .code)
-        self.view = try? c.decodeIfPresent(ExtensionView.self, forKey: .view)
+        self._text = DefaultEmpty(wrappedValue: text)
     }
 }
 
 /// ConversationScopeID: an ID.
 /// It encodes as the bare string.
-public nonisolated struct ExtensionConversationScopeID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
+public nonisolated struct ExtensionConversationScopeID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible, LossyDefaultValue {
     public let rawValue: String
 
     public init(rawValue: String) {
@@ -17497,6 +10129,8 @@ public nonisolated struct ExtensionConversationScopeID: RawRepresentable, Codabl
         var c = encoder.singleValueContainer()
         try c.encode(rawValue)
     }
+
+    public static var lossyDefault: Self { Self("") }
 }
 
 /// WorkspaceUIID: an ID.
@@ -17552,7 +10186,7 @@ public nonisolated struct ExtensionWorkspacePromptID: RawRepresentable, Codable,
 /// A stable opaque lookup key within the installation and scope. Never encode private content, names or credentials.
 /// Possession is not authorization.
 /// It encodes as the bare string.
-public nonisolated struct ExtensionWorkspaceObjectRef: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
+public nonisolated struct ExtensionWorkspaceObjectRef: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible, LossyDefaultValue {
     public let rawValue: String
 
     public init(rawValue: String) {
@@ -17573,6 +10207,8 @@ public nonisolated struct ExtensionWorkspaceObjectRef: RawRepresentable, Codable
         var c = encoder.singleValueContainer()
         try c.encode(rawValue)
     }
+
+    public static var lossyDefault: Self { Self("") }
 }
 
 /// An expiring, immutable focus for one interaction on this object. Never a conversation key, instruction or
@@ -17683,50 +10319,35 @@ public nonisolated enum ExtensionWorkspacePresentation: Codable, Hashable, Senda
 
 /// An extension-local object type, its enabled UI contributions, optional quick prompts and maximum capabilities. The
 /// host may permit less.
-public nonisolated struct ExtensionConversationScope: Codable, Hashable, Sendable {
-    public var id: ExtensionConversationScopeID
-    public var ui: [ExtensionWorkspaceUIID]
-    public var prompts: [ExtensionWorkspacePromptID]?
-    public var operations: [ExtensionWorkspaceOperation]
+public struct ExtensionConversationScope: Codable, Hashable, Sendable {
+    @LossyDefault public var id: ExtensionConversationScopeID
+    @DefaultEmpty public var ui: [ExtensionWorkspaceUIID]
+    @LossyOptional public var prompts: [ExtensionWorkspacePromptID]?
+    @DefaultEmpty public var operations: [ExtensionWorkspaceOperation]
 
     public init(id: ExtensionConversationScopeID = ExtensionConversationScopeID(""), ui: [ExtensionWorkspaceUIID] = [], prompts: [ExtensionWorkspacePromptID]? = nil, operations: [ExtensionWorkspaceOperation] = []) {
-        self.id = id
-        self.ui = ui
-        self.prompts = prompts
-        self.operations = operations
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case ui
-        case prompts
-        case operations
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(ExtensionConversationScopeID.self, forKey: .id)) ?? ExtensionConversationScopeID("")
-        self.ui = (try? c.decodeIfPresent([ExtensionWorkspaceUIID].self, forKey: .ui)) ?? []
-        self.prompts = try? c.decodeIfPresent([ExtensionWorkspacePromptID].self, forKey: .prompts)
-        self.operations = (try? c.decodeIfPresent([ExtensionWorkspaceOperation].self, forKey: .operations)) ?? []
+        self._id = LossyDefault(wrappedValue: id)
+        self._ui = DefaultEmpty(wrappedValue: ui)
+        self._prompts = LossyOptional(wrappedValue: prompts)
+        self._operations = DefaultEmpty(wrappedValue: operations)
     }
 }
 
 /// Ask the host to open an object. The host chooses presentation. A quick prompt suggests an editable draft, never a
 /// send.
-public nonisolated struct ExtensionConversationIntent: Codable, Hashable, Sendable {
-    public var scope: ExtensionConversationScopeID
-    public var objectRef: ExtensionWorkspaceObjectRef
-    public var contextRef: ExtensionWorkspaceContextRef?
-    public var promptId: ExtensionWorkspacePromptID?
-    public var presentation: ExtensionWorkspacePresentation?
+public struct ExtensionConversationIntent: Codable, Hashable, Sendable {
+    @LossyDefault public var scope: ExtensionConversationScopeID
+    @LossyDefault public var objectRef: ExtensionWorkspaceObjectRef
+    @LossyOptional public var contextRef: ExtensionWorkspaceContextRef?
+    @LossyOptional public var promptId: ExtensionWorkspacePromptID?
+    @LossyOptional public var presentation: ExtensionWorkspacePresentation?
 
     public init(scope: ExtensionConversationScopeID = ExtensionConversationScopeID(""), objectRef: ExtensionWorkspaceObjectRef = ExtensionWorkspaceObjectRef(""), contextRef: ExtensionWorkspaceContextRef? = nil, promptId: ExtensionWorkspacePromptID? = nil, presentation: ExtensionWorkspacePresentation? = nil) {
-        self.scope = scope
-        self.objectRef = objectRef
-        self.contextRef = contextRef
-        self.promptId = promptId
-        self.presentation = presentation
+        self._scope = LossyDefault(wrappedValue: scope)
+        self._objectRef = LossyDefault(wrappedValue: objectRef)
+        self._contextRef = LossyOptional(wrappedValue: contextRef)
+        self._promptId = LossyOptional(wrappedValue: promptId)
+        self._presentation = LossyOptional(wrappedValue: presentation)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -17735,15 +10356,6 @@ public nonisolated struct ExtensionConversationIntent: Codable, Hashable, Sendab
         case contextRef = "context_ref"
         case promptId = "prompt_id"
         case presentation
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.scope = (try? c.decodeIfPresent(ExtensionConversationScopeID.self, forKey: .scope)) ?? ExtensionConversationScopeID("")
-        self.objectRef = (try? c.decodeIfPresent(ExtensionWorkspaceObjectRef.self, forKey: .objectRef)) ?? ExtensionWorkspaceObjectRef("")
-        self.contextRef = try? c.decodeIfPresent(ExtensionWorkspaceContextRef.self, forKey: .contextRef)
-        self.promptId = try? c.decodeIfPresent(ExtensionWorkspacePromptID.self, forKey: .promptId)
-        self.presentation = try? c.decodeIfPresent(ExtensionWorkspacePresentation.self, forKey: .presentation)
     }
 }
 
@@ -19125,40 +11737,9 @@ public nonisolated struct ExtensionUIStreamSuspendedEnvelope: Codable, Hashable,
     }
 }
 
-/// Source-process native render revision, independent of manager-owned wire revisions. Validate original JSON before
-/// fitting; never trust source recipients or owners.
-public nonisolated struct ExtensionUIPageSnapshot: Codable, Hashable, Sendable {
-    public var generation: String
-    public var version: Int64
-    public var rootKey: String
-    public var view: ExtensionView
-
-    public init(generation: String = "", version: Int64 = 0, rootKey: String = "", view: ExtensionView = ExtensionView()) {
-        self.generation = generation
-        self.version = version
-        self.rootKey = rootKey
-        self.view = view
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case generation
-        case version
-        case rootKey
-        case view
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.generation = try c.decode(String.self, forKey: .generation)
-        self.version = try c.decode(Int64.self, forKey: .version)
-        self.rootKey = try c.decode(String.self, forKey: .rootKey)
-        self.view = try c.decode(ExtensionView.self, forKey: .view)
-    }
-}
-
 /// Opaque stable identifier of a stream protocol 2 surface (UI version 14). Never an authority claim or a credential.
 /// It encodes as the bare string.
-public nonisolated struct ExtensionSurfaceID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
+public nonisolated struct ExtensionSurfaceID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible, LossyDefaultValue {
     public let rawValue: String
 
     public init(rawValue: String) {
@@ -19179,29 +11760,31 @@ public nonisolated struct ExtensionSurfaceID: RawRepresentable, Codable, Hashabl
         var c = encoder.singleValueContainer()
         try c.encode(rawValue)
     }
+
+    public static var lossyDefault: Self { Self("") }
 }
 
 /// Opens a stream protocol 2 surface in read-only mode (persistent reply/open actions locked until surface_commit
 /// passes CheckAssistantView and registration).
-public nonisolated struct ExtensionSurfaceBeginFrame: Codable, Hashable, Sendable {
-    public var `protocol`: Int
-    public var surfaceId: ExtensionSurfaceID
-    public var seq: Int64
-    public var uiVersion: Int
-    public var title: String?
-    public var fallback: String
-    public var displayMode: String?
-    public var model: ExtensionDataModel?
+public struct ExtensionSurfaceBeginFrame: Codable, Hashable, Sendable {
+    @LossyDefault public var `protocol`: Int
+    @LossyDefault public var surfaceId: ExtensionSurfaceID
+    @LossyDefault public var seq: Int64
+    @LossyDefault public var uiVersion: Int
+    @LossyOptional public var title: String?
+    @DefaultEmpty public var fallback: String
+    @LossyOptional public var displayMode: String?
+    @LossyOptional public var model: ExtensionDataModel?
 
     public init(`protocol`: Int = 0, surfaceId: ExtensionSurfaceID = ExtensionSurfaceID(""), seq: Int64 = 0, uiVersion: Int = 0, title: String? = nil, fallback: String = "", displayMode: String? = nil, model: ExtensionDataModel? = nil) {
-        self.protocol = `protocol`
-        self.surfaceId = surfaceId
-        self.seq = seq
-        self.uiVersion = uiVersion
-        self.title = title
-        self.fallback = fallback
-        self.displayMode = displayMode
-        self.model = model
+        self._protocol = LossyDefault(wrappedValue: `protocol`)
+        self._surfaceId = LossyDefault(wrappedValue: surfaceId)
+        self._seq = LossyDefault(wrappedValue: seq)
+        self._uiVersion = LossyDefault(wrappedValue: uiVersion)
+        self._title = LossyOptional(wrappedValue: title)
+        self._fallback = DefaultEmpty(wrappedValue: fallback)
+        self._displayMode = LossyOptional(wrappedValue: displayMode)
+        self._model = LossyOptional(wrappedValue: model)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -19214,33 +11797,21 @@ public nonisolated struct ExtensionSurfaceBeginFrame: Codable, Hashable, Sendabl
         case displayMode = "display_mode"
         case model
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.protocol = (try? c.decodeIfPresent(Int.self, forKey: .`protocol`)) ?? 0
-        self.surfaceId = (try? c.decodeIfPresent(ExtensionSurfaceID.self, forKey: .surfaceId)) ?? ExtensionSurfaceID("")
-        self.seq = (try? c.decodeIfPresent(Int64.self, forKey: .seq)) ?? 0
-        self.uiVersion = (try? c.decodeIfPresent(Int.self, forKey: .uiVersion)) ?? 0
-        self.title = try? c.decodeIfPresent(String.self, forKey: .title)
-        self.fallback = (try? c.decodeIfPresent(String.self, forKey: .fallback)) ?? ""
-        self.displayMode = try? c.decodeIfPresent(String.self, forKey: .displayMode)
-        self.model = try? c.decodeIfPresent(ExtensionDataModel.self, forKey: .model)
-    }
 }
 
 /// Applies an RFC 7396 Merge Patch subset to View.model while enforcing UI v14 DataModel budgets and prototype-key
 /// rejection.
-public nonisolated struct ExtensionSurfacePatchModelFrame: Codable, Hashable, Sendable {
-    public var `protocol`: Int
-    public var surfaceId: ExtensionSurfaceID
-    public var seq: Int64
-    public var patch: ExtensionDataModel
+public struct ExtensionSurfacePatchModelFrame: Codable, Hashable, Sendable {
+    @LossyDefault public var `protocol`: Int
+    @LossyDefault public var surfaceId: ExtensionSurfaceID
+    @LossyDefault public var seq: Int64
+    @LossyDefault public var patch: ExtensionDataModel
 
     public init(`protocol`: Int = 0, surfaceId: ExtensionSurfaceID = ExtensionSurfaceID(""), seq: Int64 = 0, patch: ExtensionDataModel = ExtensionDataModel()) {
-        self.protocol = `protocol`
-        self.surfaceId = surfaceId
-        self.seq = seq
-        self.patch = patch
+        self._protocol = LossyDefault(wrappedValue: `protocol`)
+        self._surfaceId = LossyDefault(wrappedValue: surfaceId)
+        self._seq = LossyDefault(wrappedValue: seq)
+        self._patch = LossyDefault(wrappedValue: patch)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -19249,36 +11820,28 @@ public nonisolated struct ExtensionSurfacePatchModelFrame: Codable, Hashable, Se
         case seq
         case patch
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.protocol = (try? c.decodeIfPresent(Int.self, forKey: .`protocol`)) ?? 0
-        self.surfaceId = (try? c.decodeIfPresent(ExtensionSurfaceID.self, forKey: .surfaceId)) ?? ExtensionSurfaceID("")
-        self.seq = (try? c.decodeIfPresent(Int64.self, forKey: .seq)) ?? 0
-        self.patch = (try? c.decodeIfPresent(ExtensionDataModel.self, forKey: .patch)) ?? ExtensionDataModel()
-    }
 }
 
 /// Creates, updates, reorders or removes a keyed section in a stream protocol 2 surface.
-public nonisolated struct ExtensionSurfacePatchSectionFrame: Codable, Hashable, Sendable {
-    public var `protocol`: Int
-    public var surfaceId: ExtensionSurfaceID
-    public var seq: Int64
-    public var sectionKey: String
-    public var title: String?
-    public var footer: String?
-    public var beforeSection: String?
-    public var remove: Bool?
+public struct ExtensionSurfacePatchSectionFrame: Codable, Hashable, Sendable {
+    @LossyDefault public var `protocol`: Int
+    @LossyDefault public var surfaceId: ExtensionSurfaceID
+    @LossyDefault public var seq: Int64
+    @DefaultEmpty public var sectionKey: String
+    @LossyOptional public var title: String?
+    @LossyOptional public var footer: String?
+    @LossyOptional public var beforeSection: String?
+    @LossyOptional public var remove: Bool?
 
     public init(`protocol`: Int = 0, surfaceId: ExtensionSurfaceID = ExtensionSurfaceID(""), seq: Int64 = 0, sectionKey: String = "", title: String? = nil, footer: String? = nil, beforeSection: String? = nil, remove: Bool? = nil) {
-        self.protocol = `protocol`
-        self.surfaceId = surfaceId
-        self.seq = seq
-        self.sectionKey = sectionKey
-        self.title = title
-        self.footer = footer
-        self.beforeSection = beforeSection
-        self.remove = remove
+        self._protocol = LossyDefault(wrappedValue: `protocol`)
+        self._surfaceId = LossyDefault(wrappedValue: surfaceId)
+        self._seq = LossyDefault(wrappedValue: seq)
+        self._sectionKey = DefaultEmpty(wrappedValue: sectionKey)
+        self._title = LossyOptional(wrappedValue: title)
+        self._footer = LossyOptional(wrappedValue: footer)
+        self._beforeSection = LossyOptional(wrappedValue: beforeSection)
+        self._remove = LossyOptional(wrappedValue: remove)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -19291,41 +11854,29 @@ public nonisolated struct ExtensionSurfacePatchSectionFrame: Codable, Hashable, 
         case beforeSection = "before_section"
         case remove
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.protocol = (try? c.decodeIfPresent(Int.self, forKey: .`protocol`)) ?? 0
-        self.surfaceId = (try? c.decodeIfPresent(ExtensionSurfaceID.self, forKey: .surfaceId)) ?? ExtensionSurfaceID("")
-        self.seq = (try? c.decodeIfPresent(Int64.self, forKey: .seq)) ?? 0
-        self.sectionKey = (try? c.decodeIfPresent(String.self, forKey: .sectionKey)) ?? ""
-        self.title = try? c.decodeIfPresent(String.self, forKey: .title)
-        self.footer = try? c.decodeIfPresent(String.self, forKey: .footer)
-        self.beforeSection = try? c.decodeIfPresent(String.self, forKey: .beforeSection)
-        self.remove = try? c.decodeIfPresent(Bool.self, forKey: .remove)
-    }
 }
 
 /// Atomically inserts, replaces or removes a complete component node by section_key and item_key (never partial
 /// property merges).
-public nonisolated struct ExtensionSurfacePatchItemFrame: Codable, Hashable, Sendable {
-    public var `protocol`: Int
-    public var surfaceId: ExtensionSurfaceID
-    public var seq: Int64
-    public var sectionKey: String
-    public var itemKey: String
-    public var beforeItem: String?
-    public var item: ExtensionComponent?
-    public var remove: Bool?
+public struct ExtensionSurfacePatchItemFrame: Codable, Hashable, Sendable {
+    @LossyDefault public var `protocol`: Int
+    @LossyDefault public var surfaceId: ExtensionSurfaceID
+    @LossyDefault public var seq: Int64
+    @DefaultEmpty public var sectionKey: String
+    @DefaultEmpty public var itemKey: String
+    @LossyOptional public var beforeItem: String?
+    @LossyOptional public var item: ExtensionComponent?
+    @LossyOptional public var remove: Bool?
 
     public init(`protocol`: Int = 0, surfaceId: ExtensionSurfaceID = ExtensionSurfaceID(""), seq: Int64 = 0, sectionKey: String = "", itemKey: String = "", beforeItem: String? = nil, item: ExtensionComponent? = nil, remove: Bool? = nil) {
-        self.protocol = `protocol`
-        self.surfaceId = surfaceId
-        self.seq = seq
-        self.sectionKey = sectionKey
-        self.itemKey = itemKey
-        self.beforeItem = beforeItem
-        self.item = item
-        self.remove = remove
+        self._protocol = LossyDefault(wrappedValue: `protocol`)
+        self._surfaceId = LossyDefault(wrappedValue: surfaceId)
+        self._seq = LossyDefault(wrappedValue: seq)
+        self._sectionKey = DefaultEmpty(wrappedValue: sectionKey)
+        self._itemKey = DefaultEmpty(wrappedValue: itemKey)
+        self._beforeItem = LossyOptional(wrappedValue: beforeItem)
+        self._item = LossyOptional(wrappedValue: item)
+        self._remove = LossyOptional(wrappedValue: remove)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -19338,38 +11889,26 @@ public nonisolated struct ExtensionSurfacePatchItemFrame: Codable, Hashable, Sen
         case item
         case remove
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.protocol = (try? c.decodeIfPresent(Int.self, forKey: .`protocol`)) ?? 0
-        self.surfaceId = (try? c.decodeIfPresent(ExtensionSurfaceID.self, forKey: .surfaceId)) ?? ExtensionSurfaceID("")
-        self.seq = (try? c.decodeIfPresent(Int64.self, forKey: .seq)) ?? 0
-        self.sectionKey = (try? c.decodeIfPresent(String.self, forKey: .sectionKey)) ?? ""
-        self.itemKey = (try? c.decodeIfPresent(String.self, forKey: .itemKey)) ?? ""
-        self.beforeItem = try? c.decodeIfPresent(String.self, forKey: .beforeItem)
-        self.item = try? c.decodeIfPresent(ExtensionComponent.self, forKey: .item)
-        self.remove = try? c.decodeIfPresent(Bool.self, forKey: .remove)
-    }
 }
 
 /// Finalizes a stream protocol 2 surface, triggering full CheckAssistantView validation and registration.
-public nonisolated struct ExtensionSurfaceCommitFrame: Codable, Hashable, Sendable {
-    public var `protocol`: Int
-    public var surfaceId: ExtensionSurfaceID
-    public var seq: Int64
+public struct ExtensionSurfaceCommitFrame: Codable, Hashable, Sendable {
+    @LossyDefault public var `protocol`: Int
+    @LossyDefault public var surfaceId: ExtensionSurfaceID
+    @LossyDefault public var seq: Int64
     /// Set true by the Hub only after CheckAssistantView and durable registration succeed, lifting the read-only lock
     /// on persistent reply/open actions.
-    public var registered: Bool?
-    public var viewKey: String?
-    public var version: Int64?
+    @LossyOptional public var registered: Bool?
+    @LossyOptional public var viewKey: String?
+    @LossyOptional public var version: Int64?
 
     public init(`protocol`: Int = 0, surfaceId: ExtensionSurfaceID = ExtensionSurfaceID(""), seq: Int64 = 0, registered: Bool? = nil, viewKey: String? = nil, version: Int64? = nil) {
-        self.protocol = `protocol`
-        self.surfaceId = surfaceId
-        self.seq = seq
-        self.registered = registered
-        self.viewKey = viewKey
-        self.version = version
+        self._protocol = LossyDefault(wrappedValue: `protocol`)
+        self._surfaceId = LossyDefault(wrappedValue: surfaceId)
+        self._seq = LossyDefault(wrappedValue: seq)
+        self._registered = LossyOptional(wrappedValue: registered)
+        self._viewKey = LossyOptional(wrappedValue: viewKey)
+        self._version = LossyOptional(wrappedValue: version)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -19380,32 +11919,22 @@ public nonisolated struct ExtensionSurfaceCommitFrame: Codable, Hashable, Sendab
         case viewKey = "view_key"
         case version
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.protocol = (try? c.decodeIfPresent(Int.self, forKey: .`protocol`)) ?? 0
-        self.surfaceId = (try? c.decodeIfPresent(ExtensionSurfaceID.self, forKey: .surfaceId)) ?? ExtensionSurfaceID("")
-        self.seq = (try? c.decodeIfPresent(Int64.self, forKey: .seq)) ?? 0
-        self.registered = try? c.decodeIfPresent(Bool.self, forKey: .registered)
-        self.viewKey = try? c.decodeIfPresent(String.self, forKey: .viewKey)
-        self.version = try? c.decodeIfPresent(Int64.self, forKey: .version)
-    }
 }
 
 /// Aborts a stream protocol 2 surface safely to plain-text fallback while keeping persistent actions locked.
-public nonisolated struct ExtensionSurfaceAbortFrame: Codable, Hashable, Sendable {
-    public var `protocol`: Int
-    public var surfaceId: ExtensionSurfaceID
-    public var seq: Int64
-    public var reason: String?
-    public var fallback: String?
+public struct ExtensionSurfaceAbortFrame: Codable, Hashable, Sendable {
+    @LossyDefault public var `protocol`: Int
+    @LossyDefault public var surfaceId: ExtensionSurfaceID
+    @LossyDefault public var seq: Int64
+    @LossyOptional public var reason: String?
+    @LossyOptional public var fallback: String?
 
     public init(`protocol`: Int = 0, surfaceId: ExtensionSurfaceID = ExtensionSurfaceID(""), seq: Int64 = 0, reason: String? = nil, fallback: String? = nil) {
-        self.protocol = `protocol`
-        self.surfaceId = surfaceId
-        self.seq = seq
-        self.reason = reason
-        self.fallback = fallback
+        self._protocol = LossyDefault(wrappedValue: `protocol`)
+        self._surfaceId = LossyDefault(wrappedValue: surfaceId)
+        self._seq = LossyDefault(wrappedValue: seq)
+        self._reason = LossyOptional(wrappedValue: reason)
+        self._fallback = LossyOptional(wrappedValue: fallback)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -19414,15 +11943,6 @@ public nonisolated struct ExtensionSurfaceAbortFrame: Codable, Hashable, Sendabl
         case seq
         case reason
         case fallback
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.protocol = (try? c.decodeIfPresent(Int.self, forKey: .`protocol`)) ?? 0
-        self.surfaceId = (try? c.decodeIfPresent(ExtensionSurfaceID.self, forKey: .surfaceId)) ?? ExtensionSurfaceID("")
-        self.seq = (try? c.decodeIfPresent(Int64.self, forKey: .seq)) ?? 0
-        self.reason = try? c.decodeIfPresent(String.self, forKey: .reason)
-        self.fallback = try? c.decodeIfPresent(String.self, forKey: .fallback)
     }
 }
 
@@ -19629,7 +12149,7 @@ public nonisolated enum ExtensionSurfaceStreamFrame: Codable, Hashable, Sendable
 
 /// WebSocket event type of a stream protocol 2 surface envelope.
 /// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
-public nonisolated enum ExtensionSurfaceStreamEnvelopeType: Codable, Hashable, Sendable {
+public nonisolated enum ExtensionSurfaceStreamEnvelopeType: Codable, Hashable, Sendable, LossyDefaultValue {
     case assistantSurfaceStream
     /// A value this app does not know, kept as it came.
     case unknown(String)
@@ -19659,23 +12179,25 @@ public nonisolated enum ExtensionSurfaceStreamEnvelopeType: Codable, Hashable, S
         var c = encoder.singleValueContainer()
         try c.encode(rawValue)
     }
+
+    public static var lossyDefault: Self { .unknown("") }
 }
 
 /// Hub-relayed WebSocket envelope for assistant stream protocol 2 surface updates.
-public nonisolated struct ExtensionSurfaceStreamEnvelope: Codable, Hashable, Sendable {
-    public var type: ExtensionSurfaceStreamEnvelopeType
-    public var conversation: String
-    public var surfaceId: ExtensionSurfaceID
+public struct ExtensionSurfaceStreamEnvelope: Codable, Hashable, Sendable {
+    @LossyDefault public var type: ExtensionSurfaceStreamEnvelopeType
+    @DefaultEmpty public var conversation: String
+    @LossyDefault public var surfaceId: ExtensionSurfaceID
     /// True while streaming or aborted; becomes false only on a Hub-verified surface_commit with registered: true.
-    public var readonly: Bool
-    public var frame: ExtensionSurfaceStreamFrame?
+    @DefaultFalse public var readonly: Bool
+    @LossyOptional public var frame: ExtensionSurfaceStreamFrame?
 
     public init(type: ExtensionSurfaceStreamEnvelopeType = .unknown(""), conversation: String = "", surfaceId: ExtensionSurfaceID = ExtensionSurfaceID(""), readonly: Bool = false, frame: ExtensionSurfaceStreamFrame? = nil) {
-        self.type = type
-        self.conversation = conversation
-        self.surfaceId = surfaceId
-        self.readonly = readonly
-        self.frame = frame
+        self._type = LossyDefault(wrappedValue: type)
+        self._conversation = DefaultEmpty(wrappedValue: conversation)
+        self._surfaceId = LossyDefault(wrappedValue: surfaceId)
+        self._readonly = DefaultFalse(wrappedValue: readonly)
+        self._frame = LossyOptional(wrappedValue: frame)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -19685,806 +12207,11 @@ public nonisolated struct ExtensionSurfaceStreamEnvelope: Codable, Hashable, Sen
         case readonly
         case frame
     }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.type = (try? c.decodeIfPresent(ExtensionSurfaceStreamEnvelopeType.self, forKey: .type)) ?? .unknown("")
-        self.conversation = (try? c.decodeIfPresent(String.self, forKey: .conversation)) ?? ""
-        self.surfaceId = (try? c.decodeIfPresent(ExtensionSurfaceID.self, forKey: .surfaceId)) ?? ExtensionSurfaceID("")
-        self.readonly = (try? c.decodeIfPresent(Bool.self, forKey: .readonly)) ?? false
-        self.frame = try? c.decodeIfPresent(ExtensionSurfaceStreamFrame.self, forKey: .frame)
-    }
-}
-
-/// Whether the provider can work on this computer: ready; needs_install (its tool is not on the computer: the first
-/// offload asks to install it, OffloadTool); needs_setup (the user has to set it up first, in the extension's
-/// settings: detail says what); unavailable (detail says why).
-public nonisolated enum ExtensionOffloadState {
-    public static let ready = "ready"
-    public static let needsInstall = "needs_install"
-    public static let needsSetup = "needs_setup"
-    public static let unavailable = "unavailable"
-    public static let all = ["ready", "needs_install", "needs_setup", "unavailable"]
-}
-
-/// What an offloaded item was: a file, a dir (folder), an app, an app's data (app_data), a bundle of items moved
-/// together, a session archive, or other.
-public nonisolated enum ExtensionOffloadItemKind {
-    public static let file = "file"
-    public static let dir = "dir"
-    public static let app = "app"
-    public static let appData = "app_data"
-    public static let bundle = "bundle"
-    public static let session = "session"
-    public static let other = "other"
-    public static let all = ["file", "dir", "app", "app_data", "bundle", "session", "other"]
-}
-
-/// What offload.run does: offload (move paths away) or restore (bring items back by id).
-public nonisolated enum ExtensionOffloadAction {
-    public static let offload = "offload"
-    public static let restore = "restore"
-    public static let all = ["offload", "restore"]
-}
-
-/// offload.run's answer: started (a job runs: job), needs_install (the tool is missing and install was not given:
-/// nothing happened; tool), refused (nothing happened; items say why), ok (a dry run's answer: items).
-public nonisolated enum ExtensionOffloadRunStatus {
-    public static let started = "started"
-    public static let needsInstall = "needs_install"
-    public static let refused = "refused"
-    public static let ok = "ok"
-    public static let all = ["started", "needs_install", "refused", "ok"]
-}
-
-/// A job: running, done, failed (error says why) or canceled.
-public nonisolated enum ExtensionOffloadJobState {
-    public static let running = "running"
-    public static let done = "done"
-    public static let failed = "failed"
-    public static let canceled = "canceled"
-    public static let all = ["running", "done", "failed", "canceled"]
-}
-
-/// What a running job does now: install (its tool), check, upload, verify, cleanup (removing the originals), download
-/// (a restore).
-public nonisolated enum ExtensionOffloadPhase {
-    public static let install = "install"
-    public static let check = "check"
-    public static let upload = "upload"
-    public static let verify = "verify"
-    public static let cleanup = "cleanup"
-    public static let download = "download"
-    public static let all = ["install", "check", "upload", "verify", "cleanup", "download"]
-}
-
-/// One item of a job: pending, running, done, failed or skipped.
-public nonisolated enum ExtensionOffloadJobItemStatus {
-    public static let pending = "pending"
-    public static let running = "running"
-    public static let done = "done"
-    public static let failed = "failed"
-    public static let skipped = "skipped"
-    public static let all = ["pending", "running", "done", "failed", "skipped"]
-}
-
-/// The program the provider needs on the computer. source is one sentence in the caller's language saying where it
-/// comes from and where it is installed; the install confirmation shows it.
-public nonisolated struct ExtensionOffloadTool: Codable, Hashable, Sendable {
-    public var name: String
-    public var title: String?
-    public var version: String?
-    public var installed: Bool
-    public var source: String?
-    public var detail: String?
-
-    public init(name: String = "", title: String? = nil, version: String? = nil, installed: Bool = false, source: String? = nil, detail: String? = nil) {
-        self.name = name
-        self.title = title
-        self.version = version
-        self.installed = installed
-        self.source = source
-        self.detail = detail
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case name
-        case title
-        case version
-        case installed
-        case source
-        case detail
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        self.title = try? c.decodeIfPresent(String.self, forKey: .title)
-        self.version = try? c.decodeIfPresent(String.self, forKey: .version)
-        self.installed = (try? c.decodeIfPresent(Bool.self, forKey: .installed)) ?? false
-        self.source = try? c.decodeIfPresent(String.self, forKey: .source)
-        self.detail = try? c.decodeIfPresent(String.self, forKey: .detail)
-    }
-}
-
-/// One item the provider holds of this computer. bytes is the size it had on disk, what the map draws so both sides
-/// share one scale; stored_bytes what it takes where it is stored; origin_path where it was and where a restore puts
-/// it; stub_path the placeholder left behind, if any; local_bytes what of it is still on the computer (a cache).
-/// Times are Unix seconds.
-public nonisolated struct ExtensionOffloadItem: Codable, Hashable, Sendable {
-    public var id: String
-    public var name: String
-    public var kind: String
-    public var bytes: Int64
-    public var storedBytes: Int64?
-    public var originPath: String?
-    public var stubPath: String?
-    public var localBytes: Int64?
-    public var offloadedAt: Int64?
-    public var usedAt: Int64?
-    /// Items moved together share a group (an app and its data).
-    public var group: String?
-    public var restorable: Bool
-
-    public init(id: String = "", name: String = "", kind: String = "", bytes: Int64 = 0, storedBytes: Int64? = nil, originPath: String? = nil, stubPath: String? = nil, localBytes: Int64? = nil, offloadedAt: Int64? = nil, usedAt: Int64? = nil, group: String? = nil, restorable: Bool = false) {
-        self.id = id
-        self.name = name
-        self.kind = kind
-        self.bytes = bytes
-        self.storedBytes = storedBytes
-        self.originPath = originPath
-        self.stubPath = stubPath
-        self.localBytes = localBytes
-        self.offloadedAt = offloadedAt
-        self.usedAt = usedAt
-        self.group = group
-        self.restorable = restorable
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case name
-        case kind
-        case bytes
-        case storedBytes = "stored_bytes"
-        case originPath = "origin_path"
-        case stubPath = "stub_path"
-        case localBytes = "local_bytes"
-        case offloadedAt = "offloaded_at"
-        case usedAt = "used_at"
-        case group
-        case restorable
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        self.kind = (try? c.decodeIfPresent(String.self, forKey: .kind)) ?? ""
-        self.bytes = (try? c.decodeIfPresent(Int64.self, forKey: .bytes)) ?? 0
-        self.storedBytes = try? c.decodeIfPresent(Int64.self, forKey: .storedBytes)
-        self.originPath = try? c.decodeIfPresent(String.self, forKey: .originPath)
-        self.stubPath = try? c.decodeIfPresent(String.self, forKey: .stubPath)
-        self.localBytes = try? c.decodeIfPresent(Int64.self, forKey: .localBytes)
-        self.offloadedAt = try? c.decodeIfPresent(Int64.self, forKey: .offloadedAt)
-        self.usedAt = try? c.decodeIfPresent(Int64.self, forKey: .usedAt)
-        self.group = try? c.decodeIfPresent(String.self, forKey: .group)
-        self.restorable = (try? c.decodeIfPresent(Bool.self, forKey: .restorable)) ?? false
-    }
-}
-
-/// What the inventory left out past its 500 largest items.
-public nonisolated struct ExtensionOffloadMore: Codable, Hashable, Sendable {
-    public var count: Int
-    public var bytes: Int64
-
-    public init(count: Int = 0, bytes: Int64 = 0) {
-        self.count = count
-        self.bytes = bytes
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case count
-        case bytes
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.count = (try? c.decodeIfPresent(Int.self, forKey: .count)) ?? 0
-        self.bytes = (try? c.decodeIfPresent(Int64.self, forKey: .bytes)) ?? 0
-    }
-}
-
-/// offload.inventory: what the provider holds of machine. refresh asks it not to answer from its own cache.
-public nonisolated struct ExtensionOffloadInventoryParams: Codable, Hashable, Sendable {
-    public var contribution: String
-    public var locale: String
-    public var machine: ExtensionUIMachine
-    public var refresh: Bool?
-
-    public init(contribution: String = "", locale: String = "", machine: ExtensionUIMachine = ExtensionUIMachine(), refresh: Bool? = nil) {
-        self.contribution = contribution
-        self.locale = locale
-        self.machine = machine
-        self.refresh = refresh
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case contribution
-        case locale
-        case machine
-        case refresh
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.contribution = (try? c.decodeIfPresent(String.self, forKey: .contribution)) ?? ""
-        self.locale = (try? c.decodeIfPresent(String.self, forKey: .locale)) ?? ""
-        self.machine = (try? c.decodeIfPresent(ExtensionUIMachine.self, forKey: .machine)) ?? ExtensionUIMachine()
-        self.refresh = try? c.decodeIfPresent(Bool.self, forKey: .refresh)
-    }
-}
-
-/// What the provider holds of the computer, largest first, at most 500 items (the rest summed in more). at is when it
-/// was read (Unix seconds); total_bytes the items' bytes together, stored_bytes what they take where they are stored;
-/// partial when the list may be incomplete. items may be left out when there are none; the manager's answer to the
-/// apps always has it.
-public nonisolated struct ExtensionOffloadInventory: Codable, Hashable, Sendable {
-    public var state: String
-    public var detail: String?
-    public var tool: ExtensionOffloadTool?
-    public var at: Int64
-    public var totalBytes: Int64
-    public var storedBytes: Int64?
-    public var partial: Bool?
-    public var items: [ExtensionOffloadItem]?
-    public var more: ExtensionOffloadMore?
-
-    public init(state: String = "", detail: String? = nil, tool: ExtensionOffloadTool? = nil, at: Int64 = 0, totalBytes: Int64 = 0, storedBytes: Int64? = nil, partial: Bool? = nil, items: [ExtensionOffloadItem]? = nil, more: ExtensionOffloadMore? = nil) {
-        self.state = state
-        self.detail = detail
-        self.tool = tool
-        self.at = at
-        self.totalBytes = totalBytes
-        self.storedBytes = storedBytes
-        self.partial = partial
-        self.items = items
-        self.more = more
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case state
-        case detail
-        case tool
-        case at
-        case totalBytes = "total_bytes"
-        case storedBytes = "stored_bytes"
-        case partial
-        case items
-        case more
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.state = (try? c.decodeIfPresent(String.self, forKey: .state)) ?? ""
-        self.detail = try? c.decodeIfPresent(String.self, forKey: .detail)
-        self.tool = try? c.decodeIfPresent(ExtensionOffloadTool.self, forKey: .tool)
-        self.at = (try? c.decodeIfPresent(Int64.self, forKey: .at)) ?? 0
-        self.totalBytes = (try? c.decodeIfPresent(Int64.self, forKey: .totalBytes)) ?? 0
-        self.storedBytes = try? c.decodeIfPresent(Int64.self, forKey: .storedBytes)
-        self.partial = try? c.decodeIfPresent(Bool.self, forKey: .partial)
-        self.items = try? c.decodeIfPresent([ExtensionOffloadItem].self, forKey: .items)
-        self.more = try? c.decodeIfPresent(ExtensionOffloadMore.self, forKey: .more)
-    }
-}
-
-/// offload.run: offload paths (absolute, on machine, each already agreed by the node's protection rules) or restore
-/// items (ids of the inventory), at most 50. dry_run only checks and answers status ok with each item; install lets
-/// the job install the tool first (the user agreed to that too). request_id is the same for a retry of the same
-/// request.
-public nonisolated struct ExtensionOffloadRunParams: Codable, Hashable, Sendable {
-    public var contribution: String
-    public var locale: String
-    public var machine: ExtensionUIMachine
-    public var action: String
-    public var paths: [String]?
-    public var items: [String]?
-    public var dryRun: Bool?
-    public var install: Bool?
-    public var requestId: String
-
-    public init(contribution: String = "", locale: String = "", machine: ExtensionUIMachine = ExtensionUIMachine(), action: String = "", paths: [String]? = nil, items: [String]? = nil, dryRun: Bool? = nil, install: Bool? = nil, requestId: String = "") {
-        self.contribution = contribution
-        self.locale = locale
-        self.machine = machine
-        self.action = action
-        self.paths = paths
-        self.items = items
-        self.dryRun = dryRun
-        self.install = install
-        self.requestId = requestId
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case contribution
-        case locale
-        case machine
-        case action
-        case paths
-        case items
-        case dryRun = "dry_run"
-        case install
-        case requestId = "request_id"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.contribution = (try? c.decodeIfPresent(String.self, forKey: .contribution)) ?? ""
-        self.locale = (try? c.decodeIfPresent(String.self, forKey: .locale)) ?? ""
-        self.machine = (try? c.decodeIfPresent(ExtensionUIMachine.self, forKey: .machine)) ?? ExtensionUIMachine()
-        self.action = (try? c.decodeIfPresent(String.self, forKey: .action)) ?? ""
-        self.paths = try? c.decodeIfPresent([String].self, forKey: .paths)
-        self.items = try? c.decodeIfPresent([String].self, forKey: .items)
-        self.dryRun = try? c.decodeIfPresent(Bool.self, forKey: .dryRun)
-        self.install = try? c.decodeIfPresent(Bool.self, forKey: .install)
-        self.requestId = (try? c.decodeIfPresent(String.self, forKey: .requestId)) ?? ""
-    }
-}
-
-/// One path or item of a run's answer: why it is refused (reason, in the caller's language), or a dry run's verdict
-/// (ok, bytes). refusal is set only by the manager, when the computer's own protection rules refused the path before
-/// the program was asked (a machine.storage.check refusal code: credentials, app_managed, ...).
-public nonisolated struct ExtensionOffloadRunItem: Codable, Hashable, Sendable {
-    public var path: String?
-    public var id: String?
-    public var ok: Bool?
-    public var reason: String?
-    public var refusal: String?
-    public var bytes: Int64?
-
-    public init(path: String? = nil, id: String? = nil, ok: Bool? = nil, reason: String? = nil, refusal: String? = nil, bytes: Int64? = nil) {
-        self.path = path
-        self.id = id
-        self.ok = ok
-        self.reason = reason
-        self.refusal = refusal
-        self.bytes = bytes
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case path
-        case id
-        case ok
-        case reason
-        case refusal
-        case bytes
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.path = try? c.decodeIfPresent(String.self, forKey: .path)
-        self.id = try? c.decodeIfPresent(String.self, forKey: .id)
-        self.ok = try? c.decodeIfPresent(Bool.self, forKey: .ok)
-        self.reason = try? c.decodeIfPresent(String.self, forKey: .reason)
-        self.refusal = try? c.decodeIfPresent(String.self, forKey: .refusal)
-        self.bytes = try? c.decodeIfPresent(Int64.self, forKey: .bytes)
-    }
-}
-
-/// offload.run's answer (OffloadRunStatus).
-public nonisolated struct ExtensionOffloadRunResult: Codable, Hashable, Sendable {
-    public var status: String
-    public var job: String?
-    public var tool: ExtensionOffloadTool?
-    public var items: [ExtensionOffloadRunItem]?
-
-    public init(status: String = "", job: String? = nil, tool: ExtensionOffloadTool? = nil, items: [ExtensionOffloadRunItem]? = nil) {
-        self.status = status
-        self.job = job
-        self.tool = tool
-        self.items = items
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case status
-        case job
-        case tool
-        case items
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.status = (try? c.decodeIfPresent(String.self, forKey: .status)) ?? ""
-        self.job = try? c.decodeIfPresent(String.self, forKey: .job)
-        self.tool = try? c.decodeIfPresent(ExtensionOffloadTool.self, forKey: .tool)
-        self.items = try? c.decodeIfPresent([ExtensionOffloadRunItem].self, forKey: .items)
-    }
-}
-
-/// offload.job and offload.cancel: the job offload.run started.
-public nonisolated struct ExtensionOffloadJobParams: Codable, Hashable, Sendable {
-    public var contribution: String
-    public var locale: String
-    public var machine: ExtensionUIMachine
-    public var job: String
-
-    public init(contribution: String = "", locale: String = "", machine: ExtensionUIMachine = ExtensionUIMachine(), job: String = "") {
-        self.contribution = contribution
-        self.locale = locale
-        self.machine = machine
-        self.job = job
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case contribution
-        case locale
-        case machine
-        case job
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.contribution = (try? c.decodeIfPresent(String.self, forKey: .contribution)) ?? ""
-        self.locale = (try? c.decodeIfPresent(String.self, forKey: .locale)) ?? ""
-        self.machine = (try? c.decodeIfPresent(ExtensionUIMachine.self, forKey: .machine)) ?? ExtensionUIMachine()
-        self.job = (try? c.decodeIfPresent(String.self, forKey: .job)) ?? ""
-    }
-}
-
-/// One path (offload) or item (restore) of a job.
-public nonisolated struct ExtensionOffloadJobItem: Codable, Hashable, Sendable {
-    public var path: String?
-    public var id: String?
-    public var status: String
-    public var error: String?
-    public var bytes: Int64?
-
-    public init(path: String? = nil, id: String? = nil, status: String = "", error: String? = nil, bytes: Int64? = nil) {
-        self.path = path
-        self.id = id
-        self.status = status
-        self.error = error
-        self.bytes = bytes
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case path
-        case id
-        case status
-        case error
-        case bytes
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.path = try? c.decodeIfPresent(String.self, forKey: .path)
-        self.id = try? c.decodeIfPresent(String.self, forKey: .id)
-        self.status = (try? c.decodeIfPresent(String.self, forKey: .status)) ?? ""
-        self.error = try? c.decodeIfPresent(String.self, forKey: .error)
-        self.bytes = try? c.decodeIfPresent(Int64.self, forKey: .bytes)
-    }
-}
-
-/// How a job goes. A job belongs to the extension: a client that lost track asks the inventory again. items may be
-/// left out; the manager's answer to the apps always has it.
-public nonisolated struct ExtensionOffloadJob: Codable, Hashable, Sendable {
-    public var state: String
-    public var phase: String?
-    public var doneBytes: Int64
-    public var totalBytes: Int64
-    public var freedBytes: Int64?
-    public var error: String?
-    public var items: [ExtensionOffloadJobItem]?
-
-    public init(state: String = "", phase: String? = nil, doneBytes: Int64 = 0, totalBytes: Int64 = 0, freedBytes: Int64? = nil, error: String? = nil, items: [ExtensionOffloadJobItem]? = nil) {
-        self.state = state
-        self.phase = phase
-        self.doneBytes = doneBytes
-        self.totalBytes = totalBytes
-        self.freedBytes = freedBytes
-        self.error = error
-        self.items = items
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case state
-        case phase
-        case doneBytes = "done_bytes"
-        case totalBytes = "total_bytes"
-        case freedBytes = "freed_bytes"
-        case error
-        case items
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.state = (try? c.decodeIfPresent(String.self, forKey: .state)) ?? ""
-        self.phase = try? c.decodeIfPresent(String.self, forKey: .phase)
-        self.doneBytes = (try? c.decodeIfPresent(Int64.self, forKey: .doneBytes)) ?? 0
-        self.totalBytes = (try? c.decodeIfPresent(Int64.self, forKey: .totalBytes)) ?? 0
-        self.freedBytes = try? c.decodeIfPresent(Int64.self, forKey: .freedBytes)
-        self.error = try? c.decodeIfPresent(String.self, forKey: .error)
-        self.items = try? c.decodeIfPresent([ExtensionOffloadJobItem].self, forKey: .items)
-    }
-}
-
-/// One enabled disk_offload contribution, as GET /api/v1/extensions/-/offload lists it for the apps.
-public nonisolated struct ExtensionOffloadProvider: Codable, Hashable, Sendable {
-    public var `extension`: String
-    public var id: String
-    public var name: String
-    public var kinds: [String]
-    public var restore: Bool
-
-    public init(`extension`: String = "", id: String = "", name: String = "", kinds: [String] = [], restore: Bool = false) {
-        self.extension = `extension`
-        self.id = id
-        self.name = name
-        self.kinds = kinds
-        self.restore = restore
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case `extension`
-        case id
-        case name
-        case kinds
-        case restore
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.extension = (try? c.decodeIfPresent(String.self, forKey: .`extension`)) ?? ""
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        self.kinds = (try? c.decodeIfPresent([String].self, forKey: .kinds)) ?? []
-        self.restore = (try? c.decodeIfPresent(Bool.self, forKey: .restore)) ?? false
-    }
-}
-
-/// GET /api/v1/extensions/-/offload?machine=: the providers the map can offer on that computer.
-public nonisolated struct ExtensionOffloadProviders: Codable, Hashable, Sendable {
-    public var providers: [ExtensionOffloadProvider]
-
-    public init(providers: [ExtensionOffloadProvider] = []) {
-        self.providers = providers
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case providers
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.providers = (try? c.decodeIfPresent([ExtensionOffloadProvider].self, forKey: .providers)) ?? []
-    }
-}
-
-/// POST /api/v1/extensions/{id}/-/offload/{cid}/run, an app's request: without dry_run or confirm it is refused
-/// (confirmation_required); install only after the user agreed to the tool's install confirmation.
-public nonisolated struct ExtensionOffloadRunRequest: Codable, Hashable, Sendable {
-    public var machine: String
-    public var action: String
-    public var paths: [String]?
-    public var items: [String]?
-    public var dryRun: Bool?
-    public var confirm: Bool?
-    public var install: Bool?
-
-    public init(machine: String = "", action: String = "", paths: [String]? = nil, items: [String]? = nil, dryRun: Bool? = nil, confirm: Bool? = nil, install: Bool? = nil) {
-        self.machine = machine
-        self.action = action
-        self.paths = paths
-        self.items = items
-        self.dryRun = dryRun
-        self.confirm = confirm
-        self.install = install
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case machine
-        case action
-        case paths
-        case items
-        case dryRun = "dry_run"
-        case confirm
-        case install
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.machine = (try? c.decodeIfPresent(String.self, forKey: .machine)) ?? ""
-        self.action = (try? c.decodeIfPresent(String.self, forKey: .action)) ?? ""
-        self.paths = try? c.decodeIfPresent([String].self, forKey: .paths)
-        self.items = try? c.decodeIfPresent([String].self, forKey: .items)
-        self.dryRun = try? c.decodeIfPresent(Bool.self, forKey: .dryRun)
-        self.confirm = try? c.decodeIfPresent(Bool.self, forKey: .confirm)
-        self.install = try? c.decodeIfPresent(Bool.self, forKey: .install)
-    }
-}
-
-/// The run route's 202 answer: the job to follow with GET …/jobs/{job}.
-public nonisolated struct ExtensionOffloadStarted: Codable, Hashable, Sendable {
-    public var job: String
-
-    public init(job: String = "") {
-        self.job = job
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case job
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.job = (try? c.decodeIfPresent(String.self, forKey: .job)) ?? ""
-    }
-}
-
-/// An offload route's error: error in the reader's language and a code (bad_request, confirmation_required,
-/// read_only, not_found, machine_offline, node_outdated, tool_install_required with tool, offload_refused with items,
-/// plugin_failed (detail: the provider's own words, one line), usage_failed, deadline).
-public nonisolated struct ExtensionOffloadError: Codable, Hashable, Sendable {
-    public var error: String
-    public var code: String
-    public var tool: ExtensionOffloadTool?
-    public var detail: String?
-    public var items: [ExtensionOffloadRunItem]?
-
-    public init(error: String = "", code: String = "", tool: ExtensionOffloadTool? = nil, detail: String? = nil, items: [ExtensionOffloadRunItem]? = nil) {
-        self.error = error
-        self.code = code
-        self.tool = tool
-        self.detail = detail
-        self.items = items
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case error
-        case code
-        case tool
-        case detail
-        case items
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.error = (try? c.decodeIfPresent(String.self, forKey: .error)) ?? ""
-        self.code = (try? c.decodeIfPresent(String.self, forKey: .code)) ?? ""
-        self.tool = try? c.decodeIfPresent(ExtensionOffloadTool.self, forKey: .tool)
-        self.detail = try? c.decodeIfPresent(String.self, forKey: .detail)
-        self.items = try? c.decodeIfPresent([ExtensionOffloadRunItem].self, forKey: .items)
-    }
-}
-
-/// A provider's own name for a set of credentials, a project or a panel login: opaque to the hub, never a secret.
-/// It encodes as the bare string.
-public nonisolated struct ExtensionCloudAccountID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
-    public let rawValue: String
-
-    public init(rawValue: String) {
-        self.rawValue = rawValue
-    }
-
-    public init(_ rawValue: String) {
-        self.rawValue = rawValue
-    }
-
-    public var description: String { rawValue }
-
-    public init(from decoder: Decoder) throws {
-        rawValue = try decoder.singleValueContainer().decode(String.self)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.singleValueContainer()
-        try c.encode(rawValue)
-    }
-}
-
-/// An instance's id at its vendor: opaque to the hub, kept as given.
-/// It encodes as the bare string.
-public nonisolated struct ExtensionCloudInstanceID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
-    public let rawValue: String
-
-    public init(rawValue: String) {
-        self.rawValue = rawValue
-    }
-
-    public init(_ rawValue: String) {
-        self.rawValue = rawValue
-    }
-
-    public var description: String { rawValue }
-
-    public init(from decoder: Decoder) throws {
-        rawValue = try decoder.singleValueContainer().decode(String.self)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.singleValueContainer()
-        try c.encode(rawValue)
-    }
-}
-
-/// A snapshot's id at its vendor.
-/// It encodes as the bare string.
-public nonisolated struct ExtensionCloudSnapshotID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
-    public let rawValue: String
-
-    public init(rawValue: String) {
-        self.rawValue = rawValue
-    }
-
-    public init(_ rawValue: String) {
-        self.rawValue = rawValue
-    }
-
-    public var description: String { rawValue }
-
-    public init(from decoder: Decoder) throws {
-        rawValue = try decoder.singleValueContainer().decode(String.self)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.singleValueContainer()
-        try c.encode(rawValue)
-    }
-}
-
-/// One request to act, the same for its retries.
-/// It encodes as the bare string.
-public nonisolated struct ExtensionCloudRequestID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
-    public let rawValue: String
-
-    public init(rawValue: String) {
-        self.rawValue = rawValue
-    }
-
-    public init(_ rawValue: String) {
-        self.rawValue = rawValue
-    }
-
-    public var description: String { rawValue }
-
-    public init(from decoder: Decoder) throws {
-        rawValue = try decoder.singleValueContainer().decode(String.self)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.singleValueContainer()
-        try c.encode(rawValue)
-    }
-}
-
-/// A computer's id at the hub.
-/// It encodes as the bare string.
-public nonisolated struct ExtensionCloudMachineID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
-    public let rawValue: String
-
-    public init(rawValue: String) {
-        self.rawValue = rawValue
-    }
-
-    public init(_ rawValue: String) {
-        self.rawValue = rawValue
-    }
-
-    public var description: String { rawValue }
-
-    public init(from decoder: Decoder) throws {
-        rawValue = try decoder.singleValueContainer().decode(String.self)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.singleValueContainer()
-        try c.encode(rawValue)
-    }
 }
 
 /// A cloud_hosts contribution's id (manifest.schema.json ID).
 /// It encodes as the bare string.
-public nonisolated struct ExtensionCloudProviderID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
+public nonisolated struct ExtensionCloudProviderID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible, LossyDefaultValue {
     public let rawValue: String
 
     public init(rawValue: String) {
@@ -20505,11 +12232,13 @@ public nonisolated struct ExtensionCloudProviderID: RawRepresentable, Codable, H
         var c = encoder.singleValueContainer()
         try c.encode(rawValue)
     }
+
+    public static var lossyDefault: Self { Self("") }
 }
 
 /// A custom action's id, as the manifest declares it (manifest.schema.json ID).
 /// It encodes as the bare string.
-public nonisolated struct ExtensionCloudCustomActionID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
+public nonisolated struct ExtensionCloudCustomActionID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible, LossyDefaultValue {
     public let rawValue: String
 
     public init(rawValue: String) {
@@ -20530,2114 +12259,8 @@ public nonisolated struct ExtensionCloudCustomActionID: RawRepresentable, Codabl
         var c = encoder.singleValueContainer()
         try c.encode(rawValue)
     }
-}
 
-/// One line for people, in the reader's language: why something failed or was refused.
-/// It encodes as the bare string.
-public nonisolated struct ExtensionCloudMessage: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
-    public let rawValue: String
-
-    public init(rawValue: String) {
-        self.rawValue = rawValue
-    }
-
-    public init(_ rawValue: String) {
-        self.rawValue = rawValue
-    }
-
-    public var description: String { rawValue }
-
-    public init(from decoder: Decoder) throws {
-        rawValue = try decoder.singleValueContainer().decode(String.self)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.singleValueContainer()
-        try c.encode(rawValue)
-    }
-}
-
-/// error.code a provider answers besides the base ErrorCode: not_found (no such instance or account, or the
-/// credentials cannot see it), not_signed_in (credentials are missing, expired or refused: the user sets them in the
-/// extension's settings), unsupported (this instance has no such action), invalid_state (the action does not apply to
-/// the state the instance is in, such as start on a running one), rate_limited (the vendor's API asks to slow down),
-/// capacity (the vendor has no capacity or quota for it now, such as a spot instance that cannot be placed), refused
-/// (the vendor said no: say why in message), failed (anything else, say why in message). The manager shows the
-/// message on one line, clipped.
-/// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
-public nonisolated enum ExtensionCloudErrorCode: Codable, Hashable, Sendable {
-    case notFound
-    case notSignedIn
-    case unsupported
-    case invalidState
-    case rateLimited
-    case capacity
-    case refused
-    case failed
-    /// A value this app does not know, kept as it came.
-    case unknown(String)
-
-    public static let all: [ExtensionCloudErrorCode] = [.notFound, .notSignedIn, .unsupported, .invalidState, .rateLimited, .capacity, .refused, .failed]
-
-    public init(rawValue: String) {
-        switch rawValue {
-        case "not_found": self = .notFound
-        case "not_signed_in": self = .notSignedIn
-        case "unsupported": self = .unsupported
-        case "invalid_state": self = .invalidState
-        case "rate_limited": self = .rateLimited
-        case "capacity": self = .capacity
-        case "refused": self = .refused
-        case "failed": self = .failed
-        default: self = .unknown(rawValue)
-        }
-    }
-
-    public var rawValue: String {
-        switch self {
-        case .notFound: "not_found"
-        case .notSignedIn: "not_signed_in"
-        case .unsupported: "unsupported"
-        case .invalidState: "invalid_state"
-        case .rateLimited: "rate_limited"
-        case .capacity: "capacity"
-        case .refused: "refused"
-        case .failed: "failed"
-        case .unknown(let raw): raw
-        }
-    }
-
-    public init(from decoder: Decoder) throws {
-        let raw = try decoder.singleValueContainer().decode(String.self)
-        self.init(rawValue: raw)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.singleValueContainer()
-        try c.encode(rawValue)
-    }
-}
-
-/// An instance's state in the words every vendor's are mapped to: running; stopped (off, and can be started);
-/// starting; stopping; rebooting; preempted (a spot instance the vendor took back: off, and start may bring it back);
-/// terminated (gone or being deleted: nothing acts on it); unknown (the provider cannot say).
-/// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
-public nonisolated enum ExtensionCloudInstanceState: Codable, Hashable, Sendable {
-    case running
-    case stopped
-    case starting
-    case stopping
-    case rebooting
-    case preempted
-    case terminated
-    case unknownValue
-    /// A value this app does not know, kept as it came.
-    case unknown(String)
-
-    public static let all: [ExtensionCloudInstanceState] = [.running, .stopped, .starting, .stopping, .rebooting, .preempted, .terminated, .unknownValue]
-
-    public init(rawValue: String) {
-        switch rawValue {
-        case "running": self = .running
-        case "stopped": self = .stopped
-        case "starting": self = .starting
-        case "stopping": self = .stopping
-        case "rebooting": self = .rebooting
-        case "preempted": self = .preempted
-        case "terminated": self = .terminated
-        case "unknown": self = .unknownValue
-        default: self = .unknown(rawValue)
-        }
-    }
-
-    public var rawValue: String {
-        switch self {
-        case .running: "running"
-        case .stopped: "stopped"
-        case .starting: "starting"
-        case .stopping: "stopping"
-        case .rebooting: "rebooting"
-        case .preempted: "preempted"
-        case .terminated: "terminated"
-        case .unknownValue: "unknown"
-        case .unknown(let raw): raw
-        }
-    }
-
-    public init(from decoder: Decoder) throws {
-        let raw = try decoder.singleValueContainer().decode(String.self)
-        self.init(rawValue: raw)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.singleValueContainer()
-        try c.encode(rawValue)
-    }
-}
-
-/// What can be asked of an instance. Power: start, stop (a graceful shutdown), reboot (a graceful restart),
-/// hard_reset (reset without shutting the system down), force_stop (power off without shutting it down). Operations:
-/// sync_ip (read its addresses back from the vendor now), snapshot_list (its snapshots, asked with cloud.snapshots,
-/// never cloud.action), snapshot_create, console (a link to its page or console at the vendor), custom (one of the
-/// manifest's custom_actions, named by its id). The safety level of each is the hub's (manifest.schema.json
-/// CloudSafety): sync_ip, snapshot_list and console read; start, stop, reboot and snapshot_create confirm; hard_reset
-/// and force_stop destructive; a custom action's is the manifest's.
-/// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
-public nonisolated enum ExtensionCloudActionKind: Codable, Hashable, Sendable {
-    case start
-    case stop
-    case reboot
-    case hardReset
-    case forceStop
-    case syncIp
-    case snapshotList
-    case snapshotCreate
-    case console
-    case custom
-    /// A value this app does not know, kept as it came.
-    case unknown(String)
-
-    public static let all: [ExtensionCloudActionKind] = [.start, .stop, .reboot, .hardReset, .forceStop, .syncIp, .snapshotList, .snapshotCreate, .console, .custom]
-
-    public init(rawValue: String) {
-        switch rawValue {
-        case "start": self = .start
-        case "stop": self = .stop
-        case "reboot": self = .reboot
-        case "hard_reset": self = .hardReset
-        case "force_stop": self = .forceStop
-        case "sync_ip": self = .syncIp
-        case "snapshot_list": self = .snapshotList
-        case "snapshot_create": self = .snapshotCreate
-        case "console": self = .console
-        case "custom": self = .custom
-        default: self = .unknown(rawValue)
-        }
-    }
-
-    public var rawValue: String {
-        switch self {
-        case .start: "start"
-        case .stop: "stop"
-        case .reboot: "reboot"
-        case .hardReset: "hard_reset"
-        case .forceStop: "force_stop"
-        case .syncIp: "sync_ip"
-        case .snapshotList: "snapshot_list"
-        case .snapshotCreate: "snapshot_create"
-        case .console: "console"
-        case .custom: "custom"
-        case .unknown(let raw): raw
-        }
-    }
-
-    public init(from decoder: Decoder) throws {
-        let raw = try decoder.singleValueContainer().decode(String.self)
-        self.init(rawValue: raw)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.singleValueContainer()
-        try c.encode(rawValue)
-    }
-}
-
-/// cloud.action's answer: done (it has taken effect: instance, snapshot or url say what is there now), accepted (the
-/// vendor took the request and the instance is on its way: read its state to follow), refused (nothing happened;
-/// message says why).
-/// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
-public nonisolated enum ExtensionCloudActionStatus: Codable, Hashable, Sendable {
-    case done
-    case accepted
-    case refused
-    /// A value this app does not know, kept as it came.
-    case unknown(String)
-
-    public static let all: [ExtensionCloudActionStatus] = [.done, .accepted, .refused]
-
-    public init(rawValue: String) {
-        switch rawValue {
-        case "done": self = .done
-        case "accepted": self = .accepted
-        case "refused": self = .refused
-        default: self = .unknown(rawValue)
-        }
-    }
-
-    public var rawValue: String {
-        switch self {
-        case .done: "done"
-        case .accepted: "accepted"
-        case .refused: "refused"
-        case .unknown(let raw): raw
-        }
-    }
-
-    public init(from decoder: Decoder) throws {
-        let raw = try decoder.singleValueContainer().decode(String.self)
-        self.init(rawValue: raw)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.singleValueContainer()
-        try c.encode(rawValue)
-    }
-}
-
-/// A snapshot: creating, ready, failed or deleting.
-/// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
-public nonisolated enum ExtensionCloudSnapshotState: Codable, Hashable, Sendable {
-    case creating
-    case ready
-    case failed
-    case deleting
-    /// A value this app does not know, kept as it came.
-    case unknown(String)
-
-    public static let all: [ExtensionCloudSnapshotState] = [.creating, .ready, .failed, .deleting]
-
-    public init(rawValue: String) {
-        switch rawValue {
-        case "creating": self = .creating
-        case "ready": self = .ready
-        case "failed": self = .failed
-        case "deleting": self = .deleting
-        default: self = .unknown(rawValue)
-        }
-    }
-
-    public var rawValue: String {
-        switch self {
-        case .creating: "creating"
-        case .ready: "ready"
-        case .failed: "failed"
-        case .deleting: "deleting"
-        case .unknown(let raw): raw
-        }
-    }
-
-    public init(from decoder: Decoder) throws {
-        let raw = try decoder.singleValueContainer().decode(String.self)
-        self.init(rawValue: raw)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.singleValueContainer()
-        try c.encode(rawValue)
-    }
-}
-
-/// One instance of a provider: the account that holds it (the provider's own name for a set of credentials, a project
-/// or a panel login, never a secret) and its id at the vendor. Both are opaque to the hub and kept as given.
-public nonisolated struct ExtensionCloudInstanceRef: Codable, Hashable, Sendable {
-    public var account: ExtensionCloudAccountID
-    public var id: ExtensionCloudInstanceID
-
-    public init(account: ExtensionCloudAccountID = ExtensionCloudAccountID(""), id: ExtensionCloudInstanceID = ExtensionCloudInstanceID("")) {
-        self.account = account
-        self.id = id
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case account
-        case id
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.account = (try? c.decodeIfPresent(ExtensionCloudAccountID.self, forKey: .account)) ?? ExtensionCloudAccountID("")
-        self.id = (try? c.decodeIfPresent(ExtensionCloudInstanceID.self, forKey: .id)) ?? ExtensionCloudInstanceID("")
-    }
-}
-
-/// An instance's size. size is the vendor's name for it (its instance type, machine type or shape); cpu its virtual
-/// CPUs (a burstable share may be a fraction); memory_mb and disk_gb what it has.
-public nonisolated struct ExtensionCloudSpec: Codable, Hashable, Sendable {
-    public var size: String?
-    public var cpu: Double?
-    public var memoryMb: Int64?
-    public var diskGb: Int64?
-    public var arch: String?
-    public var os: String?
-
-    public init(size: String? = nil, cpu: Double? = nil, memoryMb: Int64? = nil, diskGb: Int64? = nil, arch: String? = nil, os: String? = nil) {
-        self.size = size
-        self.cpu = cpu
-        self.memoryMb = memoryMb
-        self.diskGb = diskGb
-        self.arch = arch
-        self.os = os
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case size
-        case cpu
-        case memoryMb = "memory_mb"
-        case diskGb = "disk_gb"
-        case arch
-        case os
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.size = try? c.decodeIfPresent(String.self, forKey: .size)
-        self.cpu = try? c.decodeIfPresent(Double.self, forKey: .cpu)
-        self.memoryMb = try? c.decodeIfPresent(Int64.self, forKey: .memoryMb)
-        self.diskGb = try? c.decodeIfPresent(Int64.self, forKey: .diskGb)
-        self.arch = try? c.decodeIfPresent(String.self, forKey: .arch)
-        self.os = try? c.decodeIfPresent(String.self, forKey: .os)
-    }
-}
-
-/// What ends or interrupts an instance. spot: the vendor may take it back at any time (spot, preemptible).
-/// expires_at: when what was paid for ends. renews_at: when it is charged or renewed next. keepalive_at: by when the
-/// account has to show activity to keep it (a free tier's idle rule). auto_renew: it renews by itself.
-public nonisolated struct ExtensionCloudLifecycle: Codable, Hashable, Sendable {
-    public var spot: Bool?
-    public var expiresAt: String?
-    public var renewsAt: String?
-    public var keepaliveAt: String?
-    public var autoRenew: Bool?
-
-    public init(spot: Bool? = nil, expiresAt: String? = nil, renewsAt: String? = nil, keepaliveAt: String? = nil, autoRenew: Bool? = nil) {
-        self.spot = spot
-        self.expiresAt = expiresAt
-        self.renewsAt = renewsAt
-        self.keepaliveAt = keepaliveAt
-        self.autoRenew = autoRenew
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case spot
-        case expiresAt = "expires_at"
-        case renewsAt = "renews_at"
-        case keepaliveAt = "keepalive_at"
-        case autoRenew = "auto_renew"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.spot = try? c.decodeIfPresent(Bool.self, forKey: .spot)
-        self.expiresAt = try? c.decodeIfPresent(String.self, forKey: .expiresAt)
-        self.renewsAt = try? c.decodeIfPresent(String.self, forKey: .renewsAt)
-        self.keepaliveAt = try? c.decodeIfPresent(String.self, forKey: .keepaliveAt)
-        self.autoRenew = try? c.decodeIfPresent(Bool.self, forKey: .autoRenew)
-    }
-}
-
-/// One instance as its provider reads it. account and id name it (CloudInstanceRef); display_name is what people call
-/// it. public_ips and private_ips are plain IPv4 or IPv6 addresses, the one to reach it by first. console_url is an
-/// https address of its page at the vendor, without credentials. actions are what can be asked of this instance now
-/// (never custom; snapshot_list means cloud.snapshots answers), custom_actions the manifest's custom actions that
-/// apply to it. observed_at is when the provider read it from the vendor. state_detail says more about the state in
-/// the caller's language, one line.
-public nonisolated struct ExtensionCloudInstance: Codable, Hashable, Sendable {
-    public var account: ExtensionCloudAccountID
-    public var id: ExtensionCloudInstanceID
-    public var displayName: String?
-    public var state: ExtensionCloudInstanceState
-    public var stateDetail: String?
-    public var region: String?
-    public var zone: String?
-    public var publicIps: [String]?
-    public var privateIps: [String]?
-    public var spec: ExtensionCloudSpec?
-    public var lifecycle: ExtensionCloudLifecycle?
-    public var consoleUrl: String?
-    public var actions: [ExtensionCloudActionKind]?
-    public var customActions: [ExtensionCloudCustomActionID]?
-    public var observedAt: String?
-
-    public init(account: ExtensionCloudAccountID = ExtensionCloudAccountID(""), id: ExtensionCloudInstanceID = ExtensionCloudInstanceID(""), displayName: String? = nil, state: ExtensionCloudInstanceState = .unknown(""), stateDetail: String? = nil, region: String? = nil, zone: String? = nil, publicIps: [String]? = nil, privateIps: [String]? = nil, spec: ExtensionCloudSpec? = nil, lifecycle: ExtensionCloudLifecycle? = nil, consoleUrl: String? = nil, actions: [ExtensionCloudActionKind]? = nil, customActions: [ExtensionCloudCustomActionID]? = nil, observedAt: String? = nil) {
-        self.account = account
-        self.id = id
-        self.displayName = displayName
-        self.state = state
-        self.stateDetail = stateDetail
-        self.region = region
-        self.zone = zone
-        self.publicIps = publicIps
-        self.privateIps = privateIps
-        self.spec = spec
-        self.lifecycle = lifecycle
-        self.consoleUrl = consoleUrl
-        self.actions = actions
-        self.customActions = customActions
-        self.observedAt = observedAt
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case account
-        case id
-        case displayName = "display_name"
-        case state
-        case stateDetail = "state_detail"
-        case region
-        case zone
-        case publicIps = "public_ips"
-        case privateIps = "private_ips"
-        case spec
-        case lifecycle
-        case consoleUrl = "console_url"
-        case actions
-        case customActions = "custom_actions"
-        case observedAt = "observed_at"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.account = (try? c.decodeIfPresent(ExtensionCloudAccountID.self, forKey: .account)) ?? ExtensionCloudAccountID("")
-        self.id = (try? c.decodeIfPresent(ExtensionCloudInstanceID.self, forKey: .id)) ?? ExtensionCloudInstanceID("")
-        self.displayName = try? c.decodeIfPresent(String.self, forKey: .displayName)
-        self.state = (try? c.decodeIfPresent(ExtensionCloudInstanceState.self, forKey: .state)) ?? .unknown("")
-        self.stateDetail = try? c.decodeIfPresent(String.self, forKey: .stateDetail)
-        self.region = try? c.decodeIfPresent(String.self, forKey: .region)
-        self.zone = try? c.decodeIfPresent(String.self, forKey: .zone)
-        self.publicIps = try? c.decodeIfPresent([String].self, forKey: .publicIps)
-        self.privateIps = try? c.decodeIfPresent([String].self, forKey: .privateIps)
-        self.spec = try? c.decodeIfPresent(ExtensionCloudSpec.self, forKey: .spec)
-        self.lifecycle = try? c.decodeIfPresent(ExtensionCloudLifecycle.self, forKey: .lifecycle)
-        self.consoleUrl = try? c.decodeIfPresent(String.self, forKey: .consoleUrl)
-        self.actions = try? c.decodeIfPresent([ExtensionCloudActionKind].self, forKey: .actions)
-        self.customActions = try? c.decodeIfPresent([ExtensionCloudCustomActionID].self, forKey: .customActions)
-        self.observedAt = try? c.decodeIfPresent(String.self, forKey: .observedAt)
-    }
-}
-
-/// cloud.instances: every instance of every account the provider is set up with. refresh asks it not to answer from
-/// its own cache.
-public nonisolated struct ExtensionCloudInstancesParams: Codable, Hashable, Sendable {
-    public var contribution: String
-    public var locale: String
-    public var refresh: Bool?
-
-    public init(contribution: String = "", locale: String = "", refresh: Bool? = nil) {
-        self.contribution = contribution
-        self.locale = locale
-        self.refresh = refresh
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case contribution
-        case locale
-        case refresh
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.contribution = (try? c.decodeIfPresent(String.self, forKey: .contribution)) ?? ""
-        self.locale = (try? c.decodeIfPresent(String.self, forKey: .locale)) ?? ""
-        self.refresh = try? c.decodeIfPresent(Bool.self, forKey: .refresh)
-    }
-}
-
-/// The provider's instances, at most 500. partial when the list may be incomplete (an account could not be read:
-/// detail says which, in the caller's language). instances may be left out when there are none.
-public nonisolated struct ExtensionCloudInstanceList: Codable, Hashable, Sendable {
-    public var instances: [ExtensionCloudInstance]?
-    public var partial: Bool?
-    public var detail: String?
-
-    public init(instances: [ExtensionCloudInstance]? = nil, partial: Bool? = nil, detail: String? = nil) {
-        self.instances = instances
-        self.partial = partial
-        self.detail = detail
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case instances
-        case partial
-        case detail
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.instances = try? c.decodeIfPresent([ExtensionCloudInstance].self, forKey: .instances)
-        self.partial = try? c.decodeIfPresent(Bool.self, forKey: .partial)
-        self.detail = try? c.decodeIfPresent(String.self, forKey: .detail)
-    }
-}
-
-/// cloud.instance: how one instance is now. refresh asks the vendor rather than the provider's cache. Answered with
-/// the CloudInstance of that account and id, or not_found.
-public nonisolated struct ExtensionCloudInstanceParams: Codable, Hashable, Sendable {
-    public var contribution: String
-    public var locale: String
-    public var instance: ExtensionCloudInstanceRef
-    public var refresh: Bool?
-
-    public init(contribution: String = "", locale: String = "", instance: ExtensionCloudInstanceRef = ExtensionCloudInstanceRef(), refresh: Bool? = nil) {
-        self.contribution = contribution
-        self.locale = locale
-        self.instance = instance
-        self.refresh = refresh
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case contribution
-        case locale
-        case instance
-        case refresh
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.contribution = (try? c.decodeIfPresent(String.self, forKey: .contribution)) ?? ""
-        self.locale = (try? c.decodeIfPresent(String.self, forKey: .locale)) ?? ""
-        self.instance = (try? c.decodeIfPresent(ExtensionCloudInstanceRef.self, forKey: .instance)) ?? ExtensionCloudInstanceRef()
-        self.refresh = try? c.decodeIfPresent(Bool.self, forKey: .refresh)
-    }
-}
-
-/// cloud.action: act on one instance. action is never snapshot_list; custom carries the manifest's custom action id
-/// in custom. name is a new snapshot's name (snapshot_create). The gate of the action's safety level has passed
-/// before the program hears of it. request_id is the same for a retry of the same request: a program that already did
-/// it answers what it answered.
-public nonisolated struct ExtensionCloudActionParams: Codable, Hashable, Sendable {
-    public var contribution: String
-    public var locale: String
-    public var instance: ExtensionCloudInstanceRef
-    public var action: ExtensionCloudActionKind
-    public var custom: ExtensionCloudCustomActionID?
-    public var name: String?
-    public var requestId: ExtensionCloudRequestID
-
-    public init(contribution: String = "", locale: String = "", instance: ExtensionCloudInstanceRef = ExtensionCloudInstanceRef(), action: ExtensionCloudActionKind = .unknown(""), custom: ExtensionCloudCustomActionID? = nil, name: String? = nil, requestId: ExtensionCloudRequestID = ExtensionCloudRequestID("")) {
-        self.contribution = contribution
-        self.locale = locale
-        self.instance = instance
-        self.action = action
-        self.custom = custom
-        self.name = name
-        self.requestId = requestId
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case contribution
-        case locale
-        case instance
-        case action
-        case custom
-        case name
-        case requestId = "request_id"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.contribution = (try? c.decodeIfPresent(String.self, forKey: .contribution)) ?? ""
-        self.locale = (try? c.decodeIfPresent(String.self, forKey: .locale)) ?? ""
-        self.instance = (try? c.decodeIfPresent(ExtensionCloudInstanceRef.self, forKey: .instance)) ?? ExtensionCloudInstanceRef()
-        self.action = (try? c.decodeIfPresent(ExtensionCloudActionKind.self, forKey: .action)) ?? .unknown("")
-        self.custom = try? c.decodeIfPresent(ExtensionCloudCustomActionID.self, forKey: .custom)
-        self.name = try? c.decodeIfPresent(String.self, forKey: .name)
-        self.requestId = (try? c.decodeIfPresent(ExtensionCloudRequestID.self, forKey: .requestId)) ?? ExtensionCloudRequestID("")
-    }
-}
-
-/// One snapshot of an instance.
-public nonisolated struct ExtensionCloudSnapshot: Codable, Hashable, Sendable {
-    public var id: ExtensionCloudSnapshotID
-    public var name: String?
-    public var state: ExtensionCloudSnapshotState
-    public var createdAt: String?
-    public var sizeGb: Double?
-
-    public init(id: ExtensionCloudSnapshotID = ExtensionCloudSnapshotID(""), name: String? = nil, state: ExtensionCloudSnapshotState = .unknown(""), createdAt: String? = nil, sizeGb: Double? = nil) {
-        self.id = id
-        self.name = name
-        self.state = state
-        self.createdAt = createdAt
-        self.sizeGb = sizeGb
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case name
-        case state
-        case createdAt = "created_at"
-        case sizeGb = "size_gb"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(ExtensionCloudSnapshotID.self, forKey: .id)) ?? ExtensionCloudSnapshotID("")
-        self.name = try? c.decodeIfPresent(String.self, forKey: .name)
-        self.state = (try? c.decodeIfPresent(ExtensionCloudSnapshotState.self, forKey: .state)) ?? .unknown("")
-        self.createdAt = try? c.decodeIfPresent(String.self, forKey: .createdAt)
-        self.sizeGb = try? c.decodeIfPresent(Double.self, forKey: .sizeGb)
-    }
-}
-
-/// cloud.action's answer (CloudActionStatus). instance is the instance after the request when the program knows it
-/// (sync_ip always answers it); snapshot the one snapshot_create made; url what console opens: an https address,
-/// which may be signed and short-lived (expires_at). message is one line for people in the caller's language: why it
-/// was refused, or what a custom action found.
-public nonisolated struct ExtensionCloudActionResult: Codable, Hashable, Sendable {
-    public var status: ExtensionCloudActionStatus
-    public var instance: ExtensionCloudInstance?
-    public var snapshot: ExtensionCloudSnapshot?
-    public var url: String?
-    public var expiresAt: String?
-    public var message: String?
-
-    public init(status: ExtensionCloudActionStatus = .unknown(""), instance: ExtensionCloudInstance? = nil, snapshot: ExtensionCloudSnapshot? = nil, url: String? = nil, expiresAt: String? = nil, message: String? = nil) {
-        self.status = status
-        self.instance = instance
-        self.snapshot = snapshot
-        self.url = url
-        self.expiresAt = expiresAt
-        self.message = message
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case status
-        case instance
-        case snapshot
-        case url
-        case expiresAt = "expires_at"
-        case message
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.status = (try? c.decodeIfPresent(ExtensionCloudActionStatus.self, forKey: .status)) ?? .unknown("")
-        self.instance = try? c.decodeIfPresent(ExtensionCloudInstance.self, forKey: .instance)
-        self.snapshot = try? c.decodeIfPresent(ExtensionCloudSnapshot.self, forKey: .snapshot)
-        self.url = try? c.decodeIfPresent(String.self, forKey: .url)
-        self.expiresAt = try? c.decodeIfPresent(String.self, forKey: .expiresAt)
-        self.message = try? c.decodeIfPresent(String.self, forKey: .message)
-    }
-}
-
-/// cloud.snapshots: one instance's snapshots, newest first. Asked only of an instance whose actions name
-/// snapshot_list.
-public nonisolated struct ExtensionCloudSnapshotsParams: Codable, Hashable, Sendable {
-    public var contribution: String
-    public var locale: String
-    public var instance: ExtensionCloudInstanceRef
-
-    public init(contribution: String = "", locale: String = "", instance: ExtensionCloudInstanceRef = ExtensionCloudInstanceRef()) {
-        self.contribution = contribution
-        self.locale = locale
-        self.instance = instance
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case contribution
-        case locale
-        case instance
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.contribution = (try? c.decodeIfPresent(String.self, forKey: .contribution)) ?? ""
-        self.locale = (try? c.decodeIfPresent(String.self, forKey: .locale)) ?? ""
-        self.instance = (try? c.decodeIfPresent(ExtensionCloudInstanceRef.self, forKey: .instance)) ?? ExtensionCloudInstanceRef()
-    }
-}
-
-/// An instance's snapshots, at most 200. snapshots may be left out when there are none; the manager's answer to the
-/// apps always has it.
-public nonisolated struct ExtensionCloudSnapshotList: Codable, Hashable, Sendable {
-    public var snapshots: [ExtensionCloudSnapshot]?
-
-    public init(snapshots: [ExtensionCloudSnapshot]? = nil) {
-        self.snapshots = snapshots
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case snapshots
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.snapshots = try? c.decodeIfPresent([ExtensionCloudSnapshot].self, forKey: .snapshots)
-    }
-}
-
-/// One enabled cloud_hosts contribution, as the manager lists it for the apps.
-public nonisolated struct ExtensionCloudProvider: Codable, Hashable, Sendable {
-    public var `extension`: String
-    public var id: ExtensionCloudProviderID
-    public var name: String
-    public var vendor: String
-
-    public init(`extension`: String = "", id: ExtensionCloudProviderID = ExtensionCloudProviderID(""), name: String = "", vendor: String = "") {
-        self.extension = `extension`
-        self.id = id
-        self.name = name
-        self.vendor = vendor
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case `extension`
-        case id
-        case name
-        case vendor
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.extension = (try? c.decodeIfPresent(String.self, forKey: .`extension`)) ?? ""
-        self.id = (try? c.decodeIfPresent(ExtensionCloudProviderID.self, forKey: .id)) ?? ExtensionCloudProviderID("")
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        self.vendor = (try? c.decodeIfPresent(String.self, forKey: .vendor)) ?? ""
-    }
-}
-
-/// GET /api/v1/extensions/-/cloud: the enabled providers. No program is asked.
-public nonisolated struct ExtensionCloudProviders: Codable, Hashable, Sendable {
-    public var providers: [ExtensionCloudProvider]
-
-    public init(providers: [ExtensionCloudProvider] = []) {
-        self.providers = providers
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case providers
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.providers = (try? c.decodeIfPresent([ExtensionCloudProvider].self, forKey: .providers)) ?? []
-    }
-}
-
-/// One thing the apps can ask of a host, with the gate the hub holds it to (safety). id, title and confirm_text are a
-/// custom action's, from the manifest.
-public nonisolated struct ExtensionCloudHostAction: Codable, Hashable, Sendable {
-    public var action: ExtensionCloudActionKind
-    public var id: ExtensionCloudCustomActionID?
-    public var title: String?
-    public var safety: ExtensionCloudSafety
-    public var confirmText: String?
-
-    public init(action: ExtensionCloudActionKind = .unknown(""), id: ExtensionCloudCustomActionID? = nil, title: String? = nil, safety: ExtensionCloudSafety = .unknown(""), confirmText: String? = nil) {
-        self.action = action
-        self.id = id
-        self.title = title
-        self.safety = safety
-        self.confirmText = confirmText
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case action
-        case id
-        case title
-        case safety
-        case confirmText = "confirm_text"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.action = (try? c.decodeIfPresent(ExtensionCloudActionKind.self, forKey: .action)) ?? .unknown("")
-        self.id = try? c.decodeIfPresent(ExtensionCloudCustomActionID.self, forKey: .id)
-        self.title = try? c.decodeIfPresent(String.self, forKey: .title)
-        self.safety = (try? c.decodeIfPresent(ExtensionCloudSafety.self, forKey: .safety)) ?? .unknown("")
-        self.confirmText = try? c.decodeIfPresent(String.self, forKey: .confirmText)
-    }
-}
-
-/// One instance as the manager gives it to the apps: its provider (extension, provider, provider_name, vendor), the
-/// instance as the program answered it and the hub re-checked it, the actions it takes with their safety levels, and
-/// machine_id when a computer is bound to it.
-public nonisolated struct ExtensionCloudHost: Codable, Hashable, Sendable {
-    public var `extension`: String
-    public var provider: ExtensionCloudProviderID
-    public var providerName: String
-    public var vendor: String
-    public var instance: ExtensionCloudInstance
-    public var actions: [ExtensionCloudHostAction]
-    public var machineId: ExtensionCloudMachineID?
-
-    public init(`extension`: String = "", provider: ExtensionCloudProviderID = ExtensionCloudProviderID(""), providerName: String = "", vendor: String = "", instance: ExtensionCloudInstance = ExtensionCloudInstance(), actions: [ExtensionCloudHostAction] = [], machineId: ExtensionCloudMachineID? = nil) {
-        self.extension = `extension`
-        self.provider = provider
-        self.providerName = providerName
-        self.vendor = vendor
-        self.instance = instance
-        self.actions = actions
-        self.machineId = machineId
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case `extension`
-        case provider
-        case providerName = "provider_name"
-        case vendor
-        case instance
-        case actions
-        case machineId = "machine_id"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.extension = (try? c.decodeIfPresent(String.self, forKey: .`extension`)) ?? ""
-        self.provider = (try? c.decodeIfPresent(ExtensionCloudProviderID.self, forKey: .provider)) ?? ExtensionCloudProviderID("")
-        self.providerName = (try? c.decodeIfPresent(String.self, forKey: .providerName)) ?? ""
-        self.vendor = (try? c.decodeIfPresent(String.self, forKey: .vendor)) ?? ""
-        self.instance = (try? c.decodeIfPresent(ExtensionCloudInstance.self, forKey: .instance)) ?? ExtensionCloudInstance()
-        self.actions = (try? c.decodeIfPresent([ExtensionCloudHostAction].self, forKey: .actions)) ?? []
-        self.machineId = try? c.decodeIfPresent(ExtensionCloudMachineID.self, forKey: .machineId)
-    }
-}
-
-/// A provider whose instances could not be listed: code is a CloudError code, error says why in the reader's
-/// language.
-public nonisolated struct ExtensionCloudProviderProblem: Codable, Hashable, Sendable {
-    public var `extension`: String
-    public var provider: ExtensionCloudProviderID
-    public var providerName: String
-    public var code: String
-    public var error: ExtensionCloudMessage
-
-    public init(`extension`: String = "", provider: ExtensionCloudProviderID = ExtensionCloudProviderID(""), providerName: String = "", code: String = "", error: ExtensionCloudMessage = ExtensionCloudMessage("")) {
-        self.extension = `extension`
-        self.provider = provider
-        self.providerName = providerName
-        self.code = code
-        self.error = error
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case `extension`
-        case provider
-        case providerName = "provider_name"
-        case code
-        case error
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.extension = (try? c.decodeIfPresent(String.self, forKey: .`extension`)) ?? ""
-        self.provider = (try? c.decodeIfPresent(ExtensionCloudProviderID.self, forKey: .provider)) ?? ExtensionCloudProviderID("")
-        self.providerName = (try? c.decodeIfPresent(String.self, forKey: .providerName)) ?? ""
-        self.code = (try? c.decodeIfPresent(String.self, forKey: .code)) ?? ""
-        self.error = (try? c.decodeIfPresent(ExtensionCloudMessage.self, forKey: .error)) ?? ExtensionCloudMessage("")
-    }
-}
-
-/// GET /api/v1/extensions/-/cloud/instances: every enabled provider's instances together, the bound ones naming their
-/// computer. A provider that failed is in problems and the others' instances are still listed; partial when a
-/// provider said its own list may be incomplete.
-public nonisolated struct ExtensionCloudHosts: Codable, Hashable, Sendable {
-    public var hosts: [ExtensionCloudHost]
-    public var problems: [ExtensionCloudProviderProblem]
-    public var partial: Bool?
-
-    public init(hosts: [ExtensionCloudHost] = [], problems: [ExtensionCloudProviderProblem] = [], partial: Bool? = nil) {
-        self.hosts = hosts
-        self.problems = problems
-        self.partial = partial
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case hosts
-        case problems
-        case partial
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.hosts = (try? c.decodeIfPresent([ExtensionCloudHost].self, forKey: .hosts)) ?? []
-        self.problems = (try? c.decodeIfPresent([ExtensionCloudProviderProblem].self, forKey: .problems)) ?? []
-        self.partial = try? c.decodeIfPresent(Bool.self, forKey: .partial)
-    }
-}
-
-/// A computer bound to an instance: machine_id ↔ (extension, provider, account, instance). The rest is what the hub
-/// last read of it, kept so the computers' list draws a badge without asking a program: provider_name, vendor,
-/// display_name, state and public_ip as of seen_at.
-public nonisolated struct ExtensionCloudBinding: Codable, Hashable, Sendable {
-    public var machineId: ExtensionCloudMachineID
-    public var `extension`: String
-    public var provider: ExtensionCloudProviderID
-    public var account: ExtensionCloudAccountID
-    public var instance: ExtensionCloudInstanceID
-    public var boundAt: String
-    public var providerName: String?
-    public var vendor: String?
-    public var displayName: String?
-    public var state: ExtensionCloudInstanceState?
-    public var publicIp: String?
-    public var seenAt: String?
-
-    public init(machineId: ExtensionCloudMachineID = ExtensionCloudMachineID(""), `extension`: String = "", provider: ExtensionCloudProviderID = ExtensionCloudProviderID(""), account: ExtensionCloudAccountID = ExtensionCloudAccountID(""), instance: ExtensionCloudInstanceID = ExtensionCloudInstanceID(""), boundAt: String = "", providerName: String? = nil, vendor: String? = nil, displayName: String? = nil, state: ExtensionCloudInstanceState? = nil, publicIp: String? = nil, seenAt: String? = nil) {
-        self.machineId = machineId
-        self.extension = `extension`
-        self.provider = provider
-        self.account = account
-        self.instance = instance
-        self.boundAt = boundAt
-        self.providerName = providerName
-        self.vendor = vendor
-        self.displayName = displayName
-        self.state = state
-        self.publicIp = publicIp
-        self.seenAt = seenAt
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case machineId = "machine_id"
-        case `extension`
-        case provider
-        case account
-        case instance
-        case boundAt = "bound_at"
-        case providerName = "provider_name"
-        case vendor
-        case displayName = "display_name"
-        case state
-        case publicIp = "public_ip"
-        case seenAt = "seen_at"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.machineId = (try? c.decodeIfPresent(ExtensionCloudMachineID.self, forKey: .machineId)) ?? ExtensionCloudMachineID("")
-        self.extension = (try? c.decodeIfPresent(String.self, forKey: .`extension`)) ?? ""
-        self.provider = (try? c.decodeIfPresent(ExtensionCloudProviderID.self, forKey: .provider)) ?? ExtensionCloudProviderID("")
-        self.account = (try? c.decodeIfPresent(ExtensionCloudAccountID.self, forKey: .account)) ?? ExtensionCloudAccountID("")
-        self.instance = (try? c.decodeIfPresent(ExtensionCloudInstanceID.self, forKey: .instance)) ?? ExtensionCloudInstanceID("")
-        self.boundAt = (try? c.decodeIfPresent(String.self, forKey: .boundAt)) ?? ""
-        self.providerName = try? c.decodeIfPresent(String.self, forKey: .providerName)
-        self.vendor = try? c.decodeIfPresent(String.self, forKey: .vendor)
-        self.displayName = try? c.decodeIfPresent(String.self, forKey: .displayName)
-        self.state = try? c.decodeIfPresent(ExtensionCloudInstanceState.self, forKey: .state)
-        self.publicIp = try? c.decodeIfPresent(String.self, forKey: .publicIp)
-        self.seenAt = try? c.decodeIfPresent(String.self, forKey: .seenAt)
-    }
-}
-
-/// GET /api/v1/extensions/-/cloud/bindings: every binding, by machine id. No program is asked.
-public nonisolated struct ExtensionCloudBindings: Codable, Hashable, Sendable {
-    public var bindings: [ExtensionCloudBinding]
-
-    public init(bindings: [ExtensionCloudBinding] = []) {
-        self.bindings = bindings
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case bindings
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.bindings = (try? c.decodeIfPresent([ExtensionCloudBinding].self, forKey: .bindings)) ?? []
-    }
-}
-
-/// PUT /api/v1/machines/{mid}/cloud: bind the computer to this instance (replacing its binding). The instance must be
-/// one the provider answers now, and bound to no other computer.
-public nonisolated struct ExtensionCloudBindRequest: Codable, Hashable, Sendable {
-    public var `extension`: String
-    public var provider: ExtensionCloudProviderID
-    public var account: ExtensionCloudAccountID
-    public var instance: ExtensionCloudInstanceID
-
-    public init(`extension`: String = "", provider: ExtensionCloudProviderID = ExtensionCloudProviderID(""), account: ExtensionCloudAccountID = ExtensionCloudAccountID(""), instance: ExtensionCloudInstanceID = ExtensionCloudInstanceID("")) {
-        self.extension = `extension`
-        self.provider = provider
-        self.account = account
-        self.instance = instance
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case `extension`
-        case provider
-        case account
-        case instance
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.extension = (try? c.decodeIfPresent(String.self, forKey: .`extension`)) ?? ""
-        self.provider = (try? c.decodeIfPresent(ExtensionCloudProviderID.self, forKey: .provider)) ?? ExtensionCloudProviderID("")
-        self.account = (try? c.decodeIfPresent(ExtensionCloudAccountID.self, forKey: .account)) ?? ExtensionCloudAccountID("")
-        self.instance = (try? c.decodeIfPresent(ExtensionCloudInstanceID.self, forKey: .instance)) ?? ExtensionCloudInstanceID("")
-    }
-}
-
-/// Where a start-and-reconnect is: starting (waiting for the instance to run), reconnecting (it runs: the computer's
-/// node is being connected again), done (the computer is connected), failed (error says why; the instance may still
-/// be running).
-/// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
-public nonisolated enum ExtensionCloudRecoveryPhase: Codable, Hashable, Sendable {
-    case starting
-    case reconnecting
-    case done
-    case failed
-    /// A value this app does not know, kept as it came.
-    case unknown(String)
-
-    public static let all: [ExtensionCloudRecoveryPhase] = [.starting, .reconnecting, .done, .failed]
-
-    public init(rawValue: String) {
-        switch rawValue {
-        case "starting": self = .starting
-        case "reconnecting": self = .reconnecting
-        case "done": self = .done
-        case "failed": self = .failed
-        default: self = .unknown(rawValue)
-        }
-    }
-
-    public var rawValue: String {
-        switch self {
-        case .starting: "starting"
-        case .reconnecting: "reconnecting"
-        case .done: "done"
-        case .failed: "failed"
-        case .unknown(let raw): raw
-        }
-    }
-
-    public init(from decoder: Decoder) throws {
-        let raw = try decoder.singleValueContainer().decode(String.self)
-        self.init(rawValue: raw)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.singleValueContainer()
-        try c.encode(rawValue)
-    }
-}
-
-/// A start-and-reconnect the manager is running or last ran for a computer. It lives in the manager's memory: after
-/// its restart there is none, and the instance's state and the computer's own Reconnect say the rest. ip_changed: the
-/// instance came back with another public address than the binding last had.
-public nonisolated struct ExtensionCloudRecovery: Codable, Hashable, Sendable {
-    public var phase: ExtensionCloudRecoveryPhase
-    public var startedAt: String
-    public var error: ExtensionCloudMessage?
-    public var ipChanged: Bool?
-
-    public init(phase: ExtensionCloudRecoveryPhase = .unknown(""), startedAt: String = "", error: ExtensionCloudMessage? = nil, ipChanged: Bool? = nil) {
-        self.phase = phase
-        self.startedAt = startedAt
-        self.error = error
-        self.ipChanged = ipChanged
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case phase
-        case startedAt = "started_at"
-        case error
-        case ipChanged = "ip_changed"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.phase = (try? c.decodeIfPresent(ExtensionCloudRecoveryPhase.self, forKey: .phase)) ?? .unknown("")
-        self.startedAt = (try? c.decodeIfPresent(String.self, forKey: .startedAt)) ?? ""
-        self.error = try? c.decodeIfPresent(ExtensionCloudMessage.self, forKey: .error)
-        self.ipChanged = try? c.decodeIfPresent(Bool.self, forKey: .ipChanged)
-    }
-}
-
-/// GET /api/v1/machines/{mid}/cloud: the computer's binding and, when the provider answered, its host now. bound
-/// false: no binding, nothing else. problem: the provider could not be asked or failed (the binding still stands),
-/// with a CloudError code. recovery: a start-and-reconnect in progress or just ended.
-public nonisolated struct ExtensionCloudMachine: Codable, Hashable, Sendable {
-    public var bound: Bool
-    public var binding: ExtensionCloudBinding?
-    public var host: ExtensionCloudHost?
-    public var problem: ExtensionCloudProviderProblem?
-    public var recovery: ExtensionCloudRecovery?
-
-    public init(bound: Bool = false, binding: ExtensionCloudBinding? = nil, host: ExtensionCloudHost? = nil, problem: ExtensionCloudProviderProblem? = nil, recovery: ExtensionCloudRecovery? = nil) {
-        self.bound = bound
-        self.binding = binding
-        self.host = host
-        self.problem = problem
-        self.recovery = recovery
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case bound
-        case binding
-        case host
-        case problem
-        case recovery
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.bound = (try? c.decodeIfPresent(Bool.self, forKey: .bound)) ?? false
-        self.binding = try? c.decodeIfPresent(ExtensionCloudBinding.self, forKey: .binding)
-        self.host = try? c.decodeIfPresent(ExtensionCloudHost.self, forKey: .host)
-        self.problem = try? c.decodeIfPresent(ExtensionCloudProviderProblem.self, forKey: .problem)
-        self.recovery = try? c.decodeIfPresent(ExtensionCloudRecovery.self, forKey: .recovery)
-    }
-}
-
-/// POST /api/v1/machines/{mid}/cloud/actions, an app's request on the instance the computer is bound to. id names a
-/// custom action. confirm: a person agreed to exactly this action (needed for safety confirm and destructive, else
-/// confirmation_required). acknowledge: the instance's id typed or shown back (needed for destructive, else
-/// acknowledgement_required). name: a new snapshot's name. reconnect (start only): once the instance runs, connect
-/// the computer's node again (CloudRecovery).
-public nonisolated struct ExtensionCloudActionRequest: Codable, Hashable, Sendable {
-    public var action: ExtensionCloudActionKind
-    public var id: ExtensionCloudCustomActionID?
-    public var confirm: Bool?
-    public var acknowledge: String?
-    public var name: String?
-    public var reconnect: Bool?
-
-    public init(action: ExtensionCloudActionKind = .unknown(""), id: ExtensionCloudCustomActionID? = nil, confirm: Bool? = nil, acknowledge: String? = nil, name: String? = nil, reconnect: Bool? = nil) {
-        self.action = action
-        self.id = id
-        self.confirm = confirm
-        self.acknowledge = acknowledge
-        self.name = name
-        self.reconnect = reconnect
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case action
-        case id
-        case confirm
-        case acknowledge
-        case name
-        case reconnect
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.action = (try? c.decodeIfPresent(ExtensionCloudActionKind.self, forKey: .action)) ?? .unknown("")
-        self.id = try? c.decodeIfPresent(ExtensionCloudCustomActionID.self, forKey: .id)
-        self.confirm = try? c.decodeIfPresent(Bool.self, forKey: .confirm)
-        self.acknowledge = try? c.decodeIfPresent(String.self, forKey: .acknowledge)
-        self.name = try? c.decodeIfPresent(String.self, forKey: .name)
-        self.reconnect = try? c.decodeIfPresent(Bool.self, forKey: .reconnect)
-    }
-}
-
-/// The actions route's answer: status done or accepted (a refusal is a CloudError), the host after it when the
-/// program said, the snapshot it made, the url to open (console), the provider's one line (message) and the
-/// start-and-reconnect it began (recovery).
-public nonisolated struct ExtensionCloudActionOutcome: Codable, Hashable, Sendable {
-    public var status: ExtensionCloudActionStatus
-    public var host: ExtensionCloudHost?
-    public var snapshot: ExtensionCloudSnapshot?
-    public var url: String?
-    public var expiresAt: String?
-    public var message: String?
-    public var recovery: ExtensionCloudRecovery?
-
-    public init(status: ExtensionCloudActionStatus = .unknown(""), host: ExtensionCloudHost? = nil, snapshot: ExtensionCloudSnapshot? = nil, url: String? = nil, expiresAt: String? = nil, message: String? = nil, recovery: ExtensionCloudRecovery? = nil) {
-        self.status = status
-        self.host = host
-        self.snapshot = snapshot
-        self.url = url
-        self.expiresAt = expiresAt
-        self.message = message
-        self.recovery = recovery
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case status
-        case host
-        case snapshot
-        case url
-        case expiresAt = "expires_at"
-        case message
-        case recovery
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.status = (try? c.decodeIfPresent(ExtensionCloudActionStatus.self, forKey: .status)) ?? .unknown("")
-        self.host = try? c.decodeIfPresent(ExtensionCloudHost.self, forKey: .host)
-        self.snapshot = try? c.decodeIfPresent(ExtensionCloudSnapshot.self, forKey: .snapshot)
-        self.url = try? c.decodeIfPresent(String.self, forKey: .url)
-        self.expiresAt = try? c.decodeIfPresent(String.self, forKey: .expiresAt)
-        self.message = try? c.decodeIfPresent(String.self, forKey: .message)
-        self.recovery = try? c.decodeIfPresent(ExtensionCloudRecovery.self, forKey: .recovery)
-    }
-}
-
-/// GET /api/v1/machines/{mid}/cloud/snapshots: the bound instance's snapshots, newest first.
-public nonisolated struct ExtensionCloudSnapshots: Codable, Hashable, Sendable {
-    public var snapshots: [ExtensionCloudSnapshot]
-
-    public init(snapshots: [ExtensionCloudSnapshot] = []) {
-        self.snapshots = snapshots
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case snapshots
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.snapshots = (try? c.decodeIfPresent([ExtensionCloudSnapshot].self, forKey: .snapshots)) ?? []
-    }
-}
-
-/// One audited change: a bind, an unbind or an action asked of an instance, with who asked (actor: a device, or the
-/// assistant for a tool call a person approved) and how it ended (outcome: done, accepted, refused, failed). Never a
-/// credential, an address or a provider's words.
-public nonisolated struct ExtensionCloudAuditEntry: Codable, Hashable, Sendable {
-    public var at: String
-    public var `extension`: String
-    public var event: String
-    public var actor: String
-    public var machineId: ExtensionCloudMachineID?
-    public var provider: ExtensionCloudProviderID?
-    public var instance: ExtensionCloudInstanceID?
-    public var action: String?
-    public var safety: String?
-    public var outcome: String?
-
-    public init(at: String = "", `extension`: String = "", event: String = "", actor: String = "", machineId: ExtensionCloudMachineID? = nil, provider: ExtensionCloudProviderID? = nil, instance: ExtensionCloudInstanceID? = nil, action: String? = nil, safety: String? = nil, outcome: String? = nil) {
-        self.at = at
-        self.extension = `extension`
-        self.event = event
-        self.actor = actor
-        self.machineId = machineId
-        self.provider = provider
-        self.instance = instance
-        self.action = action
-        self.safety = safety
-        self.outcome = outcome
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case at
-        case `extension`
-        case event
-        case actor
-        case machineId = "machine_id"
-        case provider
-        case instance
-        case action
-        case safety
-        case outcome
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.at = (try? c.decodeIfPresent(String.self, forKey: .at)) ?? ""
-        self.extension = (try? c.decodeIfPresent(String.self, forKey: .`extension`)) ?? ""
-        self.event = (try? c.decodeIfPresent(String.self, forKey: .event)) ?? ""
-        self.actor = (try? c.decodeIfPresent(String.self, forKey: .actor)) ?? ""
-        self.machineId = try? c.decodeIfPresent(ExtensionCloudMachineID.self, forKey: .machineId)
-        self.provider = try? c.decodeIfPresent(ExtensionCloudProviderID.self, forKey: .provider)
-        self.instance = try? c.decodeIfPresent(ExtensionCloudInstanceID.self, forKey: .instance)
-        self.action = try? c.decodeIfPresent(String.self, forKey: .action)
-        self.safety = try? c.decodeIfPresent(String.self, forKey: .safety)
-        self.outcome = try? c.decodeIfPresent(String.self, forKey: .outcome)
-    }
-}
-
-/// GET /api/v1/machines/{mid}/cloud/audit: what was asked of the computer's instances, newest first.
-public nonisolated struct ExtensionCloudAudit: Codable, Hashable, Sendable {
-    public var audit: [ExtensionCloudAuditEntry]
-
-    public init(audit: [ExtensionCloudAuditEntry] = []) {
-        self.audit = audit
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case audit
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.audit = (try? c.decodeIfPresent([ExtensionCloudAuditEntry].self, forKey: .audit)) ?? []
-    }
-}
-
-/// A cloud route's error: error in the reader's language and a code: bad_request, read_only, not_found (no such
-/// computer, provider or instance), not_bound, already_bound (machine_id: the computer that holds the instance),
-/// confirmation_required and acknowledgement_required (safety says which gate), unsupported, invalid_state,
-/// not_signed_in, rate_limited, capacity, refused, plugin_failed (detail: the provider's own words, one line),
-/// provider_off, deadline, no_database.
-public nonisolated struct ExtensionCloudError: Codable, Hashable, Sendable {
-    public var error: ExtensionCloudMessage
-    public var code: String
-    public var safety: ExtensionCloudSafety?
-    public var detail: String?
-    public var machineId: ExtensionCloudMachineID?
-
-    public init(error: ExtensionCloudMessage = ExtensionCloudMessage(""), code: String = "", safety: ExtensionCloudSafety? = nil, detail: String? = nil, machineId: ExtensionCloudMachineID? = nil) {
-        self.error = error
-        self.code = code
-        self.safety = safety
-        self.detail = detail
-        self.machineId = machineId
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case error
-        case code
-        case safety
-        case detail
-        case machineId = "machine_id"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.error = (try? c.decodeIfPresent(ExtensionCloudMessage.self, forKey: .error)) ?? ExtensionCloudMessage("")
-        self.code = (try? c.decodeIfPresent(String.self, forKey: .code)) ?? ""
-        self.safety = try? c.decodeIfPresent(ExtensionCloudSafety.self, forKey: .safety)
-        self.detail = try? c.decodeIfPresent(String.self, forKey: .detail)
-        self.machineId = try? c.decodeIfPresent(ExtensionCloudMachineID.self, forKey: .machineId)
-    }
-}
-
-/// A computer's id at the hub.
-/// It encodes as the bare string.
-public nonisolated struct ExtensionCodeIntelMachineID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
-    public let rawValue: String
-
-    public init(rawValue: String) {
-        self.rawValue = rawValue
-    }
-
-    public init(_ rawValue: String) {
-        self.rawValue = rawValue
-    }
-
-    public var description: String { rawValue }
-
-    public init(from decoder: Decoder) throws {
-        rawValue = try decoder.singleValueContainer().decode(String.self)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.singleValueContainer()
-        try c.encode(rawValue)
-    }
-}
-
-/// What a symbol is, in the provider's own word (function, method, struct, class, interface, variable, constant,
-/// field…): a label to show and pick an icon by, not a closed set.
-/// It encodes as the bare string.
-public nonisolated struct ExtensionCodeIntelSymbolKind: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
-    public let rawValue: String
-
-    public init(rawValue: String) {
-        self.rawValue = rawValue
-    }
-
-    public init(_ rawValue: String) {
-        self.rawValue = rawValue
-    }
-
-    public var description: String { rawValue }
-
-    public init(from decoder: Decoder) throws {
-        rawValue = try decoder.singleValueContainer().decode(String.self)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.singleValueContainer()
-        try c.encode(rawValue)
-    }
-}
-
-/// Whether a language's server is there on the computer: ok, missing (its program is not installed: binary names it)
-/// or disabled (the user switched it off).
-/// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
-public nonisolated enum ExtensionCodeIntelLanguageStatus: Codable, Hashable, Sendable {
-    case ok
-    case missing
-    case disabled
-    /// A value this app does not know, kept as it came.
-    case unknown(String)
-
-    public static let all: [ExtensionCodeIntelLanguageStatus] = [.ok, .missing, .disabled]
-
-    public init(rawValue: String) {
-        switch rawValue {
-        case "ok": self = .ok
-        case "missing": self = .missing
-        case "disabled": self = .disabled
-        default: self = .unknown(rawValue)
-        }
-    }
-
-    public var rawValue: String {
-        switch self {
-        case .ok: "ok"
-        case .missing: "missing"
-        case .disabled: "disabled"
-        case .unknown(let raw): raw
-        }
-    }
-
-    public init(from decoder: Decoder) throws {
-        let raw = try decoder.singleValueContainer().decode(String.self)
-        self.init(rawValue: raw)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.singleValueContainer()
-        try c.encode(rawValue)
-    }
-}
-
-/// Why a provider did not answer, as its program returns it in the error's code: invalid (the question is malformed,
-/// or a file outside every repository came without repo), not_found (no such file), forbidden (the provider does not
-/// read this path: outside the repositories it was set up with, or a secret), unsupported (no language it knows has
-/// this file), stale (the file changed since the viewer read it: data is CodeIntelStaleData), machine_offline (the
-/// computer is not connected), unavailable (anything else that may pass).
-/// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
-public nonisolated enum ExtensionCodeIntelErrorCode: Codable, Hashable, Sendable {
-    case invalid
-    case notFound
-    case forbidden
-    case unsupported
-    case stale
-    case machineOffline
-    case unavailable
-    /// A value this app does not know, kept as it came.
-    case unknown(String)
-
-    public static let all: [ExtensionCodeIntelErrorCode] = [.invalid, .notFound, .forbidden, .unsupported, .stale, .machineOffline, .unavailable]
-
-    public init(rawValue: String) {
-        switch rawValue {
-        case "invalid": self = .invalid
-        case "not_found": self = .notFound
-        case "forbidden": self = .forbidden
-        case "unsupported": self = .unsupported
-        case "stale": self = .stale
-        case "machine_offline": self = .machineOffline
-        case "unavailable": self = .unavailable
-        default: self = .unknown(rawValue)
-        }
-    }
-
-    public var rawValue: String {
-        switch self {
-        case .invalid: "invalid"
-        case .notFound: "not_found"
-        case .forbidden: "forbidden"
-        case .unsupported: "unsupported"
-        case .stale: "stale"
-        case .machineOffline: "machine_offline"
-        case .unavailable: "unavailable"
-        case .unknown(let raw): raw
-        }
-    }
-
-    public init(from decoder: Decoder) throws {
-        let raw = try decoder.singleValueContainer().decode(String.self)
-        self.init(rawValue: raw)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.singleValueContainer()
-        try c.encode(rawValue)
-    }
-}
-
-/// A stale error's data: the file's revision now, for the viewer to read it again.
-public nonisolated struct ExtensionCodeIntelStaleData: Codable, Hashable, Sendable {
-    public var revision: String
-
-    public init(revision: String = "") {
-        self.revision = revision
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case revision
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.revision = (try? c.decodeIfPresent(String.self, forKey: .revision)) ?? ""
-    }
-}
-
-/// One language a provider knows on a computer, and whether its server is there.
-public nonisolated struct ExtensionCodeIntelLanguage: Codable, Hashable, Sendable {
-    public var lang: String
-    public var status: ExtensionCodeIntelLanguageStatus
-    /// The server program it runs, or would run once installed.
-    public var binary: String?
-
-    public init(lang: String = "", status: ExtensionCodeIntelLanguageStatus = .unknown(""), binary: String? = nil) {
-        self.lang = lang
-        self.status = status
-        self.binary = binary
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case lang
-        case status
-        case binary
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.lang = (try? c.decodeIfPresent(String.self, forKey: .lang)) ?? ""
-        self.status = (try? c.decodeIfPresent(ExtensionCodeIntelLanguageStatus.self, forKey: .status)) ?? .unknown("")
-        self.binary = try? c.decodeIfPresent(String.self, forKey: .binary)
-    }
-}
-
-/// code_intel.status's parameters: whether the provider works on this computer.
-public nonisolated struct ExtensionCodeIntelStatusParams: Codable, Hashable, Sendable {
-    public var contribution: ExtensionCodeIntelligenceContributionID
-    public var machine: ExtensionCodeIntelMachineID
-    public var uiLang: String?
-
-    public init(contribution: ExtensionCodeIntelligenceContributionID = ExtensionCodeIntelligenceContributionID(""), machine: ExtensionCodeIntelMachineID = ExtensionCodeIntelMachineID(""), uiLang: String? = nil) {
-        self.contribution = contribution
-        self.machine = machine
-        self.uiLang = uiLang
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case contribution
-        case machine
-        case uiLang = "ui_lang"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.contribution = (try? c.decodeIfPresent(ExtensionCodeIntelligenceContributionID.self, forKey: .contribution)) ?? ExtensionCodeIntelligenceContributionID("")
-        self.machine = (try? c.decodeIfPresent(ExtensionCodeIntelMachineID.self, forKey: .machine)) ?? ExtensionCodeIntelMachineID("")
-        self.uiLang = try? c.decodeIfPresent(String.self, forKey: .uiLang)
-    }
-}
-
-/// code_intel.status's answer: available false says the provider does not work on this computer now; languages are
-/// the ones it knows there, roots the folders it reads.
-public nonisolated struct ExtensionCodeIntelStatusResult: Codable, Hashable, Sendable {
-    public var available: Bool
-    public var languages: [ExtensionCodeIntelLanguage]?
-    public var roots: [String]?
-
-    public init(available: Bool = false, languages: [ExtensionCodeIntelLanguage]? = nil, roots: [String]? = nil) {
-        self.available = available
-        self.languages = languages
-        self.roots = roots
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case available
-        case languages
-        case roots
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.available = (try? c.decodeIfPresent(Bool.self, forKey: .available)) ?? false
-        self.languages = try? c.decodeIfPresent([ExtensionCodeIntelLanguage].self, forKey: .languages)
-        self.roots = try? c.decodeIfPresent([String].self, forKey: .roots)
-    }
-}
-
-/// The parameters of code_intel.definition, implementation, references and hover: a place in a file. path is
-/// absolute; repo is the repository it belongs to when the provider cannot tell from path (a file of a toolchain
-/// reached by an earlier answer: send that answer's repo back); revision the viewer's FileContent.revision.
-public nonisolated struct ExtensionCodeIntelPositionParams: Codable, Hashable, Sendable {
-    public var contribution: ExtensionCodeIntelligenceContributionID
-    public var machine: ExtensionCodeIntelMachineID
-    public var path: String
-    public var repo: String?
-    public var line: Int
-    public var col: Int
-    public var revision: String?
-    public var uiLang: String?
-
-    public init(contribution: ExtensionCodeIntelligenceContributionID = ExtensionCodeIntelligenceContributionID(""), machine: ExtensionCodeIntelMachineID = ExtensionCodeIntelMachineID(""), path: String = "", repo: String? = nil, line: Int = 0, col: Int = 0, revision: String? = nil, uiLang: String? = nil) {
-        self.contribution = contribution
-        self.machine = machine
-        self.path = path
-        self.repo = repo
-        self.line = line
-        self.col = col
-        self.revision = revision
-        self.uiLang = uiLang
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case contribution
-        case machine
-        case path
-        case repo
-        case line
-        case col
-        case revision
-        case uiLang = "ui_lang"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.contribution = (try? c.decodeIfPresent(ExtensionCodeIntelligenceContributionID.self, forKey: .contribution)) ?? ExtensionCodeIntelligenceContributionID("")
-        self.machine = (try? c.decodeIfPresent(ExtensionCodeIntelMachineID.self, forKey: .machine)) ?? ExtensionCodeIntelMachineID("")
-        self.path = (try? c.decodeIfPresent(String.self, forKey: .path)) ?? ""
-        self.repo = try? c.decodeIfPresent(String.self, forKey: .repo)
-        self.line = (try? c.decodeIfPresent(Int.self, forKey: .line)) ?? 0
-        self.col = (try? c.decodeIfPresent(Int.self, forKey: .col)) ?? 0
-        self.revision = try? c.decodeIfPresent(String.self, forKey: .revision)
-        self.uiLang = try? c.decodeIfPresent(String.self, forKey: .uiLang)
-    }
-}
-
-/// code_intel.symbols's parameters: a whole file, with repo and revision as in CodeIntelPositionParams.
-public nonisolated struct ExtensionCodeIntelFileParams: Codable, Hashable, Sendable {
-    public var contribution: ExtensionCodeIntelligenceContributionID
-    public var machine: ExtensionCodeIntelMachineID
-    public var path: String
-    public var repo: String?
-    public var revision: String?
-    public var uiLang: String?
-
-    public init(contribution: ExtensionCodeIntelligenceContributionID = ExtensionCodeIntelligenceContributionID(""), machine: ExtensionCodeIntelMachineID = ExtensionCodeIntelMachineID(""), path: String = "", repo: String? = nil, revision: String? = nil, uiLang: String? = nil) {
-        self.contribution = contribution
-        self.machine = machine
-        self.path = path
-        self.repo = repo
-        self.revision = revision
-        self.uiLang = uiLang
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case contribution
-        case machine
-        case path
-        case repo
-        case revision
-        case uiLang = "ui_lang"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.contribution = (try? c.decodeIfPresent(ExtensionCodeIntelligenceContributionID.self, forKey: .contribution)) ?? ExtensionCodeIntelligenceContributionID("")
-        self.machine = (try? c.decodeIfPresent(ExtensionCodeIntelMachineID.self, forKey: .machine)) ?? ExtensionCodeIntelMachineID("")
-        self.path = (try? c.decodeIfPresent(String.self, forKey: .path)) ?? ""
-        self.repo = try? c.decodeIfPresent(String.self, forKey: .repo)
-        self.revision = try? c.decodeIfPresent(String.self, forKey: .revision)
-        self.uiLang = try? c.decodeIfPresent(String.self, forKey: .uiLang)
-    }
-}
-
-/// A place an answer points at: path absolute; repo the repository it is in (empty outside every repository, such as
-/// a toolchain's sources); rel the path within repo; preview the line's text, at most 300 characters.
-public nonisolated struct ExtensionCodeIntelLocation: Codable, Hashable, Sendable {
-    public var path: String
-    public var repo: String?
-    public var rel: String?
-    public var line: Int
-    public var col: Int
-    public var preview: String?
-
-    public init(path: String = "", repo: String? = nil, rel: String? = nil, line: Int = 0, col: Int = 0, preview: String? = nil) {
-        self.path = path
-        self.repo = repo
-        self.rel = rel
-        self.line = line
-        self.col = col
-        self.preview = preview
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case path
-        case repo
-        case rel
-        case line
-        case col
-        case preview
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.path = (try? c.decodeIfPresent(String.self, forKey: .path)) ?? ""
-        self.repo = try? c.decodeIfPresent(String.self, forKey: .repo)
-        self.rel = try? c.decodeIfPresent(String.self, forKey: .rel)
-        self.line = (try? c.decodeIfPresent(Int.self, forKey: .line)) ?? 0
-        self.col = (try? c.decodeIfPresent(Int.self, forKey: .col)) ?? 0
-        self.preview = try? c.decodeIfPresent(String.self, forKey: .preview)
-    }
-}
-
-/// The answer of code_intel.definition, implementation and references: at most 200 places; word the name asked about;
-/// no_server the language whose server is not installed (not an error: the viewer offers to install it); warming true
-/// when the language's server just started and may not know the answer yet (the viewer asks once more a moment
-/// later).
-public nonisolated struct ExtensionCodeIntelLocationsResult: Codable, Hashable, Sendable {
-    public var locations: [ExtensionCodeIntelLocation]
-    public var word: String?
-    public var noServer: String?
-    public var warming: Bool?
-
-    public init(locations: [ExtensionCodeIntelLocation] = [], word: String? = nil, noServer: String? = nil, warming: Bool? = nil) {
-        self.locations = locations
-        self.word = word
-        self.noServer = noServer
-        self.warming = warming
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case locations
-        case word
-        case noServer = "no_server"
-        case warming
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.locations = (try? c.decodeIfPresent([ExtensionCodeIntelLocation].self, forKey: .locations)) ?? []
-        self.word = try? c.decodeIfPresent(String.self, forKey: .word)
-        self.noServer = try? c.decodeIfPresent(String.self, forKey: .noServer)
-        self.warming = try? c.decodeIfPresent(Bool.self, forKey: .warming)
-    }
-}
-
-/// code_intel.hover's answer: text says what the name is (at most 16 000 characters), Markdown when markdown is true;
-/// word, no_server and warming as in CodeIntelLocationsResult. An empty text says nothing is known.
-public nonisolated struct ExtensionCodeIntelHoverResult: Codable, Hashable, Sendable {
-    public var text: String
-    public var markdown: Bool?
-    public var word: String?
-    public var noServer: String?
-    public var warming: Bool?
-
-    public init(text: String = "", markdown: Bool? = nil, word: String? = nil, noServer: String? = nil, warming: Bool? = nil) {
-        self.text = text
-        self.markdown = markdown
-        self.word = word
-        self.noServer = noServer
-        self.warming = warming
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case text
-        case markdown
-        case word
-        case noServer = "no_server"
-        case warming
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
-        self.markdown = try? c.decodeIfPresent(Bool.self, forKey: .markdown)
-        self.word = try? c.decodeIfPresent(String.self, forKey: .word)
-        self.noServer = try? c.decodeIfPresent(String.self, forKey: .noServer)
-        self.warming = try? c.decodeIfPresent(Bool.self, forKey: .warming)
-    }
-}
-
-/// One entry of a file's outline: depth 0 is top level, 1 inside it and so on; container the enclosing symbol's name.
-public nonisolated struct ExtensionCodeIntelSymbol: Codable, Hashable, Sendable {
-    public var name: String
-    public var kind: ExtensionCodeIntelSymbolKind
-    public var detail: String?
-    public var container: String?
-    public var line: Int
-    public var col: Int
-    public var depth: Int
-
-    public init(name: String = "", kind: ExtensionCodeIntelSymbolKind = ExtensionCodeIntelSymbolKind(""), detail: String? = nil, container: String? = nil, line: Int = 0, col: Int = 0, depth: Int = 0) {
-        self.name = name
-        self.kind = kind
-        self.detail = detail
-        self.container = container
-        self.line = line
-        self.col = col
-        self.depth = depth
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case name
-        case kind
-        case detail
-        case container
-        case line
-        case col
-        case depth
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        self.kind = (try? c.decodeIfPresent(ExtensionCodeIntelSymbolKind.self, forKey: .kind)) ?? ExtensionCodeIntelSymbolKind("")
-        self.detail = try? c.decodeIfPresent(String.self, forKey: .detail)
-        self.container = try? c.decodeIfPresent(String.self, forKey: .container)
-        self.line = (try? c.decodeIfPresent(Int.self, forKey: .line)) ?? 0
-        self.col = (try? c.decodeIfPresent(Int.self, forKey: .col)) ?? 0
-        self.depth = (try? c.decodeIfPresent(Int.self, forKey: .depth)) ?? 0
-    }
-}
-
-/// code_intel.symbols's answer: at most 500 symbols in the file's order; no_server and warming as in
-/// CodeIntelLocationsResult.
-public nonisolated struct ExtensionCodeIntelSymbolsResult: Codable, Hashable, Sendable {
-    public var symbols: [ExtensionCodeIntelSymbol]
-    public var noServer: String?
-    public var warming: Bool?
-
-    public init(symbols: [ExtensionCodeIntelSymbol] = [], noServer: String? = nil, warming: Bool? = nil) {
-        self.symbols = symbols
-        self.noServer = noServer
-        self.warming = warming
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case symbols
-        case noServer = "no_server"
-        case warming
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.symbols = (try? c.decodeIfPresent([ExtensionCodeIntelSymbol].self, forKey: .symbols)) ?? []
-        self.noServer = try? c.decodeIfPresent(String.self, forKey: .noServer)
-        self.warming = try? c.decodeIfPresent(Bool.self, forKey: .warming)
-    }
-}
-
-/// Why GET /api/v1/machines/{mid}/code-intel/status answered available false: no_provider (no code_intelligence
-/// provider is on), not_on_machine (the provider's program does not run on this computer), offline (the computer is
-/// not connected), failed (the provider did not answer).
-/// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
-public nonisolated enum ExtensionCodeIntelUnavailableReason: Codable, Hashable, Sendable {
-    case noProvider
-    case notOnMachine
-    case offline
-    case failed
-    /// A value this app does not know, kept as it came.
-    case unknown(String)
-
-    public static let all: [ExtensionCodeIntelUnavailableReason] = [.noProvider, .notOnMachine, .offline, .failed]
-
-    public init(rawValue: String) {
-        switch rawValue {
-        case "no_provider": self = .noProvider
-        case "not_on_machine": self = .notOnMachine
-        case "offline": self = .offline
-        case "failed": self = .failed
-        default: self = .unknown(rawValue)
-        }
-    }
-
-    public var rawValue: String {
-        switch self {
-        case .noProvider: "no_provider"
-        case .notOnMachine: "not_on_machine"
-        case .offline: "offline"
-        case .failed: "failed"
-        case .unknown(let raw): raw
-        }
-    }
-
-    public init(from decoder: Decoder) throws {
-        let raw = try decoder.singleValueContainer().decode(String.self)
-        self.init(rawValue: raw)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.singleValueContainer()
-        try c.encode(rawValue)
-    }
-}
-
-/// What GET /api/v1/machines/{mid}/code-intel/status answers, always with 200: whether the file viewer offers code
-/// intelligence for this computer's files, from which provider, what it answers (capabilities), the languages it
-/// knows there and the folders it reads. available false carries reason.
-public nonisolated struct ExtensionCodeIntelState: Codable, Hashable, Sendable {
-    public var available: Bool
-    public var reason: ExtensionCodeIntelUnavailableReason?
-    public var `extension`: String?
-    public var contribution: ExtensionCodeIntelligenceContributionID?
-    public var name: String?
-    public var capabilities: [ExtensionCodeIntelCapability]?
-    public var languages: [ExtensionCodeIntelLanguage]?
-    public var roots: [String]?
-
-    public init(available: Bool = false, reason: ExtensionCodeIntelUnavailableReason? = nil, `extension`: String? = nil, contribution: ExtensionCodeIntelligenceContributionID? = nil, name: String? = nil, capabilities: [ExtensionCodeIntelCapability]? = nil, languages: [ExtensionCodeIntelLanguage]? = nil, roots: [String]? = nil) {
-        self.available = available
-        self.reason = reason
-        self.extension = `extension`
-        self.contribution = contribution
-        self.name = name
-        self.capabilities = capabilities
-        self.languages = languages
-        self.roots = roots
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case available
-        case reason
-        case `extension`
-        case contribution
-        case name
-        case capabilities
-        case languages
-        case roots
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.available = (try? c.decodeIfPresent(Bool.self, forKey: .available)) ?? false
-        self.reason = try? c.decodeIfPresent(ExtensionCodeIntelUnavailableReason.self, forKey: .reason)
-        self.extension = try? c.decodeIfPresent(String.self, forKey: .`extension`)
-        self.contribution = try? c.decodeIfPresent(ExtensionCodeIntelligenceContributionID.self, forKey: .contribution)
-        self.name = try? c.decodeIfPresent(String.self, forKey: .name)
-        self.capabilities = try? c.decodeIfPresent([ExtensionCodeIntelCapability].self, forKey: .capabilities)
-        self.languages = try? c.decodeIfPresent([ExtensionCodeIntelLanguage].self, forKey: .languages)
-        self.roots = try? c.decodeIfPresent([String].self, forKey: .roots)
-    }
-}
-
-/// The body of POST /api/v1/machines/{mid}/code-intel/definition, implementation, references and hover: a place in a
-/// file, as in CodeIntelPositionParams.
-public nonisolated struct ExtensionCodeIntelQuery: Codable, Hashable, Sendable {
-    public var path: String
-    public var repo: String?
-    public var line: Int
-    public var col: Int
-    public var revision: String?
-
-    public init(path: String = "", repo: String? = nil, line: Int = 0, col: Int = 0, revision: String? = nil) {
-        self.path = path
-        self.repo = repo
-        self.line = line
-        self.col = col
-        self.revision = revision
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case path
-        case repo
-        case line
-        case col
-        case revision
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.path = (try? c.decodeIfPresent(String.self, forKey: .path)) ?? ""
-        self.repo = try? c.decodeIfPresent(String.self, forKey: .repo)
-        self.line = (try? c.decodeIfPresent(Int.self, forKey: .line)) ?? 0
-        self.col = (try? c.decodeIfPresent(Int.self, forKey: .col)) ?? 0
-        self.revision = try? c.decodeIfPresent(String.self, forKey: .revision)
-    }
-}
-
-/// The body of POST /api/v1/machines/{mid}/code-intel/symbols: a whole file, as in CodeIntelFileParams.
-public nonisolated struct ExtensionCodeIntelFileQuery: Codable, Hashable, Sendable {
-    public var path: String
-    public var repo: String?
-    public var revision: String?
-
-    public init(path: String = "", repo: String? = nil, revision: String? = nil) {
-        self.path = path
-        self.repo = repo
-        self.revision = revision
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case path
-        case repo
-        case revision
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.path = (try? c.decodeIfPresent(String.self, forKey: .path)) ?? ""
-        self.repo = try? c.decodeIfPresent(String.self, forKey: .repo)
-        self.revision = try? c.decodeIfPresent(String.self, forKey: .revision)
-    }
-}
-
-/// The code of a code-intel route's error: invalid (400), code_intel_unavailable (404: no provider is on or ready),
-/// code_intel_not_on_machine (404), code_intel_machine_offline (409), code_intel_forbidden (403: the provider does
-/// not read this path; the viewer quietly offers nothing), code_intel_not_found (404), code_intel_unsupported (422),
-/// code_intel_stale (409: revision is the file's now), code_intel_timeout (504), code_intel_failed (502).
-/// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
-public nonisolated enum ExtensionCodeIntelRouteErrorCode: Codable, Hashable, Sendable {
-    case invalid
-    case codeIntelUnavailable
-    case codeIntelNotOnMachine
-    case codeIntelMachineOffline
-    case codeIntelForbidden
-    case codeIntelNotFound
-    case codeIntelUnsupported
-    case codeIntelStale
-    case codeIntelTimeout
-    case codeIntelFailed
-    /// A value this app does not know, kept as it came.
-    case unknown(String)
-
-    public static let all: [ExtensionCodeIntelRouteErrorCode] = [.invalid, .codeIntelUnavailable, .codeIntelNotOnMachine, .codeIntelMachineOffline, .codeIntelForbidden, .codeIntelNotFound, .codeIntelUnsupported, .codeIntelStale, .codeIntelTimeout, .codeIntelFailed]
-
-    public init(rawValue: String) {
-        switch rawValue {
-        case "invalid": self = .invalid
-        case "code_intel_unavailable": self = .codeIntelUnavailable
-        case "code_intel_not_on_machine": self = .codeIntelNotOnMachine
-        case "code_intel_machine_offline": self = .codeIntelMachineOffline
-        case "code_intel_forbidden": self = .codeIntelForbidden
-        case "code_intel_not_found": self = .codeIntelNotFound
-        case "code_intel_unsupported": self = .codeIntelUnsupported
-        case "code_intel_stale": self = .codeIntelStale
-        case "code_intel_timeout": self = .codeIntelTimeout
-        case "code_intel_failed": self = .codeIntelFailed
-        default: self = .unknown(rawValue)
-        }
-    }
-
-    public var rawValue: String {
-        switch self {
-        case .invalid: "invalid"
-        case .codeIntelUnavailable: "code_intel_unavailable"
-        case .codeIntelNotOnMachine: "code_intel_not_on_machine"
-        case .codeIntelMachineOffline: "code_intel_machine_offline"
-        case .codeIntelForbidden: "code_intel_forbidden"
-        case .codeIntelNotFound: "code_intel_not_found"
-        case .codeIntelUnsupported: "code_intel_unsupported"
-        case .codeIntelStale: "code_intel_stale"
-        case .codeIntelTimeout: "code_intel_timeout"
-        case .codeIntelFailed: "code_intel_failed"
-        case .unknown(let raw): raw
-        }
-    }
-
-    public init(from decoder: Decoder) throws {
-        let raw = try decoder.singleValueContainer().decode(String.self)
-        self.init(rawValue: raw)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.singleValueContainer()
-        try c.encode(rawValue)
-    }
-}
-
-/// A code-intel route's error body: message is one line for people, code what the app acts on, revision the file's
-/// current revision with code_intel_stale.
-public nonisolated struct ExtensionCodeIntelError: Codable, Hashable, Sendable {
-    public var message: String
-    public var code: ExtensionCodeIntelRouteErrorCode
-    public var revision: String?
-
-    public init(message: String = "", code: ExtensionCodeIntelRouteErrorCode = .unknown(""), revision: String? = nil) {
-        self.message = message
-        self.code = code
-        self.revision = revision
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case message
-        case code
-        case revision
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.message = (try? c.decodeIfPresent(String.self, forKey: .message)) ?? ""
-        self.code = (try? c.decodeIfPresent(ExtensionCodeIntelRouteErrorCode.self, forKey: .code)) ?? .unknown("")
-        self.revision = try? c.decodeIfPresent(String.self, forKey: .revision)
-    }
+    public static var lossyDefault: Self { Self("") }
 }
 
 public nonisolated enum ExtensionWireSchemas {

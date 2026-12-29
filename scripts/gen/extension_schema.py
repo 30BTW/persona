@@ -29,7 +29,7 @@ from wiregen.arkts import gen_arkts  # noqa: E402,F401
 from wiregen.go import GO_HEADER, GO_PACKAGE_DOC, go_calls, gen_go, gofmt  # noqa: E402,F401
 from wiregen.kotlin import KOTLIN_KEYWORDS, KOTLIN_PACKAGE, gen_kotlin, kt_ident  # noqa: E402,F401
 from wiregen.model import (DEFAULT_HEADER, HEADER, SIDES, Call, Def, Field, SchemaError, TypeRef,  # noqa: E402,F401
-                           flat, flat_fields, for_apps, is_scalar, reserved_keys, same_type, unknown_doc)
+                           flat, flat_fields, for_apple, for_apps, is_scalar, reserved_keys, same_type, unknown_doc)
 from wiregen.names import (INITIALISMS, camel, comment, go_field, lower_camel, named, plural,  # noqa: E402,F401
                            upper_snake)
 from wiregen.rust import gen_rust  # noqa: E402,F401
@@ -49,6 +49,38 @@ GO_OUT = ROOT / "sdk/go/wire/wire_gen.go"
 TS_SDK_OUT = ROOT / "sdk/ts/src/wire.ts"
 TS_OUTS = [TS_SDK_OUT, ROOT / "web/src/lib/extension-wire.ts"]
 SWIFT_OUT = ROOT / "apple/Packages/PersonaWire/Sources/PersonaExtensionWire/ExtensionWire.swift"
+# Explicit Apple consumption roots for schema/extension/: for_apple computes the full transitive closure of definitions
+# reachable from these entrypoints, skipping Hub/Web-only RPC/manifest definitions that have zero Apple production or
+# test references (such as code_intelligence, offload, and Hub-only cloud/protocol/messaging DTOs).
+APPLE_EXTENSION_ROOTS: tuple[str, ...] = (
+    "ActionResult",
+    "AssistantHTMLActionInput",
+    "AssistantHTMLOpenResult",
+    "AssistantView",
+    "DeviceWidgets",
+    "ErrorReport",
+    "ExprOp",
+    "ExtensionNotification",
+    "Manifest",
+    "MessagingCapability",
+    "MessagingPart",
+    "MessagingSources",
+    "PersonaCard",
+    "ShortcutPlaces",
+    "ShortcutRequest",
+    "ShortcutResult",
+    "SurfaceStreamEnvelope",
+    "UIPlace",
+    "UIQueryResult",
+    "UIRequest",
+    "UIStreamClientEnvelope",
+    "UIStreamServerEnvelope",
+    "ViewAction",
+    "ViewActionInput",
+    "WidgetAnswer",
+    "WidgetPlaces",
+    "WidgetRequest",
+)
 KOTLIN_OUT = ROOT / "android/core/contracts/src/main/kotlin/persona/core/contracts/generated/ExtensionWire.kt"
 # The schemas themselves, next to the Go types: go:embed cannot reach outside the module, and wire.Validate (what the
 # hub and extensions' tests check views and handshakes with) reads them.
@@ -99,6 +131,7 @@ def stored_web_bundle_schema() -> str:
 
 def outputs(defs: dict[str, Def]) -> dict[Path, str]:
     apps = for_apps(defs)
+    apple_apps = for_apple(apps, APPLE_EXTENSION_ROOTS)
     # The calls are what a program and the hub say to each other: the SDKs' only.
     calls = load_calls(defs)
     ts, ts_apps = gen_ts(defs, calls), gen_ts(apps)
@@ -116,7 +149,7 @@ def outputs(defs: dict[str, Def]) -> dict[Path, str]:
     kotlin_limits = "\nobject WebBundleLimits {\n" + "".join(
         f"    const val {key.upper()} = {value}\n" for key, value in limits) + "}\n"
     out = {GO_OUT: gofmt(gen_go(defs, calls) + go_limits),
-           SWIFT_OUT: gen_swift(apps, imports=["PersonaWire"]) + swift_schemas + swift_limits,
+           SWIFT_OUT: gen_swift(apple_apps, imports=["PersonaWire"], compact_decoders=True) + swift_schemas + swift_limits,
            KOTLIN_OUT: gen_kotlin(apps) + kotlin_limits}
     for p in TS_OUTS:
         out[p] = (ts if p == TS_SDK_OUT else ts_apps) + ts_limits

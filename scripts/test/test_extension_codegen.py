@@ -228,6 +228,48 @@ class ExtensionCodegenTests(unittest.TestCase):
         self.assertIn("public func hash(into hasher: inout Hasher) {", swift)
         self.assertIn("private static func hashText(_ value: Self, into hasher: inout Hasher) {", swift)
 
+    def test_for_apple_prunes_unreferenced_definitions_and_keeps_transitive_dependencies(self):
+        apps = GEN.for_apps(GEN.load())
+        apple_apps = GEN.for_apple(apps, GEN.APPLE_EXTENSION_ROOTS)
+        # Every root is retained, transitive dependencies like View/Component stay intact, and Hub/Web-only schemas are dropped.
+        for kept in ("View", "Component", "Manifest", "SurfaceStreamEnvelope", "MessagingPart"):
+            self.assertIn(kept, apple_apps)
+        for pruned in ("CodeIntelMachineID", "OffloadState", "OffloadItemKind"):
+            self.assertIn(pruned, apps)
+            self.assertNotIn(pruned, apple_apps)
+        self.assertLess(len(apple_apps), len(apps))
+        with self.assertRaises(GEN.SchemaError):
+            GEN.for_apple(apps, ("DoesNotExist",))
+
+    def test_swift_compact_decoders_use_property_wrappers_and_preserve_strict_stream_decoders(self):
+        definitions = self.definitions({
+            "Child": {"type": "object", "properties": {"label": {"type": "string"}}, "required": ["label"]},
+            "Card": {"type": "object", "properties": {
+                "title": {"type": "string"},
+                "subtitle": {"type": "string"},
+                "count": {"type": "integer"},
+                "active": {"type": "boolean"},
+                "child": {"$ref": "#/$defs/Child"},
+                "snake_key": {"type": "string"},
+            }, "required": ["title", "count", "active", "child"]},
+            "StrictEnvelope": {"type": "object", "properties": {"op": {"const": "ping"}, "seq": {"type": "integer"}},
+                               "required": ["op", "seq"], "x-preserve-required": True},
+        })
+        swift = GEN.gen_swift(definitions, imports=["PersonaWire"], compact_decoders=True)
+        self.assertIn("import PersonaWire", swift)
+        self.assertIn("public struct ExtensionChild: Codable, Hashable, Sendable, LossyDefaultValue {", swift)
+        self.assertIn("public static var lossyDefault: Self { Self() }", swift)
+        self.assertIn("@DefaultEmpty public var title: String", swift)
+        self.assertIn("@LossyOptional public var subtitle: String?", swift)
+        self.assertIn("@LossyDefault public var count: Int", swift)
+        self.assertIn("@DefaultFalse public var active: Bool", swift)
+        self.assertIn("@LossyDefault public var child: ExtensionChild", swift)
+        self.assertIn("self._title = DefaultEmpty(wrappedValue: title)", swift)
+        self.assertIn('case snakeKey = "snake_key"', swift)
+        # Compact legacy structs omit manual init(from:); preserve_required stream envelopes keep strict decoding.
+        self.assertEqual(swift.count("public init(from decoder: Decoder) throws {"), 1)
+        self.assertIn("self.seq = try c.decode(Int.self, forKey: .seq)", swift)
+
 
 if __name__ == "__main__":
     unittest.main()

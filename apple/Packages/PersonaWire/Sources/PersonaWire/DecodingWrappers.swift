@@ -124,6 +124,62 @@ extension DefaultEmpty: Encodable where Value: Encodable {
     }
 }
 
+// MARK: - LossyDefault
+
+/// A type that supplies a fallback default value for `@LossyDefault`.
+public protocol LossyDefaultValue {
+    static var lossyDefault: Self { get }
+}
+
+extension Int: LossyDefaultValue {
+    public nonisolated static var lossyDefault: Int { 0 }
+}
+
+extension Int64: LossyDefaultValue {
+    public nonisolated static var lossyDefault: Int64 { 0 }
+}
+
+extension Double: LossyDefaultValue {
+    public nonisolated static var lossyDefault: Double { 0 }
+}
+
+extension JSONValue: LossyDefaultValue {
+    public nonisolated static var lossyDefault: JSONValue { .null }
+}
+
+/// Decodes a value conforming to `LossyDefaultValue` tolerantly, falling back to `lossyDefault`
+/// when the key is missing, `null`, or malformed.
+@propertyWrapper
+public nonisolated struct LossyDefault<Value: LossyDefaultValue> {
+    public var wrappedValue: Value
+
+    public init(wrappedValue: Value = Value.lossyDefault) {
+        self.wrappedValue = wrappedValue
+    }
+}
+
+extension LossyDefault: Equatable where Value: Equatable {}
+extension LossyDefault: Hashable where Value: Hashable {}
+extension LossyDefault: Sendable where Value: Sendable {}
+
+extension LossyDefault: Decodable where Value: Decodable {
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if container.decodeNil() {
+            wrappedValue = .lossyDefault
+        } else {
+            wrappedValue = (try? container.decode(Value.self)) ?? .lossyDefault
+        }
+    }
+}
+
+extension LossyDefault: Encodable where Value: Encodable {
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(wrappedValue)
+    }
+}
+
 // MARK: - NonEmptyString
 
 /// Decodes an optional `String` tolerantly, trimming surrounding whitespace/newlines and normalizing
@@ -234,6 +290,27 @@ public extension KeyedDecodingContainer {
         _ type: DefaultEmpty<Value>.Type,
         forKey key: Key
     ) throws -> DefaultEmpty<Value>? {
+        guard contains(key) else { return nil }
+        return try decode(type, forKey: key)
+    }
+
+    // MARK: LossyDefault
+
+    nonisolated func decode<Value: LossyDefaultValue & Decodable>(
+        _ type: LossyDefault<Value>.Type,
+        forKey key: Key
+    ) throws -> LossyDefault<Value> {
+        guard contains(key) else { return LossyDefault(wrappedValue: .lossyDefault) }
+        if (try? decodeNil(forKey: key)) == true {
+            return LossyDefault(wrappedValue: .lossyDefault)
+        }
+        return LossyDefault(wrappedValue: (try? decode(Value.self, forKey: key)) ?? .lossyDefault)
+    }
+
+    nonisolated func decodeIfPresent<Value: LossyDefaultValue & Decodable>(
+        _ type: LossyDefault<Value>.Type,
+        forKey key: Key
+    ) throws -> LossyDefault<Value>? {
         guard contains(key) else { return nil }
         return try decode(type, forKey: key)
     }

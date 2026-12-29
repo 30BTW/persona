@@ -27,8 +27,12 @@ def swift_case(value: str) -> str:
 
 
 def gen_swift(defs: dict[str, Def], header: list[str] | None = None, prefix: str = "Extension", *,
-              defects: str = "ExtensionWire", imports: list[str] | None = None) -> str:
-    """defects names the enum whose unknownEnum hook closed enums with x-unknown "count" call (<defects>Defects)."""
+              defects: str = "ExtensionWire", imports: list[str] | None = None,
+              compact_decoders: bool = False) -> str:
+    """defects names the enum whose unknownEnum hook closed enums with x-unknown "count" call (<defects>Defects).
+    When compact_decoders is True, legacy-permissive structs use PersonaWire's @LossyOptional/@DefaultEmpty/
+    @DefaultFalse/@LossyDefault property wrappers so Swift synthesizes init(from:) and encode(to:) instead of emitting
+    hundreds of repetitive manual decoders."""
     extra_imports = [f"import {mod}" for mod in (imports or [])]
     out = [*(header or DEFAULT_HEADER), "", "import Foundation", *extra_imports, ""]
     helper = (prefix or "Generated") + "WireJSON"
@@ -104,15 +108,54 @@ def gen_swift(defs: dict[str, Def], header: list[str] | None = None, prefix: str
     def sfield_type(f: Field) -> TypeRef:
         return legacy_type_ref(f.legacy_type) if f.legacy_type else f.type
 
+    def is_compact_legacy_struct(d: Def) -> bool:
+        return (compact_decoders and d.kind == "struct" and bool(d.fields)
+                and not d.extra and not d.strict and not d.preserve_required
+                and not any(f.required and f.nullable for f in d.fields))
+
+    def field_wrapper(f: Field) -> str:
+        """Property wrapper name for a field in a compact legacy-permissive struct."""
+        if not f.required:
+            return "LossyOptional"
+        ft = sfield_type(f)
+        k = ft.kind
+        if k in ("string", "time", "array", "map"):
+            return "DefaultEmpty"
+        if k == "bool":
+            return "DefaultFalse"
+        if k == "ref" and defs[ft.ref].kind == "enum" and not defs[ft.ref].closed:
+            return "DefaultEmpty"
+        return "LossyDefault"
+
+    lossy_default_targets: set[str] = set()
+    if compact_decoders:
+        for d in defs.values():
+            if not is_compact_legacy_struct(d):
+                continue
+            for f in d.fields:
+                if f.required:
+                    ft = sfield_type(f)
+                    if ft.kind == "ref":
+                        target = defs[ft.ref]
+                        if target.kind not in ("any", "opaque") and not (target.kind == "enum" and not target.closed):
+                            lossy_default_targets.add(ft.ref)
+
     def struct(d: Def) -> list[str]:
         name = swift_name(d.name)
+        compact = is_compact_legacy_struct(d)
+        needs_lossy_default = d.name in lossy_default_targets
+        conformances = "Codable, Hashable, Sendable" + (", LossyDefaultValue" if needs_lossy_default else "")
         lines = comment("/// ", d.doc)
-        lines.append(f"public nonisolated struct {name}: Codable, Hashable, Sendable {{")
+        # Swift 6 rejects `nonisolated` on structs with @propertyWrapper backing storage; SwiftPM wire targets already
+        # compile with default nonisolated actor isolation, so compact structs omit the redundant modifier.
+        modifier = "public" if compact else "public nonisolated"
+        lines.append(f"{modifier} struct {name}: {conformances} {{")
         for f in d.fields:
             ft = sfield_type(f)
             lines += comment("    /// ", f.doc)
             typ = stype(ft) + ("" if f.required and not f.nullable else "?")
-            lines.append(f"    public var {swift_ident(lower_camel(f.name))}: {typ}")
+            prefix_attr = f"@{field_wrapper(f)} " if compact else ""
+            lines.append(f"    {prefix_attr}public var {swift_ident(lower_camel(f.name))}: {typ}")
         if name == "ExtensionView":
             lines += ["    /// Client-local bindings participate in view equality and stay off the wire.",
                       "    public var v14Bindings: ExtensionV14BindingMap = .empty"]
@@ -128,69 +171,77 @@ def gen_swift(defs: dict[str, Def], header: list[str] | None = None, prefix: str
             lines.append(f"    public init({params}) {{")
             for f in d.fields:
                 n = lower_camel(f.name)
-                lines.append(f"        self.{n} = {swift_ident(n)}")
+                if compact:
+                    lines.append(f"        self._{n} = {field_wrapper(f)}(wrappedValue: {swift_ident(n)})")
+                else:
+                    lines.append(f"        self.{n} = {swift_ident(n)}")
             if d.extra:
                 lines.append("        self.additionalProperties = additionalProperties")
-            lines += ["    }", "", "    enum CodingKeys: String, CodingKey {"]
-            for f in d.fields:
-                n = lower_camel(f.name)
-                lines.append(f"        case {swift_ident(n)}" + (f' = "{f.name}"' if n != f.name else ""))
-            lines += ["    }", "", "    public init(from decoder: Decoder) throws {"]
-            if d.extra:
-                lines.append("        let raw = try decoder.singleValueContainer().decode([String: JSONValue].self)")
-            else:
-                lines.append("        let c = try decoder.container(keyedBy: CodingKeys.self)")
-            for f in d.fields:
-                ft = sfield_type(f)
-                n = lower_camel(f.name)
-                key = swift_ident(n)
-                if d.extra:
-                    value = f"{helper}.decode({stype(ft)}.self, from: raw[{json.dumps(f.name)}])"
-                    lines.append(f"        self.{n} = {value}" + (f" ?? {zero(ft)}" if f.required and not f.nullable else ""))
-                elif f.required and f.nullable:
-                    lines.append(f"        self.{n} = try c.decode({stype(ft)}?.self, forKey: .{key})")
-                elif d.strict:
-                    # x-decode "strict": a missing required field or a mistyped one throws; a closed enum's unknown
-                    # value still decodes, to .unknown.
-                    method = "decode" if f.required else "decodeIfPresent"
-                    lines.append(f"        self.{n} = try c.{method}({stype(ft)}.self, forKey: .{key})")
-                elif d.preserve_required:
-                    # New stream envelopes cannot normalize malformed fields into valid operations. Required JSON
-                    # values decode null explicitly; optional typed fields reject a present null or wrong type.
-                    decode = f"try c.decode({stype(ft)}.self, forKey: .{key})"
-                    lines.append(f"        self.{n} = {decode}" if f.required
-                                 else f"        self.{n} = c.contains(.{key}) ? {decode} : nil")
-                elif f.required:
-                    lines.append(f"        self.{n} = (try? c.decodeIfPresent({stype(ft)}.self, forKey: .{key})) "
-                                 f"?? {zero(ft)}")
-                else:
-                    lines.append(f"        self.{n} = try? c.decodeIfPresent({stype(ft)}.self, forKey: .{key})")
-            if d.extra:
-                keys = ", ".join(json.dumps(k) for k in reserved_keys(defs, d))
-                lines += [f"        let known: Set<String> = [{keys}]",
-                          "        additionalProperties = raw.filter { !known.contains($0.key) }"]
             lines.append("    }")
-            if d.extra:
-                lines += ["", "    public func encode(to encoder: Encoder) throws {",
-                          f"        let known: Set<String> = [{keys}]",
-                          "        var fields = additionalProperties.filter { !known.contains($0.key) }"]
+            needs_coding_keys = (not compact) or name == "ExtensionView" or any(lower_camel(f.name) != f.name for f in d.fields)
+            if needs_coding_keys:
+                lines += ["", "    enum CodingKeys: String, CodingKey {"]
                 for f in d.fields:
-                    n = swift_ident(lower_camel(f.name))
-                    key = json.dumps(f.name)
-                    if f.required:
-                        lines.append(f"        fields[{key}] = try {helper}.encode({n})")
-                    else:
-                        lines.append(f"        if let value = {n} {{ fields[{key}] = try {helper}.encode(value) }}")
-                lines += ["        var container = encoder.singleValueContainer()",
-                          "        try container.encode(fields)", "    }"]
-            elif any(f.required and f.nullable for f in d.fields):
-                lines += ["", "    public func encode(to encoder: Encoder) throws {",
-                          "        var c = encoder.container(keyedBy: CodingKeys.self)"]
-                for f in d.fields:
-                    key = swift_ident(lower_camel(f.name))
-                    method = "encode" if f.required else "encodeIfPresent"
-                    lines.append(f"        try c.{method}(self.{key}, forKey: .{key})")
+                    n = lower_camel(f.name)
+                    lines.append(f"        case {swift_ident(n)}" + (f' = "{f.name}"' if n != f.name else ""))
                 lines.append("    }")
+            if not compact:
+                lines += ["", "    public init(from decoder: Decoder) throws {"]
+                if d.extra:
+                    lines.append("        let raw = try decoder.singleValueContainer().decode([String: JSONValue].self)")
+                else:
+                    lines.append("        let c = try decoder.container(keyedBy: CodingKeys.self)")
+                for f in d.fields:
+                    ft = sfield_type(f)
+                    n = lower_camel(f.name)
+                    key = swift_ident(n)
+                    if d.extra:
+                        value = f"{helper}.decode({stype(ft)}.self, from: raw[{json.dumps(f.name)}])"
+                        lines.append(f"        self.{n} = {value}" + (f" ?? {zero(ft)}" if f.required and not f.nullable else ""))
+                    elif f.required and f.nullable:
+                        lines.append(f"        self.{n} = try c.decode({stype(ft)}?.self, forKey: .{key})")
+                    elif d.strict:
+                        # x-decode "strict": a missing required field or a mistyped one throws; a closed enum's unknown
+                        # value still decodes, to .unknown.
+                        method = "decode" if f.required else "decodeIfPresent"
+                        lines.append(f"        self.{n} = try c.{method}({stype(ft)}.self, forKey: .{key})")
+                    elif d.preserve_required:
+                        # New stream envelopes cannot normalize malformed fields into valid operations. Required JSON
+                        # values decode null explicitly; optional typed fields reject a present null or wrong type.
+                        decode = f"try c.decode({stype(ft)}.self, forKey: .{key})"
+                        lines.append(f"        self.{n} = {decode}" if f.required
+                                     else f"        self.{n} = c.contains(.{key}) ? {decode} : nil")
+                    elif f.required:
+                        lines.append(f"        self.{n} = (try? c.decodeIfPresent({stype(ft)}.self, forKey: .{key})) "
+                                     f"?? {zero(ft)}")
+                    else:
+                        lines.append(f"        self.{n} = try? c.decodeIfPresent({stype(ft)}.self, forKey: .{key})")
+                if d.extra:
+                    keys = ", ".join(json.dumps(k) for k in reserved_keys(defs, d))
+                    lines += [f"        let known: Set<String> = [{keys}]",
+                              "        additionalProperties = raw.filter { !known.contains($0.key) }"]
+                lines.append("    }")
+                if d.extra:
+                    lines += ["", "    public func encode(to encoder: Encoder) throws {",
+                              f"        let known: Set<String> = [{keys}]",
+                              "        var fields = additionalProperties.filter { !known.contains($0.key) }"]
+                    for f in d.fields:
+                        n = swift_ident(lower_camel(f.name))
+                        key = json.dumps(f.name)
+                        if f.required:
+                            lines.append(f"        fields[{key}] = try {helper}.encode({n})")
+                        else:
+                            lines.append(f"        if let value = {n} {{ fields[{key}] = try {helper}.encode(value) }}")
+                    lines += ["        var container = encoder.singleValueContainer()",
+                              "        try container.encode(fields)", "    }"]
+                elif any(f.required and f.nullable for f in d.fields):
+                    lines += ["", "    public func encode(to encoder: Encoder) throws {",
+                              "        var c = encoder.container(keyedBy: CodingKeys.self)"]
+                    for f in d.fields:
+                        key = swift_ident(lower_camel(f.name))
+                        method = "encode" if f.required else "encodeIfPresent"
+                        lines.append(f"        try c.{method}(self.{key}, forKey: .{key})")
+                    lines.append("    }")
         elif d.extra:
             lines += ["", "    public init(additionalProperties: [String: JSONValue] = [:]) {",
                       "        self.additionalProperties = additionalProperties", "    }", "",
@@ -202,6 +253,8 @@ def gen_swift(defs: dict[str, Def], header: list[str] | None = None, prefix: str
         else:
             lines += ["    public init() {}", "", "    public init(from decoder: Decoder) throws {}", "",
                       "    public func encode(to encoder: Encoder) throws {}"]
+        if needs_lossy_default:
+            lines += ["", "    public static var lossyDefault: Self { Self() }"]
         if d.keyed:
             lines += keyed_subscript(d)
         lines += ["}", ""]
@@ -224,9 +277,11 @@ def gen_swift(defs: dict[str, Def], header: list[str] | None = None, prefix: str
     def closed_enum(d: Def) -> list[str]:
         name = swift_name(d.name)
         cases = [(v, swift_case(v)) for v in d.values]
+        needs_lossy_default = d.name in lossy_default_targets
+        conformances = "Codable, Hashable, Sendable" + (", LossyDefaultValue" if needs_lossy_default else "")
         lines = comment("/// ", d.doc or f"{d.name}: a closed set of values.")
         lines += ["/// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.",
-                  f"public nonisolated enum {name}: Codable, Hashable, Sendable {{"]
+                  f"public nonisolated enum {name}: {conformances} {{"]
         lines += [f"    case {swift_ident(c)}" for _, c in cases]
         lines += ["    /// A value this app does not know, kept as it came.", "    case unknown(String)", "",
                   f"    public static let all: [{name}] = [{', '.join('.' + swift_ident(c) for _, c in cases)}]", "",
@@ -242,14 +297,20 @@ def gen_swift(defs: dict[str, Def], header: list[str] | None = None, prefix: str
         if d.count_unknown:
             lines += [f"        if case .unknown = self {{ {hook}.unknownEnum?({json.dumps(d.name)}, raw) }}"]
         lines += ["    }", "", "    public func encode(to encoder: Encoder) throws {",
-                  "        var c = encoder.singleValueContainer()", "        try c.encode(rawValue)", "    }", "}", ""]
+                  "        var c = encoder.singleValueContainer()", "        try c.encode(rawValue)", "    }"]
+        if needs_lossy_default:
+            lines += ["", '    public static var lossyDefault: Self { .unknown("") }']
+        lines += ["}", ""]
         return lines
 
     def id_type(d: Def) -> list[str]:
         name = swift_name(d.name)
+        needs_lossy_default = d.name in lossy_default_targets
+        conformances = ("RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible"
+                        + (", LossyDefaultValue" if needs_lossy_default else ""))
         lines = comment("/// ", d.doc or f"{d.name}: {'a label (free text, not a closed set)' if d.kind == 'text' else 'an ID'}.")
         lines += ["/// It encodes as the bare string.",
-                  f"public nonisolated struct {name}: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {{",
+                  f"public nonisolated struct {name}: {conformances} {{",
                   "    public let rawValue: String", "",
                   "    public init(rawValue: String) {", "        self.rawValue = rawValue", "    }", "",
                   "    public init(_ rawValue: String) {", "        self.rawValue = rawValue", "    }", "",
@@ -257,7 +318,10 @@ def gen_swift(defs: dict[str, Def], header: list[str] | None = None, prefix: str
                   "    public init(from decoder: Decoder) throws {",
                   "        rawValue = try decoder.singleValueContainer().decode(String.self)", "    }", "",
                   "    public func encode(to encoder: Encoder) throws {",
-                  "        var c = encoder.singleValueContainer()", "        try c.encode(rawValue)", "    }", "}", ""]
+                  "        var c = encoder.singleValueContainer()", "        try c.encode(rawValue)", "    }"]
+        if needs_lossy_default:
+            lines += ["", '    public static var lossyDefault: Self { Self("") }']
+        lines += ["}", ""]
         return lines
 
     for d in defs.values():

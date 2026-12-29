@@ -289,4 +289,47 @@ struct DecodingWrappersTests {
         let blankNote = NonEmptyString(wrappedValue: "   ")
         #expect(try JSON.decoder.decode(NonEmptyString.self, from: JSON.encoder.encode(blankNote)).wrappedValue == nil)
     }
+
+    @Test("LossyDefault falls back to lossyDefault on missing, null, or malformed values and round-trips")
+    func lossyDefaultFallbackAndRoundTrip() throws {
+        struct Nested: Codable, Equatable, Hashable, Sendable, LossyDefaultValue {
+            @DefaultEmpty var name: String = ""
+            static var lossyDefault: Nested { Nested() }
+        }
+        struct Holder: Codable, Equatable, Hashable, Sendable {
+            @LossyDefault var count: Int
+            @LossyDefault var bytes: Int64
+            @LossyDefault var ratio: Double
+            @LossyDefault var raw: JSONValue
+            @LossyDefault var nested: Nested
+
+            init(count: Int = 0, bytes: Int64 = 0, ratio: Double = 0, raw: JSONValue = .null, nested: Nested = Nested()) {
+                self._count = LossyDefault(wrappedValue: count)
+                self._bytes = LossyDefault(wrappedValue: bytes)
+                self._ratio = LossyDefault(wrappedValue: ratio)
+                self._raw = LossyDefault(wrappedValue: raw)
+                self._nested = LossyDefault(wrappedValue: nested)
+            }
+        }
+
+        let fromEmpty = try JSON.decoder.decode(Holder.self, from: Data("{}".utf8))
+        #expect(fromEmpty == Holder())
+
+        let fromNulls = try JSON.decoder.decode(
+            Holder.self,
+            from: Data(#"{"count":null,"bytes":null,"ratio":null,"raw":null,"nested":null}"#.utf8)
+        )
+        #expect(fromNulls == Holder())
+
+        let fromBadTypes = try JSON.decoder.decode(
+            Holder.self,
+            from: Data(#"{"count":"bad","bytes":[],"ratio":{},"raw":null,"nested":42}"#.utf8)
+        )
+        #expect(fromBadTypes == Holder())
+
+        let populated = Holder(count: 7, bytes: 99_999, ratio: 0.75, raw: .string("ok"), nested: Nested(name: "x"))
+        let encoded = try JSON.encoder.encode(populated)
+        let roundTripped = try JSON.decoder.decode(Holder.self, from: encoded)
+        #expect(roundTripped == populated)
+    }
 }
