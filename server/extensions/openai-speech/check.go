@@ -434,11 +434,11 @@ func (pl *Plugin) checkSettings(ctx context.Context, f settingsForm, key string,
 		pl.initMu.Lock()
 		sameGen := pl.gen == gen
 		current := pl.board.currentPrint()
-		// A result for the active generation always applies. A successful check
-		// may stage the proposed generation on disk, but only while no newer
-		// initialization happened during the probe; a failed check for a
-		// proposed (not active) generation is not recorded.
-		if print == current || (sameGen && why == "") {
+		// Only a check started in the active generation may update memory or
+		// stage a proposed generation on disk: a result for the active
+		// fingerprint always applies within that generation, while a failed
+		// check for a different proposed fingerprint is not recorded.
+		if sameGen && (print == current || why == "") {
 			curASR, curTTS := pl.board.get()
 			if r.asrTried {
 				pl.board.record(print, serviceASR, r.asrErr, r.asrLat, sourceTest)
@@ -574,6 +574,7 @@ func (pl *Plugin) stateRow(l string, key, service string, st *serviceState, conf
 func (pl *Plugin) statusAction(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult, error) {
 	pl.initMu.Lock()
 	cfg := pl.snapshot()
+	gen := cfg.gen
 	l := language(r.Locale, cfg.lang)
 	print := fingerprint(cfg.key, cfg.form)
 	sttEndpoint, sttErr := cfg.form.sttEndpoint()
@@ -603,19 +604,23 @@ func (pl *Plugin) statusAction(ctx context.Context, r *ext.UIRequest) (*wire.Act
 	defer cancel()
 	res := probe(pctx, cfg.client, cfg.key, cfg.form, sttEndpoint != "" || sttErr != nil, cfg.form.readAnswers() && (ttsEndpoint != "" || ttsErr != nil))
 	if err := ctx.Err(); err != nil {
-		pl.board.mu.Lock()
-		if pl.board.last.Equal(now) {
-			pl.board.last = prevLast
+		pl.initMu.Lock()
+		if pl.snapshot().gen == gen {
+			pl.board.mu.Lock()
+			if pl.board.last.Equal(now) {
+				pl.board.last = prevLast
+			}
+			pl.board.mu.Unlock()
 		}
-		pl.board.mu.Unlock()
+		pl.initMu.Unlock()
 		return nil, err
 	}
 	n := pl.tests.Add(1)
 	if res.asrTried {
-		pl.recordIfCurrent(print, serviceASR, res.asrErr, res.asrLat, sourceTest)
+		pl.recordIfCurrent(gen, print, serviceASR, res.asrErr, res.asrLat, sourceTest)
 	}
 	if res.ttsTried {
-		pl.recordIfCurrent(print, serviceTTS, res.ttsErr, res.ttsLat, sourceTest)
+		pl.recordIfCurrent(gen, print, serviceTTS, res.ttsErr, res.ttsLat, sourceTest)
 	}
 	pl.logf("test %d: recognition %s, synthesis %s", n,
 		map[bool]string{true: outcomeOf(res.asrErr, res.asrLat), false: "not tried"}[res.asrTried],

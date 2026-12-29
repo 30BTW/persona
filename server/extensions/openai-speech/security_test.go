@@ -710,6 +710,16 @@ func TestRedactSecretsHeaderParenAndQueryLeaks(t *testing.T) {
 		{"query token inside paren", "proxy(https://api.example/v1/audio/speech?token=secret123)", "proxy(https://api.example/v1/audio/speech?token=[REDACTED])"},
 		{"basic prefix is ordinary word", "basically ok", "basically ok"},
 		{"basic underscore is not scheme", "basic_auth=1", "basic_auth=1"},
+		{"password containing at and paren", "Post \"https://user:p@ss)word@proxy.example:8080/v1/audio/speech\"", "Post \"https://[REDACTED]@proxy.example:8080/v1/audio/speech\""},
+		{"password containing at and bracket", "Post \"https://user:p@ss]word@proxy.example:8080/v1/audio/speech\"", "Post \"https://[REDACTED]@proxy.example:8080/v1/audio/speech\""},
+		{"json escaped ampersand api_key", `{"url":"https://api.example/v1/audio/speech?model=tts-1\u0026api_key=secret123\u0026voice=alloy"}`, `{"url":"https://api.example/v1/audio/speech?model=tts-1\u0026api_key=[REDACTED]\u0026voice=alloy"}`},
+		{"json escaped ampersand key", `{"url":"https://api.example/v1/audio/speech?model=tts-1\u0026key=secret123"}`, `{"url":"https://api.example/v1/audio/speech?model=tts-1\u0026key=[REDACTED]"}`},
+		{"html escaped ampersand key", "https://api.example/v1/audio/speech?model=tts-1&amp;key=secret123&amp;voice=alloy", "https://api.example/v1/audio/speech?model=tts-1&amp;key=[REDACTED]&amp;voice=alloy"},
+		{"html escaped uppercase ampersand token", "https://api.example/v1/audio/speech?model=tts-1&AMP;token=secret123", "https://api.example/v1/audio/speech?model=tts-1&AMP;token=[REDACTED]"},
+		{"authorization equals assignment", "authorization=mysecret123", "authorization=[REDACTED]"},
+		{"proxy-authorization equals assignment", "Proxy-Authorization=myproxytoken", "Proxy-Authorization=[REDACTED]"},
+		{"authorization equals bearer", "Authorization=Bearer mysecret123", "Authorization=Bearer [REDACTED]"},
+		{"query authorization param", "https://api.example/v1/audio/speech?authorization=mysecret123&model=tts-1", "https://api.example/v1/audio/speech?authorization=[REDACTED]&model=tts-1"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -740,6 +750,76 @@ func TestScrubErrorPreservesChainWhenRedacted(t *testing.T) {
 	var f *failure
 	if !errors.As(err, &f) || f.kind != failNetwork {
 		t.Fatalf("errors.As lost *failure: %v", err)
+	}
+}
+
+func TestUpstreamErrorTruncationDoesNotLeakCredentials(t *testing.T) {
+	const (
+		customKey = "local-opaque-key-9876543210abcdef"
+		skKey     = "sk-1234567890abcdef"
+		proxyPass = "supersecretpassword99"
+	)
+	pad := strings.Repeat("x", 185)
+
+	cases := []struct {
+		name   string
+		key    string
+		body   string
+		leaked string
+	}{
+		{
+			name:   "custom key straddling 200-rune cut",
+			key:    customKey,
+			body:   `{"error":{"message":"` + pad + ` ` + customKey + `"}}`,
+			leaked: "local-opaque",
+		},
+		{
+			name:   "sk key straddling 200-rune cut",
+			key:    skKey,
+			body:   `{"error":{"message":"` + strings.Repeat("x", 193) + ` ` + skKey + `"}}`,
+			leaked: "sk-123",
+		},
+		{
+			name:   "url userinfo straddling 200-rune cut",
+			key:    "",
+			body:   `{"error":{"message":"` + strings.Repeat("x", 175) + ` https://user:` + proxyPass + `@proxy.example/v1"}}`,
+			leaked: "supersec",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run("stt/"+tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer srv.Close()
+
+			_, err := transcribeWAV(t.Context(), srv.Client(), srv.URL+"/v1/audio/transcriptions",
+				tc.key, "whisper-1", "", "", make([]byte, bytesPerSec/2), 0)
+			if err == nil {
+				t.Fatal("expected error")
+			}
+			if strings.Contains(err.Error(), tc.leaked) {
+				t.Fatalf("STT error leaked truncated credential %q: %v", tc.leaked, err)
+			}
+		})
+		t.Run("tts/"+tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer srv.Close()
+
+			err := synthesize(t.Context(), srv.Client(), srv.URL+"/v1/audio/speech",
+				tc.key, "tts-1", "alloy", "Hi", nil, 24000, func(int, []byte) error { return nil })
+			if err == nil {
+				t.Fatal("expected error")
+			}
+			if strings.Contains(err.Error(), tc.leaked) {
+				t.Fatalf("TTS error leaked truncated credential %q: %v", tc.leaked, err)
+			}
+		})
 	}
 }
 

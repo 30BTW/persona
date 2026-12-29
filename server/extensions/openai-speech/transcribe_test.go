@@ -16,6 +16,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/wire"
 )
 
@@ -692,5 +693,125 @@ func TestLiveTransientNoiseBlipDiscardedWithoutSTTUpload(t *testing.T) {
 	}
 	if sentences[0].Start == nil || *sentences[0].Start < 5.7 || *sentences[0].Start > 6.0 {
 		t.Fatalf("sentence start = %v, want ~5.86s (with 0.2s pre-roll)", sentences[0].Start)
+	}
+}
+
+func TestProgramInitCancelAbortsActiveTranscriptionAndSpeak(t *testing.T) {
+	origDelays := retryDelays
+	retryDelays = []time.Duration{0, 0, 0}
+	t.Cleanup(func() { retryDelays = origDelays })
+
+	sttEntered := make(chan struct{})
+	sttCanceled := make(chan struct{})
+	ttsEntered := make(chan struct{})
+	ttsCanceled := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		if strings.HasSuffix(r.URL.Path, "/audio/transcriptions") {
+			close(sttEntered)
+			select {
+			case <-r.Context().Done():
+				close(sttCanceled)
+			case <-release:
+			}
+			return
+		}
+		close(ttsEntered)
+		select {
+		case <-r.Context().Done():
+			close(ttsCanceled)
+		case <-release:
+		}
+	}))
+	defer func() {
+		unblock()
+		upstream.Close()
+	}()
+
+	lifeCtx, lifeCancel := context.WithCancel(t.Context())
+	defer lifeCancel()
+
+	prog := Program()
+	dataDir := t.TempDir()
+	rawCfg, _ := json.Marshal(settingsForm{
+		STTURL:   upstream.URL + "/v1",
+		TTSURL:   upstream.URL + "/v1/audio/speech",
+		Advanced: advancedSettings{LiveWindowS: 3},
+	})
+	if _, err := prog.Init(lifeCtx, &ext.Init{InitializeParams: wire.InitializeParams{
+		Extension: &wire.ExtensionInfo{ID: ExtensionID, DataDir: dataDir},
+		Config:    rawCfg,
+	}}, nil); err != nil {
+		t.Fatalf("Init failed: %v", err)
+	}
+
+	wsDone := make(chan struct{})
+	speakDone := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/ws") {
+			defer close(wsDone)
+		} else if strings.HasSuffix(r.URL.Path, "/speak") {
+			defer close(speakDone)
+		}
+		prog.HTTP.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+
+	// Start active transcription WebSocket session.
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/transcription/openai/ws"
+	dialCtx, dialCancel := context.WithTimeout(t.Context(), 5*time.Second)
+	conn, _, err := websocket.Dial(dialCtx, wsURL, nil)
+	dialCancel()
+	if err != nil {
+		t.Fatalf("dial ws: %v", err)
+	}
+	defer conn.CloseNow()
+	sendFrame(t, conn, wire.TranscriptionFrame{Type: wire.TFStart, Mode: wire.TranscriptionLive})
+	if f := readFrame(t, conn); f.Type != wire.TFReady {
+		t.Fatalf("expected ready, got %+v", f)
+	}
+	sendAudio(t, conn, makeTonePCM(3200*time.Millisecond, 2500))
+
+	// Start active speak request.
+	speakClientDone := make(chan struct{})
+	go func() {
+		defer close(speakClientDone)
+		resp, err := srv.Client().Post(srv.URL+"/speech/openai/speak", "application/json", strings.NewReader(`{"text":"hello"}`))
+		if err == nil {
+			_, _ = io.Copy(io.Discard, resp.Body)
+			_ = resp.Body.Close()
+		}
+	}()
+
+	awaitSpeechTest(t, sttEntered, "STT request to start")
+	awaitSpeechTest(t, ttsEntered, "TTS request to start")
+
+	// Cancel the extension's Init lifecycle context (simulating shutdown).
+	lifeCancel()
+
+	for _, wait := range []struct {
+		name string
+		ch   <-chan struct{}
+	}{
+		{"upstream STT cancel", sttCanceled},
+		{"upstream TTS cancel", ttsCanceled},
+		{"WS handler exit", wsDone},
+		{"speak handler exit", speakDone},
+		{"speak client exit", speakClientDone},
+	} {
+		awaitSpeechTest(t, wait.ch, wait.name)
+	}
+
+	// Shutdown cancellation must not persist false ASR or TTS failures to status.json.
+	var reloaded board
+	fp := fingerprint("", settingsForm{STTURL: upstream.URL + "/v1", TTSURL: upstream.URL + "/v1/audio/speech"})
+	reloaded.load(dataDir, fp)
+	asr, tts := reloaded.get()
+	if asr != nil || tts != nil {
+		t.Fatalf("shutdown cancellation polluted status.json: asr=%+v tts=%+v", asr, tts)
 	}
 }

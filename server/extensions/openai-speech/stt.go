@@ -127,7 +127,7 @@ func transcribeWAV(ctx context.Context, client *http.Client, endpoint, key, mode
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		msg := readErrorMessage(resp.Body)
+		msg := readErrorMessageWithKey(resp.Body, key)
 		return sttResult{}, &failure{
 			service: serviceASR,
 			kind:    classifyHTTP(resp.StatusCode, msg),
@@ -145,7 +145,7 @@ func transcribeWAV(ctx context.Context, client *http.Client, endpoint, key, mode
 	}
 
 	chunkDur := samplesToSec(int64(len(pcm) / 2))
-	return parseSTTResponse(raw, resp.Header.Get("Content-Type"), resp.StatusCode, chunkStart, chunkDur)
+	return parseSTTResponseWithKey(raw, resp.Header.Get("Content-Type"), resp.StatusCode, chunkStart, chunkDur, key)
 }
 
 func isNonEmptyJSONError(raw json.RawMessage) bool {
@@ -158,6 +158,10 @@ func isNonEmptyJSONError(raw json.RawMessage) bool {
 }
 
 func parseSTTResponse(raw []byte, contentType string, statusCode int, chunkStart, chunkDur float64) (sttResult, error) {
+	return parseSTTResponseWithKey(raw, contentType, statusCode, chunkStart, chunkDur, "")
+}
+
+func parseSTTResponseWithKey(raw []byte, contentType string, statusCode int, chunkStart, chunkDur float64, key string) (sttResult, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if statusCode == http.StatusNoContent || len(trimmed) == 0 {
 		// A 2xx transcription response must carry a body; an empty or 204 reply
@@ -196,9 +200,9 @@ func parseSTTResponse(raw []byte, contentType string, statusCode int, chunkStart
 		return sttResult{}, &failure{service: serviceASR, kind: failFailed, status: statusCode, msg: "unexpected null transcription response"}
 	}
 	if errRaw, hasErr := obj["error"]; hasErr && isNonEmptyJSONError(errRaw) {
-		msg := readErrorMessage(bytes.NewReader(trimmed))
+		msg := readErrorMessageWithKey(bytes.NewReader(trimmed), key)
 		if msg == "" {
-			msg = cut(string(bytes.TrimSpace(errRaw)), 200)
+			msg = cut(redactSecrets(string(bytes.TrimSpace(errRaw)), key), 200)
 		}
 		return sttResult{}, &failure{
 			service: serviceASR,
@@ -210,7 +214,7 @@ func parseSTTResponse(raw []byte, contentType string, statusCode int, chunkStart
 	_, hasText := obj["text"]
 	_, hasSegments := obj["segments"]
 	if !hasText && !hasSegments {
-		msg := readErrorMessage(bytes.NewReader(trimmed))
+		msg := readErrorMessageWithKey(bytes.NewReader(trimmed), key)
 		if msg == "" {
 			msg = "unexpected JSON response without transcription text"
 		}

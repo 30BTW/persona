@@ -53,12 +53,86 @@ func foldJSONKey(key string) string {
 	return strings.Map(foldRune, key)
 }
 
+// hasLoneSurrogateEscape reports whether raw JSON contains a \uXXXX UTF-16
+// surrogate escape that is not part of a valid high/low surrogate pair. Go's
+// encoding/json silently replaces lone surrogates with U+FFFD, so strict
+// decoders reject them up front.
+func hasLoneSurrogateEscape(raw []byte) bool {
+	inString := false
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		if !inString {
+			if c == '"' {
+				inString = true
+			}
+			continue
+		}
+		if c == '"' {
+			inString = false
+			continue
+		}
+		if c != '\\' {
+			continue
+		}
+		if i+1 >= len(raw) {
+			return false
+		}
+		if raw[i+1] != 'u' {
+			i++
+			continue
+		}
+		if i+5 >= len(raw) {
+			return false
+		}
+		cu, ok := parseHex4(raw[i+2 : i+6])
+		if !ok {
+			return false
+		}
+		i += 5
+		switch {
+		case cu >= 0xD800 && cu <= 0xDBFF:
+			if i+6 >= len(raw) || raw[i+1] != '\\' || raw[i+2] != 'u' {
+				return true
+			}
+			lo, ok := parseHex4(raw[i+3 : i+7])
+			if !ok || lo < 0xDC00 || lo > 0xDFFF {
+				return true
+			}
+			i += 6
+		case cu >= 0xDC00 && cu <= 0xDFFF:
+			return true
+		}
+	}
+	return false
+}
+
+func parseHex4(b []byte) (uint16, bool) {
+	if len(b) != 4 {
+		return 0, false
+	}
+	var v uint16
+	for _, c := range b {
+		v <<= 4
+		switch {
+		case c >= '0' && c <= '9':
+			v |= uint16(c - '0')
+		case c >= 'a' && c <= 'f':
+			v |= uint16(c - 'a' + 10)
+		case c >= 'A' && c <= 'F':
+			v |= uint16(c - 'A' + 10)
+		default:
+			return 0, false
+		}
+	}
+	return v, true
+}
+
 // checkStrictJSONObject validates one bounded JSON object with no duplicate keys
-// (compared across Unicode fold orbits), no trailing tokens and a depth cap.
-// Unknown keys are allowed so a newer hub can add fields without breaking a
-// rolling upgrade.
+// (compared across Unicode fold orbits), no lone UTF-16 surrogate escapes, no
+// trailing tokens and a depth cap. Unknown keys are allowed so a newer hub can
+// add fields without breaking a rolling upgrade.
 func checkStrictJSONObject(raw []byte, maxBytes int) error {
-	if len(raw) == 0 || (maxBytes > 0 && len(raw) > maxBytes) || !utf8.Valid(raw) {
+	if len(raw) == 0 || (maxBytes > 0 && len(raw) > maxBytes) || !utf8.Valid(raw) || hasLoneSurrogateEscape(raw) {
 		return errInvalidJSON
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))

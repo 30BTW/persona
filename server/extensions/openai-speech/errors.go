@@ -35,7 +35,7 @@ func (f *failure) Error() string {
 		fmt.Fprintf(&b, ", status %d", f.status)
 	}
 	if f.msg != "" {
-		fmt.Fprintf(&b, ": %s", cut(f.msg, 200))
+		fmt.Fprintf(&b, ": %s", cut(redactSecrets(f.msg, ""), 200))
 	}
 	if f.err != nil {
 		fmt.Fprintf(&b, ": %v", f.err)
@@ -106,6 +106,45 @@ func classifyHTTP(status int, msg string) string {
 // readErrorMessage extracts a human-readable error message from OpenAI-style JSON
 // (`{"error":{"message":...}}`, `{"error":"..."}`, `{"detail":"..."}`) or plain text.
 func readErrorMessage(body io.Reader) string {
+	return readErrorMessageWithKey(body, "")
+}
+
+// extractErrorMessage selects the human-readable error message from OpenAI-style
+// JSON (`{"error":{"message":...}}`, `{"error":"..."}`, `{"message":"..."}`,
+// `{"detail":"..."}`) or falls back to the trimmed body.
+func extractErrorMessage(raw []byte, trimmed string) string {
+	var payload struct {
+		Error  json.RawMessage `json:"error"`
+		Detail any             `json:"detail"`
+		Msg    string          `json:"message"`
+	}
+	if json.Unmarshal(raw, &payload) != nil {
+		return trimmed
+	}
+	if len(payload.Error) > 0 {
+		var nested struct {
+			Message string `json:"message"`
+		}
+		if json.Unmarshal(payload.Error, &nested) == nil && strings.TrimSpace(nested.Message) != "" {
+			return strings.TrimSpace(nested.Message)
+		}
+		var plain string
+		if json.Unmarshal(payload.Error, &plain) == nil && strings.TrimSpace(plain) != "" {
+			return strings.TrimSpace(plain)
+		}
+	}
+	if payload.Msg != "" {
+		return strings.TrimSpace(payload.Msg)
+	}
+	if payload.Detail != nil {
+		return strings.TrimSpace(fmt.Sprint(payload.Detail))
+	}
+	return trimmed
+}
+
+// readErrorMessageWithKey extracts an error message and redacts secrets before
+// truncating to 200 runes so credentials straddling the cut boundary cannot leak.
+func readErrorMessageWithKey(body io.Reader, key string) string {
 	if body == nil {
 		return ""
 	}
@@ -114,33 +153,8 @@ func readErrorMessage(body io.Reader) string {
 	if trimmed == "" {
 		return ""
 	}
-	var payload struct {
-		Error  json.RawMessage `json:"error"`
-		Detail any             `json:"detail"`
-		Msg    string          `json:"message"`
-	}
-	if json.Unmarshal(raw, &payload) != nil {
-		return cut(trimmed, 200)
-	}
-	if len(payload.Error) > 0 {
-		var nested struct {
-			Message string `json:"message"`
-		}
-		if json.Unmarshal(payload.Error, &nested) == nil && strings.TrimSpace(nested.Message) != "" {
-			return cut(strings.TrimSpace(nested.Message), 200)
-		}
-		var plain string
-		if json.Unmarshal(payload.Error, &plain) == nil && strings.TrimSpace(plain) != "" {
-			return cut(strings.TrimSpace(plain), 200)
-		}
-	}
-	if payload.Msg != "" {
-		return cut(strings.TrimSpace(payload.Msg), 200)
-	}
-	if payload.Detail != nil {
-		return cut(strings.TrimSpace(fmt.Sprint(payload.Detail)), 200)
-	}
-	return cut(trimmed, 200)
+	msg := extractErrorMessage(raw, trimmed)
+	return cut(redactSecrets(msg, key), 200)
 }
 
 func cut(s string, n int) string {
