@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/answerlang"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/localpath"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/textfmt"
@@ -219,6 +220,18 @@ func IsReleasedReadonlyStageCandidate(p *assistantwire.RolePipeline, machine, se
 	return false
 }
 
+// SameStagePath reports whether two stage working directories refer to the same
+// directory in their node's path syntax, normalizing Windows verbatim prefixes,
+// slash direction, trailing separators, and case.
+func SameStagePath(a, b string) bool {
+	a = localpath.StripWinExtendedPath(strings.TrimSpace(a))
+	b = localpath.StripWinExtendedPath(strings.TrimSpace(b))
+	if a == "" || b == "" {
+		return false
+	}
+	return proto.NodeKey(a) == proto.NodeKey(b)
+}
+
 // LiveStageSession is the newest recorded stage session for the Agent currently linked to the to-do, or a synthetic
 // one from the link itself when that session predates stage-session recording.
 func LiveStageSession(p *assistantwire.RolePipeline, machine assistantwire.RolePipelineMachineID, session assistantwire.RolePipelineSessionID, agent, cwd string) assistantwire.RolePipelineStageSession {
@@ -226,7 +239,7 @@ func LiveStageSession(p *assistantwire.RolePipeline, machine assistantwire.RoleP
 		for i := len(p.StageSessions) - 1; i >= 0; i-- {
 			ss := p.StageSessions[i]
 			if ss.MachineID == machine && ss.SessionID == session {
-				if cwd != "" && ss.Cwd != cwd {
+				if cwd != "" && !SameStagePath(ss.Cwd, cwd) {
 					ss.Cwd, ss.Worktree = cwd, false
 				}
 				return ss
@@ -240,7 +253,7 @@ func LiveStageSession(p *assistantwire.RolePipeline, machine assistantwire.RoleP
 // cannot authorize work on a replacement machine or in a different directory.
 func WriterFor(p *assistantwire.RolePipeline, ref assistantwire.RolePipelineStageSession) (assistantwire.RolePipelineStageSession, bool) {
 	ss, found := latestWriter(p)
-	return ss, found && ss.MachineID == ref.MachineID && ss.Cwd != "" && ss.Cwd == ref.Cwd
+	return ss, found && ss.MachineID == ref.MachineID && SameStagePath(ss.Cwd, ref.Cwd)
 }
 
 func latestWriter(p *assistantwire.RolePipeline) (assistantwire.RolePipelineStageSession, bool) {
@@ -838,7 +851,7 @@ func WriterMode(r assistantwire.ResolvedLaunchWire) string {
 func HandoffDraft(p *assistantwire.RolePipeline, stage assistantwire.RolePipelineStage, prev assistantwire.RolePipelineStageSession, confirmed, planCap string, lookup func(machine, session string) (assistantwire.ResolvedLaunchWire, bool), observedMode ...func(machine, session string) string) (assistantwire.LaunchDraftInput, assistantwire.RolePipelineStageSession, bool) {
 	launchFor := func(ss assistantwire.RolePipelineStageSession) assistantwire.ResolvedLaunchWire {
 		r, ok := lookup(string(ss.MachineID), string(ss.SessionID))
-		if !ok || r.Todo != string(p.TodoID) || string(r.Machine) != string(ss.MachineID) || ss.Cwd == "" || r.Workdir != ss.Cwd {
+		if !ok || r.Todo != string(p.TodoID) || string(r.Machine) != string(ss.MachineID) || !SameStagePath(r.Workdir, ss.Cwd) {
 			return assistantwire.ResolvedLaunchWire{}
 		}
 		return r

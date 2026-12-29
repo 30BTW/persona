@@ -664,9 +664,8 @@ func (e *Executor) inspectOccupancy(ctx context.Context, reconcile bool) *taskwo
 		return taskworkspace.FailureReason("worktree_in_use", "inspect", j.OperationID, "", root,
 			fmt.Errorf("agent %s is still running in %s", id, cwd))
 	}
-	physicalRoot := realPath(root)
 	for _, row := range e.n.host.RuntimeSessions() {
-		if row.Cwd != "" && Within(realPath(filepath.Clean(row.Cwd)), physicalRoot) &&
+		if row.Cwd != "" && MatchesWorkspace(row.Cwd, root) &&
 			(row.Starting || row.Status != proto.StatusOffline || !row.Archived && row.StartError == "") {
 			// A stopped runtime row can outlive its lease. A stale snapshot
 			// alone cannot override a live or starting session.

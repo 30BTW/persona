@@ -15,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/localpath"
 	"github.com/nwverse/persona/server/internal/node/taskworkspace/local/managedworkspace"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -170,6 +171,34 @@ func pathTakenError(ctx context.Context, p string) error {
 // Within: p is dir or lies under it (both clean).
 func Within(p, dir string) bool {
 	return p == dir || strings.HasPrefix(p, dir+string(filepath.Separator))
+}
+
+// MatchesWorkspace reports whether cwd is root or lies inside root, normalizing
+// Windows verbatim prefixes, slash direction, and case while preserving realPath
+// resolution on Unix filesystems.
+func MatchesWorkspace(cwd, root string) bool {
+	cwd = localpath.StripWinExtendedPath(cwd)
+	root = localpath.StripWinExtendedPath(root)
+	if cwd == "" || root == "" {
+		return false
+	}
+	if proto.WindowsPath(cwd) && proto.WindowsPath(root) {
+		cwdKey, rootKey := proto.NodeKey(cwd), proto.NodeKey(root)
+		if cwdKey == rootKey {
+			return true
+		}
+		prefix := rootKey
+		if !strings.HasSuffix(prefix, `\`) {
+			prefix += `\`
+		}
+		if strings.HasPrefix(cwdKey, prefix) {
+			return true
+		}
+	}
+	if managedworkspace.SamePath(cwd, root) {
+		return true
+	}
+	return Within(realPath(filepath.Clean(cwd)), realPath(root))
 }
 
 // CreateFixedWorktree leaves native host creation intact. When the node is

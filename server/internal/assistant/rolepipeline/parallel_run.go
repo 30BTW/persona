@@ -275,7 +275,7 @@ func claimParallelStarts(ctx context.Context, h ParallelHost, requested *assista
 		return seat.State == assistantwire.RolePipelineSeatStatePending && seat.MachineID != ""
 	})
 	if prior, ok := PriorStageSession(requested); ok && (!linked || assigned) {
-		linked = linked && ref.MachineID == prior.MachineID && ref.SessionID == prior.SessionID && ref.Cwd == prior.Cwd
+		linked = linked && ref.MachineID == prior.MachineID && ref.SessionID == prior.SessionID && SameStagePath(ref.Cwd, prior.Cwd)
 		ref = prior
 	}
 	head := LastProducedHead(requested)

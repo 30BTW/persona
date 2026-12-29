@@ -6,12 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/hostproc"
 	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
-	"github.com/nwverse/persona/server/internal/node/taskworkspace/local/managedworkspace"
 	"github.com/nwverse/persona/server/internal/proto"
 	repository "github.com/nwverse/persona/server/internal/repositorywire"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
@@ -180,17 +180,6 @@ func (n *Node) workspaceLaunchStopped(ctx context.Context, root, id string, conf
 	return e.unregisteredRuntimeLaunchStopped(ctx, id, confirmedStarted)
 }
 
-func (e launchInventory) launchMatchesWorkspace(cwd string) bool {
-	if cwd == "" {
-		return false
-	}
-	root := e.root
-	if managedworkspace.SamePath(cwd, root) {
-		return true
-	}
-	return within(realPath(filepath.Clean(cwd)), realPath(root))
-}
-
 func (e launchInventory) runtimeConfirmsStopped(ctx context.Context, h *runtimeConn, id string, stale *proto.Session) bool {
 	if h == nil || h.peer == nil {
 		return false
@@ -206,164 +195,175 @@ func (e launchInventory) runtimeConfirmsStopped(ctx context.Context, h *runtimeC
 		// A cached list can outlive session.close across a reconnect. Only an
 		// explicit close from the same owner can override an unchanged idle row.
 		owner, _, _ := e.n.runtimes.belongs(id)
-		return err == nil && page.Closed && owner == h && listed && !row.Starting &&
-			row.Status == stale.Status && row.Cwd == stale.Cwd && row.Rev == stale.Rev &&
-			row.UpdatedAt.Equal(stale.UpdatedAt) && !e.n.runtimeSessionLocallyHeld(id)
+		return localws.RuntimeConfirmMatchesStale(err, page.Closed, owner == h, listed, row, *stale, e.n.runtimeSessionLocallyHeld(id))
 	}
 	return !listed && (rpcCode(err) == codeNotFound || err == nil && page.Closed)
 }
 
 func (e launchInventory) runtimeLaunchStopped(ctx context.Context, h *runtimeConn, id string, confirmedStarted bool) bool {
-	if h == nil {
-		return false
-	}
-	n := e.n
-	if row, ok := h.row(id); ok {
-		if row.Starting || !e.launchMatchesWorkspace(row.Cwd) {
-			return false
-		}
-		if row.Status == proto.StatusInterrupted {
-			return true
-		}
-		if row.Archived && row.Status != proto.StatusWorking && row.Status != proto.StatusBlocked {
-			return true
-		}
-		if row.Status == proto.StatusIdle || row.Status == proto.StatusDone {
-			return h.isClosed(id) || e.runtimeConfirmsStopped(ctx, h, id, &row)
-		}
-		if row.Status != proto.StatusOffline {
-			return false
-		}
-		if row.Archived || row.StartError != "" || row.ReadOnlyReason == stoppedReason || n.stopCause(id) != proto.StopUnknown {
-			return true
-		}
-		cause, hasCause := h.stopCause(id)
-		return hasCause && cause != proto.StopUnknown || e.runtimeConfirmsStopped(ctx, h, id, &row)
-	}
-	if !h.listedSessions() && !h.isClosed(id) {
-		return false
-	}
-	if cause, hasCause := h.stopCause(id); hasCause && cause != proto.StopUnknown {
-		return true
-	}
-	if n.stopCause(id) != proto.StopUnknown {
-		return true
-	}
-	if !confirmedStarted || !e.runtimeConfirmsStopped(ctx, h, id, nil) {
-		return false
-	}
-	return !n.runtimeSessionLocallyHeld(id)
+	return h != nil && localws.EvaluateRuntimeLaunchStopped(ctx, e.root, confirmedStarted, stoppedReason,
+		func() (proto.Session, bool) { return h.row(id) }, h.listedSessions,
+		func() bool { return h.isClosed(id) }, func() (proto.StopCause, bool) { return h.stopCause(id) },
+		func() proto.StopCause { return e.n.stopCause(id) },
+		func(ctx context.Context, stale *proto.Session) bool {
+			return e.runtimeConfirmsStopped(ctx, h, id, stale)
+		},
+		func() bool { return e.n.runtimeSessionLocallyHeld(id) })
 }
 
 func (e launchInventory) unregisteredRuntimeLaunchStopped(ctx context.Context, id string, confirmedStarted bool) bool {
 	n := e.n
-	if _, starting := n.companionStarting(id); starting {
-		return false
-	}
-	if _, pending := n.runtimes.unlistedRuntimeByPrefix(id); pending {
-		return false
-	}
-	if n.stopCause(id) != proto.StopUnknown {
-		return true
-	}
-	if !confirmedStarted {
-		return false
-	}
+	_, starting := n.companionStarting(id)
+	_, pending := n.runtimes.unlistedRuntimeByPrefix(id)
 	conns := n.runtimes.listedByPrefix(id)
-	if len(conns) == 0 {
-		return false
-	}
-	for _, h := range conns {
-		if _, ok := h.row(id); ok {
-			return e.runtimeLaunchStopped(ctx, h, id, confirmedStarted)
-		}
-		if !e.runtimeConfirmsStopped(ctx, h, id, nil) {
-			return false
-		}
-	}
-	return !n.runtimeSessionLocallyHeld(id)
+	return localws.EvaluateUnregisteredRuntimeLaunchStopped(ctx, confirmedStarted, starting, pending, n.stopCause(id), len(conns),
+		func(i int) bool { _, ok := conns[i].row(id); return ok },
+		func(ctx context.Context, i int) bool {
+			return e.runtimeLaunchStopped(ctx, conns[i], id, confirmedStarted)
+		},
+		func(ctx context.Context, i int) bool { return e.runtimeConfirmsStopped(ctx, conns[i], id, nil) },
+		func() bool { return n.runtimeSessionLocallyHeld(id) })
 }
 
-func (e launchInventory) terminalLaunchStopped(ctx context.Context, id string, confirmedStarted, releasingTask bool) bool {
-	n := e.n
-	if err := n.refreshHostInventory(ctx, true); err != nil {
-		return false
+func (n *Node) refreshStrictOrNoHost(ctx context.Context) error {
+	if err := n.refreshHostInventory(ctx, true); err != nil && !errors.Is(err, errNoHost) {
+		return err
 	}
-	var stoppedAt int64
-	if st, ok := n.state.get(id); ok && st.StopCause != proto.StopUnknown {
-		stoppedAt = st.StopCauseAt
+	return nil
+}
+
+func (n *Node) launchStateStamp(id string) localws.LaunchStateStamp {
+	if n.state == nil {
+		return localws.LaunchStateStamp{}
 	}
-	held, recent := n.startingSessionAfter(id, stoppedAt)
-	if n.restarting(id) || held {
-		return false
-	}
-	if n.stopCause(id) != proto.StopUnknown {
-		return !recent
-	}
-	for _, s := range n.sessionList(ctx, false) {
-		if s.SessionID != id {
-			continue
-		}
-		if s.Starting || !e.launchMatchesWorkspace(s.Cwd) {
-			return false
-		}
-		// A short stage can finish inside the initial start window. Require the
-		// recorded session, stopped history and a fresh check for another writer.
-		if recent {
-			return releasingTask && confirmedStarted && s.SourceKind == "codex_history" && s.Status == proto.StatusOffline &&
-				s.ReadOnlyReason == stoppedReason && n.execution().ObserveIdle(ctx, id, func(ctx context.Context) bool {
-				src, ok := n.codexSource(id)
-				if !ok || n.resumePending(id) || !n.codexThreadUnheld(ctx, id, src) {
-					return false
-				}
-				held, _ := n.startingSessionAfter(id, stoppedAt)
-				return !held && !n.restarting(id) && n.recordsLoaded() &&
-					!n.uncertainResumes.settling(id, time.Now()) && !n.resumePending(id) && n.codexResumable(ctx, id)
-			})
-		}
-		if s.Status == proto.StatusInterrupted {
-			return true
-		}
-		return s.Status == proto.StatusOffline && (s.ReadOnlyReason == stoppedReason || s.Archived || s.StartError != "" ||
-			s.SourceKind == "codex_app_server" && !n.codexLoaded(id) && !n.startingSession(id) && !n.restarting(id))
-	}
-	if recent || !confirmedStarted || !n.recordsLoaded() || n.startingSession(id) ||
-		n.runtimes.transcriptOf(id) != "" || n.desktopSession(id) {
-		return false
-	}
-	f, err := n.file(id)
-	if err == nil {
-		n.refresh(id, f)
-		cwd := f.Meta().Cwd
-		if cwd == "" && n.state != nil {
-			if st, ok := n.state.get(id); ok {
-				cwd = st.Cwd
-			}
-		}
-		return e.launchMatchesWorkspace(cwd)
-	}
-	if _, ok := n.codexSource(id); ok {
-		return false
-	}
-	var missing noTranscript
-	if !errors.As(err, &missing) {
-		return false
-	}
-	switch n.readReason(id, missing.id) {
-	case proto.NotFoundUnknownSession:
-		return true
-	case proto.NotFoundNoTranscript:
-		if n.state != nil {
-			if st, ok := n.state.get(id); ok && !st.StartedAt.IsZero() && (st.Cwd == "" || e.launchMatchesWorkspace(st.Cwd)) {
-				return true
-			}
-		}
+	st, ok := n.state.get(id)
+	return localws.NewLaunchStateStamp(ok, st.Cwd, st.StartedAt, st.StopCause, st.StopCauseAt)
+}
+
+func (n *Node) codexRolloutFresh(path string) bool {
+	if info, err := os.Stat(path); path != "" && err == nil {
+		m := n.meta(path, info)
+		return localws.FreshOpenTurn(m.turnOpen, m.turnClosed, m.turnActivityAt, time.Now(), codexFreshWorking)
 	}
 	return false
 }
 
+func (e launchInventory) terminalLaunchStopped(ctx context.Context, id string, confirmedStarted, releasingTask bool) bool {
+	n := e.n
+	return localws.EvaluateTerminalLaunchStopped(ctx, localws.NewTerminalStopProbe(
+		e.root, id, confirmedStarted, releasingTask, stoppedReason, n.refreshStrictOrNoHost,
+		func() bool { return n.restarting(id) }, func() localws.LaunchStateStamp { return n.launchStateStamp(id) },
+		func(at int64) bool { return n.startingSessionHoldAfter(id, at) }, func(at int64) bool { return n.withinStartWindowAfter(id, at) },
+		func() bool { return n.codexLoaded(id) }, func() bool { return n.codexAppServerActive(id) },
+		func(ctx context.Context, at int64) bool { return n.codexStopProof(ctx, id, true, at, false) },
+		func(ctx context.Context) []proto.Session { return n.sessionList(ctx, false) },
+		func(ctx context.Context, inWin bool) bool { return n.codexStopProof(ctx, id, false, 0, inWin) },
+		func() bool {
+			return confirmedStarted && n.recordsLoaded() && !n.startingSession(id) && n.runtimes.transcriptOf(id) == "" && !n.desktopSession(id)
+		},
+		func() (string, error) {
+			f, err := n.file(id)
+			if err != nil {
+				return "", err
+			}
+			n.refresh(id, f)
+			return f.Meta().Cwd, nil
+		},
+		func() (bool, string, bool) {
+			src, ok := n.codexSource(id)
+			if !ok || src.path == "" {
+				return ok, "", false
+			}
+			return true, metaOf(src.home, src.path).cwd, n.codexRolloutFresh(src.path)
+		},
+		func(err error) string {
+			if missing := (noTranscript{}); errors.As(err, &missing) {
+				return n.readReason(id, missing.id)
+			}
+			return ""
+		},
+	))
+}
+
+func (n *Node) codexAppServerActive(id string) bool {
+	if n.codices == nil {
+		return false
+	}
+	src, known := n.codexSource(id)
+	if n.codexBlocked(id) || !known {
+		return n.codexBlocked(id)
+	}
+	var remotes []*codexRemote
+	n.codices.mu.Lock()
+	for _, spec := range n.codices.config.Servers {
+		if spec.Home == src.home && (n.codices.remotes[spec.ID] == nil || n.codices.remotes[spec.ID].spec != spec) {
+			n.codices.mu.Unlock()
+			return true
+		}
+	}
+	for _, c := range n.codices.remotes {
+		if c.spec.Home == src.home {
+			remotes = append(remotes, c)
+		}
+	}
+	n.codices.mu.Unlock()
+	seen := false
+	for _, c := range remotes {
+		c.mu.Lock()
+		t, tracked := c.threads[src.thread]
+		ready := c.ready
+		c.mu.Unlock()
+		if !ready || tracked && (seen || localws.CodexThreadBusy(t.provisional, t.turn, t.startingPersonaTurn, t.plan != nil, t.status, c.hasThreadAsk(src.thread))) {
+			return true
+		}
+		seen = seen || tracked
+	}
+	return false
+}
+
+func (n *Node) codexStopProof(ctx context.Context, id string, idleDaemon bool, stopAt int64, inWindow bool) bool {
+	if n.state == nil || n.codices == nil || !n.recordsLoaded() {
+		return false
+	}
+	clear := func(ctx context.Context) bool {
+		if !idleDaemon {
+			return n.stopBaseClear(ctx, id, inWindow)
+		}
+		return !n.restarting(id) && !n.startingSessionHoldAfter(id, stopAt) && !n.withinStartWindowAfter(id, stopAt) &&
+			!n.resumePending(id) && !n.uncertainResumes.settling(id, time.Now()) && !n.codexAppServerActive(id)
+	}
+	observe := func(ctx context.Context, fn func(context.Context) bool) bool {
+		return n.execution().ObserveIdle(ctx, id, fn)
+	}
+	return localws.RunStableStopProof(ctx, observe, func() localws.LaunchStateStamp { return n.launchStateStamp(id) }, clear, n.refreshStrictOrNoHost, func(ctx context.Context) bool {
+		src, ok := n.codexSource(id)
+		if !ok || !rolloutUUID(src.thread) || src.home == "" || !n.codices.matchesSourceID(id, src) ||
+			n.codexRolloutFresh(src.path) || codexAppOrigin(src) && n.codexDesktopConflict(src, true, nil) {
+			return false
+		}
+		if !idleDaemon {
+			return n.codexThreadUnheld(ctx, id, src)
+		}
+		if src.path == "" || n.runtimes.holdsNativeThread(id, src.thread) || n.codexWriterLockHeld(src) {
+			return false
+		}
+		n.codices.mu.Lock()
+		ready := n.codices.handed && !n.codexDirBlockedLocked(src.home) && slices.Contains(n.codices.config.Homes, src.home)
+		n.codices.mu.Unlock()
+		if !ready {
+			return false
+		}
+		if n.takeovers.writers != nil {
+			writers, err := n.takeovers.writers(src)
+			return err == nil && len(writers) == 0
+		}
+		hostproc.InvalidateProcSnapshot()
+		open, complete := n.codexOpenNow(src.path, true)
+		return !open && complete
+	})
+}
+
 func (n *Node) workspaceTerminalIn(root string) bool {
-	root = realPath(root)
 	var paths []string
 	n.mu.Lock()
 	for _, layout := range n.hostBook.Layouts() {
@@ -374,12 +374,7 @@ func (n *Node) workspaceTerminalIn(root string) bool {
 		}
 	}
 	n.mu.Unlock()
-	for _, path := range paths {
-		if path != "" && within(realPath(path), root) {
-			return true
-		}
-	}
-	return false
+	return localws.AnyPathInside(paths, root)
 }
 
 func (n *Node) checkoutOwner(at string) string {

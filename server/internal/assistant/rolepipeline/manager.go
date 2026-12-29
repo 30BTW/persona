@@ -424,7 +424,7 @@ func replayStageStart(ctx context.Context, h ManagerHost, p *assistantwire.RoleP
 		return err
 	}
 	plan.Target.At = op.Target.At
-	if op.Target.Worktree && (!op.WorkspaceReadyAt.IsZero() || op.Target.Cwd != from.Cwd) {
+	if op.Target.Worktree && (!op.WorkspaceReadyAt.IsZero() || !SameStagePath(op.Target.Cwd, from.Cwd)) {
 		// Preparation already saved the isolated checkout.
 		plan.Target.Cwd, plan.Launch.Worktree = op.Target.Cwd, false
 	}
