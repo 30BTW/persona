@@ -44,6 +44,9 @@ final class InboxStore {
     @ObservationIgnored private(set) var hubVisit: UInt64 = 0
     @ObservationIgnored private var reloading: Task<Void, Never>?
     @ObservationIgnored private var pendingHint: APIClient?
+    /// True once cold-start `inbox-items.json` hydration has finished (immediately true for injected test stores).
+    private(set) var isLaunchCacheLoaded = true
+    @ObservationIgnored private var launchCacheTask: Task<Void, Never>?
     private let cacheFolder: URL?
     @ObservationIgnored private var cacheOwner: () -> String?
     /// Done marks the hub may not have yet, by `InboxItem.key`, laid over every list that comes in (#2201): a list from
@@ -52,7 +55,7 @@ final class InboxStore {
     /// The list on disk paints a cold start: written at most once a minute (3.3 MB on a busy hub, #4740), and when the
     /// app leaves. The cursor travels in this same record only while the items are exactly the hub list it names.
     @ObservationIgnored private let saver = Throttle(gap: .seconds(60))
-    private static let stateName = "inbox-items"
+    private nonisolated static let stateName = "inbox-items"
     nonisolated struct Saved: Codable, Sendable {
         let items: [InboxItem]
         let cursor: String?
@@ -121,7 +124,34 @@ final class InboxStore {
             guard let group = model.hub?.group else { return nil }
             return model.registry.primary(group).map(Saved.owner(of:))
         }
-        let saved = Self.loadSaved().forHub(group: model.hub?.group, registry: model.registry, demo: model.isDemo)
+        restoreLaunchCacheAsync(group: model.hub?.group, registry: model.registry, demo: model.isDemo, folder: cacheFolder)
+    }
+
+    /// Reads `inbox-items.json` off `@MainActor` and hydrates `items` / `cursor` smoothly once decoded unless live
+    /// listings, local mutations, or a hub switch (`forget`) arrived first (P1 / P10).
+    func restoreLaunchCacheAsync(group: String?, registry: HubRegistry, demo: Bool, folder: URL? = nil) {
+        launchCacheTask?.cancel()
+        let visit = hubVisit
+        let startRevision = itemsRevision
+        let targetFolder = folder ?? cacheFolder
+        isLaunchCacheLoaded = false
+        launchCacheTask = Task { [weak self] in
+            let saved = await Task.detached(priority: .userInitiated) {
+                InboxStore.loadSaved(in: targetFolder).forHub(group: group, registry: registry, demo: demo)
+            }.value
+            guard !Task.isCancelled, let self else { return }
+            self.applyLaunchCache(saved, expectedVisit: visit, expectedRevision: startRevision)
+        }
+    }
+
+    /// Awaits completion of the off-main-actor cold-start `inbox-items.json` hydration.
+    func waitForLaunchCacheLoad() async {
+        await launchCacheTask?.value
+    }
+
+    private func applyLaunchCache(_ saved: Saved, expectedVisit: UInt64, expectedRevision: UInt64) {
+        isLaunchCacheLoaded = true
+        guard expectedVisit == hubVisit, !listed, itemsRevision == expectedRevision, items.isEmpty else { return }
         guard !saved.items.isEmpty else { return }
         items = saved.items
         cursor = saved.storedCursor
@@ -152,7 +182,7 @@ final class InboxStore {
 
     /// The current record, or the bare item array written before cursors were kept. One key keeps each pair atomic
     /// and decodes both formats from a single disk read.
-    static func loadSaved(in folder: URL? = nil) -> Saved {
+    nonisolated static func loadSaved(in folder: URL? = nil) -> Saved {
         StateCache.load(Self.stateName, as: StoredPayload.self, in: folder)?.saved
             ?? Saved(items: [], cursor: nil, hub: nil)
     }
@@ -324,6 +354,9 @@ final class InboxStore {
     func forget() {
         hubVisit &+= 1
         retryingFailed = false
+        launchCacheTask?.cancel()
+        launchCacheTask = nil
+        isLaunchCacheLoaded = true
         reloading?.cancel()
         reloading = nil
         pendingHint = nil
@@ -417,6 +450,11 @@ final class InboxStore {
             return
         }
         guard visit == hubVisit else { return }
+        // Let any in-flight cold-start disk hydration finish off-main-actor so delta requests reuse the cached cursor.
+        if !isLaunchCacheLoaded {
+            await launchCacheTask?.value
+            guard visit == hubVisit else { return }
+        }
         let hub = api.config.url
         let held = listTag.flatMap { $0.hub == hub && $0.revision == itemsRevision ? $0.etag : nil }
         let baseRevision = itemsRevision

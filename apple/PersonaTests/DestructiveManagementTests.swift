@@ -372,6 +372,7 @@ struct DestructiveManagementTests {
         f.model.drafts = [tombstone.key: "discard", other.key: "keep"]
 
         f.model.restoreSaved()
+        await f.model.waitForSnapshotRestore()
 
         #expect(f.model.assistantConversations.map(\.key) == [other.key])
         #expect(f.model.latest(tombstone.key) == nil)

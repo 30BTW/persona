@@ -345,6 +345,7 @@ struct RequiresReviewGuardTests {
         let defaults = try #require(UserDefaults(suiteName: folder.lastPathComponent))
         let model = AppModel(stateFolder: folder, readHubRegistry: { .registry(registry) }, hubSelectionDefaults: defaults)
         model.saveRegistryForTests = { _ in }
+        await model.waitForSnapshotRestore()
 
         #expect(Set(model.pendingInteractions.map(\.id)) == ["ix_tone_proposal_sample", "ix_tone_proposal_card_only", "ix_restored_explicit_false"])
         // Disk-restored snapshot cards are not live-confirmed in this process until hub sync runs.

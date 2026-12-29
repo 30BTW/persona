@@ -209,6 +209,7 @@ final class SyncRun {
         d.relaunch()
         d.model.clock = clock // before the outbox's sent messages start waiting on it
         d.model.restoreSaved() // as a paired app's launch does (AppModel.init), on a simulator paired or not
+        await d.model.waitForSnapshotRestore()
         d.connect()
         if d.name == first { AgentSync.shared.model = { [weak d] in d?.model ?? AppModel.shared } }
         d.model.subscribe(key, by: d.owner)

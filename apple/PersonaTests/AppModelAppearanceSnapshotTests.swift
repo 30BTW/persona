@@ -196,11 +196,10 @@ struct AppModelAppearanceSnapshotTests {
         await CacheWrites.drain()
 
         // Restore and verify group stamping across all groups.
-        let restored = store.load(
+        let restored = await store.loadAsync(
             groups: ["", "work"],
             existingRosters: [:],
-            folder: dir,
-            managerKey: { g, m in "\(g)|\(m)" }
+            folder: dir
         )
         #expect(restored.restoredAny)
         #expect(restored.machines.map { "\($0.group):\($0.id)" } == [":m0", "work:m1"])
@@ -210,11 +209,10 @@ struct AppModelAppearanceSnapshotTests {
         // Removing a group deletes only that group's snapshot file.
         store.remove(groups: ["work"], folder: dir)
         await CacheWrites.drain()
-        let afterRemove = store.load(
+        let afterRemove = await store.loadAsync(
             groups: ["", "work"],
             existingRosters: [:],
-            folder: dir,
-            managerKey: { g, m in "\(g)|\(m)" }
+            folder: dir
         )
         #expect(afterRemove.machines.map(\.id) == ["m0"])
         #expect(afterRemove.sessions.map(\.sessionID) == ["s0"])

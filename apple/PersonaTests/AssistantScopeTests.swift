@@ -328,6 +328,7 @@ struct AssistantScopeTests {
         let folder = try Self.keptLaunch(roster: Self.roster, pick: "m-1")
         let model = try model(hub, roster: nil, folder: folder)
         model.restoreSaved() // as a paired app's launch does (`AppModel.init`)
+        await model.waitForSnapshotRestore()
         model.sessionLists.bind(model)
         #expect(model.currentAssistant?.id == "m-1" && model.assistantScope?.asked == false)
         model.link("")?.received(HubHello(features: ["sessions_list", SessionListQuery.sessionsManagerFeature]))
@@ -460,6 +461,7 @@ struct AssistantScopeTests {
         let model = try model(hub, roster: nil, folder: folder)
         if keptRoster {
             model.restoreSaved() // as a paired app's launch does (`AppModel.init`)
+            await model.waitForSnapshotRestore()
             #expect(model.assistantScope?.asked == false && model.currentAssistant?.id == "assistant")
         }
         model.sessionLists.bind(model)

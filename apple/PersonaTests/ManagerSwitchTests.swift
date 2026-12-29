@@ -538,7 +538,7 @@ struct ManagerSwitchTests {
 
     /// A cold start with a snapshot is on the assistant picked before, with the settings it held of it, before the hub
     /// answers.
-    @Test func aColdStartFromTheSnapshotIsOnThePickedAssistant() throws {
+    @Test func aColdStartFromTheSnapshotIsOnThePickedAssistant() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "manager-switch-" + UUID().uuidString)
         let roster = try Self.roster()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -549,6 +549,7 @@ struct ManagerSwitchTests {
         AssistantPickStore.save(["": "m-1"], folder: folder)
         let model = try model(FakeHub(), roster: nil, folder: folder)
         model.restoreSaved()
+        await model.waitForSnapshotRestore()
         #expect(model.currentAssistant?.name == "工作" && model.assistantManagerID == "m-1" && model.api?.shownManager == "m-1")
         #expect(model.assistantConfig?.launcher == "codex", "its settings as the snapshot kept them")
         #expect(model.assistantByGroup[""]?.launcher == "claude", "and the default's, for Health and the channels")

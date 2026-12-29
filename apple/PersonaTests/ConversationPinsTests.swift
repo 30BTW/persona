@@ -363,7 +363,7 @@ struct ConversationPinsTests {
 
     // MARK: - Orthogonal Pins Capability Gate (#32533)
 
-    @Test func snapshotStripsReadOnlyPinCapabilitiesOnSaveAndRestore() throws {
+    @Test func snapshotStripsReadOnlyPinCapabilitiesOnSaveAndRestore() async throws {
         let stateJSON = """
         {"machine_id":"hub","launcher":"claude","cwd":"/work","main":"main","leaders":["dir-1"],
          "conversation_pins_supported":true,"conversation_pins_orthogonal":true,
@@ -396,6 +396,7 @@ struct ConversationPinsTests {
         let model = AppModel(stateFolder: folder, readHubRegistry: { .registry(HubRegistry()) })
         model.connectOnly(.demo)
         model.restoreSaved()
+        await model.waitForSnapshotRestore()
         #expect(model.conversationPinsSupported == false)
         #expect(model.conversationPinsOrthogonal == false)
         #expect(model.pinnedConversations.isEmpty)

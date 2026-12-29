@@ -2967,25 +2967,50 @@ final class AppModel {
     @ObservationIgnored var defaultAssistantReads: Set<String> = []
 
     /// Applies state loaded by `SnapshotStore` onto `AppModel`'s private backing stores during cold-start restoration.
+    /// Preserves any live hub state that arrived while the snapshot was decoding off `@MainActor`.
     func applyRestoredSnapshot(_ restored: SnapshotStore.Restored) {
-        for (group, roster) in restored.managerRosters where managerRosters[group] == nil {
+        let activeGroups = Set(groupIDs)
+        for (group, roster) in restored.managerRosters where activeGroups.contains(group) && managerRosters[group] == nil {
             managerRosters[group] = roster
         }
-        rostersKept.formUnion(restored.rostersKept)
-        for (group, state) in restored.assistantByGroup {
+        rostersKept.formUnion(restored.rostersKept.intersection(activeGroups))
+        for (group, state) in restored.assistantByGroup where activeGroups.contains(group) && assistantByGroup[group] == nil {
             assistantByGroup[group] = state
         }
-        for (key, state) in restored.assistantByManager {
+        for (key, state) in restored.assistantByManager where assistantByManager[key] == nil {
             assistantByManager[key] = state
         }
-        machines = restored.machines
-        sessionsByMachine = Dictionary(grouping: restored.sessions.filter { $0.deleted != true }, by: \.machineRef)
-        interactionStore.interactionSourceObservedAt = [:]
-        interactionStore.interactions = Dictionary(restored.interactions.map { ($0.uid, $0) }, uniquingKeysWith: { a, _ in a })
-        assistantConfig = heldAssistant(hub?.group ?? "")
-        _ = keepingUndeletedConversations(restored.sessions)
+        let liveMachineGroups = Set(machines.map(\.group))
+        let restoredMachines = restored.machines.filter { activeGroups.contains($0.group) && !liveMachineGroups.contains($0.group) }
+        if !restoredMachines.isEmpty {
+            machines += restoredMachines
+        }
+        let liveSessionGroups = Set(sessionsByMachine.keys.map(\.group))
+        let activeRestoredSessions = restored.sessions.filter { activeGroups.contains($0.group) && !liveSessionGroups.contains($0.group) }
+        let undeletedRestoredSessions = activeRestoredSessions.filter { $0.deleted != true }
+        if !undeletedRestoredSessions.isEmpty {
+            let grouped = Dictionary(grouping: undeletedRestoredSessions, by: \.machineRef)
+            for (ref, list) in grouped where sessionsByMachine[ref] == nil {
+                sessionsByMachine[ref] = list
+            }
+        }
+        let liveInteractionGroups = Set(interactionStore.interactions.values.map(\.group))
+        let restoredInteractions = restored.interactions.filter { activeGroups.contains($0.group) && !liveInteractionGroups.contains($0.group) }
+        if !restoredInteractions.isEmpty {
+            for ix in restoredInteractions where interactionStore.interactions[ix.uid] == nil {
+                interactionStore.interactions[ix.uid] = ix
+            }
+        }
+        if assistantConfig == nil {
+            assistantConfig = heldAssistant(hub?.group ?? "")
+        }
+        if !activeRestoredSessions.isEmpty {
+            _ = keepingUndeletedConversations(activeRestoredSessions)
+        }
         #if os(iOS)
-        if usesPhoneChats { phoneChats.resume(phoneChatScope, in: self) }
+        if usesPhoneChats, openChat == nil, assistantCurrent == nil {
+            phoneChats.resume(phoneChatScope, in: self)
+        }
         #endif
         followedScope = assistantScope // what was just restored was worked out for it
     }

@@ -37,7 +37,7 @@ final class SnapshotStore {
     }
 
     /// Aggregated state loaded across all paired hub groups during cold-start snapshot restoration.
-    struct Restored {
+    nonisolated struct Restored: Sendable {
         var machines: [Machine] = []
         var sessions: [Session] = []
         var interactions: [Interaction] = []
@@ -52,29 +52,38 @@ final class SnapshotStore {
     /// A cold start paints from it, and a minute-old copy paints as well; leaving for background flushes pending work.
     private let writer: Throttle
     private(set) var isRestoring = false
+    private(set) var isLoaded = false
+    private var loadGeneration: UInt64 = 0
+    private var loadTask: Task<Void, Never>?
 
     init(writeGap: Duration = .seconds(60)) {
         writer = Throttle(gap: writeGap)
     }
 
     /// Each group's snapshot file name: "dev" for the default group, "dev.<group>" for secondary groups.
-    static func snapshotName(_ group: String) -> String {
+    nonisolated static func snapshotName(_ group: String) -> String {
         group.isEmpty ? "dev" : "dev." + group
     }
 
-    /// Loads saved rosters and snapshots for `groups`, stamping group IDs and stripping live-only assistant fields.
-    func load(
+    /// Composite key matching `AppModel.managerKey(_:_:)` for off-main-actor snapshot hydration.
+    nonisolated static func managerKey(_ group: String, _ manager: String) -> String {
+        group + "\u{0}" + manager
+    }
+
+    /// Loads saved rosters and snapshots for `groups` off `@MainActor`, stamping group IDs and stripping live-only
+    /// assistant fields.
+    nonisolated static func loadFromDisk(
         groups: [String],
-        existingRosters: [String: ManagerRoster],
+        existingRosterGroups: Set<String>,
         folder: URL?,
-        managerKey: (String, String) -> String
+        managerKey: @Sendable (String, String) -> String = SnapshotStore.managerKey
     ) -> Restored {
         var result = Restored()
         // The immediate roster store is newer than the throttled snapshot and fills a group even when that group has
         // no snapshot yet (#42652). A legacy snapshot only supplies groups the dedicated store does not know.
         let keptRosters = ManagerRosterStore.load(folder: folder)
         for g in groups {
-            let hasExisting = existingRosters[g] != nil
+            let hasExisting = existingRosterGroups.contains(g)
             if !hasExisting, let record = keptRosters[g] {
                 result.managerRosters[g] = ManagerRoster(managers: record.managers, defaultID: record.defaultID)
                 result.rostersKept.insert(g)
@@ -96,6 +105,56 @@ final class SnapshotStore {
             }
         }
         return result
+    }
+
+    /// Loads saved rosters and snapshots off `@MainActor` using `Task.detached(priority: .userInitiated)` (P1 / P10).
+    func loadAsync(
+        groups: [String],
+        existingRosters: [String: ManagerRoster],
+        folder: URL?,
+        managerKey: @escaping @Sendable (String, String) -> String = SnapshotStore.managerKey
+    ) async -> Restored {
+        let existingKeys = Set(existingRosters.keys)
+        return await Task.detached(priority: .userInitiated) {
+            Self.loadFromDisk(groups: groups, existingRosterGroups: existingKeys, folder: folder, managerKey: managerKey)
+        }.value
+    }
+
+    /// Schedules an off-main-actor snapshot load and invokes `apply` on `@MainActor` unless cancelled or superseded.
+    func startAsyncLoad(
+        groups: [String],
+        existingRosters: [String: ManagerRoster],
+        folder: URL?,
+        managerKey: @escaping @Sendable (String, String) -> String = SnapshotStore.managerKey,
+        apply: @escaping @MainActor (Restored) -> Void
+    ) {
+        loadTask?.cancel()
+        loadGeneration &+= 1
+        let expected = loadGeneration
+        let existingKeys = Set(existingRosters.keys)
+        isLoaded = false
+        loadTask = Task { [weak self] in
+            let restored = await Task.detached(priority: .userInitiated) {
+                Self.loadFromDisk(groups: groups, existingRosterGroups: existingKeys, folder: folder, managerKey: managerKey)
+            }.value
+            guard !Task.isCancelled, let self, self.loadGeneration == expected else { return }
+            self.isLoaded = true
+            self.withRestoring {
+                apply(restored)
+            }
+        }
+    }
+
+    /// Awaits any in-flight off-main-actor cold-start snapshot load.
+    func waitForLoad() async {
+        await loadTask?.value
+    }
+
+    /// Cancels any pending cold-start snapshot load so stale disk state never lands after unpair or hub removal.
+    func cancelPendingLoad() {
+        loadGeneration &+= 1
+        loadTask?.cancel()
+        loadTask = nil
     }
 
     /// Runs `body` with `isRestoring` set so snapshot restoration never triggers redundant saves.
@@ -133,6 +192,7 @@ final class SnapshotStore {
 
     /// Removes persisted snapshots for `groups`.
     func remove(groups: some Sequence<String>, folder: URL?, inWriteOrder: Bool = false) {
+        cancelPendingLoad()
         for g in groups {
             let name = Self.snapshotName(g)
             if inWriteOrder {
@@ -186,23 +246,29 @@ extension AppModel {
     }
 
     func restoreSnapshot() {
-        snapshots.withRestoring {
-            let launchSnapshotStart = stateFolder == nil ? Date() : nil
+        let launchSnapshotStart = stateFolder == nil ? Date() : nil
+        snapshots.startAsyncLoad(
+            groups: groupIDs,
+            existingRosters: managerRosters,
+            folder: stateFolder,
+            managerKey: SnapshotStore.managerKey
+        ) { [weak self] restored in
+            guard let self else { return }
             defer {
                 if let launchSnapshotStart { SDKTelemetry.noteSnapshotRestore(start: launchSnapshotStart, end: Date()) }
             }
-            let restored = snapshots.load(
-                groups: groupIDs,
-                existingRosters: managerRosters,
-                folder: stateFolder,
-                managerKey: Self.managerKey
-            )
-            applyRestoredSnapshot(restored)
-            scheduleChatPrewarm()
+            self.applyRestoredSnapshot(restored)
+            self.countBadges()
+            self.scheduleChatPrewarm()
             #if DEBUG || PERF_SIGNPOST
             if restored.restoredAny { PerfTrace.event("Snapshot restored") }
             #endif
         }
+    }
+
+    /// Awaits completion of the off-main-actor cold-start snapshot restoration.
+    func waitForSnapshotRestore() async {
+        await snapshots.waitForLoad()
     }
 
     /// Prewarms disk caches + rows/blocks off the main actor for the most likely next-opened chats so switching

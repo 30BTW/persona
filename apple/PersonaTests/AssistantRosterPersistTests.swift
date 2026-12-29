@@ -109,6 +109,7 @@ struct AssistantRosterPersistTests {
 
         // Killed within two seconds: a fresh process on the same folder, offline (no roster request is made).
         let next = try restartOffline()
+        await next.waitForSnapshotRestore()
         #expect(next.managerRosters[""]?.defaultID == "assistant", "the roster did not survive the quick kill")
         #expect(next.assistantManagerID == "m-1")
         #expect(next.currentAssistant?.id == "m-1", "the shown assistant could not be resolved offline")
@@ -133,6 +134,7 @@ struct AssistantRosterPersistTests {
         model.selectAssistantManager("m-2")
         #expect(AssistantPickStore.load(folder: folder) == ["": "m-2"], "the switch was not saved at once")
         let next = try restartOffline()
+        await next.waitForSnapshotRestore()
         #expect(next.assistantManagerID == "m-2" && next.currentAssistant?.id == "m-2")
     }
 
@@ -194,6 +196,7 @@ struct AssistantRosterPersistTests {
         await Task.detached { StateCache.saveNow(snapshotName, legacy, in: folder) }.value
 
         let model = try pairedModel()
+        await model.waitForSnapshotRestore()
         #expect(model.managerRosters[""]?.managers.map(\.id) == ["assistant", "m-1", "m-2"],
                 "the legacy snapshot roster is restored")
         #expect(storedRosters()?[""]?.managers.count == 3, "the restored roster joins the immediate store")
@@ -206,6 +209,7 @@ struct AssistantRosterPersistTests {
         await Task.detached { StateCache.saveNow(snapshotName, staleSnapshot, in: folder) }.value
 
         let next = try pairedModel()
+        await next.waitForSnapshotRestore()
         #expect(next.managerRosters[""]?.managers.count == 1,
                 "the stale snapshot must not overwrite the immediate store")
     }
