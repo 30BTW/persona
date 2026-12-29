@@ -1502,7 +1502,7 @@ func TestPersonalStageHandoffUsesExactConversationAndTurn(t *testing.T) {
 	if result := s.rolePipelineReport(ctx, todo, "box", "s1", upReportDone, "", "other.md", "", "wrong session", nil, nil, time.Now()); !result.Refused {
 		t.Fatal("a linked terminal advanced the personal stage")
 	}
-	if w := pipelinePost(t, s, path+"/receipt", `{"receipt":{"stage_index":0,"kind":"done","artifact_ref":"other.md"}}`, "dev_phone"); w.Code != http.StatusConflict {
+	if w := pipelinePost(t, s, "/api/v1/tasks/"+todo.ID+"/pipeline/receipt", `{"receipt":{"stage_index":0,"kind":"done","artifact_ref":"other.md"}}`, "dev_phone"); w.Code != http.StatusConflict {
 		t.Fatal("manual receipt bypassed the active conversation", w.Code)
 	}
 	s.dispatchRoleStage(ctx, todo, p)

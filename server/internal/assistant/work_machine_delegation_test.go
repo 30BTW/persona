@@ -110,7 +110,7 @@ func TestInboxAgentTreatsLegacyWorkAsPersonal(t *testing.T) {
 				machine := "server"
 				cfg := InboxAgentConfig{Enabled: true}
 				if explicit {
-					machine, cfg.Machine = "twin", "twin"
+					machine, cfg.Machine, h.f.inbox.cfg.Agent.Machine = "twin", "twin", "twin"
 					h.f.setSessions(machine)
 				}
 				delegationMachineTrust(t, h.Service, machine, trust)
