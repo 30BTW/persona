@@ -321,9 +321,9 @@ func TestRunPeerLinkRejectsRevokedUnpairedAndStoppingDuringHello(t *testing.T) {
 	})
 }
 
-// Concurrent registerLink (h.mesh.mu -> h.devtok.mu), lookupToken touch (h.devtok.mu, then
-// lock-free h.quiesce.begin), and meshPersist while paused (h.quiesce.mu -> h.mesh.mu) must not
-// form a 3-lock deadlock cycle.
+// Concurrent registerLink (h.mesh.mu -> h.devtok.devices.mu), lookupToken/touch
+// (quiesce.begin, then h.devtok.devices.mu), and meshPersist while paused
+// (h.quiesce.mu -> h.mesh.mu) must not form a lock cycle.
 func TestRegisterLinkLookupTokenMeshPersistNoDeadlock(t *testing.T) {
 	h := newTestHub(t)
 	h.public.id = "hub-local"

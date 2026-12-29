@@ -208,7 +208,7 @@ func (h *Hub) relayLinkConn(w http.ResponseWriter, r *http.Request, a devicewire
 		_ = conn.Close(websocket.StatusGoingAway, "hub stopping")
 		return
 	}
-	if h.isDeviceRevoked(a.TokenID) {
+	if h.devtok.devices.Revoked(a.TokenID) {
 		rs.mu.Unlock()
 		_ = conn.Close(link.CloseRevoked, "credential revoked")
 		return
@@ -237,7 +237,7 @@ func (h *Hub) relayLinkConn(w http.ResponseWriter, r *http.Request, a devicewire
 	uid = h.machineUIDOf(mid)
 	rs.mu.Lock()
 	wasCut := taken.cut.Load()
-	revokedNow := h.isDeviceRevoked(a.TokenID) || h.trust.revocations.IsRevoked(mid, uid)
+	revokedNow := h.devtok.devices.Revoked(a.TokenID) || h.trust.revocations.IsRevoked(mid, uid)
 	if !wasCut && !revokedNow {
 		taken.outside = conn
 	}

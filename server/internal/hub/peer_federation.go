@@ -36,8 +36,8 @@ func (p federationPort) HubNameOf(id string) string                { return p.Hu
 func (p federationPort) ContextLang(ctx context.Context) i18n.Lang { return p.Hub.contextLang(ctx) }
 func (p federationPort) EnterWS() bool                             { return p.Hub.enterWS() }
 func (p federationPort) FleetRegroup()                             { p.Hub.fleetRegroup() }
-func (p federationPort) ForgetToken(id string)                     { p.Hub.forgetToken(id) }
-func (p federationPort) ForgetUnknownTokens(hs []string)           { p.Hub.forgetUnknownTokens(hs) }
+func (p federationPort) ForgetToken(id string)                     { p.Hub.devtok.devices.ForgetDevice(id) }
+func (p federationPort) ForgetUnknownTokens(hs []string)           { p.Hub.devtok.devices.ForgetMissing(hs) }
 func (p federationPort) HubLabel(id string) string                 { return p.Hub.hubLabel(id) }
 func (p federationPort) Version() string                           { return p.Hub.version }
 func (p federationPort) PublicCertificate() *tls.Certificate {
@@ -183,7 +183,7 @@ var _ federation.Host = federationPort{}
 
 // Uppercase Host forwards for Hub methods that remain lowercase in root.
 func (p federationPort) MeshRebuild()                          { p.Hub.meshRebuild() }
-func (p federationPort) IsDeviceRevoked(id string) bool        { return p.Hub.isDeviceRevoked(id) }
+func (p federationPort) IsDeviceRevoked(id string) bool        { return p.Hub.devtok.devices.Revoked(id) }
 func (p federationPort) Revoked(id string)                     { p.Hub.revoked(id) }
 func (p federationPort) PlainEndpoints() []string              { return p.Hub.plainEndpoints() }
 func (p federationPort) PlainPeersOn() bool                    { return p.Hub.plainPeersOn() }
@@ -246,20 +246,6 @@ func (p federationPort) AcceptPeerStream(l *federation.Link, id string) error {
 // revocationResendEvery keeps the mutable test override in the root while the
 // federation ticker reads the same interval through the Host.
 var revocationResendEvery = 5 * time.Minute
-
-// forgetToken drops a credential's cached lookups in the root device-token
-// cache. It is a root-owned operation; the federation Host adapter calls this
-// directly so it must not route back through the federation component.
-func (h *Hub) forgetToken(id string) {
-	t := &h.devtok
-	t.mu.Lock()
-	for k, c := range t.cache {
-		if c.p != nil && c.p.ID == id {
-			delete(t.cache, k)
-		}
-	}
-	t.mu.Unlock()
-}
 
 // HubID exports the id for federation link back-references in tests.
 func (h *Hub) HubID() string { return h.hubID() }

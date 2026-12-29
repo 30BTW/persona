@@ -85,7 +85,7 @@ func TestPushRegisterInFlightDuringRevocationDoesNotResurrectDevice(t *testing.T
 	}()
 
 	waitUntil(t, "revocation marked in h.devtok", func() bool {
-		return h.isDeviceRevoked(credID)
+		return h.devtok.devices.Revoked(credID)
 	})
 	unblock()
 
@@ -164,7 +164,7 @@ func TestPushPrefsUpdateInFlightDuringRevocationDoesNotResurrectDevice(t *testin
 	}()
 
 	waitUntil(t, "revocation marked in h.devtok", func() bool {
-		return h.isDeviceRevoked(credID)
+		return h.devtok.devices.Revoked(credID)
 	})
 	unblock()
 
@@ -211,7 +211,7 @@ func TestPushConflictForRevokedCredentialReturnsUnauthorized(t *testing.T) {
 			}()
 		})
 		waitUntil(t, "credID marked revoked during UpsertDevice conflict", func() bool {
-			return h.isDeviceRevoked(credID)
+			return h.devtok.devices.Revoked(credID)
 		})
 		return db.ErrPushRegistrationConflict
 	}
@@ -249,7 +249,7 @@ func TestPushConflictForRevokedCredentialReturnsUnauthorized(t *testing.T) {
 			}()
 		})
 		waitUntil(t, "credID2 marked revoked during SetDevicePrefs conflict", func() bool {
-			return h.isDeviceRevoked(credID2)
+			return h.devtok.devices.Revoked(credID2)
 		})
 		return db.ErrPushRegistrationConflict
 	}
@@ -422,7 +422,7 @@ func TestWebPushSubscribeInFlightDuringRevocationRollsBackWithoutPublishing(t *t
 		h.revoked("cred_web_inflight")
 	}()
 	waitUntil(t, "web revocation marked in h.devtok", func() bool {
-		return h.isDeviceRevoked("cred_web_inflight")
+		return h.devtok.devices.Revoked("cred_web_inflight")
 	})
 
 	// Clear hook before releasing so rollback PutSetting proceeds cleanly.

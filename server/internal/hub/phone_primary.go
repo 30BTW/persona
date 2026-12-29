@@ -79,7 +79,7 @@ func (h *Hub) onlyIPadConnected() (string, bool) {
 			return "", false
 		}
 	}
-	if taskcaps.KnowsPhone(h.clientOS, h.isDeviceRevoked) || taskcaps.KnowsPhone(hints.appsOS, h.isDeviceRevoked) {
+	if taskcaps.KnowsPhone(h.clientOS, h.devtok.devices.Revoked) || taskcaps.KnowsPhone(hints.appsOS, h.devtok.devices.Revoked) {
 		return "", false
 	}
 	return ipad.name, true

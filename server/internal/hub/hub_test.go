@@ -275,9 +275,9 @@ func newTestHubWithDeployCtx(t *testing.T, deployCtx context.Context) *Hub {
 	})
 	playManagerAsks(h) // its own cards wait for h.resolve (fleet_helpers_test.go)
 	h.push.quiesce = &h.quiesce
-	h.push.revoked = h.isDeviceRevoked
+	h.push.revoked = h.devtok.devices.Revoked
 	h.push.web.quiesce = &h.quiesce
-	h.push.web.revoked = h.isDeviceRevoked
+	h.push.web.revoked = h.devtok.devices.Revoked
 	h.push.hubID = h.hubID
 	h.push.onZeroAccepted = h.pushZeroAccepted
 	h.upd = newUpdater(h)

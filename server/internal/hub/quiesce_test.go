@@ -2250,12 +2250,7 @@ func TestLiveActivityPausedSaveAndHoldInvalidatedByRevokeAndReregister(t *testin
 		}
 	}
 	markRevoked := func(h *Hub, cred string) {
-		h.devtok.mu.Lock()
-		if h.devtok.revokedIDs == nil {
-			h.devtok.revokedIDs = map[string]time.Time{}
-		}
-		h.devtok.revokedIDs[cred] = time.Now()
-		h.devtok.mu.Unlock()
+		h.devtok.devices.Revoke(cred)
 	}
 
 	t.Run("paused save and hold dropped on revoke", func(t *testing.T) {

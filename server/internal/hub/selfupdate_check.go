@@ -54,7 +54,7 @@ func (h *Hub) DeviceNames(ctx context.Context, now time.Time) (map[string]string
 }
 
 // IsRevoked implements updateprogram.ClientInventory.
-func (h *Hub) IsRevoked(id string) bool { return h.isDeviceRevoked(id) }
+func (h *Hub) IsRevoked(id string) bool { return h.devtok.devices.Revoked(id) }
 
 // LiveClients implements updateprogram.ClientInventory.
 func (h *Hub) LiveClients() []updateprogram.LiveClient {

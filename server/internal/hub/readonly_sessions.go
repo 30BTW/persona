@@ -56,10 +56,10 @@ func (h *Hub) setAllowReadOnlySessions(allow bool) {
 
 // readOnlyPrincipalAllowed reports whether a roleReadOnly credential of the given kind may currently
 // access read-only routes and WebSockets. Admin-issued read-only verification sessions require
-// security.allow_readonly_sessions; ephemeral DM view links (tokenKindViewLink) are always permitted
+// security.allow_readonly_sessions; ephemeral DM view links (httpauth.ViewLinkKind) are always permitted
 // until their expiry.
 func (h *Hub) readOnlyPrincipalAllowed(kind string) bool {
-	return kind == tokenKindViewLink || h.readOnlySessionsAllowed()
+	return kind == httpauth.ViewLinkKind || h.readOnlySessionsAllowed()
 }
 
 // tryAdminReadOnlyAuth authenticates a signed-in admin session on /api/v1/auth/readonly-sessions*
@@ -118,14 +118,7 @@ func (h *Hub) readOnlySessionDeps() httpauth.ReadOnlyDeps {
 // disconnectReadOnlyClients evicts cached read-only tokens, closes all live read-only WebSockets
 // with close code 4001, and drops their relayed calls.
 func (h *Hub) disconnectReadOnlyClients() {
-	t := &h.devtok
-	t.mu.Lock()
-	for hash, entry := range t.cache {
-		if entry.p != nil && entry.p.Role == roleReadOnly && entry.p.Kind != tokenKindViewLink {
-			delete(t.cache, hash)
-		}
-	}
-	t.mu.Unlock()
+	h.devtok.devices.ForgetReadOnly()
 
 	h.mu.Lock()
 	seen := map[*client]struct{}{}
@@ -133,7 +126,7 @@ func (h *Hub) disconnectReadOnlyClients() {
 	var ids []string
 	seenID := map[string]struct{}{}
 	collect := func(c *client) {
-		if c.role != roleReadOnly || c.kind == tokenKindViewLink {
+		if c.role != roleReadOnly || c.kind == httpauth.ViewLinkKind {
 			return
 		}
 		if _, dup := seen[c]; !dup {

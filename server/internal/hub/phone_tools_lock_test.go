@@ -152,7 +152,7 @@ func TestOnlyIPadConnected(t *testing.T) {
 		h := newTestHub(t)
 		h.apps.loaded, h.apps.byCred = true, map[string]assistantwire.ClientApp{"dev_1": {OS: "iPadOS 26.0"}}
 		h.push.devices = map[string]Device{"push-2": {DeviceID: "push-2", Kind: "ipad"}}
-		h.devtok.revokedIDs = map[string]time.Time{"gone": time.Now()}
+		h.devtok.devices.Revoke("gone")
 		first := &client{hub: h, name: "First", device: "dev_1", phone: true}
 		addTestClient(h, first, &client{hub: h, name: "Second", pushDevice: "push-2", phone: true, activeAt: time.Now()})
 		c.change(h, first)

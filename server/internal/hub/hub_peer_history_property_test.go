@@ -341,7 +341,7 @@ func TestPeerHistory(t *testing.T) {
 			case 1:
 				h.peerComponent().SetPeer(db.Peer{HubID: "other", CredentialID: "new"})
 			case 2:
-				h.devtok.revokedIDs = map[string]time.Time{"current": time.Now()}
+				h.devtok.devices.Revoke("current")
 			}
 			err := h.peerComponent().RegisterLink(l)
 			if (err == nil) != (transition == 3) || (h.peerComponent().PeerLinkTo("other") == l) != (transition == 3) {

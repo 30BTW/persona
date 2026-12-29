@@ -41,7 +41,7 @@ func (h *Hub) busCredentialRevoked(ctx context.Context, c *busConn, raw json.Raw
 	if err := json.Unmarshal(raw, &p); err != nil || p.ID == "" {
 		return nil, &rpc.Error{Code: "bad_request", Message: "credential_id is required"}
 	}
-	if h.isDeviceRevoked(p.ID) {
+	if h.devtok.devices.Revoked(p.ID) {
 		return bus.CredentialStatus{Revoked: true}, nil
 	}
 	if h.store == nil {
@@ -124,14 +124,13 @@ func principalOf(ctx context.Context) principal {
 	return principal{Role: roleFull} // handlers called directly (tests)
 }
 
-// devTokens caches token lookups so an app's burst of requests is one query.
+// devTokens holds the per-hub link-prefix cache and owns the device credential
+// cache/revocation state in httpauth.DeviceCache.
 type devTokens struct {
-	mu         sync.Mutex
-	cache      map[string]cachedToken // token hash -> lookup
-	touched    map[string]time.Time   // device id -> last_seen written
-	revokedIDs map[string]time.Time   // device id -> revocation; fences in-flight lookups and upgrades
-	failures   authLimiter
-	vpnLocal   func(netip.Addr) bool // nil uses the OS interface list
+	devices  httpauth.DeviceCache
+	mu       sync.Mutex // linkCache/linkCached only (ingress.go/onLinkIPv6)
+	failures authLimiter
+	vpnLocal func(netip.Addr) bool // nil uses the OS interface list
 	// onLink lists the IPv6 prefixes on this machine's interfaces (ingress.go); nil reads the OS interface list.
 	onLink     func() []netip.Prefix
 	linkCache  []netip.Prefix
@@ -148,32 +147,9 @@ type devTokens struct {
 	blockedChecks authLimiter
 }
 
-type cachedToken struct {
-	p    *principal // nil: no such token
-	at   time.Time
-	used time.Time
-}
-
-const tokenCacheFor = 30 * time.Second
-
-const tokenRevokedFor = 5 * time.Minute
-
 // codeTokenStoreUnavailable (503): the token store did not answer, so there is no verdict on the token: not counted,
 // and not a 401, which apps read as their credential being revoked.
 const codeTokenStoreUnavailable = "token_store_unavailable"
-
-// isRevoked requires t.mu. The database remains the authority after this window.
-func (t *devTokens) isRevoked(id string) bool {
-	at, ok := t.revokedIDs[id]
-	return id != "" && ok && time.Since(at) < tokenRevokedFor
-}
-
-func (h *Hub) isDeviceRevoked(id string) bool {
-	t := &h.devtok
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.isRevoked(id)
-}
 
 func hashToken(tok string) string {
 	sum := sha256.Sum256([]byte(tok))
@@ -239,110 +215,34 @@ func (h *Hub) lookupToken(ctx context.Context, tok string) (principal, bool, err
 		}
 		return principal{ID: "pair_" + hash, Role: role, PairHash: hash, PairExpires: until, Machine: pt.MachineID, pairRedeemed: pt.UsedAt != nil}, true, nil
 	}
-	t := &h.devtok
-	t.mu.Lock()
-	c, hit := t.cache[hash]
-	if hit {
-		c.used = time.Now()
-		t.cache[hash] = c
+	dev, ok, err := h.devtok.devices.Lookup(ctx, h.store, hash, h.cfg.Security.cacheEntries(), time.Now)
+	if err != nil {
+		return principal{}, false, err
 	}
-	t.mu.Unlock()
-	if !hit || time.Since(c.at) > tokenCacheFor {
-		dt, err := h.store.DeviceTokenByHash(ctx, hash)
-		if err != nil {
-			return principal{}, false, err
-		}
-		c = cachedToken{at: time.Now(), used: time.Now()}
-		if dt != nil {
-			var expiresAt time.Time
-			if dt.ExpiresAt != nil {
-				expiresAt = *dt.ExpiresAt
-			}
-			// Fail closed: read-only sessions require a non-null expiry, and expired credentials are never accepted.
-			if (dt.Role != roleReadOnly || !expiresAt.IsZero()) && (expiresAt.IsZero() || time.Now().Before(expiresAt)) {
-				c.p = &principal{ID: dt.ID, registeredDevice: true, Name: dt.Name, Role: dt.Role, Kind: dt.Kind, Machine: dt.MachineID, Scopes: dt.Scopes, ExpiresAt: expiresAt}
-			}
-		}
-		t.mu.Lock()
-		if c.p != nil && t.isRevoked(c.p.ID) {
-			t.mu.Unlock()
-			return principal{}, false, nil
-		}
-		if t.cache == nil {
-			t.cache, t.touched = map[string]cachedToken{}, map[string]time.Time{}
-		}
-		if len(t.cache) >= h.cfg.Security.cacheEntries() {
-			oldestKey := ""
-			var oldest time.Time
-			for key, entry := range t.cache {
-				if time.Since(entry.at) > tokenCacheFor {
-					delete(t.cache, key)
-				} else if oldestKey == "" || entry.used.Before(oldest) {
-					oldestKey, oldest = key, entry.used
-				}
-			}
-			if len(t.cache) >= h.cfg.Security.cacheEntries() {
-				delete(t.cache, oldestKey)
-			}
-		}
-		t.cache[hash] = c
-		t.mu.Unlock()
-	}
-	if c.p == nil {
+	if !ok {
 		return principal{}, false, nil
 	}
-	// Secondary TTL validation on every lookup (including 30s cache hits) eliminates any post-expiry window.
-	if (c.p.Role == roleReadOnly && c.p.ExpiresAt.IsZero()) || (!c.p.ExpiresAt.IsZero() && !time.Now().Before(c.p.ExpiresAt)) {
-		t.mu.Lock()
-		delete(t.cache, hash)
-		t.mu.Unlock()
-		return principal{}, false, nil
+	p := principal{
+		ID:               dev.ID,
+		Name:             dev.Name,
+		Role:             dev.Role,
+		Kind:             dev.Kind,
+		Machine:          dev.MachineID,
+		Scopes:           dev.Scopes,
+		registeredDevice: true,
 	}
-	t.mu.Lock()
-	// A cache hit may have been copied just before revoked cleared it.
-	revoked := t.isRevoked(c.p.ID)
-	t.mu.Unlock()
-	if revoked {
-		return principal{}, false, nil
+	if dev.ExpiresAt != nil {
+		p.ExpiresAt = *dev.ExpiresAt
 	}
-	return *c.p, true, nil
+	return p, true, nil
 }
 
 func (h *Hub) touchDeviceToken(id string) {
-	store, tokens := h.store, &h.devtok
+	store := h.store
 	if store == nil || !h.quiesce.begin() {
 		return
 	}
-	tokens.mu.Lock()
-	if tokens.isRevoked(id) || time.Since(tokens.touched[id]) <= 5*time.Minute {
-		tokens.mu.Unlock()
-		h.quiesce.end()
-		return
-	}
-	if tokens.touched == nil {
-		tokens.touched = map[string]time.Time{}
-	}
-	if len(tokens.touched) >= h.cfg.Security.cacheEntries() {
-		for key, at := range tokens.touched {
-			if time.Since(at) >= 5*time.Minute {
-				delete(tokens.touched, key)
-			}
-		}
-		if len(tokens.touched) >= h.cfg.Security.cacheEntries() {
-			for key := range tokens.touched {
-				delete(tokens.touched, key)
-				break
-			}
-		}
-	}
-	tokens.touched[id] = time.Now()
-	tokens.mu.Unlock()
-	go func() {
-		defer h.quiesce.end()
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = store.TouchDeviceToken(ctx, id)
-	}()
+	h.devtok.devices.Touch(store, id, h.cfg.Security.cacheEntries(), h.quiesce.end)
 }
 
 // answerKey is a key the watch can press on a screen card it could not read: a menu's number, Esc, Return.
@@ -564,41 +464,11 @@ func (h *Hub) onlineCredentials() []string {
 	return out
 }
 
-// forgetUnknownTokens drops the cached "no such token" answers for these token hashes, once the tokens exist here.
-func (h *Hub) forgetUnknownTokens(hashes []string) {
-	t := &h.devtok
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	for _, hash := range hashes {
-		if c, ok := t.cache[hash]; ok && c.p == nil {
-			delete(t.cache, hash)
-		}
-	}
-}
-
 // revoked forgets a device's cached lookups, closes its live connections (what it relays to the manager too), stops
 // its pushes and tells managers to fail its queued messages.
 func (h *Hub) revoked(id string) {
-	t := &h.devtok
-	t.mu.Lock()
-	now := time.Now()
-	if t.revokedIDs == nil {
-		t.revokedIDs = map[string]time.Time{}
-	}
-	// Prune expired records on revocation, never evicting a recent revocation for capacity.
-	for deviceID, at := range t.revokedIDs {
-		if now.Sub(at) >= tokenRevokedFor {
-			delete(t.revokedIDs, deviceID)
-		}
-	}
-	t.revokedIDs[id] = now
-	for k, c := range t.cache {
-		if c.p != nil && c.p.ID == id {
-			delete(t.cache, k)
-		}
-	}
-	// Registration holds h.mu while checking t.mu; release t.mu before taking h.mu.
-	t.mu.Unlock()
+	// The cache lock is released before the external actions and h.mu below.
+	h.devtok.devices.Revoke(id)
 	h.invalidateSignedDevice(id)
 	h.peerComponent().RevokeIdentity(id)
 	h.previewDeviceRevoked(id)

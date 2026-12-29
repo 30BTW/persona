@@ -6,6 +6,8 @@ import (
 	"errors"
 	"sync"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/hub/httpauth"
 )
 
 // Ephemeral short-lived read-only view link tokens (jv_...): minted only for trusted managers over the
@@ -16,8 +18,7 @@ import (
 // read-only HTTP and WebSocket rules as roleReadOnly, cannot be exchanged via POST /api/v1/auth/tokens for
 // a permanent credential, and expire automatically after their TTL.
 const (
-	viewLinkPrefix    = "jv_"
-	tokenKindViewLink = "view_link"
+	viewLinkPrefix = "jv_"
 
 	viewLinkDefaultTTL = 4 * time.Hour
 	viewLinkMaxTTL     = 4 * time.Hour
@@ -110,7 +111,7 @@ func (h *Hub) lookupViewLink(tok string) (principal, bool) {
 		ID:        e.id,
 		Name:      "Temporary view link",
 		Role:      roleReadOnly,
-		Kind:      tokenKindViewLink,
+		Kind:      httpauth.ViewLinkKind,
 		ExpiresAt: e.expiresAt,
 	}, true
 }

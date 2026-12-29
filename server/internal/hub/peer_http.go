@@ -639,7 +639,7 @@ func (h *Hub) admitFallback(w http.ResponseWriter, r *http.Request, verified *fe
 			known, _ := h.peerComponent().KnownIdentity(tok)
 			p = principalOfPeer(known)
 		}
-		if p.Role != roleFull || h.isDeviceRevoked(p.ID) {
+		if p.Role != roleFull || h.devtok.devices.Revoked(p.ID) {
 			replay()
 			return nil, false, false
 		}

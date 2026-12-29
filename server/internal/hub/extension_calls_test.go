@@ -26,6 +26,7 @@ import (
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extwire"
+	"github.com/nwverse/persona/server/internal/hub/httpauth"
 )
 
 // relayingExt is the manager's extensions faked (fakeExt) that also serves what the hub relays to it, as the manager
@@ -501,7 +502,7 @@ func TestRelayedCallOfADroppedTokenBeforeTracked(t *testing.T) {
 		t.Fatalf("dropped %d, err %v", n, r.Context().Err())
 	}
 	done()
-	r, done = h.trackRelayed(asAt("hash-old", time.Now().Add(-tokenRevokedFor)))
+	r, done = h.trackRelayed(asAt("hash-old", time.Now().Add(-httpauth.TokenRevokedFor)))
 	if r.Context().Err() == nil {
 		t.Fatal("a call let in longer ago than a drop is remembered goes on")
 	}
@@ -578,8 +579,8 @@ func TestManagerLeavingTheBusEndsItsTokensRelayedCalls(t *testing.T) {
 }
 
 // What the hub remembers of dropped tokens stays bounded however many notices a manager sends: its newest
-// relayDroppedMost at most, without forgetting another manager's, none past tokenRevokedFor, and none once it left the
-// bus (that fences them all). Of managers that left, none past tokenRevokedFor.
+// relayDroppedMost at most, without forgetting another manager's, none past httpauth.TokenRevokedFor, and none once it left the
+// bus (that fences them all). Of managers that left, none past httpauth.TokenRevokedFor.
 func TestRelayDroppedStaysBounded(t *testing.T) {
 	h := newTestHub(t)
 	calls := &h.ext.calls
@@ -619,13 +620,13 @@ func TestRelayDroppedStaysBounded(t *testing.T) {
 	calls.mu.Lock()
 	for _, d := range calls.dropped {
 		for k := range d.at {
-			d.at[k] = time.Now().Add(-tokenRevokedFor)
+			d.at[k] = time.Now().Add(-httpauth.TokenRevokedFor)
 		}
 	}
 	calls.mu.Unlock()
 	h.dropRevokedToken("m2", hash(1))
 	if n, ok := kept("m2", hash(1)); n != 1 || !ok {
-		t.Fatalf("kept %d past tokenRevokedFor, want only the newest", n)
+		t.Fatalf("kept %d past httpauth.TokenRevokedFor, want only the newest", n)
 	}
 	h.dropLeftManager("m1")
 	if n, _ := kept("m1", ""); n != 0 {
@@ -633,7 +634,7 @@ func TestRelayDroppedStaysBounded(t *testing.T) {
 	}
 
 	calls.mu.Lock()
-	calls.left["m1"] = time.Now().Add(-tokenRevokedFor)
+	calls.left["m1"] = time.Now().Add(-httpauth.TokenRevokedFor)
 	calls.mu.Unlock()
 	h.dropLeftManager("m3")
 	calls.mu.Lock()
@@ -641,7 +642,7 @@ func TestRelayDroppedStaysBounded(t *testing.T) {
 	n := len(calls.left)
 	calls.mu.Unlock()
 	if m1 || n != 1 {
-		t.Fatalf("kept %d managers that left (the one past tokenRevokedFor: %v), want only the one that just did", n, m1)
+		t.Fatalf("kept %d managers that left (the one past httpauth.TokenRevokedFor: %v), want only the one that just did", n, m1)
 	}
 }
 

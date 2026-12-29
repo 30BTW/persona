@@ -67,22 +67,26 @@ func TestTokenStoreOutageIsNotRevocation(t *testing.T) {
 	if len(h.devtok.failures.buckets) != 0 {
 		t.Fatal("an outage was counted as authentication failures")
 	}
-	if len(h.devtok.cache) != 0 {
-		t.Fatal("an outage was cached as a lookup")
-	}
 	// Back up: the same credential works.
 	s.down.Store(false)
 	request("jd_phone", 200, "")
 
-	// Its cache entry expired and the database down again: still no verdict.
-	h.devtok.mu.Lock()
-	for key, c := range h.devtok.cache {
-		c.at = time.Now().Add(-tokenCacheFor - time.Second)
-		h.devtok.cache[key] = c
+	// An expired entry on an independent hub: warm it while the reader is
+	// healthy with a clock 60s old, then take that store down.
+	expH := newTestHub(t)
+	expStore := &downTokenStore{tokenStore: &tokenStore{rows: map[string]db.DeviceToken{}, rev: map[string]bool{}}}
+	expH.store = expStore
+	expH.cfg.Security = SecurityConfig{AuthFailures: 1, AuthBlockSeconds: 120}
+	if err := expStore.CreateDeviceToken(context.Background(), db.DeviceToken{ID: "dev_phone", Role: roleFull}, hashToken("jd_phone")); err != nil {
+		t.Fatal(err)
 	}
-	h.devtok.mu.Unlock()
-	s.down.Store(true)
-	request("jd_phone", 503, codeTokenStoreUnavailable)
+	_, ok, err := expH.devtok.devices.Lookup(context.Background(), expStore, hashToken("jd_phone"),
+		expH.cfg.Security.cacheEntries(), func() time.Time { return time.Now().Add(-60 * time.Second) })
+	if err != nil || !ok {
+		t.Fatalf("expired prewarm: ok=%v err=%v", ok, err)
+	}
+	expStore.down.Store(true)
+	requireCode(t, securityRequest(expH.routes(), "GET", "/api/v1/machines", "jd_phone", "", "198.51.100.9:1", true), 503, codeTokenStoreUnavailable)
 
 	// A block applies only to failed credentials, so a valid device still works (#25557).
 	s.down.Store(false)

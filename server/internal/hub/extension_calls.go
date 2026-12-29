@@ -6,6 +6,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/hub/httpauth"
 )
 
 // What a device has open through the hub: requests to the manager (relayToManager), port forwards (including the
@@ -24,7 +26,7 @@ type relayedCalls struct {
 	mu   sync.Mutex
 	byID map[string]map[*context.CancelFunc]struct{}
 	// dropped is, by manager, when it dropped each of its extension tokens; left, when each manager last left the bus.
-	// A call of one let in before then ends as it is kept. Each is kept tokenRevokedFor: a call let in longer ago ends
+	// A call of one let in before then ends as it is kept. Each is kept httpauth.TokenRevokedFor: a call let in longer ago ends
 	// anyway.
 	dropped map[string]*droppedTokens
 	left    map[string]time.Time
@@ -71,7 +73,7 @@ func (h *Hub) trackRelayed(r *http.Request) (_ *http.Request, done func()) {
 	// Revoked or dropped between the auth and here: that has already ended what was kept, so this one ends by itself.
 	dropped := p.Role == roleExtension && p.extHash != "" && calls.droppedSince(p.Manager, p.extHash, p.extAt)
 	calls.mu.Unlock()
-	if dropped || h.isDeviceRevoked(id) {
+	if dropped || h.devtok.devices.Revoked(id) {
 		cancel()
 	}
 	return r, func() {
@@ -131,7 +133,7 @@ func (h *Hub) dropLeftManager(manager string) int {
 	return n
 }
 
-// rememberDropped notes manager's token of hash as dropped at now, forgetting that manager's past tokenRevokedFor and,
+// rememberDropped notes manager's token of hash as dropped at now, forgetting that manager's past httpauth.TokenRevokedFor and,
 // past relayDroppedMost, its oldest. c.mu held.
 func (c *relayedCalls) rememberDropped(manager, hash string, now time.Time) {
 	if c.dropped == nil {
@@ -146,7 +148,7 @@ func (c *relayedCalls) rememberDropped(manager, hash string, now time.Time) {
 		delete(d.at, d.order[0])
 		d.order = d.order[1:]
 	}
-	for len(d.order) > 0 && now.Sub(d.at[d.order[0]]) >= tokenRevokedFor {
+	for len(d.order) > 0 && now.Sub(d.at[d.order[0]]) >= httpauth.TokenRevokedFor {
 		forget()
 	}
 	if _, ok := d.at[hash]; ok { // told again: the first time fences as much (the manager has not let it in since)
@@ -159,14 +161,14 @@ func (c *relayedCalls) rememberDropped(manager, hash string, now time.Time) {
 	d.order = append(d.order, hash)
 }
 
-// rememberLeft notes manager as having left the bus at now, forgetting each manager's leaving past tokenRevokedFor.
+// rememberLeft notes manager as having left the bus at now, forgetting each manager's leaving past httpauth.TokenRevokedFor.
 // Each token it dropped before is fenced by that too, so they are forgotten. c.mu held.
 func (c *relayedCalls) rememberLeft(manager string, now time.Time) {
 	if c.left == nil {
 		c.left = map[string]time.Time{}
 	}
 	for m, at := range c.left { // one per manager with a bus credential
-		if now.Sub(at) >= tokenRevokedFor {
+		if now.Sub(at) >= httpauth.TokenRevokedFor {
 			delete(c.left, m)
 		}
 	}
@@ -177,7 +179,7 @@ func (c *relayedCalls) rememberLeft(manager string, now time.Time) {
 // droppedSince says whether manager dropped its token of hash, or left the bus, at or after at (a call let in at at may
 // have been let in before), or at is too long ago to tell. c.mu held.
 func (c *relayedCalls) droppedSince(manager, hash string, at time.Time) bool {
-	if time.Since(at) >= tokenRevokedFor {
+	if time.Since(at) >= httpauth.TokenRevokedFor {
 		return true
 	}
 	if l, ok := c.left[manager]; ok && !l.Before(at) {

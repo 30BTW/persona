@@ -138,7 +138,7 @@ func (h *Hub) terminalSocketActive(c *client) bool {
 	case <-c.done:
 		return false
 	default:
-		return !c.stopping.Load() && !c.dropped.Load() && !h.isDeviceRevoked(c.device) &&
+		return !c.stopping.Load() && !c.dropped.Load() && !h.devtok.devices.Revoked(c.device) &&
 			(c.expiresAt.IsZero() || time.Now().Before(c.expiresAt))
 	}
 }

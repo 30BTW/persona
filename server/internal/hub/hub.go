@@ -454,10 +454,10 @@ func runHub(ctx context.Context, b update.Build, cfg *Config, budget *shutdownBu
 	h.push = newPusher(cfg.dir, h.store, h.logf)
 	h.push.quiesce = &h.quiesce
 	h.push.cardWrites = pushapp.NewCardWriter(database, h.push.writeGate(), h.logf)
-	h.push.revoked = h.isDeviceRevoked
+	h.push.revoked = h.devtok.devices.Revoked
 	h.push.web = newWebPusher(h.store, h.logf) // browsers' subscriptions and the VAPID key, in the hub's settings (#7459)
 	h.push.web.quiesce = &h.quiesce
-	h.push.web.revoked = h.isDeviceRevoked
+	h.push.web.revoked = h.devtok.devices.Revoked
 	h.push.web.drQuarantined = h.drQuarantined
 	h.push.traffic = h.recordTraffic
 	h.push.desktopOnline = h.desktopOnline
@@ -680,7 +680,7 @@ func (h *Hub) writePhoneTools(registration db.PhoneToolRegistration) {
 	}
 	h.mu.Lock()
 	// Revoked while the rows were written: revoked() already cleared this device under h.mu, so it must not come back.
-	if registration.CredentialID != "" && h.isDeviceRevoked(registration.CredentialID) {
+	if registration.CredentialID != "" && h.devtok.devices.Revoked(registration.CredentialID) {
 		h.mu.Unlock()
 		return
 	}
@@ -761,7 +761,7 @@ func (h *Hub) activeIOSFallbackCreds(ctx context.Context, hints phoneDeviceHints
 		))
 	}
 	h.mu.Unlock()
-	records := phonefallback.CollectDeviceRecords(tokens, hasStore, time.Now(), h.isDeviceRevoked, clientOS, hints.appsOS, hints.pushPad, regs, connected)
+	records := phonefallback.CollectDeviceRecords(tokens, hasStore, time.Now(), h.devtok.devices.Revoked, clientOS, hints.appsOS, hints.pushPad, regs, connected)
 	return phonefallback.ActiveIOSFallbackCreds(records), true
 }
 

@@ -64,7 +64,7 @@ func (h *Hub) previewOriginDeps() previeworigin.OriginDeps {
 		DeriveBoxKey:      h.previewDeriveBoxKey,
 		LegacySeed:        h.previewLegacySeed,
 		Principal:         h.previewPrincipal,
-		IsDeviceRevoked:   h.isDeviceRevoked,
+		IsDeviceRevoked:   h.devtok.devices.Revoked,
 		CheckDeviceActive: h.previewCheckDeviceActive,
 		CheckMasterHash:   h.previewCheckMasterHash,
 		SourceOf:          h.previewSource,

@@ -169,7 +169,7 @@ func (h *Hub) busReplayHeldStart(ctx context.Context, c *busConn, req devicewire
 	if req.Call.Caller != nil && req.Call.Caller.CredentialID != "" {
 		credID = string(req.Call.Caller.CredentialID)
 	}
-	if credID != "" && h.isDeviceRevoked(credID) {
+	if credID != "" && h.devtok.devices.Revoked(credID) {
 		return devicewire.ReplayHeldStartReply{Outcome: devicewire.ReplayOutcomeSignedOut}, nil
 	}
 

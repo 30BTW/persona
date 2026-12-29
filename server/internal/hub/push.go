@@ -73,8 +73,8 @@ type Pusher struct {
 	// devicesChanged runs after a device was registered, forgotten or reloaded, or its settings changed (Hub:
 	// fleet.clients, whether a phone would be pushed an MCP form). It may run under the Pusher's locks: it must not block.
 	devicesChanged func()
-	// revoked reports whether a device credential has been revoked (Hub.isDeviceRevoked).
-	// Must acquire only leaf locks (h.devtok.mu) because callers may hold saveMu or mu.
+	// revoked reports whether a device credential has been revoked (Hub.devtok.devices.Revoked).
+	// Must acquire only leaf locks (the device cache mutex) because callers may hold saveMu or mu.
 	revoked func(credential string) bool
 	// onZeroAccepted runs asynchronously when an alert push targeted at least one APNs/relay device, finished with
 	// zero devices accepting, and no live WebSocket or Web Push delivery took it.
