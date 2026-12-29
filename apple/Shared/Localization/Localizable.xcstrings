@@ -349077,6 +349077,52 @@
           }
         }
       }
+    },
+    "Right Edge Action Rail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Right Edge Action Rail"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "右端アクションレール"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "右侧边缘快捷栏"
+          }
+        }
+      }
+    },
+    "On unfolded iPhone Duo in landscape, move New Chat, Search, and Settings from the sidebar footer to the right edge under the status bar. Off by default.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On unfolded iPhone Duo in landscape, move New Chat, Search, and Settings from the sidebar footer to the right edge under the status bar. Off by default."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開いた横向きの iPhone Duo で、サイドバー下部の新規チャット・検索・設定を右端のステータスバー下へ移動し、サイドバーの表示領域を広げます。デフォルトはオフです。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在展开横屏的 iPhone Duo 上，将侧边栏底部的「新对话」「搜索」「设置」移至右侧状态栏下方边缘栏，释放侧边栏空间。默认关闭。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

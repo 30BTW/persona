@@ -66,6 +66,8 @@ struct SplitNavigation<Sidebar: View, Empty: View, Destinations: ViewModifier>: 
     @Environment(\.splitSideBars) private var sideBars
     /// Which horizontal edge carries the system's vertical side column on unfolded iPhone Duo landscape; nil elsewhere.
     @Environment(\.splitSideBarEdge) private var sideBarEdge
+    /// Device-local opt-in preference (off by default) for moving New Chat / Search / Settings to `DuoTrailingActionRail`.
+    @StoredValue(DuoTrailingActionRailPrefs.enabledKey) private var duoTrailingActionRailEnabled = DuoTrailingActionRailPrefs.enabledByDefault
     /// Each column's settled top safe-area padding under side bars, computed from `SplitColumnState.topPad` (quantized,
     /// echo-guarded, and latched across interactive navigation transitions so `_UINavigationParallaxTransition` never
     /// triggers a safe-area feedback loop, #12777).
@@ -123,6 +125,7 @@ struct SplitNavigation<Sidebar: View, Empty: View, Destinations: ViewModifier>: 
             #if os(iOS)
             let leadingRail = rootsSwap && columns == .detailOnly && unified != nil && unified?.part == .whole
             let trailingActionRailEdge = DuoTrailingActionRailLayout.edge(
+                isEnabled: duoTrailingActionRailEnabled,
                 isPhone: UIDevice.current.userInterfaceIdiom == .phone,
                 isRegularWidth: true,
                 sideBarEdge: sideBarEdge,

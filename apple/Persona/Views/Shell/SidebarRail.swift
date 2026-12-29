@@ -212,24 +212,35 @@ struct DuoLeadingIconRail: View {
     }
 }
 
-/// Posture gating and geometry for `DuoTrailingActionRail` (#48627).
-/// Active strictly on unfolded iPhone Duo in landscape Merged layout (`SidebarRoot`, `unified.part == .whole`) where
-/// iOS reserves the trailing vertical edge column under the clock and battery ring. Returns `nil` on unfolded Duo
-/// portrait (no vertical status-bar strip), folded Duo outer display, compact iPhones, Separate (`RootTabs`) layout,
-/// iPad, macOS, and visionOS so those postures stay 100% unchanged.
+/// Device-local preference for moving New Chat, Search, and Settings from the left sidebar footer into the trailing
+/// vertical edge rail on unfolded iPhone Duo landscape (#48627).
+/// Off by default so unfolded Duo keeps the standard left sidebar footer unless the user opts in.
+nonisolated enum DuoTrailingActionRailPrefs {
+    static let enabledKey = "duo.trailingActionRail"
+    static let enabledByDefault = false
+}
+
+/// Posture and preference gating plus geometry for `DuoTrailingActionRail` (#48627).
+/// Active strictly when `isEnabled` is true (opt-in; off by default) on unfolded iPhone Duo in landscape Merged layout
+/// (`SidebarRoot`, `unified.part == .whole`) where iOS reserves the trailing vertical edge column under the clock and
+/// battery ring. Returns `nil` when disabled or on unfolded Duo portrait (no vertical status-bar strip), folded Duo
+/// outer display, compact iPhones, Separate (`RootTabs`) layout, iPad, macOS, and visionOS so those postures stay 100%
+/// unchanged.
 nonisolated enum DuoTrailingActionRailLayout {
     static func edge(
+        isEnabled: Bool,
         isPhone: Bool,
         isRegularWidth: Bool,
         sideBarEdge: HorizontalEdge?,
         rootsSwap: Bool,
         sidebarPart: UnifiedSidebar.Part?
     ) -> HorizontalEdge? {
-        guard isPhone, isRegularWidth, rootsSwap, sidebarPart == .whole, let sideBarEdge else { return nil }
+        guard isEnabled, isPhone, isRegularWidth, rootsSwap, sidebarPart == .whole, let sideBarEdge else { return nil }
         return sideBarEdge
     }
 
     static func isActive(
+        isEnabled: Bool,
         isPhone: Bool,
         isRegularWidth: Bool,
         sideBarEdge: HorizontalEdge?,
@@ -237,6 +248,7 @@ nonisolated enum DuoTrailingActionRailLayout {
         sidebarPart: UnifiedSidebar.Part?
     ) -> Bool {
         edge(
+            isEnabled: isEnabled,
             isPhone: isPhone,
             isRegularWidth: isRegularWidth,
             sideBarEdge: sideBarEdge,
