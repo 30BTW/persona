@@ -354,6 +354,149 @@ class KnowledgeOwnerTest {
             Dispatchers.resetMain()
         }
     }
+
+    @Test fun anEntryPageWhoseOwnerIsAlsoShownAsksThatAssistantsMainConversation() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            AssistantManagerChoice.choose("hub", "m-work", "assistant")
+            val repository = PinnedKnowledge()
+            val connection = object : KnowledgeConnection { override val current = MutableStateFlow<KnowledgeRepository?>(repository) }
+            val main = FakeMainSender()
+            val messages = FakeMessages()
+            val conversations = FakeConversations { SessionKey("server", "$it-main") }
+            val detail = KnowledgeDetailViewModel(KnowledgeKind.Projects, "weather", connection, main, "m-work", conversations, messages)
+            store.put("detail", detail)
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { detail.page.collect() }
+            runCurrent()
+            var handoff: KnowledgeHandoff? = null
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { detail.handoffs.collect { handoff = it } }
+
+            detail.ask("Next step?", "Project"); runCurrent()
+
+            assertTrue(main.sent.isEmpty())
+            assertEquals(listOf("m-work"), conversations.asked)
+            assertEquals(SessionKey("server", "m-work-main"), messages.sent.single().first)
+            assertEquals(KnowledgeHandoff("m-work", SessionKey("server", "m-work-main")), handoff)
+        } finally {
+            backgroundScope.cancel()
+            store.clear()
+            runCurrent()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test fun aRestoredEntryPageWithoutOwnerAsksTheShownNonDefaultAssistantsMainConversation() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            AssistantManagerChoice.choose("hub", "m-work", "assistant")
+            val repository = PinnedKnowledge()
+            val connection = object : KnowledgeConnection { override val current = MutableStateFlow<KnowledgeRepository?>(repository) }
+            val main = FakeMainSender()
+            val messages = FakeMessages()
+            val conversations = FakeConversations { SessionKey("server", "$it-main") }
+            val detail = KnowledgeDetailViewModel(KnowledgeKind.Projects, "weather", connection, main, null, conversations, messages)
+            store.put("detail", detail)
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { detail.page.collect() }
+            runCurrent()
+            var handoff: KnowledgeHandoff? = null
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { detail.handoffs.collect { handoff = it } }
+
+            detail.ask("Next step?", "Project"); runCurrent()
+
+            assertTrue(main.sent.isEmpty())
+            assertEquals(listOf("m-work"), conversations.asked)
+            assertEquals(SessionKey("server", "m-work-main"), messages.sent.single().first)
+            assertEquals(KnowledgeHandoff("m-work", SessionKey("server", "m-work-main")), handoff)
+        } finally {
+            backgroundScope.cancel()
+            store.clear()
+            runCurrent()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test fun aCustomDefaultAssistantRoutesNonDefaultAndSwitchedEntriesToTheirOwnMain() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val repository = PinnedKnowledge()
+            val connection = object : KnowledgeConnection { override val current = MutableStateFlow<KnowledgeRepository?>(repository) }
+            val main = FakeMainSender()
+            val messages = FakeMessages()
+            val conversations = FakeConversations { SessionKey("server", "$it-main") }
+
+            // 1. Custom default assistant ("m-home") while shown: uses the default main queue.
+            AssistantManagerChoice.choose("hub", null, "m-home")
+            val homeDetail = KnowledgeDetailViewModel(KnowledgeKind.Projects, "weather", connection, main, "m-home", conversations, messages)
+            store.put("home", homeDetail)
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { homeDetail.page.collect() }
+            runCurrent()
+            var homeHandoff: KnowledgeHandoff? = null
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { homeDetail.handoffs.collect { homeHandoff = it } }
+            homeDetail.ask("Check home status", "Project"); runCurrent()
+            assertEquals(1, main.sent.size)
+            assertTrue(conversations.asked.isEmpty())
+            assertTrue(messages.sent.isEmpty())
+            assertEquals(KnowledgeHandoff("m-home", null), homeHandoff)
+
+            // 2. Non-default literal "assistant" while shown under default "m-home": must not leak to m-home main queue.
+            AssistantManagerChoice.choose("hub", "assistant", "m-home")
+            val builtInDetail = KnowledgeDetailViewModel(KnowledgeKind.Projects, "weather", connection, main, "assistant", conversations, messages)
+            store.put("builtin", builtInDetail)
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { builtInDetail.page.collect() }
+            runCurrent()
+            var builtInHandoff: KnowledgeHandoff? = null
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { builtInDetail.handoffs.collect { builtInHandoff = it } }
+            builtInDetail.ask("Ask built-in", "Project"); runCurrent()
+            assertEquals(1, main.sent.size)
+            assertEquals(listOf("assistant"), conversations.asked)
+            assertEquals(SessionKey("server", "assistant-main"), messages.sent.single().first)
+            assertEquals(KnowledgeHandoff("assistant", SessionKey("server", "assistant-main")), builtInHandoff)
+
+            // 3. Restored entry without owner while non-default "assistant" is shown under default "m-home".
+            val restoredDetail = KnowledgeDetailViewModel(KnowledgeKind.Projects, "weather", connection, main, null, conversations, messages)
+            store.put("restored", restoredDetail)
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { restoredDetail.page.collect() }
+            runCurrent()
+            var restoredHandoff: KnowledgeHandoff? = null
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { restoredDetail.handoffs.collect { restoredHandoff = it } }
+            restoredDetail.ask("Ask restored", "Project"); runCurrent()
+            assertEquals(1, main.sent.size)
+            assertEquals(listOf("assistant", "assistant"), conversations.asked)
+            assertEquals(SessionKey("server", "assistant-main"), messages.sent.last().first)
+            assertEquals(KnowledgeHandoff("assistant", SessionKey("server", "assistant-main")), restoredHandoff)
+
+            // 4. Custom default entry after switching away to "m-work": opens m-home's main conversation in place.
+            AssistantManagerChoice.choose("hub", "m-work", "m-home")
+            homeDetail.ask("Follow up on home", "Project"); runCurrent()
+            assertEquals(1, main.sent.size)
+            assertEquals(listOf("assistant", "assistant", "m-home"), conversations.asked)
+            assertEquals(SessionKey("server", "m-home-main"), messages.sent.last().first)
+            assertEquals(KnowledgeHandoff("m-home", SessionKey("server", "m-home-main")), homeHandoff)
+        } finally {
+            backgroundScope.cancel()
+            store.clear()
+            runCurrent()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test fun blankDefaultIdFallsBackToBuiltInAssistantManager() {
+        val defaultShown = AssistantManagerChoice.Choice(hubId = "hub", manager = null, defaultId = "")
+        assertEquals(ManagerRoster.ASSISTANT_MANAGER to null, knowledgeAskRoute(ManagerRoster.ASSISTANT_MANAGER, defaultShown))
+        assertEquals(ManagerRoster.ASSISTANT_MANAGER to null, knowledgeAskRoute(null, defaultShown))
+        assertEquals("m-work" to "m-work", knowledgeAskRoute("m-work", defaultShown))
+
+        val otherShown = AssistantManagerChoice.Choice(hubId = "hub", manager = "m-work", defaultId = "")
+        assertEquals("m-work" to "m-work", knowledgeAskRoute("m-work", otherShown))
+        assertEquals("m-work" to "m-work", knowledgeAskRoute(null, otherShown))
+        assertEquals(
+            ManagerRoster.ASSISTANT_MANAGER to ManagerRoster.ASSISTANT_MANAGER,
+            knowledgeAskRoute(ManagerRoster.ASSISTANT_MANAGER, otherShown),
+        )
+    }
 }
 
 /** Records the manager each read and save named, as the hub client would put it on the request. */
@@ -385,11 +528,13 @@ private class FakeMessages : MessageSender {
     override suspend fun send(session: SessionKey, text: String, clientMessageId: String, clearDraft: String?) { sent += session to text }
 }
 
-private class FakeConversations : AssistantConversations {
+private class FakeConversations(
+    private val sessionFor: (String) -> SessionKey = { SessionKey("server", "work-main") },
+) : AssistantConversations {
     val asked = mutableListOf<String>()
     override val assistant = MutableStateFlow(AssistantSnapshot())
     override val pinned = MutableStateFlow(emptySet<SessionKey>())
     override suspend fun refresh() = Unit
     override suspend fun startConversation(): SessionKey = error("not here")
-    override suspend fun mainConversationOf(manager: String): SessionKey { asked += manager; return SessionKey("server", "work-main") }
+    override suspend fun mainConversationOf(manager: String): SessionKey { asked += manager; return sessionFor(manager) }
 }

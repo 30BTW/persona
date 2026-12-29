@@ -610,8 +610,9 @@ internal class KnowledgeDetailViewModel(
             try {
                 checkCurrent(repository)
                 // The data layer owns durable delivery, offline queueing and deduplication.
-                // Not the assistant shown now (the default's entry after a switch too): its own main conversation, opened in place.
-                val other = owner?.takeIf { it != AssistantManagerChoice.current.value.shown }
+                // Use the default assistant's main queue only when the entry belongs to the default assistant and that
+                // assistant is currently shown; otherwise send to the entry owner's main conversation and open it in place.
+                val (entryOwner, other) = knowledgeAskRoute(owner, AssistantManagerChoice.current.value)
                 val main = if (other == null) { sender.sendToMain(text, messageId); null } else {
                     val key = checkNotNull(conversations) { "managers unavailable" }.mainConversationOf(other)
                     checkCurrent(repository)
@@ -621,7 +622,7 @@ internal class KnowledgeDetailViewModel(
                 checkCurrent(repository)
                 attempt = null
                 _sending.value = KnowledgeSending(message = R.string.knowledge_ui_handed)
-                opened.send(KnowledgeHandoff(owner, main))
+                opened.send(KnowledgeHandoff(entryOwner, main))
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) {
                 _sending.value = KnowledgeSending(message = R.string.knowledge_ui_hand_failed)
@@ -1690,6 +1691,19 @@ internal val KnowledgePrefixes = listOf(listOf("kb"), listOf("kb-search"), listO
 
 /** A question handed over from an entry's page: to [owner]'s ([main], its main conversation; null: the main queue). */
 internal data class KnowledgeHandoff(val owner: String?, val main: SessionKey?)
+
+/**
+ * Resolves the entry's owner and whether a question must route through [AssistantConversations.mainConversationOf].
+ * The default main queue (`MainConversationSender.sendToMain`) always targets the default manager, and a null
+ * [KnowledgeHandoff.main] switches to the Persona tab (which displays [AssistantManagerChoice.Choice.shown]).
+ * Therefore the main queue is used only when the entry belongs to the default manager and that manager is shown.
+ */
+internal fun knowledgeAskRoute(owner: String?, choice: AssistantManagerChoice.Choice): Pair<String, String?> {
+    val defaultId = choice.defaultId.ifBlank { ManagerRoster.ASSISTANT_MANAGER }
+    val entryOwner = owner?.takeIf { it.isNotBlank() } ?: choice.shown
+    val other = entryOwner.takeIf { it != defaultId || it != choice.shown }
+    return entryOwner to other
+}
 
 @StringRes
 internal fun loadMessage(error: Exception): Int {
