@@ -57,6 +57,7 @@ import { ListLoading } from "../../../ui/ListError";
 import { StateTally } from "../../../ui/StatusMark";
 import { HubNoticeLine as HubNoticeLineContent } from "../../agents/HubNoticeRow";
 import { useShellEntry } from "../../../lib/shell-entry";
+import { useEffectiveSidebarAgentsPlacement } from "../../../lib/sidebar-agents-visibility";
 import { lazyDialog } from "../../LazyOverlay";
 import { lazyPage, type LazyPageComponent } from "../../../lib/lazy-page";
 import { LocateGeneration, useFolded } from "../../../lib/use-folded";
@@ -220,9 +221,8 @@ export function SidebarDerived({ route, onSearch: rawOnSearch, onNewAgent, onNav
     () => projectSidebarConversations(publicPlacements, placementFormFactor, localRecentCount, readOnly),
     [publicPlacements, placementFormFactor, localRecentCount, readOnly],
   );
-  const agentsPlacement = useMemo(
-    () => projectSidebarAgents(publicPlacements, placementFormFactor),
-    [publicPlacements, placementFormFactor],
+  const agentsPlacement = useEffectiveSidebarAgentsPlacement(
+    useMemo(() => projectSidebarAgents(publicPlacements, placementFormFactor), [publicPlacements, placementFormFactor]),
   );
   const footerPlacement = useMemo(() => {
     const projected = projectSidebarFooter(publicPlacements, placementFormFactor);
