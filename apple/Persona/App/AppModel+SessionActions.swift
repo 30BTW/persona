@@ -747,12 +747,12 @@ extension AppModel {
     /// Dock and menu bar leave it out. The hub's own word on the session first, then the current hub's todo list.
     func isQuiet(_ s: Session) -> Bool {
         if s.quiet { return true }
-        return s.group == (hub?.group ?? "") && TodoStore.shared.quiet.covers(s)
+        return s.group == (hub?.group ?? "") && TodoStore.quietObserver.quiet.covers(s)
     }
 
     func isQuiet(_ k: SessionKey) -> Bool {
         if let s = sessionIndex[k] { return isQuiet(s) }
-        return k.group == (hub?.group ?? "") && TodoStore.shared.quiet.covers(machine: k.machineID, session: k.sessionID)
+        return k.group == (hub?.group ?? "") && TodoStore.quietObserver.quiet.covers(machine: k.machineID, session: k.sessionID)
     }
 
     // MARK: Pins and mutes

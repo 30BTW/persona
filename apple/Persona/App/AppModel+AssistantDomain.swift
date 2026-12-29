@@ -1345,14 +1345,16 @@ extension AppModel {
 
     /// Muting an agent or a space takes its questions off the Agents badge (each group's hub keeps its own mutes); a task
     /// found quiet once the todo list comes takes them off too, and its agents off the Live Activity (#1731).
+    /// Observes `TodoStore.quietObserver.quiet` rather than `TodoStore.shared.quiet` so cold launch `countBadges()`
+    /// never forces synchronous `TodoStore.shared` initialization (P1 / P10).
     func watchMutes() {
         withObservationTracking {
             for l in links { _ = l.pins.mutes }
-            _ = TodoStore.shared.quiet
+            _ = TodoStore.quietObserver.quiet
         } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self else { return }
-                let quiet = TodoStore.shared.quiet
+                let quiet = TodoStore.quietObserver.quiet
                 self.countBadges()
                 if quiet != self.appliedQuiet, self.links.contains(where: { $0.fleet != nil }) {
                     LiveActivityController.shared.apply(self.mergedFleet())
