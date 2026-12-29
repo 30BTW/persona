@@ -3,6 +3,8 @@ import type { Item, ItemsPage } from "../../lib/types";
 import { containsInput, validUserInputPreviews, type UserInputPosition } from "../../lib/user-input-index";
 
 const RADIUS = 40;
+/** Matches server proto.MaxInputPreviews: each preview request accepts at most 16 positions. */
+export const MAX_INPUT_PREVIEWS = 16;
 
 export interface InputWindow {
   items: Item[];
@@ -18,6 +20,12 @@ function conflict(error: unknown): "stale" | "unsupported" | undefined {
   if (error.code === "node_outdated" || error.code === "unsupported") return "unsupported";
 }
 
+function isLegacyItemsPage(value: unknown): boolean {
+  if (!value || typeof value !== "object") return false;
+  const page = value as Partial<ItemsPage>;
+  return Array.isArray(page.items) && typeof page.has_more === "boolean";
+}
+
 export async function readInputPreviews(mid: string, sid: string, positions: UserInputPosition[], history: string, signal: AbortSignal, highlights = false) {
   const query = new URLSearchParams();
   for (const { seq, id } of positions) query.append("preview", `${seq}:${id}`);
@@ -25,7 +33,10 @@ export async function readInputPreviews(mid: string, sid: string, positions: Use
   if (highlights) query.set("highlights", "1");
   try {
     const result = await api<unknown>(`${sessionPath(mid, sid)}/items?${query}`, { signal });
-    if (!validUserInputPreviews(result)) return "unsupported"; // an old hub can ignore the selector
+    if (!validUserInputPreviews(result)) {
+      if (isLegacyItemsPage(result)) return "unsupported"; // an old hub can ignore the selector and return an ordinary page
+      throw new Error("Invalid user input previews");
+    }
     if (history && result.history !== history) return "stale";
     const requested = new Map(positions.map(({ id, seq }) => [id, seq]));
     return result.inputs.filter(({ id, seq }) => requested.get(id) === seq);
