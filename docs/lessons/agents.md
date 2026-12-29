@@ -1,5 +1,12 @@
 # Lessons: Claude Code, Codex, and herdr
 
+## A meeting update can finish silently (#48850)
+
+Antigravity can return a successful `end_turn` with only whitespace when a room update asks for silence.
+Replaying the input can turn that success into a model error. Check the attested guest kind, the first
+message source and the delivery ID together. A question heard in the room also has a meeting source,
+and an ordinary photo still requires a tool call. Count prompt sends in the regression test.
+
 ## A Codex startup review can precede the first user message (#48770)
 
 In isolated Codex 0.177.4 terminals, both eight and thirteen sample hooks stopped the CLI before it wrote a turn.

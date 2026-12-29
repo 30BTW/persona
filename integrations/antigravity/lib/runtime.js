@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import { createQueuedInputs, queueNotice } from "./queued-inputs.js";
 import { agyProcesses, askSparingly, bootedAt, createDeadConversations, cutCommandText, cutTurnLeft, onOwnDisk } from "./dead-conversations.js";
 import { CONVERSATION_ID, createWorkProgress, CUT_TURN, exportProgress, FOREGROUND_LIMIT_MS, ownedTasks, parseStaleWorking, promptProbeMs, STALE_WORKING, unknownOutcomeText } from "./work-progress.js";
-import { atOrAfter, buildPromptBlocks, capturePendingInput, comparableInput, createPromptRetries, EMPTY_RESPONSE, exportedWork, observePromptTool, promptWork, PromptSession } from "./prompt-session.js";
+import { atOrAfter, buildPromptBlocks, capturePendingInput, comparableInput, createPromptRetries, EMPTY_RESPONSE, exportedWork, observePromptTool, promptWork, PromptSession, silentMeetingUpdate } from "./prompt-session.js";
 import { promptTextDigest, readPromptNotices, readPromptRetries, writePromptNotices, writePromptRetries } from "./prompt-notice.js";
 import {
   completionDue,
@@ -6460,6 +6460,9 @@ const { result: nativeResult, failure, semantic } = await nativePrompt.run(block
   }
   if (recovery && !replaySent && (recoveryBlocked() || recoveryOptionsChanged(recovery.options))) throw recovery.error;
   let result = nativeResult;
+  if (isAttestedGuestAcp(acp) && guestPolicyFor(rawId, params.guest_policy)?.kind === "meeting") {
+    turn.silentMeetingUpdate = silentMeetingUpdate(params.text || "", turn.clientMsgId);
+  }
   const retry = pin || recovery || steered || continuation ? undefined : await retryPrompt(rawId, turn, {
     result, failure, cancelled: () => turn.yielded || cancelled(), allowAuthRetry: attempt === 0, closeError: () => acp.closeError,
     blocked: () => {

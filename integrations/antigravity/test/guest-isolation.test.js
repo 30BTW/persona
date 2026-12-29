@@ -154,6 +154,8 @@ function onRequest(msg) {
     case 'session/prompt': {
       const sessionId = params.sessionId
       const text = params.prompt?.find((b) => b.type === 'text')?.text || ''
+      if (text.endsWith('provider failure')) return send({ jsonrpc: '2.0', id, error: { code: -32000, message: 'Provider unavailable' } })
+      if (text.endsWith('empty turn')) return answer({ stopReason: 'end_turn' })
       if (text.startsWith('perm ')) {
         const spec = JSON.parse(text.slice(5))
         const reqId = askPermission(sessionId, spec.toolCall, spec.options)
@@ -198,7 +200,7 @@ function readRecords(recordFile) {
   return readFileSync(recordFile, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line))
 }
 
-async function setupGuestFixture(t) {
+async function setupGuestFixture(t, options = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'agy-guest-'))
   const recordFile = join(dir, 'record.jsonl')
   writeFileSync(recordFile, '')
@@ -229,6 +231,7 @@ async function setupGuestFixture(t) {
 
   const node = await startFakeNode(t, { features: ['guest_isolation', 'assistant_pids'] })
   const rt = createAgyRuntime({
+    ...options,
     home: dir,
     agyDir,
     agyBin,
@@ -732,6 +735,36 @@ test('guest policy helpers enforce fail-closed schema, 0600 isolated settings, a
   ]) {
     assert.equal(isGuestToolAllowed({ toolName, rawToolCall, allowedTools: tools }), false, `${label} must be denied`)
   }
+})
+
+test('a silent meeting update runs once while an unanswered room question still retries', { timeout: SLOW }, async (t) => {
+  const { guestDir, recordFile, node } = await setupGuestFixture(t, { transient401RetryDelayMs: 1 })
+  const policy = { kind: 'meeting', tools: ['meeting_topics_set'], cwd: guestDir }
+  const guest = { assistant: true, guest_policy: policy, guest_token: 'guest-start' }
+  const { session } = await node.peer.call('session.start', { ...guest, cwd: guestDir })
+  const session_id = session.session_id
+  const row = () => node.last('runtime.sessions')?.sessions.find(s => s.session_id === session_id)
+  const prompts = () => readRecords(recordFile).filter(r => r.method === 'session/prompt').length
+  const source = '<persona-context kind="message-source" title="">\n{"kind":"meeting"}\n</persona-context>\n'
+  async function send(client_msg_id, prefix = source, body = 'empty turn') {
+    const before = prompts(), start = node.all('runtime.sessions').length
+    await node.peer.call('session.send', {
+      ...guest, session_id, client_msg_id, text: prefix + body, guest_token: 'guest-' + client_msg_id,
+    })
+    await until('new room turn finished', () => prompts() > before &&
+      node.all('runtime.sessions').length > start && row()?.status === 'done')
+    return prompts() - before
+  }
+  for (const id of ['meeting-example', 'artifact-example-1-v1', 'feed-example-0-1', 'role-example-1-notes', 'photo-withdrawn-example']) {
+    assert.equal(await send(id), 1, id)
+    assert.equal(row().turn_error, undefined)
+  }
+  assert.equal(await send('ask-example-1'), 2, 'heard questions also carry the meeting source')
+  assert.match(row().turn_error, /No response returned/)
+  assert.equal(await send('photo-example'), 2, 'a photo requires a tool call')
+  assert.equal(await send('artifact-example-1-v2', source, 'provider failure'), 1)
+  assert.match(row().turn_error, /Provider unavailable/)
+  assert.equal(await send('meeting-pasted', '<persona-context kind="message-source">{"author":"user"}</persona-context>\n' + source), 2)
 })
 
 test('guest start advertises caps.guest_isolation, attests strictly before MCP load, passes PERSONA_GUEST=1, and cleans up on close', { timeout: SLOW }, async (t) => {
