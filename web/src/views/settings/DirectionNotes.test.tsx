@@ -360,4 +360,249 @@ describe("DirectionNotes", () => {
 
     expect(toast).not.toHaveBeenCalled();
   });
+
+  it("surfaces /assistant load failure with Retry instead of silently dropping pinned and group chats, then recovers on Retry", async () => {
+    const { ApiError, errorText } = await import("../../lib/api");
+    const err = new ApiError(500, "assistant store unavailable", {});
+    let assistantCalls = 0;
+    const fake = (async (path: string) => {
+      if (path === "/assistant/leaders") return { leaders: LEADERS };
+      if (path === "/assistant") {
+        assistantCalls += 1;
+        if (assistantCalls === 1) {
+          throw err;
+        }
+        return {
+          main: "main-1",
+          background_supervisor: "bg-1",
+          pinned_conversations: [{ conversation_id: "pin_ops", machine_id: "hub" }],
+          conversation_groups: [{ tag: "release-group", color: "blue" }],
+          conversations: [
+            { session_id: "pin_ops", machine_id: "hub", title: "Release checklist", status: "idle", assistant: true },
+            { session_id: "grp_ops", machine_id: "hub", title: "Ops group chat", tags: ["release-group"], status: "idle", assistant: true },
+          ],
+        };
+      }
+      if (path === "/assistant/directions/pin_ops") {
+        return { name: "Release checklist", project: "ops", notes: "Verify canary before rollout" };
+      }
+      if (path === "/assistant/directions/grp_ops") {
+        return { name: "Ops group chat", project: "ops", notes: "Group escalation playbook" };
+      }
+      throw new ApiError(404, "not found", {});
+    }) as unknown as Parameters<typeof directionNotesDeps>[0];
+
+    await mount(directionNotesDeps(fake));
+
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert).not.toBeNull();
+    expect(alert!.textContent).toContain(t("settings-directionnotes.load_failed", { error: errorText(err) }));
+    // Loaded leaders stay visible/editable while the error alert + Retry surfaces the /assistant failure.
+    expect([...host.querySelectorAll<HTMLElement>("[data-direction]")].map((el) => el.dataset.direction)).toEqual([
+      "conv_a",
+      "conv_b",
+    ]);
+    await expect(
+      directionNotesDeps((async (path: string) => {
+        if (path === "/assistant/leaders") return { leaders: LEADERS };
+        if (path === "/assistant") throw err;
+        throw new ApiError(404, "not found", {});
+      }) as unknown as Parameters<typeof directionNotesDeps>[0]).list(),
+    ).rejects.toThrow("assistant store unavailable");
+
+    const retryBtn = [...alert!.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent?.trim() === t("sidebar.retry"),
+    );
+    expect(retryBtn).toBeDefined();
+
+    await act(async () => {
+      retryBtn!.click();
+    });
+
+    expect(assistantCalls).toBe(2);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect([...host.querySelectorAll<HTMLElement>("[data-direction]")].map((el) => el.dataset.direction)).toEqual([
+      "conv_a",
+      "conv_b",
+      "pin_ops",
+      "grp_ops",
+    ]);
+    expect(area("pin_ops").value).toBe("Verify canary before rollout");
+    expect(area("grp_ops").value).toBe("Group escalation playbook");
+  });
+
+  it("deduplicates same-tick duplicate clicks on list Retry and row Retry", async () => {
+    const retryPending = deferred<DirectionNotesEntry[]>();
+    let listCalls = 0;
+    const list = vi.fn(() => {
+      listCalls += 1;
+      if (listCalls === 1) return Promise.reject(new Error("temporary 500"));
+      return retryPending.promise;
+    });
+    const reloadPending = deferred<DirectionNotesEntry>();
+    const reload = vi.fn(() => reloadPending.promise);
+
+    await mount({ list, save: vi.fn(), reload });
+    const alert = host.querySelector('[role="alert"]')!;
+    expect(alert).not.toBeNull();
+    const listRetryBtn = [...alert.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent?.trim() === t("sidebar.retry"),
+    )!;
+    expect(listRetryBtn).toBeDefined();
+
+    await act(async () => {
+      listRetryBtn.click();
+      listRetryBtn.click();
+    });
+    expect(list).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      retryPending.resolve([{ id: "pin_err", title: "Pinned", load_error: "row 500" }]);
+      await retryPending.promise;
+    });
+
+    const rowRetryBtn = host.querySelector<HTMLButtonElement>('[data-direction-retry="pin_err"]')!;
+    expect(rowRetryBtn).not.toBeNull();
+    await act(async () => {
+      rowRetryBtn.click();
+      rowRetryBtn.click();
+    });
+    expect(reload).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      reloadPending.resolve({ id: "pin_err", title: "Pinned", notes: "recovered note" });
+      await reloadPending.promise;
+    });
+    expect(area("pin_err").value).toBe("recovered note");
+  });
+
+  it("aborts in-flight requests and ignores stale errors or responses when switching deps scope", async () => {
+    const signalsA: AbortSignal[] = [];
+    const pendingA = deferred<DirectionNotesEntry[]>();
+    const depsA: DirectionNotesDeps = {
+      list: (opts) => {
+        if (opts?.signal) signalsA.push(opts.signal);
+        return pendingA.promise;
+      },
+      save: vi.fn(),
+    };
+    const depsB: DirectionNotesDeps = {
+      list: async () => [{ id: "dir_b", name: "Assistant B", notes: "fresh B notes" }],
+      save: vi.fn(),
+    };
+
+    await mount(depsA);
+    expect(signalsA).toHaveLength(1);
+    expect(signalsA[0].aborted).toBe(false);
+
+    await mount(depsB);
+    expect(signalsA[0].aborted).toBe(true);
+    expect(area("dir_b").value).toBe("fresh B notes");
+
+    await act(async () => {
+      pendingA.reject(new Error("stale assistant A error"));
+      await Promise.allSettled([pendingA.promise]);
+    });
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(area("dir_b").value).toBe("fresh B notes");
+
+    const pendingA2 = deferred<DirectionNotesEntry[]>();
+    const depsA2: DirectionNotesDeps = {
+      list: () => pendingA2.promise,
+      save: vi.fn(),
+    };
+    await mount(depsA2);
+    await mount(depsB);
+    await act(async () => {
+      pendingA2.resolve([{ id: "stale_a", name: "Stale A", notes: "wrong scope" }]);
+      await pendingA2.promise;
+    });
+    expect(host.querySelector('[data-direction="stale_a"]')).toBeNull();
+    expect(area("dir_b").value).toBe("fresh B notes");
+  });
+
+  it("aborts in-flight load on unmount and does not issue follow-up /assistant requests", async () => {
+    const leadersPending = deferred<{ leaders: DirectionNotesEntry[] }>();
+    const paths: string[] = [];
+    const signals: AbortSignal[] = [];
+    const fake = ((path: string, init?: { signal?: AbortSignal }) => {
+      paths.push(path);
+      if (init?.signal) signals.push(init.signal);
+      if (path === "/assistant/leaders") return leadersPending.promise;
+      if (path === "/assistant") return Promise.resolve({ main: "main-1", conversations: [] });
+      return Promise.resolve({});
+    }) as unknown as Parameters<typeof directionNotesDeps>[0];
+
+    await mount(directionNotesDeps(fake));
+    expect(paths).toEqual(["/assistant/leaders"]);
+    expect(signals).toHaveLength(1);
+    expect(signals[0].aborted).toBe(false);
+
+    act(() => root.unmount());
+    expect(signals[0].aborted).toBe(true);
+
+    await act(async () => {
+      leadersPending.resolve({ leaders: LEADERS });
+      await leadersPending.promise;
+    });
+    expect(paths).toEqual(["/assistant/leaders"]);
+  });
+
+  it("re-runs full list via reloadTick when a row fails without deps.reload", async () => {
+    let calls = 0;
+    const deps: DirectionNotesDeps = {
+      list: async () => {
+        calls += 1;
+        if (calls === 1) return [{ id: "pin_fallback", title: "Fallback row", load_error: "transient read" }];
+        return [{ id: "pin_fallback", title: "Fallback row", notes: "loaded via list" }];
+      },
+      save: vi.fn(),
+    };
+
+    await mount(deps);
+    const rowRetry = host.querySelector<HTMLButtonElement>('[data-direction-retry="pin_fallback"]')!;
+    expect(rowRetry).not.toBeNull();
+    await act(async () => {
+      rowRetry.click();
+    });
+    expect(calls).toBe(2);
+    expect(area("pin_fallback").value).toBe("loaded via list");
+  });
+
+  it("shows error with Retry instead of empty state when leaders is empty and /assistant fails", async () => {
+    const { ApiError } = await import("../../lib/api");
+    let assistantCalls = 0;
+    const fake = (async (path: string) => {
+      if (path === "/assistant/leaders") return { leaders: [] };
+      if (path === "/assistant") {
+        assistantCalls += 1;
+        if (assistantCalls === 1) throw new ApiError(500, "assistant read timeout", {});
+        return {
+          main: "main-1",
+          pinned_conversations: [{ conversation_id: "pin_only", machine_id: "hub" }],
+          conversations: [{ session_id: "pin_only", machine_id: "hub", title: "Pinned Only", status: "idle", assistant: true }],
+        };
+      }
+      if (path === "/assistant/directions/pin_only") {
+        return { name: "Pinned Only", notes: "Recovered pinned note" };
+      }
+      throw new ApiError(404, "not found", {});
+    }) as unknown as Parameters<typeof directionNotesDeps>[0];
+
+    await mount(directionNotesDeps(fake));
+    expect(host.textContent).not.toContain(t("settings-directionnotes.empty"));
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert).not.toBeNull();
+    expect(alert!.textContent).toContain("assistant read timeout");
+
+    const retryBtn = [...alert!.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent?.trim() === t("sidebar.retry"),
+    )!;
+    expect(retryBtn).toBeDefined();
+    await act(async () => {
+      retryBtn.click();
+    });
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(area("pin_only").value).toBe("Recovered pinned note");
+  });
 });

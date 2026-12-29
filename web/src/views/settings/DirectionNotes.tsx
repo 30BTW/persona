@@ -6,14 +6,14 @@
 // back to empty notes on legacy 404); a save PUTs …/directions/{id}/notes, one conversation at a time.
 import { useEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
-import { api, ApiError, enc, errorText } from "../../lib/api";
+import { api, ApiError, enc, errorText, isAbort } from "../../lib/api";
 import { parseConversationPins } from "../../lib/assistant-conversation-pins";
 import { isBackgroundSupervisor } from "../../lib/background-supervisor";
 import { conversationGroups } from "../../lib/conversation-groups";
 import { ago } from "../../lib/format";
 import type { AssistantInfo } from "../../lib/types";
 import { Button, cx, Loading, toast } from "../../ui/atoms";
-import { Group, Row, settingsFieldClass } from "./SettingsParts";
+import { Group, Row, RowFailed, settingsFieldClass } from "./SettingsParts";
 import { textareaClass } from "../assistant/parts";
 
 /** The hub keeps at most this many characters (directionNotesMost). */
@@ -34,19 +34,31 @@ export interface DirectionNotesEntry {
   load_error?: string;
 }
 
+export interface DirectionNotesListResult {
+  entries: DirectionNotesEntry[];
+  error?: string;
+}
+
 /** The hub calls; tests swap them. */
 export interface DirectionNotesDeps {
-  list: () => Promise<DirectionNotesEntry[]>;
+  list: (opts?: { signal?: AbortSignal }) => Promise<DirectionNotesEntry[]>;
+  /** Optional structured list preserving loaded leaders alongside an /assistant read failure so the UI can show Retry without dropping loaded rows. */
+  listDetailed?: (opts?: { signal?: AbortSignal }) => Promise<DirectionNotesListResult>;
   save: (id: string, notes: string) => Promise<string>;
   savePolicy?: (id: string, policy: DirectionAutoReviewPolicy) => Promise<DirectionAutoReviewPolicy>;
   /** Reloads a single pinned conversation's notes after a transient load failure. */
-  reload?: (id: string, fallbackTitle?: string) => Promise<DirectionNotesEntry>;
+  reload?: (id: string, fallbackTitle?: string, opts?: { signal?: AbortSignal }) => Promise<DirectionNotesEntry>;
+}
+
+function abortError(): DOMException {
+  return new DOMException("The operation was aborted.", "AbortError");
 }
 
 async function readPinnedConversationNotes(
   scoped: typeof api,
   id: string,
   fallbackTitle?: string,
+  signal?: AbortSignal,
 ): Promise<DirectionNotesEntry> {
   try {
     const detail = await scoped<{
@@ -55,7 +67,7 @@ async function readPinnedConversationNotes(
       notes?: string;
       notes_at?: string | null;
       auto_review_policy?: DirectionAutoReviewPolicy;
-    }>(`/assistant/directions/${enc(id)}`);
+    }>(`/assistant/directions/${enc(id)}`, signal ? { signal } : undefined);
     return {
       id,
       name: detail?.name?.trim() || undefined,
@@ -66,6 +78,7 @@ async function readPinnedConversationNotes(
       auto_review_policy: detail?.auto_review_policy ?? "",
     };
   } catch (e) {
+    if (signal?.aborted || isAbort(e)) throw e;
     if (e instanceof ApiError && (e.status === 404 || e.status === 405)) {
       return { id, title: fallbackTitle, notes: "" };
     }
@@ -73,17 +86,25 @@ async function readPinnedConversationNotes(
   }
 }
 
-async function listDirectionsAndPinnedConversations(scoped: typeof api): Promise<DirectionNotesEntry[]> {
-  const leadersRes = await scoped<{ leaders?: DirectionNotesEntry[] }>("/assistant/leaders");
+async function readDirectionsAndPinnedConversations(
+  scoped: typeof api,
+  signal: AbortSignal | undefined,
+  allowPartialOnAssistantError: boolean,
+): Promise<DirectionNotesListResult> {
+  const init = signal ? { signal } : undefined;
+  const leadersRes = await scoped<{ leaders?: DirectionNotesEntry[] }>("/assistant/leaders", init);
+  if (signal?.aborted) throw abortError();
   const leaders = leadersRes.leaders ?? [];
   const seen = new Set(leaders.filter((d) => d.id && !d.ended).map((d) => d.id));
 
-  let assistant: AssistantInfo | null = null;
+  let assistant: AssistantInfo;
   try {
-    assistant = await scoped<AssistantInfo>("/assistant");
-  } catch {
-    return leaders;
+    assistant = await scoped<AssistantInfo>("/assistant", init);
+  } catch (e) {
+    if (!allowPartialOnAssistantError || signal?.aborted || isAbort(e)) throw e;
+    return { entries: leaders, error: errorText(e) };
   }
+  if (signal?.aborted) throw abortError();
   const extraIds: string[] = [];
   const pushExtra = (id: string) => {
     if (!id || id === assistant?.main || isBackgroundSupervisor(assistant, id) || seen.has(id)) return;
@@ -104,24 +125,25 @@ async function listDirectionsAndPinnedConversations(scoped: typeof api): Promise
       pushExtra(conv.session_id);
     }
   }
-  if (!extraIds.length) return leaders;
+  if (!extraIds.length) return { entries: leaders };
 
   const extraEntries = await Promise.all(
-    extraIds.map((id) => readPinnedConversationNotes(scoped, id, titleById.get(id))),
+    extraIds.map((id) => readPinnedConversationNotes(scoped, id, titleById.get(id), signal)),
   );
-  return [...leaders, ...extraEntries];
+  return { entries: [...leaders, ...extraEntries] };
 }
 
 export function directionNotesDeps(scoped: typeof api = api): DirectionNotesDeps {
   return {
-    list: () => listDirectionsAndPinnedConversations(scoped),
+    list: async (opts) => (await readDirectionsAndPinnedConversations(scoped, opts?.signal, false)).entries,
+    listDetailed: (opts) => readDirectionsAndPinnedConversations(scoped, opts?.signal, true),
     save: async (id, notes) => (await scoped<{ notes?: string }>(`/assistant/directions/${enc(id)}/notes`, { method: "PUT", json: { notes } })).notes ?? "",
     savePolicy: async (id, policy) =>
       (await scoped<{ auto_review_policy?: DirectionAutoReviewPolicy }>(`/assistant/directions/${enc(id)}/auto-review-policy`, {
         method: "PUT",
         json: { auto_review_policy: policy },
       })).auto_review_policy ?? "",
-    reload: (id, fallbackTitle) => readPinnedConversationNotes(scoped, id, fallbackTitle),
+    reload: (id, fallbackTitle, opts) => readPinnedConversationNotes(scoped, id, fallbackTitle, opts?.signal),
   };
 }
 
@@ -134,22 +156,55 @@ export function DirectionNotes({
   onOpenPermissions?: () => void;
   readOnly?: boolean;
 }) {
-  const [state, setState] = useState<{ deps: DirectionNotesDeps; list: DirectionNotesEntry[] | null; error: string }>({
+  const [state, setState] = useState<{ deps: DirectionNotesDeps; tick: number; list: DirectionNotesEntry[] | null; error: string }>({
     deps,
+    tick: 0,
     list: null,
     error: "",
   });
   const [reloadTick, setReloadTick] = useState(0);
-  const list = state.deps === deps ? state.list : null;
-  const error = state.deps === deps ? state.error : "";
+  const loadingRef = useRef(false);
+  const loadSeqRef = useRef(0);
+  const current = state.deps === deps && state.tick === reloadTick;
+  const list = current ? state.list : null;
+  const error = current ? state.error : "";
+  const retryList = () => {
+    if (loadingRef.current) return;
+    loadingRef.current = true;
+    setReloadTick((n) => n + 1);
+  };
   useEffect(() => {
+    const controller = new AbortController();
+    const seq = ++loadSeqRef.current;
     let live = true;
-    setState((prev) => (prev.deps === deps && prev.list === null && prev.error === "" ? prev : { deps, list: null, error: "" }));
-    deps.list().then(
-      (all) => live && setState({ deps, list: all.filter((d) => d.id && !d.ended), error: "" }),
-      (e) => live && setState({ deps, list: [], error: errorText(e) }),
+    loadingRef.current = true;
+    const load = deps.listDetailed
+      ? deps.listDetailed({ signal: controller.signal })
+      : deps.list({ signal: controller.signal }).then((entries) => ({ entries, error: "" }));
+    load.then(
+      ({ entries, error: partialError }) => {
+        if (!live || controller.signal.aborted || seq !== loadSeqRef.current) return;
+        loadingRef.current = false;
+        setState({
+          deps,
+          tick: reloadTick,
+          list: entries.filter((d) => d.id && !d.ended),
+          error: partialError ?? "",
+        });
+      },
+      (e) => {
+        if (!live || controller.signal.aborted || seq !== loadSeqRef.current) return;
+        loadingRef.current = false;
+        setState({ deps, tick: reloadTick, list: [], error: errorText(e) });
+      },
     );
-    return () => { live = false; };
+    return () => {
+      live = false;
+      controller.abort();
+      if (seq === loadSeqRef.current) {
+        loadingRef.current = false;
+      }
+    };
   }, [deps, reloadTick]);
   return (
     <Group anchor="direction-notes" title={t("settings-directionnotes.title")} footer={t("settings-directionnotes.footer")}>
@@ -158,12 +213,25 @@ export function DirectionNotes({
       )}
       {list === null ? (
         <div className="px-4 py-4"><Loading /></div>
-      ) : list.length === 0 ? (
-        <p className="px-4 py-4 text-label leading-relaxed text-ink-3">
-          {error ? t("settings-directionnotes.load_failed", { error }) : t("settings-directionnotes.empty")}
-        </p>
       ) : (
-        list.map((d) => <DirectionNotesRow key={d.id} entry={d} deps={deps} readOnly={readOnly} onRetryAll={() => setReloadTick((n) => n + 1)} />)
+        <>
+          {error && (
+            <RowFailed
+              text={t("settings-directionnotes.load_failed", { error })}
+              retry={t("sidebar.retry")}
+              onRetry={retryList}
+            />
+          )}
+          {list.length === 0 ? (
+            !error && (
+              <p className="px-4 py-4 text-label leading-relaxed text-ink-3">
+                {t("settings-directionnotes.empty")}
+              </p>
+            )
+          ) : (
+            list.map((d) => <DirectionNotesRow key={`${reloadTick}:${d.id}`} entry={d} deps={deps} readOnly={readOnly} onRetryAll={retryList} />)
+          )}
+        </>
       )}
     </Group>
   );
@@ -198,27 +266,40 @@ function DirectionNotesRow({
   const policyRef = useRef(policy);
   const busyRef = useRef(false);
   const policyBusyRef = useRef(false);
+  const reloadingRef = useRef(false);
   const saveSeqRef = useRef(0);
   const policySeqRef = useRef(0);
+  const reloadSeqRef = useRef(0);
+  const reloadAbortRef = useRef<AbortController | null>(null);
   useEffect(() => {
     mountedRef.current = true;
-    return () => { mountedRef.current = false; };
+    return () => {
+      mountedRef.current = false;
+      reloadAbortRef.current?.abort();
+      reloadAbortRef.current = null;
+      reloadingRef.current = false;
+    };
   }, []);
   const loadError = current.load_error ?? "";
   const changed = !loadError && text !== base;
   const over = [...text].length > DIRECTION_NOTES_MAX;
   const onRetry = async () => {
-    if (reloading) return;
+    if (reloadingRef.current) return;
     const reload = depsRef.current.reload;
     if (!reload) {
       onRetryAll();
       return;
     }
     const activeDeps = depsRef.current;
+    const seq = ++reloadSeqRef.current;
+    const controller = new AbortController();
+    reloadAbortRef.current?.abort();
+    reloadAbortRef.current = controller;
+    reloadingRef.current = true;
     setReloading(true);
     try {
-      const next = await reload(current.id, current.title);
-      if (!mountedRef.current || depsRef.current !== activeDeps) return;
+      const next = await reload(current.id, current.title, { signal: controller.signal });
+      if (!mountedRef.current || controller.signal.aborted || depsRef.current !== activeDeps || seq !== reloadSeqRef.current) return;
       setCurrent(next);
       if (!next.load_error) {
         const loaded = next.notes ?? "";
@@ -231,10 +312,14 @@ function DirectionNotesRow({
         setPolicy(nextPolicy);
       }
     } catch (e) {
-      if (!mountedRef.current || depsRef.current !== activeDeps) return;
+      if (!mountedRef.current || controller.signal.aborted || depsRef.current !== activeDeps || seq !== reloadSeqRef.current) return;
       setCurrent((prev) => ({ ...prev, load_error: errorText(e) }));
     } finally {
-      if (mountedRef.current) setReloading(false);
+      if (reloadAbortRef.current === controller) reloadAbortRef.current = null;
+      if (seq === reloadSeqRef.current) {
+        reloadingRef.current = false;
+        if (mountedRef.current) setReloading(false);
+      }
     }
   };
   const changePolicy = async (next: DirectionAutoReviewPolicy) => {
