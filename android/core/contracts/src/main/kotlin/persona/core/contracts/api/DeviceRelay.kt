@@ -95,6 +95,80 @@ data class DeviceRelayChannelRegistration(
     }
 }
 
+/**
+ * Per-call runtime slot attached when a transport accepts a [DeviceRelayCall].
+ *
+ * Records verified cancellation directly on the accepted call instance (immune to global orphan-cancel eviction
+ * and independent cancel-channel overflow) and fences result emission/cleanup to the accepted socket generation
+ * and transport epoch.
+ */
+class DeviceRelayCallSlot(
+    val channel: String,
+    val callId: String,
+    val socketGeneration: Long? = null,
+    val installationKey: DeviceRelayOriginBinding.InstallationKey? = null,
+    val transportEpoch: Long = 0L,
+) {
+    private val lock = Any()
+    private var cancelled: Boolean = false
+    private var cancelReason: String? = null
+    private var cancelListener: ((String) -> Unit)? = null
+    private var finished: Boolean = false
+
+    val isCancelled: Boolean get() = synchronized(lock) { cancelled }
+    val isFinished: Boolean get() = synchronized(lock) { finished }
+    val cancellationReason: String? get() = synchronized(lock) { cancelReason }
+
+    /**
+     * Marks this accepted call cancelled after verifying the cancel frame's origin binding.
+     * Protected slots ([installationKey] != null) reject missing or mismatched installation origins.
+     */
+    fun markCancelled(reason: String, origin: DeviceRelayOriginBinding? = null): Boolean {
+        val expectedKey = installationKey
+        if (expectedKey != null) {
+            if (origin == null || origin.installationKey != expectedKey) return false
+            if (origin.channel != channel || origin.operation != "device.relay.cancel") return false
+        }
+        val normalized = reason.trim().ifEmpty { "caller_cancelled" }
+        val listener = synchronized(lock) {
+            if (finished || cancelled) return false
+            cancelled = true
+            cancelReason = normalized
+            cancelListener
+        }
+        listener?.invoke(normalized)
+        return true
+    }
+
+    /** Returns the cancellation reason if this slot was cancelled for [expectedKey], or null otherwise. */
+    fun cancelledReasonFor(expectedKey: DeviceRelayOriginBinding.InstallationKey): String? = synchronized(lock) {
+        if (cancelled && installationKey == expectedKey) cancelReason ?: "caller_cancelled" else null
+    }
+
+    /**
+     * Atomically checks cancellation and registers an immediate in-flight cancel listener.
+     * Returns the cancellation reason if already cancelled (listener is not retained), or null if active.
+     */
+    fun attachCancelListener(
+        expectedKey: DeviceRelayOriginBinding.InstallationKey?,
+        onCancel: (String) -> Unit,
+    ): String? = synchronized(lock) {
+        if (expectedKey != null && installationKey != expectedKey) return null
+        if (cancelled) return cancelReason ?: "caller_cancelled"
+        if (finished) return null
+        cancelListener = onCancel
+        null
+    }
+
+    /** Detaches any cancel listener and prevents later transitions once the call completes or resets. */
+    fun markFinished() {
+        synchronized(lock) {
+            finished = true
+            cancelListener = null
+        }
+    }
+}
+
 data class DeviceRelayCall(
     val channel: String,
     val callId: String,
@@ -104,6 +178,15 @@ data class DeviceRelayCall(
 ) {
     /** Alias matching the frame's `origin_binding` field name. */
     val originBinding: DeviceRelayOriginBinding? get() = origin
+
+    /**
+     * Transport-attached runtime slot for direct per-call cancellation and socket-generation fencing.
+     * Held outside the primary constructor so wire-field value equality stays unchanged.
+     */
+    var slot: DeviceRelayCallSlot? = null
+        private set
+
+    fun withSlot(slot: DeviceRelayCallSlot): DeviceRelayCall = copy().also { it.slot = slot }
 }
 
 data class DeviceRelayCancel(
@@ -159,6 +242,10 @@ interface DeviceRelayTransport {
     fun register(registration: DeviceRelayChannelRegistration): Boolean
     fun unregister(channel: String): Boolean
     fun result(channel: String, callId: String, result: DeviceRelayResult): Boolean
+
+    /** Sends a result fenced to the exact accepted [call] instance and its socket generation when supported. */
+    fun result(call: DeviceRelayCall, result: DeviceRelayResult): Boolean =
+        result(call.channel, call.callId, result)
 
     /** Protects a channel before registration when the transport supports mandatory origins. */
     fun requireOriginBinding(channel: String) = Unit

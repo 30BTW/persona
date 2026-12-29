@@ -3,8 +3,10 @@ package persona.platform.phonetools
 import android.content.Context
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -24,8 +26,10 @@ import persona.core.contracts.api.DeviceRelayOriginSupport
 import persona.core.contracts.api.DeviceRelayResult
 import persona.core.contracts.api.DeviceRelayTransport
 import persona.core.contracts.api.HubConnection
+import java.time.Duration
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Foreground-only, read-only Health bridge on the protected `health-read` relay channel.
@@ -81,50 +85,274 @@ class HealthReadBridge internal constructor(
         var baseline: Boolean = true,
     ) : CursorState
 
+    private class InFlightCall(
+        val job: Job,
+        val installationKey: DeviceRelayOriginBinding.InstallationKey?,
+        val sendCancelledOnce: () -> Unit,
+    )
+
+    private data class PendingCancelKey(
+        val callId: String,
+        val installationKey: DeviceRelayOriginBinding.InstallationKey,
+    )
+
+    private class PendingCancel(
+        val reason: String,
+        val expiresAt: Instant,
+    )
+
+    private enum class DispatchOutcome {
+        SESSION_CLOSED,
+        DUPLICATE_IN_FLIGHT,
+        EARLY_CANCELLED,
+        REGISTERED,
+    }
+
+    private class SessionState(
+        val generation: Long,
+        val socketGeneration: Long?,
+    ) {
+        val installations = LinkedHashMap<DeviceRelayOriginBinding.InstallationKey, InstallationState>()
+        val inFlight = HashMap<String, InFlightCall>()
+        val pendingCancels = LinkedHashMap<PendingCancelKey, PendingCancel>()
+        var active: Boolean = true
+    }
+
     private val lock = Any()
-    private val installations = LinkedHashMap<DeviceRelayOriginBinding.InstallationKey, InstallationState>()
-    private val inFlight = HashMap<String, Job>()
+    private var activeSession: SessionState? = null
+    private var directSession: SessionState? = null
+    private var sessionGeneration: Long = 0L
     private var serveJob: Job? = null
+    private val activeReceivers = mutableListOf<Job>()
+    private val retiringReceivers = mutableListOf<Job>()
     @Volatile private var closed = false
 
     fun start() {
-        if (serveJob != null) return
-        serveJob = scope.launch {
-            connection.currentHello.collectLatest { hello ->
-                resetForDisconnect()
-                if (hello == null) return@collectLatest
-                transport.requireOriginBinding(CHANNEL)
-                register()
-                try {
-                    kotlinx.coroutines.coroutineScope {
-                        launch {
-                            transport.cancelsFor(CHANNEL).collect { cancel -> cancel(cancel) }
-                        }
+        val jobToStart = synchronized(lock) {
+            if (closed || serveJob != null) return
+            scope.launch(start = CoroutineStart.LAZY) {
+                serveLoop()
+            }.also { serveJob = it }
+        }
+        jobToStart.start()
+    }
+
+    fun stop() {
+        val (jobToCancel, receiversToCancel, entries) = synchronized(lock) {
+            val serve = serveJob.also { serveJob = null }
+            val receivers = retireActiveReceiversLocked()
+            val old = activeSession.also { activeSession = null }
+            old?.active = false
+            directSession?.active = false
+            directSession = null
+            sessionGeneration++
+            val active = old?.let { session ->
+                session.pendingCancels.clear()
+                session.installations.clear()
+                session.inFlight.values.toList().also { session.inFlight.clear() }
+            }.orEmpty()
+            // Discard shared transport queues inside lock so a concurrent start() cannot open a new
+            // session and race with stale teardown cleanup.
+            transport.discardPending(CHANNEL)
+            Triple(serve, receivers, active)
+        }
+        jobToCancel?.cancel(CancellationException("health bridge stopped"))
+        receiversToCancel.forEach { it.cancel(CancellationException("health bridge stopped")) }
+        entries.forEach { it.job.cancel(CancellationException("health bridge stopped")) }
+    }
+
+    private suspend fun serveLoop() {
+        val ownerJob = checkNotNull(currentCoroutineContext()[Job])
+        connection.currentHello.collectLatest { hello ->
+            // Wait for any stopped or disconnected prior receivers to completely detach from the
+            // shared Channel before resetting, registering, or subscribing a new session.
+            val (toCancel, toJoin) = synchronized(lock) {
+                if (closed || serveJob !== ownerJob) return@collectLatest
+                val newlyRetired = retireActiveReceiversLocked()
+                newlyRetired to retiringReceivers.filter { !it.isCompleted }
+            }
+            toCancel.forEach { it.cancel(CancellationException("disconnected")) }
+            for (receiver in toJoin) {
+                receiver.join()
+            }
+            val session = resetForSession(ownerJob, socketGeneration = hello?.generation) ?: return@collectLatest
+            if (!isSessionActive(ownerJob, session)) return@collectLatest
+            transport.requireOriginBinding(CHANNEL)
+            register()
+            try {
+                kotlinx.coroutines.coroutineScope {
+                    val callJobsScope = this
+                    val cancelReceiver = launch(start = CoroutineStart.LAZY) {
+                        transport.cancelsFor(CHANNEL).collect { cancel -> cancel(cancel, session) }
+                    }
+                    val callReceiver = launch(start = CoroutineStart.LAZY) {
                         transport.callsFor(CHANNEL).collect { call ->
-                            val job = launch {
-                                val result = try {
-                                    withTimeout(call.deadlineMs) { handleCall(call) }
-                                } catch (_: TimeoutCancellationException) {
-                                    DeviceRelayResult.error("unavailable", "Health read timed out")
-                                } catch (cancelled: CancellationException) {
-                                    val _ = transport.result(
-                                        CHANNEL,
-                                        call.callId,
-                                        DeviceRelayResult.error("cancelled", "Health read cancelled"),
-                                    )
-                                    throw cancelled
-                                }
-                                val _ = transport.result(CHANNEL, call.callId, result)
-                            }
-                            synchronized(lock) { inFlight[call.callId] = job }
-                            job.invokeOnCompletion {
-                                synchronized(lock) { inFlight.remove(call.callId) }
-                            }
+                            dispatchCall(callJobsScope, call, session)
                         }
                     }
-                } finally {
-                    cancelAllInFlight()
+                    if (!registerReceivers(ownerJob, session, cancelReceiver, callReceiver)) {
+                        cancelReceiver.cancel(CancellationException("session closed"))
+                        callReceiver.cancel(CancellationException("session closed"))
+                        return@coroutineScope
+                    }
+                    cancelReceiver.start()
+                    callReceiver.start()
                 }
+            } finally {
+                cancelAllInFlight(session)
+            }
+        }
+    }
+
+    private fun registerReceivers(
+        ownerJob: Job,
+        session: SessionState,
+        cancelReceiver: Job,
+        callReceiver: Job,
+    ): Boolean {
+        val receivers = listOf(cancelReceiver, callReceiver)
+        val registered = synchronized(lock) {
+            if (closed || serveJob !== ownerJob || !session.active || activeSession !== session) {
+                false
+            } else {
+                activeReceivers.addAll(receivers)
+                true
+            }
+        }
+        if (!registered) return false
+        for (receiver in receivers) {
+            receiver.invokeOnCompletion {
+                synchronized(lock) {
+                    activeReceivers.remove(receiver)
+                    retiringReceivers.remove(receiver)
+                }
+            }
+        }
+        return true
+    }
+
+    private fun retireActiveReceiversLocked(): List<Job> {
+        if (activeReceivers.isEmpty()) return emptyList()
+        val moved = activeReceivers.toList()
+        activeReceivers.clear()
+        for (receiver in moved) {
+            if (!receiver.isCompleted && receiver !in retiringReceivers) {
+                retiringReceivers += receiver
+            }
+        }
+        return moved
+    }
+
+    private fun isSessionActive(ownerJob: Job, session: SessionState): Boolean = synchronized(lock) {
+        !closed && serveJob === ownerJob && session.active && activeSession === session
+    }
+
+    private fun dispatchCall(callScope: CoroutineScope, call: DeviceRelayCall, session: SessionState) {
+        val callId = call.callId.trim()
+        if (callId.isEmpty()) return
+
+        val resultSent = AtomicBoolean(false)
+        lateinit var entry: InFlightCall
+
+        fun removeInFlight() {
+            synchronized(lock) {
+                if (session.inFlight[callId] === entry) {
+                    session.inFlight.remove(callId)
+                }
+            }
+        }
+
+        fun sendResultOnce(result: DeviceRelayResult) {
+            synchronized(lock) {
+                if (closed || !session.active || activeSession !== session) return
+                val expectedSocketGen = session.socketGeneration
+                if (expectedSocketGen != null && connection.currentHello.value?.generation != expectedSocketGen) {
+                    return
+                }
+                if (!resultSent.compareAndSet(false, true)) return
+                if (session.inFlight[callId] === entry) {
+                    session.inFlight.remove(callId)
+                }
+                // Serialize non-blocking result emission with stop()/close()/resetForSession()
+                // (lock order: HealthReadBridge.lock -> HubDeviceRelayTransport.lock -> OkHttpHubConnection.lock).
+                val _ = transport.result(call, result)
+                call.slot?.markFinished()
+            }
+        }
+
+        val job = callScope.launch(start = CoroutineStart.LAZY) {
+            val result = try {
+                withTimeout(call.deadlineMs) { handleCallInternal(call, session) }
+            } catch (_: TimeoutCancellationException) {
+                DeviceRelayResult.error("unavailable", "Health read timed out")
+            } catch (cancelled: CancellationException) {
+                sendResultOnce(DeviceRelayResult.error("cancelled", "Health read cancelled"))
+                throw cancelled
+            }
+            sendResultOnce(result)
+        }
+
+        val callOrigin = call.origin?.takeIf {
+            call.channel == CHANNEL && hasValidOriginClaims(it, CALL_OPERATION)
+        }
+        entry = InFlightCall(
+            job = job,
+            installationKey = callOrigin?.installationKey,
+            sendCancelledOnce = {
+                sendResultOnce(DeviceRelayResult.error("cancelled", "Health read cancelled"))
+            },
+        )
+
+        var earlyCancelReason: String? = null
+        val outcome = synchronized(lock) {
+            val currentTime = now()
+            prunePendingCancelsLocked(session, currentTime)
+            if (closed || !session.active || activeSession !== session) {
+                DispatchOutcome.SESSION_CLOSED
+            } else {
+                val pending = callOrigin?.let {
+                    session.pendingCancels.remove(PendingCancelKey(callId, it.installationKey))
+                }
+                val slotCancelReason = callOrigin?.let { call.slot?.cancelledReasonFor(it.installationKey) }
+                val existing = session.inFlight[callId]
+                if (slotCancelReason != null || pending != null) {
+                    earlyCancelReason = slotCancelReason ?: pending?.reason
+                    DispatchOutcome.EARLY_CANCELLED
+                } else if (existing != null && !existing.job.isCompleted && !existing.job.isCancelled) {
+                    DispatchOutcome.DUPLICATE_IN_FLIGHT
+                } else {
+                    session.inFlight[callId] = entry
+                    DispatchOutcome.REGISTERED
+                }
+            }
+        }
+
+        when (outcome) {
+            DispatchOutcome.SESSION_CLOSED, DispatchOutcome.DUPLICATE_IN_FLIGHT -> {
+                job.cancel(CancellationException("dropped"))
+                return
+            }
+            DispatchOutcome.EARLY_CANCELLED -> {
+                job.cancel(CancellationException(earlyCancelReason ?: "caller_cancelled"))
+                sendResultOnce(DeviceRelayResult.error("cancelled", "Health read cancelled"))
+                return
+            }
+            DispatchOutcome.REGISTERED -> {
+                job.invokeOnCompletion { cause ->
+                    removeInFlight()
+                    if (cause is CancellationException) {
+                        entry.sendCancelledOnce()
+                    }
+                    call.slot?.markFinished()
+                }
+                val racedCancelReason = call.slot?.attachCancelListener(callOrigin?.installationKey) { reason ->
+                    job.cancel(CancellationException(reason))
+                }
+                if (racedCancelReason != null) {
+                    job.cancel(CancellationException(racedCancelReason))
+                    return
+                }
+                job.start()
             }
         }
     }
@@ -147,42 +375,139 @@ class HealthReadBridge internal constructor(
         transport.register(registration)
     }
 
-    private fun cancel(cancel: DeviceRelayCancel) {
-        val job = synchronized(lock) { inFlight[cancel.callId] }
-        job?.cancel(CancellationException(cancel.reason.ifEmpty { "caller_cancelled" }))
+    private fun cancel(cancel: DeviceRelayCancel, session: SessionState) {
+        if (cancel.channel != CHANNEL) return
+        val callId = cancel.callId.trim()
+        if (callId.isEmpty()) return
+        val origin = cancel.origin ?: return
+        val currentTime = now()
+        if (validateOrigin(origin, CANCEL_OPERATION, currentTime) != null) return
+        val reason = cancel.reason.trim().ifEmpty { "caller_cancelled" }
+
+        val activeToCancel: InFlightCall? = synchronized(lock) {
+            prunePendingCancelsLocked(session, currentTime)
+            if (closed || !session.active || activeSession !== session) return
+            val active = session.inFlight[callId]
+            if (active != null) {
+                if (active.installationKey != origin.installationKey) {
+                    return
+                }
+                active
+            } else {
+                recordPendingCancelLocked(
+                    session = session,
+                    key = PendingCancelKey(callId, origin.installationKey),
+                    reason = reason,
+                    originExpiresAt = origin.expiresAt,
+                    currentTime = currentTime,
+                )
+                null
+            }
+        }
+        activeToCancel?.job?.cancel(CancellationException(reason))
+    }
+
+    private fun recordPendingCancelLocked(
+        session: SessionState,
+        key: PendingCancelKey,
+        reason: String,
+        originExpiresAt: Instant,
+        currentTime: Instant,
+    ) {
+        val maxExpiry = currentTime.plus(PENDING_CANCEL_TTL)
+        val expiresAt = if (originExpiresAt.isBefore(maxExpiry)) originExpiresAt else maxExpiry
+        session.pendingCancels.remove(key)
+        session.pendingCancels[key] = PendingCancel(reason = reason, expiresAt = expiresAt)
+        while (session.pendingCancels.size > MAX_PENDING_CANCELS) {
+            val eldest = session.pendingCancels.keys.firstOrNull() ?: break
+            session.pendingCancels.remove(eldest)
+        }
+    }
+
+    private fun prunePendingCancelsLocked(session: SessionState, currentTime: Instant) {
+        val iterator = session.pendingCancels.entries.iterator()
+        while (iterator.hasNext()) {
+            if (!iterator.next().value.expiresAt.isAfter(currentTime)) {
+                iterator.remove()
+            }
+        }
     }
 
     internal fun cancelCall(callId: String, reason: String = "caller_cancelled") {
-        synchronized(lock) { inFlight[callId] }?.cancel(CancellationException(reason))
+        val active = synchronized(lock) { activeSession?.inFlight?.get(callId.trim()) }
+        active?.job?.cancel(CancellationException(reason.trim().ifEmpty { "caller_cancelled" }))
     }
 
-    private fun cancelAllInFlight() {
-        val jobs = synchronized(lock) {
-            inFlight.values.toList().also { inFlight.clear() }
+    private fun cancelAllInFlight(session: SessionState) {
+        val entries = synchronized(lock) {
+            if (activeSession !== session) return
+            session.active = false
+            activeSession = null
+            session.pendingCancels.clear()
+            session.installations.clear()
+            session.inFlight.values.toList().also { session.inFlight.clear() }
         }
-        jobs.forEach { it.cancel(CancellationException("disconnected")) }
+        entries.forEach { it.job.cancel(CancellationException("disconnected")) }
     }
 
-    private fun resetForDisconnect() {
-        cancelAllInFlight()
-        synchronized(lock) { installations.clear() }
-        transport.discardPending(CHANNEL)
+    private fun resetForSession(ownerJob: Job, socketGeneration: Long?): SessionState? {
+        val (entries, nextSession) = synchronized(lock) {
+            if (closed || serveJob !== ownerJob) return null
+            val old = activeSession.also { activeSession = null }
+            old?.active = false
+            directSession?.active = false
+            directSession = null
+            val active = old?.let { session ->
+                session.pendingCancels.clear()
+                session.installations.clear()
+                session.inFlight.values.toList().also { session.inFlight.clear() }
+            }.orEmpty()
+            transport.discardPending(CHANNEL)
+            val created = if (socketGeneration != null) {
+                SessionState(++sessionGeneration, socketGeneration).also { activeSession = it }
+            } else {
+                sessionGeneration++
+                null
+            }
+            active to created
+        }
+        entries.forEach { it.job.cancel(CancellationException("disconnected")) }
+        return nextSession
     }
 
     override fun close() {
-        if (closed) return
-        closed = true
-        serveJob?.cancel(CancellationException("health bridge closed"))
-        serveJob = null
-        resetForDisconnect()
+        val (jobToCancel, receiversToCancel, entries) = synchronized(lock) {
+            if (closed) return
+            closed = true
+            val serve = serveJob.also { serveJob = null }
+            val receivers = retireActiveReceiversLocked()
+            val old = activeSession.also { activeSession = null }
+            old?.active = false
+            directSession?.active = false
+            directSession = null
+            sessionGeneration++
+            val active = old?.let { session ->
+                session.pendingCancels.clear()
+                session.installations.clear()
+                session.inFlight.values.toList().also { session.inFlight.clear() }
+            }.orEmpty()
+            transport.discardPending(CHANNEL)
+            Triple(serve, receivers, active)
+        }
+        jobToCancel?.cancel(CancellationException("health bridge closed"))
+        receiversToCancel.forEach { it.cancel(CancellationException("health bridge closed")) }
+        entries.forEach { it.job.cancel(CancellationException("health bridge closed")) }
     }
 
-    internal suspend fun handleCall(call: DeviceRelayCall): DeviceRelayResult {
+    internal suspend fun handleCall(call: DeviceRelayCall): DeviceRelayResult =
+        handleCallInternal(call, session = null)
+
+    private suspend fun handleCallInternal(call: DeviceRelayCall, session: SessionState?): DeviceRelayResult {
         val origin = call.origin ?: return failure(
             "origin_binding_required",
             "A verified host origin is required for health-read",
         )
-        val originFailure = validateOrigin(origin, call)
+        val originFailure = validateOrigin(origin, CALL_OPERATION)
         if (originFailure != null) return originFailure
         if (!online()) return failure("unavailable", "The phone is offline; no Health read was attempted")
         if (!foreground()) {
@@ -198,7 +523,7 @@ class HealthReadBridge internal constructor(
             return failure("invalid_query", "device_id does not match this phone")
         }
 
-        val installation = stateFor(origin.installationKey)
+        val installation = stateFor(origin.installationKey, session)
         val snapshotAt = now()
         return installation.mutex.withLock {
             try {
@@ -228,19 +553,27 @@ class HealthReadBridge internal constructor(
         }
     }
 
-    private fun validateOrigin(origin: DeviceRelayOriginBinding, call: DeviceRelayCall): DeviceRelayResult? {
-        val valid = origin.version == 1 &&
+    private fun hasValidOriginClaims(origin: DeviceRelayOriginBinding, expectedOperation: String): Boolean =
+        origin.version == 1 &&
             origin.installationGeneration > 0 &&
             origin.managerId.raw.length in 1..64 &&
             origin.installationId.raw.length in 32..64 &&
             origin.channel == CHANNEL &&
             origin.deviceId.raw == deviceId &&
-            origin.operation == "device.relay.call" &&
+            origin.operation == expectedOperation &&
             origin.scope == "device.relay:$CHANNEL" &&
             origin.issuedAt > Instant.EPOCH &&
             !origin.issuedAt.isAfter(origin.expiresAt)
-        if (!valid) return failure("origin_binding_invalid", "The health-read origin binding is invalid")
-        if (!origin.expiresAt.isAfter(now())) {
+
+    private fun validateOrigin(
+        origin: DeviceRelayOriginBinding,
+        expectedOperation: String,
+        currentTime: Instant = now(),
+    ): DeviceRelayResult? {
+        if (!hasValidOriginClaims(origin, expectedOperation)) {
+            return failure("origin_binding_invalid", "The health-read origin binding is invalid")
+        }
+        if (!origin.expiresAt.isAfter(currentTime)) {
             return failure("origin_binding_expired", "The health-read origin binding has expired")
         }
         return null
@@ -549,23 +882,51 @@ class HealthReadBridge internal constructor(
         synchronized(installation) { installation.cursors.remove(cursor) }
     }
 
-    private fun stateFor(key: DeviceRelayOriginBinding.InstallationKey): InstallationState = synchronized(lock) {
+    private fun stateFor(
+        key: DeviceRelayOriginBinding.InstallationKey,
+        session: SessionState?,
+    ): InstallationState = synchronized(lock) {
+        if (closed) {
+            throw CancellationException("health bridge closed")
+        }
+        val owner = if (session != null) {
+            if (!session.active || activeSession !== session) {
+                throw CancellationException("health bridge session closed")
+            }
+            session
+        } else {
+            activeSession ?: directSession ?: SessionState(++sessionGeneration, null).also { directSession = it }
+        }
         // A reinstalled generation must never inherit the previous epoch's cursors or authorization snapshot.
-        installations.keys.removeAll { old ->
+        owner.installations.keys.removeAll { old ->
             old.managerId == key.managerId &&
                 old.installationId == key.installationId &&
                 old.installationGeneration != key.installationGeneration
         }
-        installations.getOrPut(key) { InstallationState() }.also { state ->
-            while (installations.size > MAX_INSTALLATION_STATES) {
-                val eldest = installations.keys.firstOrNull() ?: break
-                installations.remove(eldest)
+        owner.installations.getOrPut(key) { InstallationState() }.also {
+            while (owner.installations.size > MAX_INSTALLATION_STATES) {
+                val eldest = owner.installations.keys.firstOrNull() ?: break
+                owner.installations.remove(eldest)
             }
         }
     }
 
     internal fun authorizationFor(key: DeviceRelayOriginBinding.InstallationKey): Pair<String, String>? =
-        synchronized(lock) { installations[key]?.let { it.permission to it.availability } }
+        synchronized(lock) {
+            (activeSession ?: directSession)?.installations?.get(key)?.let { it.permission to it.availability }
+        }
+
+    internal fun installationCount(): Int = synchronized(lock) {
+        (activeSession ?: directSession)?.installations?.size ?: 0
+    }
+
+    internal fun pendingCancelCount(): Int = synchronized(lock) {
+        val session = activeSession ?: return 0
+        prunePendingCancelsLocked(session, now())
+        session.pendingCancels.size
+    }
+
+    internal fun inFlightCount(): Int = synchronized(lock) { activeSession?.inFlight?.size ?: 0 }
 
     private fun summaryJson(
         type: HealthReadType,
@@ -589,11 +950,15 @@ class HealthReadBridge internal constructor(
         items.forEach { add(it) }
     }
 
-    private companion object {
+    internal companion object {
         const val CHANNEL = "health-read"
+        const val CALL_OPERATION = "device.relay.call"
+        const val CANCEL_OPERATION = "device.relay.cancel"
         const val MAX_CURSORS_PER_INSTALLATION = 16
         const val MAX_INSTALLATION_STATES = 32
+        const val MAX_PENDING_CANCELS = 64
         const val MAX_FILL_ROUNDS = 4
+        val PENDING_CANCEL_TTL: Duration = Duration.ofSeconds(60)
     }
 }
 

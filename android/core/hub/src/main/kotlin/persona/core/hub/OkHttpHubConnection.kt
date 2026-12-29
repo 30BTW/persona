@@ -253,6 +253,7 @@ class OkHttpHubConnection(
     @Volatile private var network = initialNetwork
     @Volatile private var foreground = true
     @Volatile private var socket: WebSocket? = null
+    private var socketGeneration: Long = 0L
     private var socketDrop: (() -> Unit)? = null
     @Volatile private var mailbox: Channel<Signal>? = null
     /** Completed by [onWake] to cut a retry backoff short: the user is looking at hub content right now. */
@@ -551,6 +552,7 @@ class OkHttpHubConnection(
             runner?.cancel()
             toCancel = socket
             socket = null
+            socketGeneration = 0L
             if (promotion == null) {
                 _compatibility.value = HubCompat.Ok
                 recoveryTarget = null
@@ -705,6 +707,22 @@ class OkHttpHubConnection(
     }
 
     override fun send(message: JsonObject): Boolean = socket?.send(message.toString()) ?: false
+
+    override val requiresSocketGeneration: Boolean get() = true
+
+    override fun sendOnGeneration(expectedSocketGeneration: Long?, message: JsonObject): Boolean {
+        if (expectedSocketGeneration == null || expectedSocketGeneration <= 0L) return false
+        val payload = message.toString()
+        // Serialize non-blocking WebSocket queue enqueue with logical socket retirement
+        // (reconnect/close/retireSocket/onClosing/onFailure). OkHttp RealWebSocket.send only
+        // appends to its outbound queue without invoking listener callbacks synchronously.
+        return synchronized(lock) {
+            if (closed || revoked || socketGeneration != expectedSocketGeneration) return false
+            if (_currentHello.value?.generation != expectedSocketGeneration) return false
+            val target = socket ?: return false
+            target.send(payload)
+        }
+    }
 
     /** Sharing keeps the authenticated owner opaque and fences center, credential and socket generations. */
     internal fun captureSharingFence(): HubSharingFence = synchronized(lock) {
@@ -1115,7 +1133,10 @@ class OkHttpHubConnection(
                     recordSocketDrop(state)
                     synchronized(lock) {
                         state.ended = true
-                        if (socket === webSocket) publishHello(null)
+                        if (socket === webSocket) {
+                            socketGeneration = 0L
+                            publishHello(null)
+                        }
                     }
                     // 1001 "going away": the hub is stopping (a deploy) and the next one takes over within seconds.
                     if (code == 1001) markRestart()
@@ -1137,7 +1158,10 @@ class OkHttpHubConnection(
                     recordSocketDrop(state)
                     synchronized(lock) {
                         state.ended = true
-                        if (socket === webSocket) publishHello(null)
+                        if (socket === webSocket) {
+                            socketGeneration = 0L
+                            publishHello(null)
+                        }
                     }
                     val error = response?.use { HubFailure.from(it) } ?: HubFailure.from(t)
                     state.messages.trySend(Signal.Failed(error))
@@ -1149,6 +1173,7 @@ class OkHttpHubConnection(
                 state.ws = ws
                 socketDrop = { recordSocketDrop(state) }
                 socket = ws
+                socketGeneration = state.socketNumber
                 mailbox = state.messages
                 true
             }
@@ -1200,7 +1225,7 @@ class OkHttpHubConnection(
                 outgoing.trySend(Drained(drained))
             }
             state.activity.close()
-            synchronized(lock) { if (socket === ws) { socket = null; publishHello(null) } }
+            synchronized(lock) { if (socket === ws) { socket = null; socketGeneration = 0L; publishHello(null) } }
             if (mailbox === state.messages) mailbox = null
         }
     }
@@ -1611,6 +1636,7 @@ class OkHttpHubConnection(
             synchronized(lock) {
                 state.ended = true
                 if (socket === webSocket && !closed && !revoked) {
+                    socketGeneration = 0L
                     publishHello(null)
                     _failure.value = HubFailure(HubError.Timeout)
                     setState(ConnectionState.Connecting)
@@ -1945,6 +1971,7 @@ class OkHttpHubConnection(
                 updateDiagnostics { it.copy(lastDisconnectReason = error.message, lastAttemptFailure = endpointResultLabel(error.kind)) }
                 toCancel = socket
                 socket = null
+                socketGeneration = 0L
                 clearRoute()
                 publishState(if (network.available) ConnectionState.Connecting else ConnectionState.WaitingForNetwork)
             }
@@ -1971,6 +1998,7 @@ class OkHttpHubConnection(
                     runner?.cancel()
                     toCancel = socket
                     socket = null
+                    socketGeneration = 0L
                     recoveryTarget = null
                     clearRoute()
                     publishState(ConnectionState.Revoked)
@@ -1981,6 +2009,7 @@ class OkHttpHubConnection(
                     runner?.cancel()
                     toCancel = socket
                     socket = null
+                    socketGeneration = 0L
                     clearRoute()
                     setState(incompatibleState(compat, network.available))
                 }
@@ -2090,6 +2119,7 @@ class OkHttpHubConnection(
             runner?.cancel()
             toCancel = socket
             socket = null
+            socketGeneration = 0L
             recoveryTarget = null
             clearRoute()
             scope.cancel()

@@ -70,6 +70,22 @@ interface HubConnection {
     /** Sends one client message (subscribe, seen, register_phone…) over the open WebSocket; false when not connected. */
     fun send(message: JsonObject): Boolean
 
+    /** Whether this connection tracks live socket generations and requires generation-fenced relay sends. */
+    val requiresSocketGeneration: Boolean get() = false
+
+    /**
+     * Sends one client message only while the active WebSocket still matches [expectedSocketGeneration].
+     * Implementations with an internal socket lock verify the generation and grab the matching socket atomically.
+     */
+    fun sendOnGeneration(expectedSocketGeneration: Long?, message: JsonObject): Boolean {
+        if (expectedSocketGeneration != null) {
+            if (currentHello.value?.generation != expectedSocketGeneration) return false
+        } else if (requiresSocketGeneration) {
+            return false
+        }
+        return send(message)
+    }
+
     fun acknowledgeNotify(deliveryId: String): Boolean = send(buildJsonObject {
         put("type", "notify_ack")
         put("delivery_id", deliveryId)
