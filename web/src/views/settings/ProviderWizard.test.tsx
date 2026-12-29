@@ -706,25 +706,92 @@ describe("ProviderWizard device scope", () => {
     expect(put()?.body).not.toHaveProperty("own_service");
   });
 
-  it("explains a provider saved before scopes existed", async () => {
+  it("hides the Devices step for default all-computer sync and ordinary legacy providers without overrides", async () => {
+    await edit({ ...scoped, delivery: "on_demand", own_service: "use", key_machines: [] });
+    act(() => button("下一步")!.click());
+    expect(button("下一步")).toBeUndefined();
+    expect(text()).not.toContain("电脑");
+    await act(async () => button("保存")!.click());
+    for (const k of scopeKeys) expect(put()?.body, k).not.toHaveProperty(k);
+
+    calls.length = 0;
     await edit({ ...scoped, delivery: "push", own_service: "use", legacy_scope: true, key_machines: [] });
+    act(() => button("下一步")!.click());
+    expect(button("下一步")).toBeUndefined();
+    await act(async () => button("保存")!.click());
+    for (const k of scopeKeys) expect(put()?.body, k).not.toHaveProperty(k);
+  });
+
+  it("explains a legacy provider that still carries per-machine key overrides", async () => {
+    await edit({ ...scoped, delivery: "push", own_service: "use", legacy_scope: true, key_machines: ["box"] });
     toDevices();
     expect(text()).toContain("该供应商保存于设备范围功能上线之前");
     await act(async () => button("保存")!.click());
     for (const k of scopeKeys) expect(put()?.body, k).not.toHaveProperty(k);
   });
 
-  it("adds a preset with only the scope fields changed from the defaults", async () => {
+  it("keeps the Devices step when editing providers with non-default isolation (selected, none, skip, push)", async () => {
+    for (const custom of [
+      { ...scoped, share: "selected" as const, scope_machines: ["box"], own_service: "use" as const, key_machines: [] },
+      { ...scoped, share: "none" as const, own_service: "use" as const, key_machines: [] },
+      { ...scoped, share: "all" as const, delivery: "on_demand" as const, own_service: "skip" as const, key_machines: [] },
+      { ...scoped, share: "all" as const, delivery: "push" as const, own_service: "use" as const, key_machines: [] },
+    ]) {
+      await edit(custom);
+      toDevices();
+      expect(text()).toContain("适用电脑范围");
+    }
+  });
+
+  it("hides Devices when adding a preset and sends own_service=use even when assign is off", async () => {
     await open();
     act(() => button("智谱 GLM")!.click());
+    await flush();
+    expect(button("电脑")).toBeUndefined();
     type(keyInput(), "sk-test-123456");
     await waitAutoTest();
-    act(() => button("电脑")!.click());
-    act(() => button("不分发到电脑（仅 Persona 服务器使用）")!.click());
+    expect(button("电脑")).toBeUndefined();
+    // Explicitly turn off assign and verify own_service: "use" is still sent
+    act(() => document.body.querySelector<HTMLButtonElement>('button[role="switch"]')!.click());
     await act(async () => button("保存")!.click());
     await flush();
     const post = calls.find((c) => c.method === "POST" && c.path.endsWith("/launchers"));
-    expect(post?.body).toEqual({ api_key: "sk-test-123456", preset: "builtin/glm", assign: ["assistant", "agent.new"], share: "none" });
+    expect(post?.body).toEqual({ api_key: "sk-test-123456", preset: "builtin/glm", own_service: "use" });
+  });
+
+  it("hides the Devices step when adding a custom gateway and sends own_service=use for launchers only", async () => {
+    await open();
+    act(() => button("自定义兼容网关")!.click());
+    await flush();
+    const inputs = [...document.body.querySelectorAll<HTMLInputElement>("input")];
+    type(inputs.find((i) => i.placeholder.includes("my_gateway"))!, "gw_new");
+    type(inputs.find((i) => i.inputMode === "url")!, "https://gw.example.com");
+    type(keyInput(), "sk-gw-123456");
+    act(() => button("下一步")!.click());
+    // Models step is the last step for new custom gateways (no Devices step)
+    expect(button("下一步")).toBeUndefined();
+    expect([...document.body.querySelectorAll("ol li")].map((li) => li.textContent)).not.toContain("电脑");
+    type(document.body.querySelector<HTMLInputElement>('input[aria-label="手动添加模型 ID"]')!, "m1");
+    act(() => button("添加")!.click());
+    await act(async () => button("保存")!.click());
+    await flush();
+    const post = calls.find((c) => c.method === "POST" && c.path.endsWith("/launchers"));
+    expect(post?.body).toMatchObject({ name: "gw_new", kind: "launcher", own_service: "use" });
+    expect(post?.body).not.toHaveProperty("share");
+    expect(post?.body).not.toHaveProperty("delivery");
+
+    // Reopen fresh for a direct API preset: no Devices disclosure and no own_service field
+    calls.length = 0;
+    act(() => root.render(<ProviderWizard existing={null} onClose={() => {}} onSaved={() => {}} />));
+    await open();
+    act(() => button("示例 Responses")!.click());
+    await flush();
+    expect(button("电脑")).toBeUndefined();
+    type(keyInput(), "sk-api-123456");
+    await act(async () => button("保存")!.click());
+    await flush();
+    const apiPost = calls.find((c) => c.method === "POST" && c.path.endsWith("/launchers"));
+    expect(apiPost?.body).toEqual({ api_key: "sk-api-123456", preset: "example-gateway/api" });
   });
 });
 

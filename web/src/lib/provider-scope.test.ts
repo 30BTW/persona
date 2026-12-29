@@ -4,7 +4,9 @@ import {
   formScope,
   harnessGroups,
   harnessLabel,
+  hasCustomDeviceScope,
   keyMachines,
+  newDefaultScopeBody,
   newScope,
   scopeBody,
   scopeFromView,
@@ -32,6 +34,37 @@ describe("scope form", () => {
     expect(scopeShown(null, ["builtin_presets"])).toBe(false);
     expect(scopeShown({ share: "all" }, [])).toBe(true);
     expect(scopeShown({}, ["launcher_scope"])).toBe(false);
+  });
+
+  it("detects only non-default multi-machine isolation or per-machine keys in hasCustomDeviceScope", () => {
+    expect(hasCustomDeviceScope(null)).toBe(false);
+    expect(hasCustomDeviceScope({})).toBe(false);
+    // Default all-computer sync (on_demand + use) hides the Devices controls
+    expect(hasCustomDeviceScope({ share: "all", delivery: "on_demand", own_service: "use" })).toBe(false);
+    expect(hasCustomDeviceScope({ share: "all", delivery: "on_demand", own_service: "use", key_machines: [], machine_key_references: {} })).toBe(false);
+    // Ordinary legacy_scope (all + push + use without per-machine keys) also hides the Devices controls
+    expect(hasCustomDeviceScope({ share: "all", delivery: "push", own_service: "use", legacy_scope: true })).toBe(false);
+    expect(hasCustomDeviceScope({ share: "all", delivery: "push", own_service: "use", legacy_scope: true, key_machines: [] })).toBe(false);
+    // Non-default isolation or per-machine overrides keep the Devices controls visible
+    expect(hasCustomDeviceScope({ share: "selected", scope_machines: ["mbp"], delivery: "on_demand", own_service: "use" })).toBe(true);
+    expect(hasCustomDeviceScope({ share: "none", delivery: "on_demand", own_service: "use" })).toBe(true);
+    expect(hasCustomDeviceScope({ share: "all", delivery: "push", own_service: "use" })).toBe(true);
+    expect(hasCustomDeviceScope({ share: "all", delivery: "on_demand", own_service: "skip" })).toBe(true);
+    expect(hasCustomDeviceScope({ share: "all", delivery: "on_demand", own_service: "use", key_machines: ["mbp"] })).toBe(true);
+    expect(hasCustomDeviceScope({ share: "all", delivery: "push", own_service: "use", legacy_scope: true, key_machines: ["mbp"] })).toBe(true);
+    expect(hasCustomDeviceScope({
+      share: "all",
+      delivery: "on_demand",
+      own_service: "use",
+      machine_key_references: { mbp: { provider: "vault", provider_name: "Vault", reference: "vault://k" } },
+    })).toBe(true);
+  });
+
+  it("builds default new-provider scope fields with own_service=use for non-api providers on scope-capable hubs", () => {
+    expect(newDefaultScopeBody(["launcher_scope"], "launcher")).toEqual({ own_service: "use" });
+    expect(newDefaultScopeBody(["launcher_scope"], "api")).toEqual({});
+    expect(newDefaultScopeBody(["builtin_presets"], "launcher")).toEqual({});
+    expect(newDefaultScopeBody([], "launcher")).toEqual({});
   });
 
   it("needs a computer when the computers are chosen", () => {

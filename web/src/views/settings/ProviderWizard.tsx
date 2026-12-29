@@ -87,7 +87,7 @@ import {
 import { forgetProviderNames, providerTitle } from "../../lib/provider-names";
 import { draftForm, editDraft, newPaste, PASTE_FEATURE, pasteChoice, withEditDraft, type EditDraft, type FoundAlias, type PasteState } from "../../lib/provider-paste";
 import { applyTiers, checkedIds, hasTiers, setTier, tierAdvice, tierLines, tiersSplit, withAutoTiers, type TierAdvice, type TierRow, type Tiers, type TierSlot } from "../../lib/provider-tiers";
-import { formScope, newScope, scopeBody, scopeFromView, scopeProblem, scopeShown, scopeSummary, type ScopeForm } from "../../lib/provider-scope";
+import { hasCustomDeviceScope, LAUNCHER_SCOPE_FEATURE, newDefaultScopeBody, newScope, scopeBody, scopeFromView, scopeProblem, type ScopeForm } from "../../lib/provider-scope";
 import { currentReadiness, readinessChanged, readinessSettled, useReadiness, type Readiness } from "../../lib/readiness";
 import { claudeMissing, claudeWorks } from "../../lib/readiness-claude";
 import { effortLabel } from "../../lib/routines";
@@ -313,9 +313,12 @@ export function ProviderWizard({ existing, onClose, onSaved, draft = null, link 
   const autoName = useStore((s) => hubHas(s.features, AUTO_NAME_FEATURE));
   // a hub that reads pasted settings and imports one alias: ① offers both
   const canPaste = useStore((s) => hubHas(s.features, PASTE_FEATURE));
-  // the device scope (docs/integrations/launchers.md "Device scope and on-demand delivery"): an existing provider's
-  // when its hub returns one, a new one's when the hub says it takes it
-  const scopeOn = useStore((s) => scopeShown(old, s.features));
+  // Device scope (docs/integrations/launchers.md "Device scope and on-demand delivery"): new providers sync to all
+  // confirmed computers automatically without showing a Devices section or step; editing keeps the Devices step only
+  // for existing providers that already have non-default multi-machine isolation or per-machine keys.
+  const hubFeatures = useStore((s) => s.features);
+  const hubScopeOn = hubFeatures.includes(LAUNCHER_SCOPE_FEATURE);
+  const showDevicesStep = hasCustomDeviceScope(old);
   const machines = useStore((s) => s.machines);
   // A provider's key may be a secret provider's reference (docs/extensions/secret-providers.md "Launcher keys").
   const keyRefs = useStore((s) => hubHas(s.features, "launcher_secret_references"));
@@ -327,7 +330,6 @@ export function ProviderWizard({ existing, onClose, onSaved, draft = null, link 
   const autoAuth = useStore((s) => hubHas(s.features, AUTH_AUTO_FEATURE));
   const fitAuth = (x: ProviderForm) => (autoAuth ? x : withoutAutoAuth(x));
   const [scope, setScope] = useState<ScopeForm>(() => newScope());
-  const [devicesOpen, setDevicesOpen] = useState(false);
   const [remoteUrlsOpen, setRemoteUrlsOpen] = useState(false);
   const wasLoopback = useRef(false);
   const [local, setLocal] = useState<LocalForm>(newLocalForm);
@@ -378,7 +380,6 @@ export function ProviderWizard({ existing, onClose, onSaved, draft = null, link 
     setScope(scopeFromView(old) ?? newScope());
     const from = isNew ? register : null;
     setLocal(old?.local ? localFormFromView(old) : from ? localFormFromLauncher(from) : newLocalForm());
-    setDevicesOpen(false);
     setMore(false);
     // a link opens Add on the paste view, read at once (ProviderPaste)
     const fromLink = isNew && !!link;
@@ -440,7 +441,7 @@ export function ProviderWizard({ existing, onClose, onSaved, draft = null, link 
   const presetFlow = isNew && choice !== CUSTOM && choice !== LOCAL && !pasting;
   const localFlow = !!old?.local || (isNew && choice === LOCAL);
   const presetReady = !!preset && (hubNames || !!pf.name.trim()) && !launcherNameProblem(pf.name) && !displayNameProblem(pf.display_name) && !!pf.api_key.trim() && !keyTest?.running;
-  const devicesProblem = scopeOn ? scopeProblem(scope) : "";
+  const devicesProblem = showDevicesStep ? scopeProblem(scope) : "";
   const canSave = step === "local" ? !localProblem(local, old) : !devicesProblem && (step === "key" ? presetReady : !problems.connect && !problems.models && !problems.advanced && (!hasLegacyChat || clearLegacyChat));
 
   const pick = (id: string) => {
@@ -630,14 +631,15 @@ export function ProviderWizard({ existing, onClose, onSaved, draft = null, link 
           give = hubNames && (assignSet ?? assignByDefault(claudeWorks(before), keyTest && !keyTest.running ? keyTest.result : null));
           noClaude = claudeMissing(before);
         }
-        const result = await api<AddResult>("/launchers", { method: "POST", json: { ...presetBody(preset, pf, give), ...(scopeOn ? scopeBody(scope, null, machines, give) : {}) } });
+        const result = await api<AddResult>("/launchers", { method: "POST", json: { ...presetBody(preset, pf, give), ...newDefaultScopeBody(hubFeatures, preset.kind) } });
         forgetProviderNames();
         onSaved();
         setAdded({ result, asked: give, fallback: pf.display_name.trim() || pf.name.trim() || presetTitle(preset), noClaude, direct });
         setStep("done");
         void readinessChanged();
       } else {
-        const body: Record<string, unknown> = step === "local" ? localBody(local, old) : { ...providerBody(f, old, clearLegacyChat, remoteUrlsOn), ...(scopeOn ? scopeBody(scope, old, machines) : {}) };
+        const scopeFields = isNew ? newDefaultScopeBody(hubFeatures, f.kind) : showDevicesStep ? scopeBody(scope, old, machines) : {};
+        const body: Record<string, unknown> = step === "local" ? localBody(local, old) : { ...providerBody(f, old, clearLegacyChat, remoteUrlsOn), ...scopeFields };
         // both answer {launcher}: a new one's startup ID and display name may be the hub's (#5029)
         const r = await api<AddResult>(isNew ? "/launchers" : `/launchers/${enc(String(body.name))}`, { method: isNew ? "POST" : "PUT", json: body });
         const name = providerTitle(r?.launcher ?? { name: String(body.name), display_name: String(body.display_name) });
@@ -666,8 +668,8 @@ export function ProviderWizard({ existing, onClose, onSaved, draft = null, link 
     }
   };
 
-  const devices: Step[] = scopeOn ? ["devices"] : [];
-  const steps: Step[] = localFlow ? (isNew && !register ? ["pick", "local"] : ["local"]) : !isNew ? ["connect", "models", ...devices] : presetFlow ? ["pick", "key", "done"] : ["pick", "connect", "models", ...devices];
+  const devices: Step[] = showDevicesStep ? ["devices"] : [];
+  const steps: Step[] = localFlow ? (isNew && !register ? ["pick", "local"] : ["local"]) : !isNew ? ["connect", "models", ...devices] : presetFlow ? ["pick", "key", "done"] : ["pick", "connect", "models"];
   const at = steps.indexOf(step);
   const stepProblem = step === "connect" ? problems.connect : step === "models" ? problems.models || problems.advanced : step === "devices" ? devicesProblem : "";
   const next = () => {
@@ -754,7 +756,7 @@ export function ProviderWizard({ existing, onClose, onSaved, draft = null, link 
                 {t("settings-providerwizard.next")}
               </Button>
             )}
-            {step === "models" && scopeOn && (
+            {step === "models" && showDevicesStep && (
               <Button tone="secondary" onClick={next}>
                 {t("settings-providerwizard.next")}
               </Button>
@@ -805,18 +807,12 @@ export function ProviderWizard({ existing, onClose, onSaved, draft = null, link 
         </label>}
 
         {step === "pick" && (pasting ? <ProviderPaste paste={paste} setPaste={setPaste} /> : (
-          <PickStep presets={presets} error={presetsError} choice={choice} onPick={pick} local={scopeOn}
+          <PickStep presets={presets} error={presetsError} choice={choice} onPick={pick} local={hubScopeOn}
             onPaste={canPaste ? () => (setError(""), setPasting(true)) : undefined} found={canPaste ? aliases : []} onFound={(a) => onImportAlias?.(a)} />
         ))}
 
         {step === "key" && preset && (
-          <KeyStep keyRefs={keyRefs} preset={preset} pf={pf} setPf={setPf} keyTest={keyTest} onRetest={() => void runKeyTest()} onOther={() => (setError(""), setChoice(""), setStep("pick"))} assign={hubNames ? assign : null} setAssign={setAssign} checking={pending && assignSet === null} works={works ? readiness?.machine?.name ?? "" : null} more={more} setMore={setMore}
-            devices={scopeOn && (
-              <Disclosure title={t("settings-providerwizard.step_devices")} open={devicesOpen} onToggle={() => setDevicesOpen((o) => !o)}
-                badge={devicesOpen ? undefined : scopeSummary(formScope(scope, hubNames && assign), (id) => machines.find((m) => m.id === id)?.name || id)}>
-                <ProviderScope scope={scope} setScope={setScope} old={null} kind={preset.kind} assign={hubNames && assign} />
-              </Disclosure>
-            )} />
+          <KeyStep keyRefs={keyRefs} preset={preset} pf={pf} setPf={setPf} keyTest={keyTest} onRetest={() => void runKeyTest()} onOther={() => (setError(""), setChoice(""), setStep("pick"))} assign={hubNames ? assign : null} setAssign={setAssign} checking={pending && assignSet === null} works={works ? readiness?.machine?.name ?? "" : null} more={more} setMore={setMore} />
         )}
 
         {step === "done" && added && <DoneStep added={added} readiness={readiness} />}
@@ -1079,7 +1075,7 @@ function PickStep({ presets, error, choice, onPick, local, onPaste, found, onFou
 }
 
 /** (2) for a preset: only the key; it is tested by itself. The names and another model wait under "More options". */
-function KeyStep({ preset, pf, setPf, keyTest, onRetest, onOther, assign, setAssign, checking, works, more, setMore, devices, keyRefs }: {
+function KeyStep({ preset, pf, setPf, keyTest, onRetest, onOther, assign, setAssign, checking, works, more, setMore, keyRefs }: {
   preset: LauncherPreset;
   pf: PresetForm;
   setPf: React.Dispatch<React.SetStateAction<PresetForm>>;
@@ -1096,8 +1092,6 @@ function KeyStep({ preset, pf, setPf, keyTest, onRetest, onOther, assign, setAss
   works: string | null;
   more: boolean;
   setMore: (fn: (o: boolean) => boolean) => void;
-  /** The "Devices" disclosure, when the hub takes a scope. */
-  devices?: React.ReactNode;
   /** The hub takes a secret provider's reference for the key (`launcher_secret_references`). */
   keyRefs?: boolean;
 }) {
@@ -1179,7 +1173,6 @@ function KeyStep({ preset, pf, setPf, keyTest, onRetest, onOther, assign, setAss
       </Disclosure>
       {/* folded with a mistake in it: Save is off, so say why here (#5029) */}
       {!more && hiddenProblem && <p role="alert" className="text-meta text-red">{hiddenProblem}</p>}
-      {devices}
     </div>
   );
 }

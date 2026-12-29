@@ -63,8 +63,30 @@ export function scopeFromView(v: ScopeView | null): ScopeForm | null {
   };
 }
 
+/** Whether an existing provider carries a non-default multi-machine isolation or per-machine key override.
+ *  New providers (`old == null`) and standard default all-computer sync providers return false, keeping the UI free of
+ *  redundant device-scope controls; ordinary legacy records (`legacy_scope: true`, where the hub reports all + push + use)
+ *  also return false unless they have single-computer keys or non-default share / skip settings. */
+export function hasCustomDeviceScope(old: ScopeView | null): boolean {
+  if (!old?.share) return false;
+  if (old.share !== "all") return true;
+  if ((old.key_machines?.length ?? 0) > 0) return true;
+  if (old.machine_key_references && Object.keys(old.machine_key_references).length > 0) return true;
+  if (old.own_service === "skip") return true;
+  if (!old.legacy_scope && old.delivery === "push") return true;
+  return false;
+}
+
 /** The editor shows the scope: an existing provider when its view has one, a new one when the hub says it takes it. */
 export const scopeShown = (old: ScopeView | null, features: string[]) => (old ? !!old.share : features.includes(LAUNCHER_SCOPE_FEATURE));
+
+/** Scope fields for a new provider created without exposing the Devices editor: hub defaults (`share: "all"`,
+ *  `delivery: "on_demand"`) plus `own_service: "use"` for non-API providers on scope-capable hubs so the provider works
+ *  across all confirmed computers without being silently skipped by a computer's own login. */
+export function newDefaultScopeBody(features: string[], kind: "launcher" | "api" | string = "launcher"): Record<string, unknown> {
+  if (!features.includes(LAUNCHER_SCOPE_FEATURE) || kind === "api") return {};
+  return { own_service: "use" };
+}
 
 export const ownServiceOf = (f: ScopeForm, assign = false): OwnService => f.own_service ?? (assign ? "use" : "skip");
 

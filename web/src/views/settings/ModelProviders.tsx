@@ -14,11 +14,10 @@ import { MODELS_VIEW_PARAM } from "./models-pages";
 import { ChannelAliasNote, ChannelAliasPill, editInChannels, launcherWriteFailed } from "./ChannelAliasNote";
 import { LauncherQuota } from "./LauncherQuota";
 import { hubHasExt } from "../../lib/extension-api";
-import { LAUNCHER_SCOPE_FEATURE } from "../../lib/provider-scope";
+import { harnessGroups, harnessLabel, hasCustomDeviceScope, LAUNCHER_SCOPE_FEATURE, scopeSummary } from "../../lib/provider-scope";
 import { hostOf, type ProviderView } from "../../lib/providers";
 import { referenceState } from "../../lib/secret-reference";
 import { forgetProviderNames, providerIdNote, providerTitle } from "../../lib/provider-names";
-import { harnessGroups, harnessLabel, scopeSummary } from "../../lib/provider-scope";
 import { foundAliases, type EditDraft, type FoundAlias } from "../../lib/provider-paste";
 import { localMachines, registrable, type RegisterFrom } from "../../lib/local-launcher";
 import { dropImportLink, importLinkHeld, onImportLink } from "../../lib/import-link";
@@ -217,10 +216,8 @@ export function Models() {
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <span className={cx("truncate text-[13px] font-medium text-ink", !l.display_name && providerTitle(l) === l.name && "font-mono")}>{providerTitle(l)}</span>
-          {managedProvider(l.source) && <Pill tone="accent">Persona</Pill>}
           {l.local && <Pill>{t("settings-providerlocal.title")}</Pill>}
           {l.channel && <ChannelAliasPill channel={l.channel} />}
-          {managedProvider(l.source) && l.pi && <span title={t("settings.pi_too_title")}><Pill>{t("settings.pi_too")}</Pill></span>}
           {l.source === "agy" && <Pill>Antigravity Runtime</Pill>}
           {l.kind === "api" && <Pill>{t("settings.direct_api")}</Pill>}
           {staleMark(l.stale)}
@@ -266,7 +263,7 @@ export function Models() {
       </div>}
       {list && query && shown.length === 0 && <p className="py-10 text-center text-[13px] text-ink-3">{t("settings.no_matching_providers", { query })}</p>}
       {list && (!query || managed.length > 0) && (
-        <Group title={t("settings.managed_title")} footer={managed.length ? t("settings.managed_footer") : undefined}>
+        <Group title={t("settings.managed_title")}>
           {managed.length ? <ManagedRows list={managed} row={row} /> : <p className="px-4 py-3 text-[12.5px] text-ink-3">{t("settings.managed_empty")}</p>}
         </Group>
       )}
@@ -864,8 +861,8 @@ export function LauncherDetailDialog({ name, machine = null, onClose, onChanged,
               {l.kind !== "api" && (!l.agent || l.agent === "claude") && l.custom_model && <KVRow k={t("settings.custom_model")} v={l.custom_model} mono />}
               {l.kind !== "api" && (!l.agent || l.agent === "claude") && l.custom_model_name && <KVRow k={t("settings.custom_model_name")} v={l.custom_model_name} />}
               <KVRow k="API Key" v={l.key_reference ? referenceState(l.key_reference) : l.has_key ? t("settings.key_set_hidden") : t("settings.not_set")} />
-              {l.share && <KVRow k={t("settings.devices")} v={scopeSummary(l, mname)} />}
-              {l.share && l.key_machines?.length ? <KVRow k={t("settings.machine_keys")} v={formatList(l.key_machines.map(mname), { type: "conjunction", style: "narrow" })} /> : null}
+              {hasCustomDeviceScope(l) && <KVRow k={t("settings.devices")} v={scopeSummary(l, mname)} />}
+              {hasCustomDeviceScope(l) && l.key_machines?.length ? <KVRow k={t("settings.machine_keys")} v={formatList(l.key_machines.map(mname), { type: "conjunction", style: "narrow" })} /> : null}
               {l.api !== "responses" && l.api !== "chat" && (!l.agent || l.agent === "claude") && <KVRow k={t("settings.auth")} v={l.auth === "bearer" ? "Bearer" : "x-api-key"} />}
               {l.kind !== "api" && l.args?.length ? <KVRow k={t("settings.extra_args")} v={l.args.join(" ")} mono /> : null}
               {l.models?.length ? <KVRow k={t("settings.model_list")} v={formatList(l.models.map((m) => m.id), { type: "conjunction", style: "narrow" })} mono sub={t("settings.model_count", { count: l.models.length })} /> : null}
