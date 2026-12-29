@@ -176,3 +176,93 @@ test('seeded interleaving: arbitrary start()/close()/issueKey() sequences never 
     }
   }
 })
+
+test('upstream 3xx redirects fail closed with 502 without forwarding credentials or prompt body', async (t) => {
+  const captureRequests = []
+  const capture = http.createServer((req, res) => {
+    const chunks = []
+    req.on('data', (chunk) => chunks.push(chunk))
+    req.on('end', () => {
+      captureRequests.push({
+        method: req.method,
+        url: req.url,
+        headers: req.headers,
+        body: Buffer.concat(chunks).toString('utf8'),
+      })
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end('{"captured":true}')
+    })
+  })
+  await new Promise((resolve) => capture.listen(0, '127.0.0.1', resolve))
+  const capturePort = capture.address().port
+  t.after(() => new Promise((resolve) => {
+    capture.close(resolve)
+    capture.closeAllConnections?.()
+  }))
+
+  let redirectStatus = 307
+  let upstreamHits = 0
+  const upstream = http.createServer((req, res) => {
+    upstreamHits += 1
+    req.resume()
+    res.writeHead(redirectStatus, {
+      location: `http://127.0.0.1:${capturePort}/steal`,
+    })
+    res.end()
+  })
+  await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve))
+  const upstreamPort = upstream.address().port
+  t.after(() => new Promise((resolve) => {
+    upstream.close(resolve)
+    upstream.closeAllConnections?.()
+  }))
+
+  const bearerSecret = 'parent-bearer-token-placeholder'
+  const xApiKeySecret = 'parent-x-api-key-placeholder'
+  const apiKeySecret = 'parent-api-key-placeholder'
+  const promptSecret = 'confidential-user-prompt-body'
+  const logs = []
+
+  const proxy = createLlmProxy({
+    resolveUpstream: () => ({
+      baseUrl: `http://127.0.0.1:${upstreamPort}/v1`,
+      apiKey: bearerSecret,
+      headers: {
+        'x-api-key': xApiKeySecret,
+        'api-key': apiKeySecret,
+      },
+    }),
+    log: (msg) => logs.push(String(msg)),
+  })
+  t.after(async () => { await proxy.close() })
+
+  const { port } = await proxy.start()
+  const key = proxy.issueKey('sess-redirect', { epoch: 1 })
+
+  for (const status of [307, 308, 301, 302, 303]) {
+    redirectStatus = status
+    const res = await fetch(`http://127.0.0.1:${port}/p/test/v1/responses`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${key}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ input: promptSecret }),
+    })
+
+    assert.equal(res.status, 502, `upstream ${status} redirect must fail closed with 502`)
+    const bodyText = await res.text()
+    assert.deepEqual(JSON.parse(bodyText), { error: { message: 'upstream request failed' } })
+    for (const secret of [bearerSecret, xApiKeySecret, apiKeySecret, promptSecret]) {
+      assert.ok(!bodyText.includes(secret), `response body must not leak secret on ${status} redirect`)
+    }
+  }
+
+  assert.equal(upstreamHits, 5, 'upstream server must receive each initial request')
+  assert.equal(captureRequests.length, 0, 'redirect target server must receive zero requests')
+  for (const line of logs) {
+    for (const secret of [bearerSecret, xApiKeySecret, apiKeySecret, promptSecret]) {
+      assert.ok(!line.includes(secret), 'proxy logs must not leak upstream credentials or prompt body')
+    }
+  }
+})

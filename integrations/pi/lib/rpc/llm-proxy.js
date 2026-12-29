@@ -326,6 +326,9 @@ export function createLlmProxy({
         method: 'POST',
         headers: forwardHeaders,
         body: requestBody,
+        // Never follow upstream redirects: doing so would forward parent-held
+        // credentials and prompt bodies to a redirected host or loopback port.
+        redirect: 'error',
         signal: controller.signal,
       })
     } catch (err) {
