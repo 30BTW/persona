@@ -324,3 +324,46 @@ func TestDiscardWorktreeRejectsIllegalPaths(t *testing.T) {
 		t.Fatalf("non-fork branch was deleted: exists=%v err=%v", exists, err)
 	}
 }
+
+func TestForkToWorktreePreservesPersonaIgnoredPaths(t *testing.T) {
+	dir, port := newRepo(t)
+	if err := os.MkdirAll(filepath.Join(dir, "assets"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	port.write("assets/big.png", "asset-head\n")
+	port.write("app.go", "package main // v1\n")
+	mustGit(t, port, "add", "-A")
+	mustGit(t, port, "commit", "-q", "-m", "base")
+
+	// Untracked .personaignore in sourceRoot excludes assets/; mutate both assets/big.png and app.go.
+	port.write(IgnoreFileName, "assets/\n")
+	port.write("assets/big.png", "asset-dirty-local\n")
+	port.write("app.go", "package main // turn1\n")
+	commit1, skip := captureWithPlan(t, port, dir, 1024, 1024)
+	if skip != "" || commit1 == "" {
+		t.Fatalf("captureWithPlan: commit=%q skip=%q", commit1, skip)
+	}
+	mustGit(t, port, "update-ref", RefName("session-1", 1), commit1)
+
+	res, err := ForkToWorktree(context.Background(), port, "session-1", 1, dir, "")
+	if err != nil {
+		t.Fatalf("ForkToWorktree: %v", err)
+	}
+	defer func() {
+		_, _ = DiscardWorktree(context.Background(), port, res.Path, res.Branch, res.Root)
+	}()
+
+	if got := read(t, res.Path, "app.go"); got != "package main // turn1\n" {
+		t.Fatalf("fork app.go = %q, want turn1", got)
+	}
+	if got := read(t, res.Path, "assets/big.png"); got != "asset-head\n" {
+		t.Fatalf("fork assets/big.png = %q, want preserved HEAD asset", got)
+	}
+	status, err := port.Git(context.Background(), res.Path, nil, "status", "--porcelain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(status, "assets/big.png") {
+		t.Fatalf("fork git status unexpectedly touched excluded asset:\n%s", status)
+	}
+}

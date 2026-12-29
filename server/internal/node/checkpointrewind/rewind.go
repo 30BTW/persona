@@ -333,7 +333,7 @@ func diffAgainstTree(ctx context.Context, git func(context.Context, string, []st
 	_ = os.Remove(indexPath.Name())
 	env := []string{"GIT_INDEX_FILE=" + indexPath.Name()}
 	defer func() { _ = os.Remove(indexPath.Name()); _ = os.Remove(indexPath.Name() + ".lock") }()
-	inTree, changed, err := changedAgainstTree(ctx, git, root, env, hash)
+	inTree, changed, err := changedAgainstTree(ctx, git, root, gitDir, env, hash)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -358,7 +358,7 @@ func diffAgainstTree(ctx context.Context, git func(context.Context, string, []st
 	return restoreList, removeList, nil
 }
 
-func changedAgainstTree(ctx context.Context, git func(context.Context, string, []string, ...string) (string, error), root string, env []string, hash string) (map[string]bool, []string, error) {
+func changedAgainstTree(ctx context.Context, git func(context.Context, string, []string, ...string) (string, error), root, gitDir string, env []string, hash string) (map[string]bool, []string, error) {
 	if _, err := git(ctx, root, env, "read-tree", hash); err != nil {
 		return nil, nil, err
 	}
@@ -370,22 +370,37 @@ func changedAgainstTree(ctx context.Context, git func(context.Context, string, [
 	for _, p := range splitNul(treeOut) {
 		inTree[p] = true
 	}
+	excludeFiles, cleanupExclude := excludeFilesForTree(ctx, git, root, gitDir, hash, inTree, "")
+	defer cleanupExclude()
+	excludedInTree, err := excludedCachedPaths(ctx, git, root, env, excludeFiles)
+	if err != nil {
+		return nil, nil, err
+	}
+	excludedRealCached, err := excludedCachedPaths(ctx, git, root, nil, excludeFiles)
+	if err != nil {
+		return nil, nil, err
+	}
 	diffOut, err := git(ctx, root, env, "diff", "--no-renames", "--name-only", "-z", hash, "--")
 	if err != nil {
 		return nil, nil, err
 	}
-	changed := splitNul(diffOut)
-	othersOut, err := git(ctx, root, env, "ls-files", "-z", "--others", "--exclude-standard")
+	var changed []string
+	for _, p := range splitNul(diffOut) {
+		if !excludedInTree[p] && !excludedRealCached[p] {
+			changed = append(changed, p)
+		}
+	}
+	others, err := unexcludedOtherPaths(ctx, git, root, env, excludeFiles)
 	if err != nil {
 		return nil, nil, err
 	}
-	changed = append(changed, splitNul(othersOut)...)
+	changed = append(changed, others...)
 	cachedOut, err := git(ctx, root, nil, "ls-files", "-z", "--cached")
 	if err != nil {
 		return nil, nil, err
 	}
 	for _, p := range splitNul(cachedOut) {
-		if !inTree[p] {
+		if !inTree[p] && !excludedRealCached[p] && !excludedInTree[p] {
 			changed = append(changed, p)
 		}
 	}
@@ -401,7 +416,7 @@ func applyTree(ctx context.Context, git func(context.Context, string, []string, 
 	_ = os.Remove(indexPath.Name())
 	env := []string{"GIT_INDEX_FILE=" + indexPath.Name()}
 	defer func() { _ = os.Remove(indexPath.Name()); _ = os.Remove(indexPath.Name() + ".lock") }()
-	inTree, changed, err := changedAgainstTree(ctx, git, root, env, hash)
+	inTree, changed, err := changedAgainstTree(ctx, git, root, gitDir, env, hash)
 	if err != nil {
 		return 0, 0, nil, err
 	}

@@ -48,9 +48,18 @@ type CheckpointTurn struct {
 	Changed   int       `json:"changed"`
 }
 
+// CheckpointSkip records the latest skipped checkpoint capture for a session so clients can surface why
+// checkpoints are not being captured instead of failing silently (#49284).
+type CheckpointSkip struct {
+	Reason string    `json:"reason"`
+	At     time.Time `json:"at"`
+	Count  int       `json:"count"`
+}
+
 // CheckpointsResponse is GET /api/v1/sessions/{mid}/{sid}/checkpoints.
 type CheckpointsResponse struct {
 	Checkpoints []CheckpointTurn `json:"checkpoints"`
+	LastSkip    *CheckpointSkip  `json:"last_skip,omitempty"`
 }
 
 // CheckpointPreviewRequest is the node checkpoint.preview RPC payload.

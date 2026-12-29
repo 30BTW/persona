@@ -55,9 +55,9 @@ type checkpointTracker struct {
 	running map[string]bool
 	pending map[string][]string
 	waiters map[string][]chan struct{}
-	repo    map[string]*sync.Mutex
 	sem     chan struct{}
 	limits  checkpointLimits
+	skips   checkpointrewind.SkipTracker
 	capture func(context.Context, string, string, int64) (checkpointResult, error)
 }
 
@@ -205,7 +205,17 @@ func (n *Node) captureTurnCheckpoint(session, cwd string) {
 		sem <- struct{}{}
 		_, err := capture(context.Background(), cwd, session, 0)
 		<-sem
-		if err != nil {
+		if err == nil {
+			n.checkpoints.skips.Clear(session)
+		} else if se, ok := errors.AsType[*checkpointSkipError](err); ok {
+			if count, shouldLog := n.checkpoints.skips.RecordSkip(session, se.reason, time.Now().UTC()); shouldLog {
+				if count > 1 {
+					n.logf("checkpoint %s: %v [%dx consecutively]", checkpointSessionLabel(session), err, count)
+				} else {
+					n.logf("checkpoint %s: %v", checkpointSessionLabel(session), err)
+				}
+			}
+		} else {
 			n.logf("checkpoint %s: %v", checkpointSessionLabel(session), err)
 		}
 		n.checkpoints.mu.Lock()
@@ -266,26 +276,6 @@ func checkpointErrReason(ctx context.Context, err error) string {
 	return err.Error()
 }
 
-func splitNul(s string) []string {
-	if s == "" {
-		return nil
-	}
-	return strings.Split(strings.TrimSuffix(s, "\x00"), "\x00")
-}
-
-func uniqueStrings(in []string) []string {
-	seen := make(map[string]bool, len(in))
-	out := make([]string, 0, len(in))
-	for _, s := range in {
-		if s == "" || seen[s] {
-			continue
-		}
-		seen[s] = true
-		out = append(out, s)
-	}
-	return out
-}
-
 // captureCheckpoint writes one snapshot commit for session. turn zero chooses the next turn after the refs already
 // present. It returns a skip error for every expected refusal: outside Git, too large, too slow, or no index space.
 func (n *Node) captureCheckpoint(ctx context.Context, cwd, session string, turn int64) (checkpointResult, error) {
@@ -301,6 +291,7 @@ func (n *Node) captureCheckpointRef(ctx context.Context, cwd, session string, tu
 // captureCheckpointRefLocked is captureCheckpointRef; assumeRepoLock skips taking the repository lock when the
 // caller already holds it (a restore writing its pre-restore snapshot).
 func (n *Node) captureCheckpointRefLocked(ctx context.Context, cwd, session string, turn int64, explicitRef string, assumeRepoLock bool) (checkpointResult, error) {
+	explicitMaxSnapshot := n.checkpoints.limits.maxSnapshotBytes
 	cfg := n.checkpointConfig()
 	ctx, cancel := context.WithTimeout(ctx, cfg.timeout)
 	defer cancel()
@@ -358,50 +349,17 @@ func (n *Node) captureCheckpointRefLocked(ctx context.Context, cwd, session stri
 		}
 	}
 
-	trackedOut, err := git(ctx, root, "ls-files", "-z", "--cached")
+	maxSnapshotBytes, limitWarn := checkpointrewind.ResolveMaxSnapshotBytes(ctx, gitWithEnv, root, explicitMaxSnapshot, cfg.maxSnapshotBytes)
+	if limitWarn != "" {
+		n.logf("checkpoint %s: %s", checkpointSessionLabel(session), limitWarn)
+	}
+	plan, skipReason, err := checkpointrewind.PlanCapture(ctx, gitWithEnv, gitWithEnvInput, root, gitDir, head,
+		cfg.maxTracked, cfg.disableAbove, maxSnapshotBytes, cfg.maxChangedBytes)
 	if err != nil {
 		return fail(checkpointErrReason(ctx, err))
 	}
-	tracked := splitNul(trackedOut)
-	if len(tracked) > cfg.disableAbove {
-		return fail(fmt.Sprintf("repository too large (%d tracked files)", len(tracked)))
-	}
-	if len(tracked) > cfg.maxTracked {
-		return fail(fmt.Sprintf("too many tracked files (%d > %d)", len(tracked), cfg.maxTracked))
-	}
-	allOut, err := git(ctx, root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
-	if err != nil {
-		return fail(checkpointErrReason(ctx, err))
-	}
-	snapshotBytes, err := pathBytesLimit(ctx, root, splitNul(allOut), cfg.maxSnapshotBytes)
-	if err != nil {
-		return fail(checkpointErrReason(ctx, err))
-	}
-	if snapshotBytes > cfg.maxSnapshotBytes {
-		return fail(fmt.Sprintf("snapshot is too large (%d > %d bytes)", snapshotBytes, cfg.maxSnapshotBytes))
-	}
-
-	var changed []string
-	if head == "" {
-		changed = splitNul(allOut)
-	} else {
-		diffOut, err := git(ctx, root, "diff", "--name-only", "-z", "HEAD", "--")
-		if err != nil {
-			return fail(checkpointErrReason(ctx, err))
-		}
-		changed = splitNul(diffOut)
-		othersOut, err := git(ctx, root, "ls-files", "-z", "--others", "--exclude-standard")
-		if err != nil {
-			return fail(checkpointErrReason(ctx, err))
-		}
-		changed = append(changed, splitNul(othersOut)...)
-	}
-	changedBytes, err := pathBytesLimit(ctx, root, uniqueStrings(changed), cfg.maxChangedBytes)
-	if err != nil {
-		return fail(checkpointErrReason(ctx, err))
-	}
-	if changedBytes > cfg.maxChangedBytes {
-		return fail(fmt.Sprintf("changed content is too large (%d > %d bytes)", changedBytes, cfg.maxChangedBytes))
+	if skipReason != "" {
+		return fail(skipReason)
 	}
 	if err := ctx.Err(); err != nil {
 		return fail("timed out")
@@ -428,7 +386,7 @@ func (n *Node) captureCheckpointRefLocked(ctx context.Context, cwd, session stri
 		"GIT_OBJECT_DIRECTORY=" + tmpObjects,
 		"GIT_ALTERNATE_OBJECT_DIRECTORIES=" + objectsDir,
 	}
-	if _, err := gitWithEnv(ctx, root, captureEnv, "add", "-A"); err != nil {
+	if err := checkpointrewind.StageCapture(ctx, gitWithEnv, gitWithEnvInput, root, captureEnv, head, plan); err != nil {
 		return fail(checkpointErrReason(ctx, err))
 	}
 	tree, err := gitWithEnv(ctx, root, captureEnv, "write-tree")
@@ -542,40 +500,7 @@ func (n *Node) captureCheckpointRefLocked(ctx context.Context, cwd, session stri
 	return checkpointResult{Ref: ref, Hash: commit, Turn: turn}, nil
 }
 
-func pathBytes(ctx context.Context, root string, paths []string) (int64, error) {
-	return pathBytesLimit(ctx, root, paths, 0)
-}
-
-func pathBytesLimit(ctx context.Context, root string, paths []string, limit int64) (int64, error) {
-	var total int64
-	for i, p := range paths {
-		if i%64 == 0 {
-			if err := ctx.Err(); err != nil {
-				return total, err
-			}
-		}
-		if p == "" {
-			continue
-		}
-		st, err := os.Lstat(filepath.Join(root, filepath.FromSlash(p)))
-		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				continue
-			}
-			return total, err
-		}
-		if st.IsDir() {
-			continue
-		}
-		total += st.Size()
-		if limit > 0 && total > limit {
-			return total, nil
-		}
-	}
-	return total, nil
-}
-
-// cleanupCheckpointTemps removes a crashed earlier node's private index/object directories in this repository. Names
+// cleanupCheckpointTemps removes a crashed earlier node's private index/object/ignore files in this repository. Names
 // carry the PID so this process's concurrent captures are left alone.
 func cleanupCheckpointTemps(gitDir string) {
 	entries, err := os.ReadDir(gitDir)
@@ -586,7 +511,7 @@ func cleanupCheckpointTemps(gitDir string) {
 	for _, e := range entries {
 		name := e.Name()
 		kind := ""
-		for _, k := range []string{"index", "objects"} {
+		for _, k := range []string{"index", "objects", "ignore"} {
 			if strings.HasPrefix(name, "persona-checkpoint-"+k+"-") {
 				kind = k
 				break
@@ -737,7 +662,11 @@ func (n *Node) checkpointListRPC(ctx context.Context, p struct {
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"checkpoints": points}, nil
+	res := map[string]any{"checkpoints": points}
+	if skip, ok := n.checkpoints.skips.Last(p.SessionID); ok {
+		res["last_skip"] = skip
+	}
+	return res, nil
 }
 
 func (n *Node) checkpointPreviewRPC(ctx context.Context, p assistantwire.CheckpointPreviewRequest) (assistantwire.CheckpointPreviewResponse, error) {

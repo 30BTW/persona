@@ -132,16 +132,16 @@ func ForkToWorktree(ctx context.Context, p Port, session string, turn int64, cwd
 		}
 		return res, cause
 	}
-	if err := materializeSnapshot(ctx, p.Git, dest, hash, baseCommit); err != nil {
+	if err := materializeSnapshot(ctx, p.Git, dest, hash, baseCommit, RepoIgnoreFile(sourceRoot)); err != nil {
 		return cleanup(fail("worktree_failed", "could not materialize the checkpoint: %v", err))
 	}
 	return assistantwire.CheckpointForkNodeResult{Turn: turn, Ref: target.Ref, Hash: hash, Path: dest, Branch: branch, Root: mainRoot}, nil
 }
 
 // materializeSnapshot writes checkpointHash's tree into dest through a private index, and removes files of
-// baseCommit's tree that the checkpoint no longer has. dest's real index and HEAD are left as worktree add made them,
-// and the source checkout is never addressed.
-func materializeSnapshot(ctx context.Context, git gitFunc, dest, checkpointHash, baseCommit string) error {
+// baseCommit's tree that the checkpoint no longer has while preserving paths excluded by .personaignore.
+// dest's real index and HEAD are left as worktree add made them, and the source checkout is never addressed.
+func materializeSnapshot(ctx context.Context, git gitFunc, dest, checkpointHash, baseCommit, sourceIgnoreFile string) error {
 	gitDirOut, err := git(ctx, dest, nil, "rev-parse", "--absolute-git-dir")
 	if err != nil {
 		return err
@@ -163,16 +163,27 @@ func materializeSnapshot(ctx context.Context, git gitFunc, dest, checkpointHash,
 	if err != nil {
 		return err
 	}
+	treePaths := splitNul(treeOut)
 	inTree := map[string]bool{}
-	for _, name := range splitNul(treeOut) {
+	for _, name := range treePaths {
 		inTree[name] = true
+	}
+	excludeFiles, cleanupExclude := excludeFilesForTree(ctx, git, dest, gitDir, checkpointHash, inTree, sourceIgnoreFile)
+	defer cleanupExclude()
+	excludedBase, err := excludedCachedPaths(ctx, git, dest, nil, excludeFiles)
+	if err != nil {
+		return err
+	}
+	excludedInTree, err := excludedCachedPaths(ctx, git, dest, env, excludeFiles)
+	if err != nil {
+		return err
 	}
 	baseOut, err := git(ctx, dest, nil, "ls-tree", "-r", "-z", "--name-only", baseCommit)
 	if err != nil {
 		return err
 	}
 	for _, name := range splitNul(baseOut) {
-		if inTree[name] {
+		if inTree[name] || excludedBase[name] || excludedInTree[name] {
 			continue
 		}
 		full := filepath.Join(dest, filepath.FromSlash(name))
@@ -181,8 +192,24 @@ func materializeSnapshot(ctx context.Context, git gitFunc, dest, checkpointHash,
 		}
 		removeEmptyParents(dest, filepath.Dir(full))
 	}
-	if _, err := git(ctx, dest, env, "checkout-index", "-f", "-q", "-a"); err != nil {
-		return err
+	if len(excludedInTree) == 0 && len(excludedBase) == 0 {
+		if _, err := git(ctx, dest, env, "checkout-index", "-f", "-q", "-a"); err != nil {
+			return err
+		}
+		return nil
+	}
+	write := make([]string, 0, len(treePaths))
+	for _, name := range treePaths {
+		if !excludedInTree[name] && !excludedBase[name] {
+			write = append(write, name)
+		}
+	}
+	for start := 0; start < len(write); start += 64 {
+		end := min(start+64, len(write))
+		args := append([]string{"checkout-index", "-f", "-q", "--"}, write[start:end]...)
+		if _, err := git(ctx, dest, env, args...); err != nil {
+			return err
+		}
 	}
 	return nil
 }
