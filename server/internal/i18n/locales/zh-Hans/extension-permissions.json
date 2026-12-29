@@ -165,6 +165,7 @@
   "event_todo_decision": "待办上记了一条决定（问题、选择、来源；需要「看待办」权限）",
   "event_leader_changed": "有主管对话新建、改名、换了项目或结束（需要「查看主管」权限）",
   "event_leader_report": "主管的任务达成、要你拍板或卡住了（需要「查看主管」权限）",
+  "event_phone_tools_ready": "手机工具可用时，共享设备标识、设备类型、就绪时间和事件标识",
   "event_placement_pending": "有任务正在等待自动选机（计划 ID、待办 ID、批次大小；需要任务调度权限）",
   "event_lark_messages": "飞书同步到新消息（绑定、会话 ID、消息 ID、发送人 open_id、时间和类型；不含正文；需要飞书消息事件权限）",
   "routine_facts_title": "为定时简报提供内容",

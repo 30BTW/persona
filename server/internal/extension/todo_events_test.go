@@ -104,6 +104,7 @@ func TestEveryEventTopicHasItsScopeSettled(t *testing.T) {
 		"todo.decision":             {ScopeTodosRead},
 		"leader.changed":            {ScopeLeadersRead},
 		"leader.report":             {ScopeLeadersRead},
+		"phone.tools.ready":         {ScopeDeviceRelayPrefix + "phone_tools_ready"},
 		"placement.pending":         {ScopeTasksSchedule},
 		"lark.messages":             {ScopeLarkMessagesRead},
 		"inbox.changed":             {ScopeInboxRead},

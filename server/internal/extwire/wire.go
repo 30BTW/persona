@@ -386,6 +386,8 @@ func (r *HubCallResult) UnmarshalJSON(data []byte) error {
 
 // Report is EventReport's params.
 type Report struct {
+	// PhoneToolsReady advertises support for scoped phone.tools.ready delivery.
+	PhoneToolsReady bool `json:"phone_tools_ready,omitempty"`
 	// Features are the extensions' features the apps see beside the hub's (hello, health).
 	Features []string `json:"features,omitempty"`
 	// APIs are the parts of the app's API under /api/v1/<prefix>/ the running extensions serve.

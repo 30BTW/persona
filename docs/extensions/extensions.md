@@ -6240,12 +6240,55 @@ Extensions contribute `events` to subscribe to things happening on the hub. Thes
 | `todo.decision` | `id`, `title`, `thread?`, `decision`: a decision was written on a to-do (needs `todos.read`, see below; never of a to-do it is not shown) |
 | `leader.changed` | `id`, `title`, `project?`, `ended?`: a direction was made, retitled, filed under another project, ended or made current again (needs `leaders.read`, see "Leader events") |
 | `leader.report` | `id`, `leader`, `kind`, `todo`, `text`, `link?`, `at`: a direction's task reached its goal, needs the owner's decision or is stuck, or the direction reported progress (needs `leaders.read`) |
+| `phone.tools.ready` | `device_id`, `device_type`, `ready_at`, `event_id` when a physical device starts offering phone tools. Requires an explicit `device.relay:phone_tools_ready` grant. See [Phone tool readiness](#phone-tool-readiness). |
 | `placement.pending` | `plan_id`, `todo_id`, `batch_size`: one-way wake notification that a planned task is awaiting machine placement (needs `tasks.schedule`, granted by name only; carries no prompts or private fields and is never emitted for hidden privacy-space tasks) |
 | `lark.messages` | `binding`, `page`, `pages`, `total`, `messages`: batched metadata for new Lark messages committed to the sync outbox in a round (`messages[]` carries `chat_id`, `message_id`, `sender_open_id?`, `at`, `type?`, never message bodies; needs `lark.messages.read`, granted by name only; see "Lark message events") |
 
 SDK programs receive them in `Namespaces["event"]` (method name is the event name).
 
 An event listed with a scope (`extension.EventScopes`) needs one of its scopes besides the subscription: an extension subscribed without one is told nothing, and the hub's manifest check warns of it (`contributes.events: <topic> needs … under permissions.hub; a new install or an update without one is not told it`) without refusing the package. The grant is what counts, not the declaration; the legacy `hub_api` grant covers every scope in every scope, as on the routes, while hidden-space and private-card filtering still applies to every extension regardless of token or grant (legacy `hub_api`, `manager.json`-configured extensions, and `trust: owner` included; see "Never shown to extensions", #12216).
+
+### Phone tool readiness
+
+Extension authors can wait for a paired device to offer tools even when another app is already online. Include this
+fragment in the manifest and handle `event.phone.tools.ready` in the running program.
+
+```json
+{
+  "activation_events": ["on_startup"],
+  "permissions": {"hub": ["device.relay:phone_tools_ready"]},
+  "contributes": {"events": [{"id": "phones", "subscribe": ["phone.tools.ready"]}]}
+}
+```
+
+The owner must approve both the subscription and the exact named channel. Neither legacy full access nor another
+channel qualifies. The grant retains the usual relay rights on that channel alone. This event registers no relay
+endpoint and gives no permission to invoke phone tools or read their results. The manager applies the same grant
+check to [durable subscriptions](hostmodule/eventbus.md).
+
+| Field | Meaning |
+| --- | --- |
+| `device_id` | Opaque authenticated device credential ID, matching `device_sessions.device_id` and `phone_tools.credential_id`. Re-pairing can change it. The app's push ID is excluded. |
+| `device_type` | `iphone`, `ipad` or `android`. Filter by both ID and type to follow one device. |
+| `ready_at` | UTC timestamp in RFC 3339 format with optional fractional seconds, taken by the hub when it recognizes readiness. |
+| `event_id` | Opaque ID shared across deliveries of this transition. Deduplicate retries by this ID. |
+| `unlocked` | Reserved optional boolean, currently absent. Absence means unknown. Neither `client_hello` nor `register_phone` reports lock state. |
+
+A full-access device socket must explicitly report `simulator: false` and register at least one device-eligible
+`phone_*` tool beyond the runtime CLI. The hub uses this socket's `client_hello.os.name` for iOS and iPadOS.
+Both can use platform `ios` and push kind `iphone`. An ambiguous Apple registration waits for its OS declaration.
+Android can also identify itself with the registration platform. These are client declarations, without hardware
+attestation. Names, tool lists and tool data stay out of the event.
+
+The first eligible socket triggers delivery immediately, independently of session logging and asynchronous tool
+persistence. Replacements and parallel sockets share one episode. Withdrawing the last tool or losing the last
+eligible socket starts a ten-second grace period. A return within it continues the episode. A later return gets a
+new ID. This state is local to one hub process and resets on restart. Readiness does not guarantee foreground use,
+an unlocked screen, access to a particular tool, or success of a later call.
+
+Only connected managers advertising `phone_tools_ready` in their extension report receive the live signal.
+There is no hub replay for a disconnected manager. Upgrade the hub and manager before adding the subscription.
+An older manager may reject the unknown topic. A durable subscription can replay only events its manager received.
 
 ### Events that gained a scope (#19435)
 

@@ -933,7 +933,7 @@ func (h *Manager) sendReport() {
 // report is what the hub shows of the extensions now.
 func (h *Manager) report() extwire.Report {
 	r := extwire.Report{Features: h.features(), Machines: map[string]extwire.MachineExtras{}, BotIdentities: h.botIdentities(),
-		EventsDeclared: true, InboxAgentPrefixesDeclared: true}
+		EventsDeclared: true, InboxAgentPrefixesDeclared: true, PhoneToolsReady: true}
 	r.InboxAgentPrefixes, r.InboxAgentPrefixesUnreadable = h.inboxAgentPrefixes()
 	if h.extensions != nil {
 		r.ScreenKeepAwake = h.cua().awake()

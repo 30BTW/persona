@@ -169,15 +169,13 @@ func (h *Hub) onClientHello(c *client, data []byte) {
 	c.meta = msg.clientMeta
 	c.mu.Unlock()
 	ring := h.rememberNotify(c, msg.features)
-	h.mu.Unlock()
 	if osName := strings.TrimSpace(msg.OS.Name); osName != "" && c.device != "" && !strings.HasPrefix(c.device, "pair_") {
-		h.mu.Lock()
-		if h.clientOS == nil {
-			h.clientOS = map[string]string{}
+		putEntry(&h.clientOS, c.device, osName)
+		if c.phonePhysical {
+			h.phoneReadyLocked(c, msg.Platform)
 		}
-		h.clientOS[c.device] = osName
-		h.mu.Unlock()
 	}
+	h.mu.Unlock()
 	// The initial snapshot can precede client_hello. Refresh only affected
 	// lists on a locale change, after releasing the client and hub locks.
 	if lang := c.lang(); lang != wasLang && !c.listMode && (c.role == roleFull || c.role == roleReadOnly) {

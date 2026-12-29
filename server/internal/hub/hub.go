@@ -680,11 +680,8 @@ func (h *Hub) writePhoneTools(registration db.PhoneToolRegistration) {
 	if registration.CredentialID != "" && h.isDeviceRevoked(registration.CredentialID) {
 		return
 	}
-	if h.phoneTools == nil {
-		h.phoneTools = map[string]db.PhoneToolRegistration{}
-	}
 	registration.UpdatedAt = time.Now()
-	h.phoneTools[registration.DeviceID] = registration
+	putEntry(&h.phoneTools, registration.DeviceID, registration)
 	taskcaps.DropReplacedRegistrations(h.phoneTools, registration)
 }
 
@@ -694,37 +691,10 @@ func (h *Hub) phoneToolList() []proto.Tool {
 	hints := h.phoneDeviceHints()
 	access := h.defaultModuleState()
 	h.mu.Lock()
-	ids := make([]string, 0, len(h.phoneTools))
-	for id := range h.phoneTools {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	var tools []proto.Tool
-	byName := map[string]int{}
-	for _, id := range ids {
-		reg := h.phoneTools[id]
-		isIPad := h.isRegIPadLocked(reg, hints)
-		for _, tool := range reg.Tools {
-			if policy, declared := taskcaps.PhoneToolPolicyFor(tool.Name); declared {
-				if isIPad && policy.SkipIPad() || !access.Allowed(policy) {
-					continue
-				}
-			}
-			if i, ok := byName[tool.Name]; ok {
-				if len([]rune(tool.Description)) > len([]rune(tools[i].Description)) ||
-					(tool.Description == tools[i].Description && len(tool.InputSchema) > len(tools[i].InputSchema)) {
-					tools[i] = tool
-				}
-			} else {
-				byName[tool.Name] = len(tools)
-				tools = append(tools, tool)
-			}
-		}
-	}
+	tools := taskcaps.PhoneToolList(h.phoneTools, access, func(reg db.PhoneToolRegistration) bool {
+		return h.isRegIPadLocked(reg, hints)
+	})
 	h.mu.Unlock()
-	if tools == nil {
-		tools = []proto.Tool{}
-	}
 	return h.withPhoneWriteTools(tools)
 }
 

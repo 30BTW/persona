@@ -165,6 +165,7 @@
   "event_todo_decision": "A decision was recorded on a to-do (question, choice, source; requires to-do read access)",
   "event_leader_changed": "A leader conversation was made, renamed, filed under another project or ended (requires leader read access)",
   "event_leader_report": "A leader's task reached its goal, needs your decision or is stuck (requires leader read access)",
+  "event_phone_tools_ready": "When phone tools become available, share the device ID, type, time and event ID",
   "event_placement_pending": "A task is waiting for automatic computer placement (plan ID, to-do ID, batch size; requires task scheduling access)",
   "event_lark_messages": "New Lark messages were synced (binding, chat ID, message ID, sender open ID, time and type; no message bodies; requires Lark message event access)",
   "routine_facts_title": "Contribute to scheduled briefings",

@@ -332,6 +332,7 @@ func (h *Hub) unregisterDesktop(c *client) {
 // announced.
 func (h *Hub) dropClient(c *client) {
 	h.mu.Lock()
+	h.ext.phoneReady.Drop(c, c.device, time.Now())
 	delete(h.clients, c)
 	h.forgetAudienceLocked(c)
 	delete(h.wsConnections, c)

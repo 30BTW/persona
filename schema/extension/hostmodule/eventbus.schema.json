@@ -72,6 +72,7 @@
         "lark.messages",
         "leader.changed",
         "leader.report",
+        "phone.tools.ready",
         "placement.pending",
         "todo.changed",
         "todo.decision"

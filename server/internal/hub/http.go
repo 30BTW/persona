@@ -1815,6 +1815,7 @@ type client struct {
 	phone          bool
 	phoneID        string
 	phoneToolNames map[string]bool
+	phonePhysical  bool
 	relayChannels  map[string]*deviceRelayChannel
 	activeAt       time.Time
 	sim            bool // a simulator registered as phone: only used when no real iPhone is connected
@@ -2583,7 +2584,7 @@ func (h *Hub) onClientMessage(ctx context.Context, c *client, data []byte) {
 		DeviceName    string          `json:"device_name"`
 		DeviceID      string          `json:"device_id"` // register_phone / register_desktop: the app's id for pushes
 		Platform      string          `json:"platform"`
-		Simulator     bool            `json:"simulator"`
+		Simulator     *bool           `json:"simulator"`
 		Tools         []proto.Tool    `json:"tools"`
 		CallID        string          `json:"call_id"`
 		Content       []proto.Content `json:"content"`
@@ -2748,26 +2749,30 @@ func (h *Hub) onClientMessage(ctx context.Context, c *client, data []byte) {
 		if c.role != roleFull { // runs tools on behalf of claude: not for an answer-only device
 			return
 		}
+		simulator := msg.Simulator != nil && *msg.Simulator
 		tools, cli := splitRuntimeCLI(msg.Tools)
 		if cli && len(tools) == 0 {
 			// Only a script-driven simulator gets runtime CLI access.
 			h.mu.Lock()
-			c.runtimeCLI, c.sim, c.name, c.since = true, msg.Simulator, msg.DeviceName, time.Now()
+			c.runtimeCLI, c.sim, c.name, c.since = true, simulator, msg.DeviceName, time.Now()
+			c.phone, c.phonePhysical, c.phoneToolNames = false, false, nil
+			h.ext.phoneReady.Drop(c, c.device, c.since)
 			h.mu.Unlock()
-			h.noteClientAppSimulator(c, msg.Simulator)
+			h.noteClientAppSimulator(c, simulator)
 			return
 		}
 		deviceID := cmp.Or(msg.DeviceID, c.device, "legacy")
 		h.mu.Lock()
-		c.phone, c.sim, c.name, c.since, c.pushDevice = true, msg.Simulator, msg.DeviceName, time.Now(), msg.DeviceID
-		c.runtimeCLI = cli
-		c.phoneID = deviceID
+		c.phone, c.sim, c.name, c.since, c.pushDevice = true, simulator, msg.DeviceName, time.Now(), msg.DeviceID
+		c.runtimeCLI, c.phoneID = cli, deviceID
+		c.phonePhysical = msg.Simulator != nil && !simulator && userDeviceWrite(principalOf(ctx))
 		c.phoneToolNames = map[string]bool{}
 		for _, tool := range tools {
 			c.phoneToolNames[tool.Name] = true
 		}
+		h.phoneReadyLocked(c, msg.Platform)
 		h.mu.Unlock()
-		h.noteClientAppSimulator(c, msg.Simulator)
+		h.noteClientAppSimulator(c, simulator)
 		if strings.HasPrefix(c.device, "pair_") {
 			// Pairing registrations are transient. The device re-registers after exchanging its token.
 			return

@@ -69,6 +69,9 @@ func startHub(t *testing.T) string {
 	if err := store.CreateDeviceToken(t.Context(), db.DeviceToken{ID: "dev_scoped", Name: "Bot", Kind: "other", Role: "scoped", Scopes: []string{"agents.read"}}, hash(scopedToken)); err != nil {
 		t.Fatal(err)
 	}
+	if err := store.CreateDeviceToken(t.Context(), db.DeviceToken{ID: "dev_tablet", Name: "Tablet", Kind: "iphone", Role: "full"}, hash(tabletToken)); err != nil {
+		t.Fatal(err)
+	}
 	store.Close()
 	home, addr := t.TempDir(), upgradetest.Address(t)
 	config, _ := json.Marshal(map[string]any{
@@ -129,6 +132,11 @@ type manager struct {
 
 func connect(t *testing.T, baseURL string, capabilities ...string) *manager {
 	t.Helper()
+	return connectWithEvents(t, baseURL, nil, capabilities...)
+}
+
+func connectWithEvents(t *testing.T, baseURL string, events rpc.EventHandler, capabilities ...string) *manager {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	ws, err := bus.Dial(ctx, baseURL, layoutsBus, nil)
@@ -138,6 +146,7 @@ func connect(t *testing.T, baseURL string, capabilities ...string) *manager {
 	t.Cleanup(func() { _ = ws.CloseNow() })
 	conn := bus.NewConn(ctx, ws)
 	m := &manager{ws: ws, peer: rpc.New("m", conn)}
+	m.peer.OnEvent = events
 	m.peer.OnRequest = func(context.Context, string, json.RawMessage) (any, error) { return map[string]any{}, nil }
 	go func() { _ = m.peer.Serve(ctx, conn) }()
 	if err := m.peer.Call(ctx, assistantwire.MethodHello, map[string]any{"id": "layouts", "capabilities": capabilities}, nil); err != nil {

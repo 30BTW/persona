@@ -1,10 +1,12 @@
 package taskcaps
 
 import (
+	"sort"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // What kind of device a phone-tool provider is. The hub's books know it by the OS name a client says in its hello, the
@@ -99,4 +101,37 @@ func DropReplacedRegistrations(registrations map[string]db.PhoneToolRegistration
 			delete(registrations, id)
 		}
 	}
+}
+
+// PhoneToolList combines stored registrations in device order, keeping the most
+// detailed definition for each tool allowed by the device and module policy.
+func PhoneToolList(registrations map[string]db.PhoneToolRegistration, access ModuleState, isPad func(db.PhoneToolRegistration) bool) []proto.Tool {
+	ids := make([]string, 0, len(registrations))
+	for id := range registrations {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	tools := []proto.Tool{}
+	byName := map[string]int{}
+	for _, id := range ids {
+		reg := registrations[id]
+		isIPad := isPad(reg)
+		for _, tool := range reg.Tools {
+			if policy, declared := PhoneToolPolicyFor(tool.Name); declared {
+				if isIPad && policy.SkipIPad() || !access.Allowed(policy) {
+					continue
+				}
+			}
+			if i, ok := byName[tool.Name]; ok {
+				if len([]rune(tool.Description)) > len([]rune(tools[i].Description)) ||
+					(tool.Description == tools[i].Description && len(tool.InputSchema) > len(tools[i].InputSchema)) {
+					tools[i] = tool
+				}
+			} else {
+				byName[tool.Name] = len(tools)
+				tools = append(tools, tool)
+			}
+		}
+	}
+	return tools
 }

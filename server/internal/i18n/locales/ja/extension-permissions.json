@@ -165,6 +165,7 @@
   "event_todo_decision": "To-do に判断が記録された（質問、選択、出どころ。To-do の表示権限が必要）",
   "event_leader_changed": "リーダー会話が作成・改名・プロジェクト変更・終了された（リーダーの表示権限が必要）",
   "event_leader_report": "リーダーのタスクが達成・判断待ち・停滞になった（リーダーの表示権限が必要）",
+  "event_phone_tools_ready": "スマートフォンのツールが利用可能になったときに、デバイスの ID、種類、時刻、イベント ID を共有します",
   "event_placement_pending": "自動配置待ちのタスクが発生した（計画 ID・To-do ID・バッチ件数。タスク配置権限が必要）",
   "event_lark_messages": "Lark 同期で新着メッセージを取得した（バインディング、チャット ID、メッセージ ID、送信者 open_id、時刻、種類。本文は含まず、Lark メッセージ通知の権限が必要）",
   "routine_facts_title": "定期ブリーフィングに情報を提供",
