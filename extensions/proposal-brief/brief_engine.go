@@ -1198,28 +1198,62 @@ func extractMarkdownInlineLinkDests(norm string, includeUnclosed bool) []string 
 		if !includeUnclosed {
 			continue
 		}
-		// Candidate-only fallback: an unclosed inline link such as
-		// [Go](https://host/Go_(lang) has one trailing ')' that may close the
-		// destination's own '(' rather than the link. Bound the scan at the
-		// first whitespace/newline or before the next "](" so pairwise
-		// disjoint intervals keep the full pass strictly O(N).
+		// Candidate-only fallback for inline links whose parentheses are not
+		// balanced (e.g. [Go](https://host/Go_(lang) or [x](<//host/a (b>)).
+		// Both branches keep scan intervals pairwise disjoint so the full pass
+		// stays strictly O(N).
 		start := openParen + 1
 		for start < n && (norm[start] == ' ' || norm[start] == '\t') {
 			start++
 		}
 		end := start
-		for end < n {
-			c := norm[end]
-			if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
-				break
+		if start < n && norm[start] == '<' {
+			// Angle-bracketed destinations may contain spaces, '(' / ')', and
+			// "](". Scan to the closing '>' while stopping on newlines or any
+			// unescaped '<'. Because every start entering this branch is
+			// preceded by '(', ' ', or '\t' (never '\\'), another unclosed
+			// angle destination's opening '<' is always unescaped, so scan
+			// intervals are pairwise disjoint and total work stays O(N).
+			end = start + 1
+			escaped := false
+			for end < n {
+				c := norm[end]
+				if c == '\n' || c == '\r' {
+					break
+				}
+				if escaped {
+					escaped = false
+					end++
+					continue
+				}
+				if c == '\\' {
+					escaped = true
+					end++
+					continue
+				}
+				if c == '<' {
+					break
+				}
+				if c == '>' {
+					end++
+					break
+				}
+				end++
 			}
-			if c == ']' && end+1 < n && norm[end+1] == '(' {
-				break
+		} else {
+			for end < n {
+				c := norm[end]
+				if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+					break
+				}
+				if c == ']' && end+1 < n && norm[end+1] == '(' {
+					break
+				}
+				end++
 			}
-			end++
 		}
 		if dest := parseMarkdownLinkDest(norm[start:end]); dest != "" {
-			if strings.HasSuffix(dest, ")") {
+			if dest[0] != '<' && strings.HasSuffix(dest, ")") {
 				dest = strings.TrimSuffix(dest, ")")
 			}
 			if dest != "" {

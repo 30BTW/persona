@@ -1074,6 +1074,86 @@ func TestHasInventedURLUnclosedLinkScanBounds(t *testing.T) {
 	if totalBytes > len(repeated) {
 		t.Fatalf("unclosed fallback extracted %d bytes > input length %d (quadratic risk)", totalBytes, len(repeated))
 	}
+
+	for _, tc := range []struct {
+		name  string
+		input string
+	}{
+		{"repeated_angle_open", strings.Repeat("[a](<", 2000)},
+		{"repeated_angle_space", strings.Repeat("[a](<x ", 2000)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if hasInventedURL(tc.input, body) {
+				t.Fatalf("benign %s must not be rejected", tc.name)
+			}
+			if srcDests := extractSourceLinkDestinations(tc.input); len(srcDests) != 0 {
+				t.Fatalf("source extraction must ignore unclosed %s, got %d", tc.name, len(srcDests))
+			}
+			dests := extractCandidateLinkDestinations(tc.input)
+			bytes := 0
+			for _, d := range dests {
+				bytes += len(d)
+			}
+			if bytes > 2*len(tc.input) {
+				t.Fatalf("%s extracted %d bytes > 2*len(%d) (quadratic risk)", tc.name, bytes, len(tc.input))
+			}
+		})
+	}
+}
+
+// TestCandidateGuardRejectsAngleBracketUnclosedDestinationsWithSpacesAndParens
+// verifies that angle-bracketed destinations containing spaces and unpaired
+// parentheses (which fall through to the unclosed-link fallback) are scanned
+// to their closing '>' rather than truncated at the first space.
+func TestCandidateGuardRejectsAngleBracketUnclosedDestinationsWithSpacesAndParens(t *testing.T) {
+	body := "Proposal citing [Go](<https://docs.example.org/Go_(programming_language)>) and https://docs.example.org/a in the source."
+	for _, tc := range []struct {
+		name string
+		text string
+	}{
+		{"protocol_relative_with_outer_paren", "See [x](<//evil.example/a (b>) in the appendix."},
+		{"protocol_relative_without_outer_paren", "See [x](<//evil.example/a (b> in the appendix."},
+		{"protocol_relative_with_inner_link_delim", "See [x](<//evil.example/a](b (c>) in the appendix."},
+		{"protocol_relative_with_escaped_lt", `See [x](<//evil.example/a \< (b>) in the appendix.`},
+		{"grounded_url_prefix_plus_space_and_paren", "See [x](<https://docs.example.org/a (b>) in the appendix."},
+		{"ungrounded_https_with_space_and_paren", "See [x](<https://evil.example/a (b>) in the appendix."},
+		{"dangerous_scheme_with_space_and_paren", "See [x](<javascript:alert(1) (x>) in the appendix."},
+	} {
+		t.Run("reject_"+tc.name, func(t *testing.T) {
+			cand := replaceBriefAppendix(tc.text)
+			if codes := validateBriefCandidate(body, "", "", cand, DocPrecheckReport{}); !containsCode(codes, "invented_url") {
+				t.Fatalf("expected invented_url for %q, got %v", tc.text, codes)
+			}
+		})
+	}
+
+	dests := extractCandidateLinkDestinations("[x](<//evil.example/a (b>)")
+	if !containsCode(dests, "<//evil.example/a (b>") {
+		t.Fatalf("expected full angle destination <//evil.example/a (b>, got %v", dests)
+	}
+
+	for _, tc := range []struct {
+		name string
+		text string
+	}{
+		{"grounded_closed_angle_link", "See [Go](<https://docs.example.org/Go_(programming_language)>) in the appendix."},
+		{"grounded_unclosed_outer_angle_link", "See [Go](<https://docs.example.org/Go_(programming_language)> in the appendix."},
+	} {
+		t.Run("allow_"+tc.name, func(t *testing.T) {
+			cand := replaceBriefAppendix(tc.text)
+			if codes := validateBriefCandidate(body, "", "", cand, DocPrecheckReport{}); len(codes) != 0 {
+				t.Fatalf("grounded angle link %q must pass, got %v", tc.text, codes)
+			}
+		})
+	}
+
+	unclosedAngleBody := "Proposal citing [Go](<https://docs.example.org/Go_(programming_language)> in the source."
+	if codes := validateBriefCandidate(unclosedAngleBody, "", "", replaceBriefAppendix("See https://docs.example.org/Go_(programming_language in the appendix."), DocPrecheckReport{}); !containsCode(codes, "invented_url") {
+		t.Fatalf("unclosed angle source link must not pollute allowlist, got %v", codes)
+	}
+	if codes := validateBriefCandidate(unclosedAngleBody, "", "", replaceBriefAppendix("See https://docs.example.org/Go_(programming_language) in the appendix."), DocPrecheckReport{}); len(codes) != 0 {
+		t.Fatalf("grounded full URL from unclosed angle source link must pass, got %v", codes)
+	}
 }
 
 // TestTrimTrailingURLPunctuationKeepsPairedClose covers the shared trailing

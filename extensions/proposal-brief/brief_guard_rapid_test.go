@@ -52,6 +52,7 @@ func TestRapidURLGroundingEntityAndDangerousSchemes(t *testing.T) {
 		pairedAllowed           int
 		missingParenReject      int
 		unclosedSourceNoPollute int
+		angleUnclosedReject     int
 		dangerousRejected       int
 		benignAllowed           int
 	)
@@ -162,6 +163,22 @@ func TestRapidURLGroundingEntityAndDangerousSchemes(t *testing.T) {
 		}
 		unclosedSourceNoPollute++
 
+		angleTail := rapid.StringMatching(`[a-z]{2,6}`).Draw(rt, "angleTail")
+		angleSourceBody := "Proposal citing [Go](<" + parenURL + ">) in the source."
+		if hasInventedURL("See [Go](<"+parenURL+">) in the appendix.", angleSourceBody) {
+			rt.Fatalf("grounded angle-bracket link %q must be allowed", parenURL)
+		}
+		for _, cand := range []string{
+			"See [x](<//evil.example/" + angleTail + " (" + inner + ">) in the appendix.",
+			"See [x](<//evil.example/" + angleTail + " (" + inner + "> in the appendix.",
+			"See [x](<" + parenURL + " (" + angleTail + ">) in the appendix.",
+		} {
+			if !hasInventedURL(cand, angleSourceBody) {
+				rt.Fatalf("angle-bracket unclosed destination %q must be rejected", cand)
+			}
+		}
+		angleUnclosedReject++
+
 		schemeCases := []struct {
 			name    string
 			payload string
@@ -205,6 +222,7 @@ func TestRapidURLGroundingEntityAndDangerousSchemes(t *testing.T) {
 		{"pairedAllowed", pairedAllowed},
 		{"missingParenReject", missingParenReject},
 		{"unclosedSourceNoPollute", unclosedSourceNoPollute},
+		{"angleUnclosedReject", angleUnclosedReject},
 		{"dangerousRejected", dangerousRejected},
 		{"benignAllowed", benignAllowed},
 	} {
