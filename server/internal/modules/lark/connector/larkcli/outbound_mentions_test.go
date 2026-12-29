@@ -247,6 +247,9 @@ func TestLarkCLIRealMentionResolutionPrepareSendAndReply(t *testing.T) {
 		if err != nil || len(prepSplit.Options) != 2 {
 			t.Fatalf("prepSplit = %+v, err=%v", prepSplit, err)
 		}
+		if len(prepSplit.PlainMentions["bot"]) != 0 || len(prepSplit.PlainMentions["user"]) != 1 || prepSplit.PlainMentions["user"][0] != (connectorwire.OutboundMention{Ref: "7000000000000000001", Name: "Alice Chen"}) {
+			t.Fatalf("plain mention details crossed identities: %v", prepSplit.PlainMentions)
+		}
 		if prepSplit.Options[0].Hint != "" {
 			t.Fatalf("bot option resolved Alice Chen, want empty hint, got %q", prepSplit.Options[0].Hint)
 		}

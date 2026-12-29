@@ -119,6 +119,33 @@ func TestAutonomousMessageSendSenderGuardE2E(t *testing.T) {
 		}
 	})
 
+	t.Run("unresolved_target_with_two_family_bots_still_requires_choice", func(t *testing.T) {
+		svc, hub, st := seedTrustedService(t, settings.OrchestrationAutonomous)
+		if err := st.PutSetting(ctx, settings.OutboundUserConfirmKey, false); err != nil {
+			t.Fatal(err)
+		}
+		hub.mu.Lock()
+		hub.inboxPrepare = func(p assistantwire.InboxOutboundPrepareParams) (assistantwire.InboxOutboundPrepareResult, error) {
+			result := assistantwire.InboxOutboundPrepareResult{HasCapOutboundSend: true}
+			for _, key := range []string{"acct:1:bot", "acct:2:bot"} {
+				result.Options = append(result.Options, assistantwire.InboxOutboundOption{
+					Key: proto.SenderKey("lark:" + key), Connector: "lark", OptionKey: key,
+					Identity: connectorwire.OutboundIdentityBot, Label: key, DispatchTarget: p.Target,
+					ResolvedTarget: "oc_team", ResolvedName: "Team", ChatScope: connectorwire.OutboundChatScopeGroup,
+				})
+			}
+			return result, nil
+		}
+		hub.mu.Unlock()
+		card := toolWantsCard(t, svc, hub, assistant.ToolCall{
+			Name: "message_send", MachineID: "server", SessionID: "main-sess",
+			Arguments: json.RawMessage(`{"channel":"larkcli","target":"ou_alice","text":"Status update.","idempotency_key":"two-family-bots"}`),
+		})
+		if card.DefaultSender != "" || len(card.SenderOptions) != 2 || len(hub.sentOutboundList()) != 0 {
+			t.Fatalf("default %q, options %+v, sends %+v", card.DefaultSender, card.SenderOptions, hub.sentOutboundList())
+		}
+	})
+
 	for _, confirm := range []bool{true, false} {
 		name := "unresolved_target_requires_card_for_other_source_bot"
 		if !confirm {
@@ -142,15 +169,20 @@ func TestAutonomousMessageSendSenderGuardE2E(t *testing.T) {
 			}
 			hub.mu.Unlock()
 
-			card := toolWantsCard(t, svc, hub, assistant.ToolCall{
-				Name: "message_send", MachineID: "server", SessionID: "main-sess",
-				Arguments: json.RawMessage(`{"channel":"slack","target":"someone@example.com","text":"Status update.","idempotency_key":"unresolved-source"}`),
-			})
-			if card.ToolName != "message_send" || card.DefaultSender != "" || len(card.SenderOptions) != 1 || card.SenderOptions[0].Disabled || card.SenderOptions[0].Key != "larkcli:bot" {
-				t.Fatalf("expected an explicit bot choice, got default %q and options %+v", card.DefaultSender, card.SenderOptions)
-			}
-			if sends := hub.sentOutboundList(); len(sends) != 0 {
-				t.Fatalf("sent before selection: %+v", sends)
+			for _, args := range []string{
+				`{"channel":"slack","target":"someone@example.com","text":"Status update.","idempotency_key":"unresolved-source"}`,
+				`{"channel":"slack","target":"oc_team","text":"Status update.","idempotency_key":"other-source"}`,
+			} {
+				card := toolWantsCard(t, svc, hub, assistant.ToolCall{
+					Name: "message_send", MachineID: "server", SessionID: "main-sess",
+					Arguments: json.RawMessage(args),
+				})
+				if card.ToolName != "message_send" || card.DefaultSender != "" || len(card.SenderOptions) != 1 || card.SenderOptions[0].Disabled || card.SenderOptions[0].Key != "larkcli:bot" {
+					t.Fatalf("expected an explicit bot choice, got default %q and options %+v", card.DefaultSender, card.SenderOptions)
+				}
+				if sends := hub.sentOutboundList(); len(sends) != 0 {
+					t.Fatalf("sent before selection: %+v", sends)
+				}
 			}
 		})
 	}

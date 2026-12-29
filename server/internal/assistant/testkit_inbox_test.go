@@ -23,6 +23,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
+	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/urgentcall"
@@ -231,6 +232,139 @@ func (in *fakeInbox) hubModels() HubModels {
 	return out
 }
 
+func (in *fakeInbox) prepareOutbound(ctx context.Context, a assistantwire.InboxOutboundPrepareParams) (assistantwire.InboxOutboundPrepareResult, error) {
+	replyTo := strings.TrimSpace(a.ReplyTo)
+	if a.ReplyInThread && replyTo == "" {
+		return assistantwire.InboxOutboundPrepareResult{}, errors.New("reply_in_thread requires reply_to")
+	}
+	var res assistantwire.InboxOutboundPrepareResult
+	channel := outboundvoice.ChannelFamily(a.Channel)
+	prepCtx := ctx
+	if a.DefaultIdentity.Valid() {
+		prepCtx = connectorwire.WithPreferredOutboundIdentity(prepCtx, a.DefaultIdentity)
+	}
+	connectorFilter := strings.TrimSpace(a.Connector)
+	type phase1Entry struct {
+		conn         connector.Connector
+		sender       connector.OutboundSender
+		canonical    string
+		replyPreview string
+		options      []assistantwire.InboxOutboundOption
+	}
+	var entries []phase1Entry
+	for _, c := range in.conns {
+		if connectorFilter != "" && c.ID() != connectorFilter {
+			continue
+		}
+		s, ok := connector.OutboundSenderOf(c)
+		if !ok {
+			continue
+		}
+		res.HasCapOutboundSend = true
+		pr, perr := s.PrepareOutbound(prepCtx, connectorwire.OutboundPrepare{
+			Channel: channel, Target: a.Target, Text: a.Text, Mentions: a.Mentions,
+			ReplyTo: replyTo, ReplyInThread: a.ReplyInThread, SourceAccount: a.SourceAccount,
+		})
+		if perr != nil || !pr.Supported {
+			continue
+		}
+		var opts []assistantwire.InboxOutboundOption
+		for _, opt := range pr.Options {
+			opts = append(opts, assistantwire.InboxOutboundOption{
+				Key:               proto.SenderKey(c.ID() + ":" + opt.OptionKey),
+				Connector:         c.ID(),
+				OptionKey:         opt.OptionKey,
+				Label:             opt.Label,
+				Detail:            opt.Detail,
+				Identity:          opt.Identity,
+				ChatScope:         opt.ChatScope,
+				DispatchTarget:    a.Target,
+				ResolvedTarget:    opt.ResolvedTarget,
+				ResolvedName:      opt.ResolvedName,
+				Disabled:          opt.Disabled,
+				UnavailableReason: opt.UnavailableReason,
+				Hint:              outboundtext.SanitizeDisplay(opt.Hint, 200),
+				InlineTags:        pr.InlineTags, PlainMentions: pr.PlainMentions[opt.OptionKey],
+			})
+		}
+		entries = append(entries, phase1Entry{
+			conn: c, sender: s, canonical: strings.TrimSpace(pr.CanonicalTarget),
+			replyPreview: outboundtext.SanitizeDisplay(pr.ReplyPreview, outboundtext.MaxReplyPreviewRunes),
+			options:      opts,
+		})
+	}
+	seenCanon := map[string]bool{}
+	for _, e := range entries {
+		if e.canonical != "" && !seenCanon[e.canonical] {
+			seenCanon[e.canonical] = true
+			res.CanonicalTargets = append(res.CanonicalTargets, e.canonical)
+		}
+	}
+	slices.Sort(res.CanonicalTargets)
+	if connectorFilter == "" && len(res.CanonicalTargets) == 1 && res.CanonicalTargets[0] != a.Target {
+		canonical := res.CanonicalTargets[0]
+		for i := range entries {
+			hasResolved := false
+			for _, opt := range entries[i].options {
+				if !opt.Disabled || opt.ResolvedTarget != "" {
+					hasResolved = true
+					break
+				}
+			}
+			if entries[i].canonical != "" || hasResolved {
+				continue
+			}
+			phase2ReplyTo := replyTo
+			if phase2ReplyTo != "" {
+				phase2ReplyTo = "cross-channel-reply"
+			}
+			pr2, perr2 := entries[i].sender.PrepareOutbound(prepCtx, connectorwire.OutboundPrepare{
+				Channel: channel, Target: canonical, Text: a.Text, Mentions: a.Mentions,
+				ReplyTo: phase2ReplyTo, ReplyInThread: a.ReplyInThread, SourceAccount: a.SourceAccount,
+			})
+			if perr2 != nil || !pr2.Supported {
+				continue
+			}
+			var opts2 []assistantwire.InboxOutboundOption
+			for _, opt := range pr2.Options {
+				disabled := opt.Disabled
+				unavail := opt.UnavailableReason
+				hint := opt.Hint
+				if a.ReplyInThread && !disabled {
+					disabled = true
+					unavail = "cannot reply inside the original thread across channels"
+					hint = ""
+				}
+				opts2 = append(opts2, assistantwire.InboxOutboundOption{
+					Key:               proto.SenderKey(entries[i].conn.ID() + ":" + opt.OptionKey),
+					Connector:         entries[i].conn.ID(),
+					OptionKey:         opt.OptionKey,
+					Label:             opt.Label,
+					Detail:            opt.Detail,
+					Identity:          opt.Identity,
+					ChatScope:         opt.ChatScope,
+					DispatchTarget:    canonical,
+					ResolvedTarget:    opt.ResolvedTarget,
+					ResolvedName:      opt.ResolvedName,
+					Disabled:          disabled,
+					UnavailableReason: unavail,
+					Hint:              hint,
+					InlineTags:        pr2.InlineTags, PlainMentions: pr2.PlainMentions[opt.OptionKey],
+				})
+			}
+			entries[i].options = opts2
+			entries[i].replyPreview = ""
+		}
+	}
+	for _, e := range entries {
+		res.Options = append(res.Options, e.options...)
+		if replyTo != "" && res.ReplyPreview == "" && outboundvoice.HasEnabledOption(e.options) {
+			res.ReplyPreview = e.replyPreview
+		}
+	}
+	return res, nil
+}
+
 // answer answers the inbox's app calls; ok false for any other.
 func (in *fakeInbox) answer(ctx context.Context, p AppCall) (json.RawMessage, bool, error) {
 	if p.AppID != AppInbox {
@@ -384,158 +518,6 @@ func (in *fakeInbox) answer(ctx context.Context, p AppCall) (json.RawMessage, bo
 			}
 		}
 		out = res
-	case assistantwire.InboxOutboundPrepare:
-		var a assistantwire.InboxOutboundPrepareParams
-		_ = json.Unmarshal(p.Params, &a)
-		replyTo := strings.TrimSpace(a.ReplyTo)
-		if a.ReplyInThread && replyTo == "" {
-			return nil, true, errors.New("reply_in_thread requires reply_to")
-		}
-		var res assistantwire.InboxOutboundPrepareResult
-		channel := a.Channel
-		if channel == "larkcli" {
-			channel = "lark"
-		}
-		prepCtx := ctx
-		if a.DefaultIdentity.Valid() {
-			prepCtx = connectorwire.WithPreferredOutboundIdentity(prepCtx, a.DefaultIdentity)
-		}
-		connectorFilter := strings.TrimSpace(a.Connector)
-		type phase1Entry struct {
-			conn         connector.Connector
-			sender       connector.OutboundSender
-			canonical    string
-			replyPreview string
-			options      []assistantwire.InboxOutboundOption
-			supported    bool
-		}
-		var entries []phase1Entry
-		for _, c := range in.conns {
-			if connectorFilter != "" && c.ID() != connectorFilter {
-				continue
-			}
-			s, ok := connector.OutboundSenderOf(c)
-			if !ok {
-				continue
-			}
-			res.HasCapOutboundSend = true
-			pr, perr := s.PrepareOutbound(prepCtx, connectorwire.OutboundPrepare{
-				Channel: channel, Target: a.Target, Text: a.Text, Mentions: a.Mentions,
-				ReplyTo: replyTo, ReplyInThread: a.ReplyInThread, SourceAccount: a.SourceAccount,
-			})
-			if perr != nil || !pr.Supported {
-				continue
-			}
-			var opts []assistantwire.InboxOutboundOption
-			for _, opt := range pr.Options {
-				opts = append(opts, assistantwire.InboxOutboundOption{
-					Key:               proto.SenderKey(c.ID() + ":" + opt.OptionKey),
-					Connector:         c.ID(),
-					OptionKey:         opt.OptionKey,
-					Label:             opt.Label,
-					Detail:            opt.Detail,
-					Identity:          opt.Identity,
-					ChatScope:         opt.ChatScope,
-					DispatchTarget:    a.Target,
-					ResolvedTarget:    opt.ResolvedTarget,
-					ResolvedName:      opt.ResolvedName,
-					Disabled:          opt.Disabled,
-					UnavailableReason: opt.UnavailableReason,
-					Hint:              outboundtext.SanitizeDisplay(opt.Hint, 200),
-				})
-			}
-			entries = append(entries, phase1Entry{
-				conn: c, sender: s, canonical: strings.TrimSpace(pr.CanonicalTarget),
-				replyPreview: outboundtext.SanitizeDisplay(pr.ReplyPreview, outboundtext.MaxReplyPreviewRunes),
-				options:      opts, supported: true,
-			})
-		}
-		seenCanon := map[string]bool{}
-		for _, e := range entries {
-			if e.canonical != "" && !seenCanon[e.canonical] {
-				seenCanon[e.canonical] = true
-				res.CanonicalTargets = append(res.CanonicalTargets, e.canonical)
-			}
-		}
-		slices.Sort(res.CanonicalTargets)
-		canonical := ""
-		conflict := false
-		for _, e := range entries {
-			if e.canonical == "" {
-				continue
-			}
-			if canonical == "" {
-				canonical = e.canonical
-			} else if canonical != e.canonical {
-				conflict = true
-				break
-			}
-		}
-		if connectorFilter == "" && !conflict && canonical != "" && canonical != a.Target {
-			for i := range entries {
-				hasResolved := false
-				for _, opt := range entries[i].options {
-					if !opt.Disabled || opt.ResolvedTarget != "" {
-						hasResolved = true
-						break
-					}
-				}
-				if entries[i].canonical != "" || hasResolved {
-					continue
-				}
-				phase2ReplyTo := replyTo
-				if phase2ReplyTo != "" {
-					phase2ReplyTo = "cross-channel-reply"
-				}
-				pr2, perr2 := entries[i].sender.PrepareOutbound(prepCtx, connectorwire.OutboundPrepare{
-					Channel: channel, Target: canonical, Text: a.Text, Mentions: a.Mentions,
-					ReplyTo: phase2ReplyTo, ReplyInThread: a.ReplyInThread, SourceAccount: a.SourceAccount,
-				})
-				if perr2 != nil || !pr2.Supported {
-					continue
-				}
-				var opts2 []assistantwire.InboxOutboundOption
-				for _, opt := range pr2.Options {
-					disabled := opt.Disabled
-					unavail := opt.UnavailableReason
-					hint := opt.Hint
-					if a.ReplyInThread && !disabled {
-						disabled = true
-						unavail = "cannot reply inside the original thread across channels"
-						hint = ""
-					}
-					opts2 = append(opts2, assistantwire.InboxOutboundOption{
-						Key:               proto.SenderKey(entries[i].conn.ID() + ":" + opt.OptionKey),
-						Connector:         entries[i].conn.ID(),
-						OptionKey:         opt.OptionKey,
-						Label:             opt.Label,
-						Detail:            opt.Detail,
-						Identity:          opt.Identity,
-						ChatScope:         opt.ChatScope,
-						DispatchTarget:    canonical,
-						ResolvedTarget:    opt.ResolvedTarget,
-						ResolvedName:      opt.ResolvedName,
-						Disabled:          disabled,
-						UnavailableReason: unavail,
-						Hint:              hint,
-					})
-				}
-				entries[i].options = opts2
-				entries[i].replyPreview = ""
-			}
-		}
-		for _, e := range entries {
-			res.Options = append(res.Options, e.options...)
-			if replyTo != "" && res.ReplyPreview == "" && e.replyPreview != "" {
-				for _, opt := range e.options {
-					if !opt.Disabled {
-						res.ReplyPreview = e.replyPreview
-						break
-					}
-				}
-			}
-		}
-		out = res
 	case assistantwire.InboxOutboundSend:
 		var a assistantwire.InboxOutboundSendParams
 		_ = json.Unmarshal(p.Params, &a)
@@ -548,10 +530,7 @@ func (in *fakeInbox) answer(ctx context.Context, p AppCall) (json.RawMessage, bo
 			}
 			break
 		}
-		channel := a.Channel
-		if channel == "larkcli" {
-			channel = "lark"
-		}
+		channel := outboundvoice.ChannelFamily(a.Channel)
 		sr, serr := s.SendOutbound(ctx, connectorwire.OutboundSend{
 			RequestKey:     a.RequestKey,
 			OptionKey:      a.OptionKey,
@@ -937,7 +916,7 @@ func newInboxHubWith(t *testing.T, kbo *knowledge.Options) *inboxHub {
 	in := newFakeInbox()
 	f.inbox = in
 	st := newInboxMemStore()
-	s := New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t), KB: kbo})
+	s := New(Options{Hub: f, PrepareOutbound: f.prepareOutbound, Store: func() Store { return st }, Logf: testLogf(t), KB: kbo})
 	if kbo != nil {
 		t.Cleanup(s.knowledge.End)
 	}

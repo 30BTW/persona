@@ -144,26 +144,21 @@ func TestInboxSuggestAndSendBoundaryParity(t *testing.T) {
 			if err != nil {
 				t.Fatalf("NormalizeReplyMentions rejected valid draft %q: %v", tc.text, err)
 			}
-			validated, err := outboundtext.ValidateInboxMentions(norm)
-			if err != nil {
-				t.Fatalf("ValidateInboxMentions failed: %v", err)
+			msg, matched, err := outboundtext.PrepareInboxOutboundPayload(tc.text, norm)
+			if err != nil || msg.EditableText != tc.text {
+				t.Fatalf("prepared %q: %v", msg.EditableText, err)
 			}
-			plugText, plugMentions, plugErr := outboundtext.ScanInboxProseMentions(tc.text, validated, false)
-			if plugErr != nil || plugText != tc.text || len(plugMentions) != len(norm) {
-				t.Fatalf("plugin scan dropped mentions: got %+v err=%v", plugMentions, plugErr)
-			}
-			cliText, cliMentions, cliErr := outboundtext.ScanInboxProseMentions(tc.text, validated, true)
-			if cliErr != nil {
-				t.Fatalf("larkcli scan err=%v", cliErr)
+			if len(matched) != len(norm) {
+				t.Fatalf("dropped mentions: %+v", matched)
 			}
 			for _, m := range norm {
 				idStr := string(m.ID)
 				if outboundtext.IsNumericMentionUserID(idStr) {
-					if gotTag := `<at user_id="` + idStr + `">`; strings.Contains(cliText, gotTag) {
-						t.Fatalf("larkcli emitted illegal numeric <at> XML %q in %q", gotTag, cliText)
+					if strings.Contains(msg.WireText, `<at user_id="`+idStr+`">`) {
+						t.Fatalf("numeric reference rendered as a tag: %q", msg.WireText)
 					}
-					if !slices.ContainsFunc(cliMentions, func(cm connectorwire.OutboundMention) bool { return cm.Ref == idStr }) {
-						t.Fatalf("larkcli bound mentions dropped numeric Ref %q: %+v", idStr, cliMentions)
+					if !slices.ContainsFunc(matched, func(cm connectorwire.OutboundMention) bool { return cm.Ref == idStr }) {
+						t.Fatalf("bound mentions dropped numeric Ref %q: %+v", idStr, matched)
 					}
 				}
 			}

@@ -1,12 +1,16 @@
 package approvaldurable
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -128,5 +132,36 @@ func TestDurableMessageSendIntegerMetaDecodesAfterRestart(t *testing.T) {
 	if len(gotMeta.LintReport.Observations) != 1 || gotMeta.LintReport.Observations[0].Count != 15 ||
 		gotMeta.ToneCard.Version != 10 {
 		t.Fatalf("nested message integer meta = lint %+v tone %+v", gotMeta.LintReport, gotMeta.ToneCard)
+	}
+}
+
+// A changed descriptor must be rejected before reading any live sender data.
+type blockedMessagePort struct{ MessageSendPort }
+
+func (blockedMessagePort) OutboundSendBlocked(context.Context, string, string) bool { return true }
+
+func TestDurableMessageSendChangedDraftRejectedBeforeDispatch(t *testing.T) {
+	yes := true
+	for _, text := range []string{
+		`Hi <at user_id="ou_two">Alice</at>`,
+		`Hi <at user_id="ou_one">Bob</at>`,
+		`Bye <at user_id="ou_one">Alice</at>`,
+	} {
+		args, err := json.Marshal(MessageSendInput{Channel: "example", Target: "group", Text: text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := approvalops.NewDurable(approvalops.FamilyMessageSend, "message_send", args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err = d.WithMeta(MessageSendDurableMeta{SendID: "test", PayloadHashVersion: 2, FrozenEditableText: "Hi @Alice", FrozenDraftMentions: []connectorwire.OutboundMention{{Ref: "ou_one", Name: "Alice"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = (MessageSendFlow{}).ExecuteDurable(blockedMessagePort{}, t.Context(), d, proto.Resolution{Allow: &yes})
+		if !errors.Is(err, outboundvoice.ErrApprovedTextMismatch) {
+			t.Fatalf("changed draft reached dispatch: %v", err)
+		}
 	}
 }

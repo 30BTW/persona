@@ -245,7 +245,7 @@ func TestMessageSendExternalPluginEditMentionsPruningAndSettlement(t *testing.T)
 		id: "larkcli", name: "Lark via lark-cli",
 		prepareFn: func(context.Context, connector.OutboundPrepare) (connector.OutboundPrepareResult, error) {
 			return connector.OutboundPrepareResult{
-				Supported: true,
+				InlineTags: true, Supported: true,
 				Options: []connector.OutboundOption{{
 					OptionKey:    "bot",
 					Label:        "Bot (lark-cli)",
@@ -1100,7 +1100,12 @@ func startOutboundSendForTest(t *testing.T, h *inboxHub, args json.RawMessage) (
 	}()
 	card, ok := awaitCard(h.Service)
 	if !ok {
-		t.Fatal("missing card")
+		select {
+		case got := <-done:
+			t.Fatalf("missing card: %v", got.err)
+		default:
+			t.Fatal("missing card")
+		}
 	}
 	return card, done
 }
@@ -1150,7 +1155,7 @@ func TestMessageSendNumericUserIDDualConnectorParityAndReplay(t *testing.T) {
 						opt.Hint = "Sent as plain text via lark-cli (no real mention): " + strings.Join(degraded, ", ") + "."
 					}
 				}
-				return connector.OutboundPrepareResult{Supported: true, Options: []connector.OutboundOption{opt}}, nil
+				return connector.OutboundPrepareResult{InlineTags: true, Supported: true, Options: []connector.OutboundOption{opt}}, nil
 			},
 			sendFn: func(_ context.Context, _ connector.OutboundSend) (connector.OutboundSendResult, error) {
 				return connector.OutboundSendResult{Outcome: connector.OutboundOutcomeSent, MessageRef: "om_synthetic_1"}, nil
@@ -1540,35 +1545,6 @@ esac
 			if got := readSent(t); got != tc.want {
 				t.Fatalf("POST %s sent = %q, want %q", tc.path, got, tc.want)
 			}
-		}
-	})
-
-	// 4. outboundtext.ParseLarkCLIDegradedHint & outboundtext.LarkCLIOptionPreviewMentions hardening (200-rune cut with dot, 80-rune "…", "Team +1", +2 overflow).
-	t.Run("hint_parser_truncation_and_special_names", func(t *testing.T) {
-		opt := func(hint string) assistantwire.InboxOutboundOption {
-			return assistantwire.InboxOutboundOption{Connector: "larkcli", ChatScope: connectorwire.OutboundChatScopeGroup, Hint: hint}
-		}
-		b1, p1 := outboundtext.LarkCLIOptionPreviewMentions(opt("Cross-channel reply will be sent as a new message in this chat. Sent as plain text via lark-cli (no real mention): @Dr. Bob, @LongName…"), []outboundtext.Binding{
-			{UserID: "7000000000000000001", Token: "Dr. Bob"}, {UserID: "7000000000000000002", Token: "LongNameExtra"}, {UserID: "ou_syn_ok", Token: "ValidOU", SupportsLarkAt: true},
-		})
-		if len(b1) != 1 || b1[0] != "@ValidOU" || len(p1) != 2 {
-			t.Fatalf("200-rune dot cut = bound=%v plain=%v", b1, p1)
-		}
-		ellipsisName := strings.Repeat("x", 79) + "…"
-		for _, tc := range []struct{ hint, plainTok string }{
-			{"Sent as plain text via lark-cli (no real mention): @" + ellipsisName + ".", ellipsisName},
-			{"Sent as plain text via lark-cli (no real mention): @Team +1. " + i18n.T(i18n.En, "assistant-outbound.mentions_boundary_plain_text", i18n.Args{"mentions": "@Bad"}), "Team +1"},
-			{i18n.T(i18n.ZhHans, "assistant-outbound.larkcli_mentions_plain_text", i18n.Args{"mentions": "@Team +1"}) + " " + i18n.T(i18n.ZhHans, "assistant-outbound.mentions_boundary_plain_text", i18n.Args{"mentions": "@Bad"}), "Team +1"},
-		} {
-			b, p := outboundtext.LarkCLIOptionPreviewMentions(opt(tc.hint), []outboundtext.Binding{
-				{UserID: "7000000000000000001", Token: "Alice Chen"}, {UserID: "7000000000000000002", Token: tc.plainTok},
-			})
-			if len(b) != 1 || b[0] != "@Alice Chen" || len(p) != 1 || p[0] != "@"+tc.plainTok {
-				t.Fatalf("hint %q = bound=%v plain=%v", tc.hint, b, p)
-			}
-		}
-		if _, has, trunc := outboundtext.ParseLarkCLIDegradedHint("Sent as plain text via lark-cli (no real mention): @A, @B, @C +2."); !has || !trunc {
-			t.Fatalf("5-item overflow = has=%v trunc=%v, want true/true", has, trunc)
 		}
 	})
 }

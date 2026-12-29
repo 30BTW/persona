@@ -107,13 +107,9 @@ func makeSentRow(at time.Time, connector, action, chat, identity, throughKind, s
 }
 
 func answerOutboundPrepare(f *fakeHub, scopes map[string]assistantwire.InboxOutboundOption, errTargets map[string]error) {
-	f.answerApp(AppInbox, assistantwire.InboxOutboundPrepare, func(raw json.RawMessage) (any, error) {
-		var p assistantwire.InboxOutboundPrepareParams
-		if err := json.Unmarshal(raw, &p); err != nil {
-			return nil, err
-		}
+	f.prepareOutbound = func(_ context.Context, p assistantwire.InboxOutboundPrepareParams) (assistantwire.InboxOutboundPrepareResult, error) {
 		if err, hasErr := errTargets[p.Target]; hasErr {
-			return nil, err
+			return assistantwire.InboxOutboundPrepareResult{}, err
 		}
 		opt, ok := scopes[p.Target]
 		if !ok {
@@ -122,7 +118,7 @@ func answerOutboundPrepare(f *fakeHub, scopes map[string]assistantwire.InboxOutb
 		return assistantwire.InboxOutboundPrepareResult{
 			Options: []assistantwire.InboxOutboundOption{opt},
 		}, nil
-	})
+	}
 }
 
 func TestSelfCheckSummaryAnswersAllThreeQuestionsAndLocales(t *testing.T) {

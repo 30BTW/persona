@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"pgregory.net/rapid"
+
 	"github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -469,5 +471,89 @@ func TestInboxReplyDocChangesOrderAndTransportBinding(t *testing.T) {
 		if err := VerifyApprovedPayloadHash(tBase, other); !errors.Is(err, ErrApprovedTextMismatch) {
 			t.Errorf("inbox transport %s drift: err = %v, want ErrApprovedTextMismatch", name, err)
 		}
+	}
+}
+
+// A sender label cannot change the reviewed body or obtain another source's formatting.
+// The frozen transport payload is verified independently from the editable draft.
+func TestApprovedMessageBindsEachField(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		id := rapid.StringMatching(`[a-z][a-z0-9]{1,15}`).Draw(t, "source")
+		suffix := rapid.StringMatching(`[a-z]{1,10}`).Draw(t, "suffix")
+		msg, err := outboundtext.Prepare("Hi @Alice "+suffix, []outboundtext.Mention{{UserID: "ou_alice", Name: "Alice"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, source := range []string{id, "larkcli"} {
+			opt := assistantwire.InboxOutboundOption{Connector: source, OptionKey: "bot", Identity: connectorwire.OutboundIdentityBot, Key: proto.SenderKey(source + ":bot"), DispatchTarget: "oc_group", ResolvedTarget: "oc_group"}
+			frozen := FreezeMessageSendOptionPayloads("im", "oc_group", "om_reply", true, "bot", "account", []assistantwire.InboxOutboundOption{opt}, msg)
+			mentions := outboundtext.PreparedMentions(msg.Bindings)
+			if len(frozen) != 1 || frozen[0].sendText != msg.EditableText || !reflect.DeepEqual(frozen[0].mentions, mentions) {
+				t.Fatalf("source %q changed the approval body or mentions: %+v", source, frozen)
+			}
+			resolve := func(o assistantwire.InboxOutboundOption, payload FrozenOptionPayload) error {
+				_, _, _, _, _, err := ResolveMessageSendApproval("im", "oc_group", "om_reply", true, "bot", "account", &o, msg.EditableText, msg.WireText, mentions, false, []FrozenOptionPayload{payload})
+				return err
+			}
+			if err := resolve(opt, frozen[0]); err != nil {
+				t.Fatal(err)
+			}
+			for _, field := range []string{"target", "resolved", "source", "key", "option", "identity", "body", "ref", "name", "removed", "added", "version", "hash"} {
+				o, payload := opt, frozen[0]
+				payload.mentions = payload.Mentions()
+				switch field {
+				case "target":
+					o.DispatchTarget += suffix
+				case "resolved":
+					o.ResolvedTarget += suffix
+				case "source":
+					o.Connector += suffix
+				case "key":
+					o.Key += proto.SenderKey(suffix)
+				case "option":
+					o.OptionKey += suffix
+				case "identity":
+					o.Identity = connectorwire.OutboundIdentityUser
+				case "body":
+					payload.sendText += suffix
+				case "ref":
+					payload.mentions[0].Ref += suffix
+				case "name":
+					payload.mentions[0].Name += suffix
+				case "removed":
+					payload.mentions = nil
+				case "added":
+					payload.mentions = append(payload.mentions, connectorwire.OutboundMention{Ref: "ou_extra", Name: suffix})
+				case "version":
+					payload.rendererVersion += suffix
+				case "hash":
+					payload.hash += suffix
+				}
+				if err := resolve(o, payload); !errors.Is(err, ErrApprovedTextMismatch) {
+					t.Fatalf("approval survived %s change: %v", field, err)
+				}
+			}
+		}
+	})
+}
+
+func TestPreparedInlineOptionSurvivesStorage(t *testing.T) {
+	msg, err := outboundtext.Prepare(`Hi<at user_id="ou_a">A</at>!`, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opt := assistantwire.InboxOutboundOption{Key: "example:bot", Connector: "example", OptionKey: "bot", Identity: connectorwire.OutboundIdentityBot, InlineTags: true, PlainMentions: []connectorwire.OutboundMention{{Ref: "local", Name: "Only"}}}
+	frozen := FreezeMessageSendOptionPayloads("im", "group", "", false, "bot", "", []assistantwire.InboxOutboundOption{opt}, msg)
+	data, err := json.Marshal(opt)
+	var stored assistantwire.InboxOutboundOption
+	if err != nil || json.Unmarshal(data, &stored) != nil || stored.InlineTags || stored.PlainMentions != nil {
+		t.Fatalf("local content crossed the wire: %s", data)
+	}
+	if len(frozen) != 1 || frozen[0].RendererVersion() != connectorwire.InlineAtVersion {
+		t.Fatalf("lost inline renderer: %v", frozen)
+	}
+	text, _, _, _, _, err := ResolveMessageSendApproval("im", "group", "", false, "bot", "", &stored, "", "", nil, false, frozen)
+	if err != nil || text != `Hi<at user_id="ou_a">A</at>!` {
+		t.Fatalf("frozen inline payload = %q, %v", text, err)
 	}
 }

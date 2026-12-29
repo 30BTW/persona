@@ -321,8 +321,10 @@ func (c *Connector) PrepareOutbound(ctx context.Context, req connectorwire.Outbo
 		}
 	}
 
+	var plain map[string][]connectorwire.OutboundMention
 	if len(req.Mentions) > 0 {
-		degradedByIdx := make([][]string, len(options))
+		plain = make(map[string][]connectorwire.OutboundMention, len(options))
+		degradedByIdx := make([][]connectorwire.OutboundMention, len(options))
 		var wg sync.WaitGroup
 		for i := range options {
 			if options[i].Disabled {
@@ -337,6 +339,7 @@ func (c *Connector) PrepareOutbound(ctx context.Context, req connectorwire.Outbo
 		wg.Wait()
 		for i := range options {
 			if degraded := degradedByIdx[i]; len(degraded) > 0 {
+				plain[options[i].OptionKey] = degraded
 				mentionHint := i18n.T(lang, "assistant-outbound.larkcli_mentions_plain_text", i18n.Args{
 					"mentions": formatLarkCLIMentionHintList(degraded),
 				})
@@ -349,6 +352,7 @@ func (c *Connector) PrepareOutbound(ctx context.Context, req connectorwire.Outbo
 		Supported:    true,
 		Options:      options,
 		ReplyPreview: replyPreview,
+		InlineTags:   true, PlainMentions: plain,
 	}, nil
 }
 
@@ -1016,7 +1020,19 @@ func sanitizeLarkCLIMentionLabel(raw string) string {
 	return clean
 }
 
-func formatLarkCLIMentionHintList(labels []string) string {
+func formatLarkCLIMentionHintList(mentions []connectorwire.OutboundMention) string {
+	var labels []string
+	for _, m := range mentions {
+		name := sanitizeLarkCLIMentionLabel(m.Name)
+		if name == "" {
+			name = sanitizeLarkCLIMentionLabel(m.Ref)
+		}
+		label := "@" + strings.TrimPrefix(name, "@")
+		if name != "" && !slices.Contains(labels, label) {
+			labels = append(labels, label)
+		}
+	}
+
 	const maxListed = 4
 	if len(labels) <= maxListed {
 		return strings.Join(labels, ", ")

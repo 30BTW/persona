@@ -126,9 +126,6 @@ const (
 	// InboxThreadPage: InboxThreadPageParams → connectorwire.ThreadPage: the newest messages of an enabled
 	// connector's thread, read-only and without media, for a follow-up that waits for a reply in a chat.
 	InboxThreadPage = "inbox.thread_page"
-	// InboxOutboundPrepare: InboxOutboundPrepareParams → InboxOutboundPrepareResult:
-	// concurrent read-only preflight across enabled connectors declaring CapOutboundSend.
-	InboxOutboundPrepare = "inbox.outbound_prepare"
 	// InboxOutboundSend: InboxOutboundSendParams → InboxOutboundSendResult:
 	// dispatch an approved outbound send to a single explicitly chosen connector and option.
 	InboxOutboundSend = "inbox.outbound_send"
@@ -275,10 +272,13 @@ type InboxOutboundPrepareParams struct {
 }
 
 // InboxOutboundOption is one connector-qualified, sanitized sender option
-// returned by InboxOutboundPrepare. DispatchTarget is server-internal metadata
+// returned by the local sender preparation. DispatchTarget is server-internal metadata
 // binding the option to the exact target that prepared it (either the original
 // target or a phase-2 canonical_target) and must never be trusted from clients.
 type InboxOutboundOption struct {
+	// These local preparation results never enter the client or plugin protocol.
+	InlineTags        bool                            `json:"-"`
+	PlainMentions     []connectorwire.OutboundMention `json:"-"`
 	Key               proto.SenderKey                 `json:"key"`
 	Connector         string                          `json:"connector"`
 	OptionKey         string                          `json:"option_key"`

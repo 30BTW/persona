@@ -259,7 +259,7 @@ func TestFI2IdentitySwitchManualEditAndStaleCallbackFence(t *testing.T) {
 	}
 	_, _, dispatchTarget, sendText, _, _, sendMentions, rendererVer, approvedHash, _, err := outboundvoice.ResolvePreparedMessageSendDelivery(
 		false, "larkcli", "ou_peer_human", "", false, "bot", "",
-		chosenUser, prepCard, prepCard.EditableText, prepCard.EditableText, prepCard.WireText,
+		chosenUser, prepCard.EditableText, prepCard.EditableText,
 		nil, false, frozenOpts,
 	)
 	if err != nil {
@@ -288,15 +288,15 @@ func TestFI2IdentitySwitchManualEditAndStaleCallbackFence(t *testing.T) {
 	actionEditID := comp.BeginMessageSendIngress()
 	comp.RecordRenderedCard(actionEditID, prepCard.EditableText)
 	editedBody := "Hi! Staging passed—please confirm if we can merge at 5pm."
-	finalEditable, finalWire, surviving, edited, err := outboundvoice.ApplyMessageSendEdit(
-		prepCard, prepCard.EditableText, nil, chosenUser, editedBody, false, true, errors.New("invalid edit"),
+	finalEditable, _, surviving, edited, err := outboundvoice.ApplyMessageSendEdit(
+		prepCard, prepCard.EditableText, nil, false, editedBody, false, true, errors.New("invalid edit"),
 	)
 	if err != nil || !edited || finalEditable != editedBody {
 		t.Fatalf("ApplyMessageSendEdit failed: edited=%v text=%q err=%v", edited, finalEditable, err)
 	}
 	_, _, dispatchEdit, sendTextEdit, _, _, mentionsEdit, rendererVerEdit, approvedHashEdit, _, err := outboundvoice.ResolvePreparedMessageSendDelivery(
 		false, "larkcli", "ou_peer_human", "", false, "bot", "",
-		chosenUser, prepCard, prepCard.EditableText, finalEditable, finalWire,
+		chosenUser, prepCard.EditableText, finalEditable,
 		surviving, edited, frozenOpts,
 	)
 	if err != nil {
@@ -2216,7 +2216,7 @@ func TestP0EndToEndCardPublicationPayloadHashAndMissingRefWarning(t *testing.T) 
 			}
 			_, _, dispatchTarget, sendText, _, _, sendMentions, rendererVer, approvedHash, _, err := outboundvoice.ResolvePreparedMessageSendDelivery(
 				false, in.Channel, in.Target, "", false, "bot", "",
-				chosen, prepCard, prepCard.EditableText, prepCard.EditableText, prepCard.WireText,
+				chosen, prepCard.EditableText, prepCard.EditableText,
 				outboundtext.PreparedMentions(prepCard.Bindings), false, frozenOpts,
 			)
 			if err != nil {
@@ -2229,7 +2229,7 @@ func TestP0EndToEndCardPublicationPayloadHashAndMissingRefWarning(t *testing.T) 
 				dispatchedWire = body
 			}
 			mockDispatch(dispatchTarget, sendText)
-			if dispatchedTarget != in.Target || dispatchedWire != prepCard.WireText || !strings.Contains(dispatchedWire, `<at user_id="ou_bob">Bob</at>`) || strings.Contains(dispatchedWire, "12-18双方约定") { // i18n-ignore: synthetic regression check
+			if dispatchedTarget != in.Target || dispatchedWire != prepCard.EditableText || !strings.Contains(dispatchedWire, "@Bob") || strings.Contains(dispatchedWire, "12-18双方约定") { // i18n-ignore: synthetic regression check
 				t.Fatalf("%s mock transport dispatched unexpected payload: target=%q wire=%q", label, dispatchedTarget, dispatchedWire)
 			}
 			sentHash := outboundvoice.ComputeMessageSendOptionPayloadHash(

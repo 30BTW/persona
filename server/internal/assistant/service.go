@@ -147,7 +147,8 @@ type OrcaChats interface {
 }
 
 type Options struct {
-	Hub Hub
+	Hub             Hub
+	PrepareOutbound outboundPreparation
 	// Store is read on every use: nil, or a func returning nil, means no database (unit tests); state stays in memory only.
 	Store func() Store
 	Logf  func(format string, args ...any)
@@ -323,6 +324,7 @@ type Service struct {
 		schedule         atomic.Pointer[schedule.Component]
 		memoryDream      atomic.Pointer[memorydream.Component]
 		memoryProvenance *provenance.Service
+		prepareOutbound  outboundPreparation
 		outboundCompose  atomic.Pointer[outboundcomposeadapt.Component]
 		meetingSession   atomic.Pointer[meetingsessionapp.Service]
 		recordingRuntime *meetingbook.RecordingRuntime
@@ -779,6 +781,7 @@ func New(o Options) *Service {
 		s.logf = func(string, ...any) {}
 	}
 	s.titles.Bind(titlesHost{s})
+	s.backgroundComponents.prepareOutbound = o.PrepareOutbound
 	// The A2A engine owns its wake channel and shares the canonical wake/in-turn
 	// books below by pointer, so the Service and the engine are one writer per book.
 	s.a2aHop = assembly.NewA2AHop(s, s, &s.a2aWakes, &s.a2aInTurn, newA2AHopPorts(s))

@@ -118,6 +118,38 @@ func (h *sendFactsPgHub) DeviceCall(ctx context.Context, call assistant.DeviceCa
 	}
 }
 
+func (h *sendFactsPgHub) prepareOutbound(_ context.Context, p assistantwire.InboxOutboundPrepareParams) (assistantwire.InboxOutboundPrepareResult, error) {
+	h.sfMu.Lock()
+	scope := h.prepareScope[p.Target]
+	customOpts := h.prepareOpts[p.Target]
+	h.sfMu.Unlock()
+	if len(customOpts) > 0 {
+		return assistantwire.InboxOutboundPrepareResult{
+			HasCapOutboundSend: true,
+			Options:            customOpts,
+		}, nil
+	}
+	if scope == "" {
+		scope = connectorwire.OutboundChatScopeGroup
+	}
+	return assistantwire.InboxOutboundPrepareResult{
+		HasCapOutboundSend: true,
+		Options: []assistantwire.InboxOutboundOption{
+			{
+				Key:            proto.SenderKey("larkcli:user"),
+				Connector:      "larkcli",
+				OptionKey:      "user",
+				Label:          "You (larkcli)",
+				Identity:       connectorwire.OutboundIdentityUser,
+				ChatScope:      scope,
+				DispatchTarget: p.Target,
+				ResolvedTarget: p.Target,
+				ResolvedName:   "Test Chat",
+			},
+		},
+	}, nil
+}
+
 func (h *sendFactsPgHub) AppCall(_ context.Context, call assistant.AppCall) (json.RawMessage, error) {
 	if call.AppID != assistantwire.AppInbox {
 		return json.RawMessage(`{}`), nil
@@ -137,38 +169,6 @@ func (h *sendFactsPgHub) AppCall(_ context.Context, call assistant.AppCall) (jso
 		h.legacyReplyParams = append(h.legacyReplyParams, p)
 		h.sfMu.Unlock()
 		return json.Marshal(map[string]any{"message_ref": fmt.Sprintf("om_legacy_%d", h.nextMsgSeq.Add(1))})
-	case assistantwire.InboxOutboundPrepare:
-		var p assistantwire.InboxOutboundPrepareParams
-		_ = json.Unmarshal(call.Params, &p)
-		h.sfMu.Lock()
-		scope := h.prepareScope[p.Target]
-		customOpts := h.prepareOpts[p.Target]
-		h.sfMu.Unlock()
-		if len(customOpts) > 0 {
-			return json.Marshal(assistantwire.InboxOutboundPrepareResult{
-				HasCapOutboundSend: true,
-				Options:            customOpts,
-			})
-		}
-		if scope == "" {
-			scope = connectorwire.OutboundChatScopeGroup
-		}
-		return json.Marshal(assistantwire.InboxOutboundPrepareResult{
-			HasCapOutboundSend: true,
-			Options: []assistantwire.InboxOutboundOption{
-				{
-					Key:            proto.SenderKey("larkcli:user"),
-					Connector:      "larkcli",
-					OptionKey:      "user",
-					Label:          "You (larkcli)",
-					Identity:       connectorwire.OutboundIdentityUser,
-					ChatScope:      scope,
-					DispatchTarget: p.Target,
-					ResolvedTarget: p.Target,
-					ResolvedName:   "Test Chat",
-				},
-			},
-		})
 	case assistantwire.InboxOutboundSend:
 		var p assistantwire.InboxOutboundSendParams
 		_ = json.Unmarshal(call.Params, &p)
@@ -261,11 +261,12 @@ func newSendFactsPgService(t *testing.T, st *guidedPgStore, hub *sendFactsPgHub)
 	var ended atomic.Bool
 	t.Cleanup(func() { ended.Store(true) })
 	return assistant.New(assistant.Options{
-		Hub:     hub,
-		Store:   func() assistant.Store { return st },
-		Devices: &sendFactsPgDevices{fleetTestDevices: &fleetTestDevices{hub: hub.fleetTestHub}, sfHub: hub},
-		Trust:   &fleetTestTrust{},
-		Modules: []modapi.Module{},
+		Hub:             hub,
+		PrepareOutbound: hub.prepareOutbound,
+		Store:           func() assistant.Store { return st },
+		Devices:         &sendFactsPgDevices{fleetTestDevices: &fleetTestDevices{hub: hub.fleetTestHub}, sfHub: hub},
+		Trust:           &fleetTestTrust{},
+		Modules:         []modapi.Module{},
 		Logf: func(format string, args ...any) {
 			if !ended.Load() {
 				t.Logf(format, args...)
@@ -986,11 +987,12 @@ func TestConsumeSendFactsConfirmTOCTOUUnlockWindowPostgres(t *testing.T) {
 	var ended atomic.Bool
 	t.Cleanup(func() { ended.Store(true) })
 	svc := assistant.New(assistant.Options{
-		Hub:     hub,
-		Store:   func() assistant.Store { return hookSt },
-		Devices: &sendFactsPgDevices{fleetTestDevices: &fleetTestDevices{hub: hub.fleetTestHub}, sfHub: hub},
-		Trust:   &fleetTestTrust{},
-		Modules: []modapi.Module{},
+		Hub:             hub,
+		PrepareOutbound: hub.prepareOutbound,
+		Store:           func() assistant.Store { return hookSt },
+		Devices:         &sendFactsPgDevices{fleetTestDevices: &fleetTestDevices{hub: hub.fleetTestHub}, sfHub: hub},
+		Trust:           &fleetTestTrust{},
+		Modules:         []modapi.Module{},
 		Logf: func(format string, args ...any) {
 			if !ended.Load() {
 				t.Logf(format, args...)

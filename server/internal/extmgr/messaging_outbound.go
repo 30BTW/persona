@@ -7,19 +7,16 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"sort"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/voicelint"
 )
@@ -28,19 +25,8 @@ const (
 	messagingOutboundIdentitySettingKey = "assistant.outbound_identity"
 
 	maxMessagingOutboundBodyBytes = 64 << 10
-	maxMessagingOutboundTextBytes = 16000
 	maxMessagingOutboundClientLen = 128
-	maxMessagingOutboundMentions  = 50
-	maxMessagingMentionRefBytes   = 128
-	maxMessagingMentionNameRunes  = 80
 	maxMessagingSenderKeyBytes    = 200
-)
-
-var (
-	// messagingRawAtTagRe rejects any raw <at ...> or </at> XML markup in
-	// user-supplied text so untrusted markup can never smuggle <at user_id="all">
-	// into lark-cli or leak raw XML to external plugins.
-	messagingRawAtTagRe = lazyre.New(`(?i)<\s*/?\s*at(?:\s|/|>|$)`)
 )
 
 type messagingOutboundRequest struct {
@@ -195,516 +181,6 @@ func (h *Manager) serveMessagingSenders(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
-type validatedMessagingMention struct {
-	ref       string
-	name      string
-	larkCanon string
-}
-
-func sanitizeMessagingMentions(raw []connectorwire.OutboundMention) ([]validatedMessagingMention, error) {
-	if len(raw) == 0 {
-		return nil, nil
-	}
-	if len(raw) > maxMessagingOutboundMentions {
-		return nil, errors.New("too many mentions")
-	}
-	out := make([]validatedMessagingMention, 0, len(raw))
-	byRef := make(map[string]string, len(raw))
-	byName := make(map[string]string, len(raw))
-	for _, m := range raw {
-		ref := sanitizeOutboundNoSpaceToken(m.Ref, maxMessagingMentionRefBytes)
-		if ref == "" || ref != m.Ref {
-			return nil, errors.New("invalid mention ref")
-		}
-		if m.Name == "" || strings.TrimSpace(m.Name) != m.Name || !utf8.ValidString(m.Name) ||
-			strings.Contains(m.Name, "@") || utf8.RuneCountInString(m.Name) > maxMessagingMentionNameRunes ||
-			hasUnsafeMessagingMentionName(m.Name) {
-			return nil, errors.New("invalid mention name")
-		}
-		canon, isLark := validLarkCLIMentionRef(ref)
-		dedupeKey := ref
-		if isLark {
-			dedupeKey = canon
-		}
-		if prevName, exists := byRef[dedupeKey]; exists {
-			if prevName != m.Name {
-				return nil, errors.New("conflicting mention names for ref")
-			}
-			continue
-		}
-		if prevRef, exists := byName[m.Name]; exists && prevRef != dedupeKey {
-			return nil, errors.New("conflicting mention refs for name")
-		}
-		byRef[dedupeKey] = m.Name
-		byName[m.Name] = dedupeKey
-		vm := validatedMessagingMention{ref: ref, name: m.Name}
-		if isLark {
-			vm.larkCanon = canon
-		}
-		out = append(out, vm)
-	}
-	return out, nil
-}
-
-func hasUnsafeMessagingMentionName(s string) bool {
-	for _, r := range s {
-		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) || r == 0x2028 || r == 0x2029 || unicode.Is(unicode.Cf, r) {
-			return true
-		}
-	}
-	return false
-}
-
-var messagingXMLEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&#39;")
-
-func validLarkCLIMentionRef(raw string) (string, bool) {
-	if strings.EqualFold(raw, "all") {
-		return "all", true
-	}
-	if !strings.HasPrefix(raw, "ou_") || len(raw) < 4 || len(raw) > maxMessagingMentionRefBytes {
-		return "", false
-	}
-	for _, ch := range raw[3:] {
-		if !(ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || ch == '_' || ch == '-') {
-			return "", false
-		}
-	}
-	return raw, true
-}
-
-func isMessagingEmailLocalChar(b byte) bool {
-	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' ||
-		b == '.' || b == '_' || b == '%' || b == '+' || b == '-'
-}
-
-func isMessagingCJK(r rune) bool {
-	return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul)
-}
-
-func isMessagingMentionLeadingBoundary(text string, atIdx int) bool {
-	if atIdx <= 0 {
-		return true
-	}
-	last := text[atIdx-1]
-	if last < utf8.RuneSelf {
-		return !isMessagingEmailLocalChar(last)
-	}
-	r, _ := utf8.DecodeLastRuneInString(text[:atIdx])
-	if isMessagingCJK(r) {
-		return true
-	}
-	return !(unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r))
-}
-
-func isMessagingMentionBoundary(rest string) bool {
-	if rest == "" {
-		return true
-	}
-	r, _ := utf8.DecodeRuneInString(rest)
-	if isMessagingCJK(r) {
-		return true
-	}
-	return !(unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r) || r == '_' || r == '-')
-}
-
-type messagingRawLine struct {
-	start int
-	end   int
-	body  string
-}
-
-func splitMessagingLines(text string) []messagingRawLine {
-	var lines []messagingRawLine
-	for start := 0; start < len(text); {
-		i := start
-		for i < len(text) && text[i] != '\n' && text[i] != '\r' {
-			i++
-		}
-		if i >= len(text) {
-			lines = append(lines, messagingRawLine{start: start, end: len(text), body: text[start:]})
-			break
-		}
-		next := i + 1
-		if text[i] == '\r' && i+1 < len(text) && text[i+1] == '\n' {
-			next = i + 2
-		}
-		lines = append(lines, messagingRawLine{start: start, end: next, body: text[start:i]})
-		start = next
-	}
-	return lines
-}
-
-type messagingSpan struct {
-	start int
-	end   int
-}
-
-func parseMessagingFenceOpen(line string) (fenceChar byte, fenceLen int, ok bool) {
-	i := 0
-	for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
-		i++
-	}
-	if i >= len(line) || (line[i] != '`' && line[i] != '~') {
-		return 0, 0, false
-	}
-	ch := line[i]
-	start := i
-	for i < len(line) && line[i] == ch {
-		i++
-	}
-	n := i - start
-	if n < 3 {
-		return 0, 0, false
-	}
-	if ch == '`' && strings.IndexByte(line[i:], '`') >= 0 {
-		return 0, 0, false
-	}
-	return ch, n, true
-}
-
-func isMessagingFenceClose(line string, fenceChar byte, fenceLen int) bool {
-	i := 0
-	for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
-		i++
-	}
-	start := i
-	for i < len(line) && line[i] == fenceChar {
-		i++
-	}
-	if i-start < fenceLen {
-		return false
-	}
-	for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
-		i++
-	}
-	return i == len(line)
-}
-
-func matchMessagingHTTPSchemeLen(s string, idx int) int {
-	rem := len(s) - idx
-	if rem >= 8 &&
-		(s[idx] == 'h' || s[idx] == 'H') &&
-		(s[idx+1] == 't' || s[idx+1] == 'T') &&
-		(s[idx+2] == 't' || s[idx+2] == 'T') &&
-		(s[idx+3] == 'p' || s[idx+3] == 'P') &&
-		(s[idx+4] == 's' || s[idx+4] == 'S') &&
-		s[idx+5] == ':' && s[idx+6] == '/' && s[idx+7] == '/' {
-		return 8
-	}
-	if rem >= 7 &&
-		(s[idx] == 'h' || s[idx] == 'H') &&
-		(s[idx+1] == 't' || s[idx+1] == 'T') &&
-		(s[idx+2] == 't' || s[idx+2] == 'T') &&
-		(s[idx+3] == 'p' || s[idx+3] == 'P') &&
-		s[idx+4] == ':' && s[idx+5] == '/' && s[idx+6] == '/' {
-		return 7
-	}
-	return 0
-}
-
-func isMessagingASCIIWhitespace(b byte) bool {
-	return b == ' ' || b == '\t' || b == '\r' || b == '\n'
-}
-
-func indexMessagingCaseFoldCloseAt(s string, from int) int {
-	for i := from; i+5 <= len(s); i++ {
-		if s[i] == '<' && s[i+1] == '/' &&
-			(s[i+2] == 'a' || s[i+2] == 'A') &&
-			(s[i+3] == 't' || s[i+3] == 'T') &&
-			s[i+4] == '>' {
-			return i
-		}
-	}
-	return -1
-}
-
-func scanNonFencedMessagingSpans(text string, chunkStart, chunkEnd int, dst []messagingSpan) []messagingSpan {
-	if chunkEnd <= chunkStart {
-		return dst
-	}
-	chunk := text[chunkStart:chunkEnd]
-	noBacktickClose := map[int]int{}
-	noGtFrom := -1
-	noAtCloseFrom := -1
-
-	for i := 0; i < len(chunk); {
-		switch chunk[i] {
-		case '`':
-			ticks := 1
-			for i+ticks < len(chunk) && chunk[i+ticks] == '`' {
-				ticks++
-			}
-			if endLine, failed := noBacktickClose[ticks]; failed && i < endLine {
-				i += ticks
-				continue
-			}
-			k := i + ticks
-			found := -1
-			for k < len(chunk) && chunk[k] != '\r' && chunk[k] != '\n' {
-				if chunk[k] == '`' {
-					runLen := 1
-					for k+runLen < len(chunk) && chunk[k+runLen] == '`' {
-						runLen++
-					}
-					if runLen == ticks && k > i+ticks {
-						found = k + runLen
-						break
-					}
-					k += runLen
-					continue
-				}
-				k++
-			}
-			if found > 0 {
-				dst = append(dst, messagingSpan{start: chunkStart + i, end: chunkStart + found})
-				i = found
-				continue
-			}
-			noBacktickClose[ticks] = k
-			i += ticks
-
-		case '[':
-			depth := 1
-			k := i + 1
-			for k < len(chunk) && chunk[k] != '\r' && chunk[k] != '\n' {
-				if chunk[k] == '[' {
-					if depth == 1 {
-						depth = 2
-					} else {
-						depth = -1
-						break
-					}
-				} else if chunk[k] == ']' {
-					depth--
-					if depth == 0 {
-						break
-					}
-				}
-				k++
-			}
-			if depth == 0 && k > i+1 && k+1 < len(chunk) && chunk[k+1] == '(' {
-				urlStart := k + 2
-				if schemeLen := matchMessagingHTTPSchemeLen(chunk, urlStart); schemeLen > 0 {
-					schemeEnd := urlStart + schemeLen
-					u := schemeEnd
-					parenDepth := 0
-					linkEnd := -1
-					for u < len(chunk) {
-						b := chunk[u]
-						if b <= 0x20 || b == 0x7f || b == '<' || b == '>' {
-							break
-						}
-						if b == '(' {
-							if parenDepth == 0 {
-								parenDepth = 1
-							} else {
-								break
-							}
-						} else if b == ')' {
-							if parenDepth == 1 {
-								parenDepth = 0
-							} else {
-								if u > schemeEnd {
-									linkEnd = u + 1
-								}
-								break
-							}
-						}
-						u++
-					}
-					if linkEnd > 0 {
-						dst = append(dst, messagingSpan{start: chunkStart + i, end: chunkStart + linkEnd})
-						i = linkEnd
-						continue
-					}
-				}
-			}
-			i++
-
-		case 'h', 'H':
-			if schemeLen := matchMessagingHTTPSchemeLen(chunk, i); schemeLen > 0 {
-				schemeEnd := i + schemeLen
-				u := schemeEnd
-				parenDepth := 0
-				openParen := -1
-				for u < len(chunk) {
-					b := chunk[u]
-					if b <= 0x20 || b >= 0x7f || b == '<' || b == '>' || b == '"' || b == '\'' || b == ',' || b == ';' || b == '!' {
-						break
-					}
-					if b == '(' {
-						if parenDepth == 0 {
-							parenDepth = 1
-							openParen = u
-						} else {
-							break
-						}
-					} else if b == ')' {
-						if parenDepth == 1 {
-							parenDepth = 0
-							openParen = -1
-						} else {
-							break
-						}
-					}
-					u++
-				}
-				if parenDepth > 0 && openParen >= schemeEnd {
-					u = openParen
-				}
-				for u > schemeEnd && (chunk[u-1] == '.' || chunk[u-1] == '?' || chunk[u-1] == ':') {
-					u--
-				}
-				if u > schemeEnd {
-					dst = append(dst, messagingSpan{start: chunkStart + i, end: chunkStart + u})
-					i = u
-					continue
-				}
-			}
-			i++
-
-		case '<':
-			if i+3 < len(chunk) &&
-				(chunk[i+1] == 'a' || chunk[i+1] == 'A') &&
-				(chunk[i+2] == 't' || chunk[i+2] == 'T') &&
-				(chunk[i+3] == '>' || isMessagingASCIIWhitespace(chunk[i+3])) {
-				openEnd := -1
-				if noGtFrom < 0 || i+3 < noGtFrom {
-					if rel := strings.IndexByte(chunk[i+3:], '>'); rel >= 0 {
-						openEnd = i + 3 + rel
-					} else {
-						noGtFrom = i + 3
-					}
-				}
-				if openEnd >= 0 {
-					closeIdx := -1
-					if noAtCloseFrom < 0 || openEnd+1 < noAtCloseFrom {
-						closeIdx = indexMessagingCaseFoldCloseAt(chunk, openEnd+1)
-						if closeIdx < 0 {
-							noAtCloseFrom = openEnd + 1
-						}
-					}
-					if closeIdx >= 0 {
-						end := closeIdx + 5
-						dst = append(dst, messagingSpan{start: chunkStart + i, end: chunkStart + end})
-						i = end
-						continue
-					}
-				}
-			}
-			i++
-
-		default:
-			i++
-		}
-	}
-	return dst
-}
-
-func findMessagingProtectedSpans(text string) []messagingSpan {
-	if text == "" {
-		return nil
-	}
-	lines := splitMessagingLines(text)
-	var spans []messagingSpan
-	chunkStart := 0
-	for i := 0; i < len(lines); {
-		if fenceChar, fenceLen, ok := parseMessagingFenceOpen(lines[i].body); ok {
-			j := i + 1
-			for j < len(lines) && !isMessagingFenceClose(lines[j].body, fenceChar, fenceLen) {
-				j++
-			}
-			if j < len(lines) {
-				spans = scanNonFencedMessagingSpans(text, chunkStart, lines[i].start, spans)
-				spans = append(spans, messagingSpan{start: lines[i].start, end: lines[j].end})
-				chunkStart = lines[j].end
-				i = j + 1
-				continue
-			}
-		}
-		i++
-	}
-	spans = scanNonFencedMessagingSpans(text, chunkStart, len(text), spans)
-	return spans
-}
-
-// scanMessagingProseMentions performs a single-pass prose scan over text,
-// skipping fenced code blocks, inline code spans, Markdown HTTP(S) links, bare
-// HTTP(S) URLs, and email addresses. Only prose-matched mentions survive (never
-// prepended). When emitLarkXML is true, valid ou_/all mentions become
-// XML-escaped <at user_id="...">...</at> tags.
-func scanMessagingProseMentions(text string, mentions []validatedMessagingMention, emitLarkXML bool) (string, []connectorwire.OutboundMention) {
-	if len(mentions) == 0 || !strings.ContainsRune(text, '@') {
-		return text, nil
-	}
-	candidates := append([]validatedMessagingMention(nil), mentions...)
-	sort.SliceStable(candidates, func(i, j int) bool {
-		return len(candidates[i].name) > len(candidates[j].name)
-	})
-	spans := findMessagingProtectedSpans(text)
-	var (
-		b       strings.Builder
-		matched []connectorwire.OutboundMention
-		seen    = map[string]struct{}{}
-	)
-	b.Grow(len(text))
-
-	scanChunk := func(chunkStart, chunkEnd int) {
-		for i := chunkStart; i < chunkEnd; {
-			if text[i] == '@' && isMessagingMentionLeadingBoundary(text, i) {
-				rest := text[i+1 : chunkEnd]
-				hit := false
-				for _, c := range candidates {
-					if strings.HasPrefix(rest, c.name) && isMessagingMentionBoundary(text[i+1+len(c.name):]) {
-						if emitLarkXML {
-							if c.larkCanon != "" {
-								b.WriteString(`<at user_id="` + c.larkCanon + `">` + messagingXMLEscaper.Replace(c.name) + `</at>`)
-								if _, dup := seen[c.larkCanon]; !dup {
-									seen[c.larkCanon] = struct{}{}
-									matched = append(matched, connectorwire.OutboundMention{Ref: c.larkCanon, Name: c.name})
-								}
-							} else {
-								b.WriteString(text[i : i+1+len(c.name)])
-								if _, dup := seen[c.ref]; !dup {
-									seen[c.ref] = struct{}{}
-									matched = append(matched, connectorwire.OutboundMention{Ref: c.ref, Name: c.name})
-								}
-							}
-						} else {
-							b.WriteString(text[i : i+1+len(c.name)])
-							if _, dup := seen[c.ref]; !dup {
-								seen[c.ref] = struct{}{}
-								matched = append(matched, connectorwire.OutboundMention{Ref: c.ref, Name: c.name})
-							}
-						}
-						i += 1 + len(c.name)
-						hit = true
-						break
-					}
-				}
-				if hit {
-					continue
-				}
-			}
-			b.WriteByte(text[i])
-			i++
-		}
-	}
-
-	pos := 0
-	for _, sp := range spans {
-		if sp.start > pos {
-			scanChunk(pos, sp.start)
-		}
-		b.WriteString(text[sp.start:sp.end])
-		pos = sp.end
-	}
-	if pos < len(text) {
-		scanChunk(pos, len(text))
-	}
-	return b.String(), matched
-}
-
 func messagingOutboundRequestKey(source, convID, clientID string) string {
 	sum := sha256.Sum256([]byte("messaging-outbound\x00" + source + "\x00" + convID + "\x00" + clientID))
 	return "msgout:" + hex.EncodeToString(sum[:16])
@@ -745,14 +221,6 @@ func (h *Manager) serveMessagingOutbound(w http.ResponseWriter, r *http.Request)
 		})
 		return
 	}
-	if !utf8.ValidString(in.Text) || strings.TrimSpace(in.Text) == "" || len(in.Text) > maxMessagingOutboundTextBytes {
-		writeErrCode(w, http.StatusBadRequest, "bad_request", errors.New("text must be non-empty UTF-8 within 16000 bytes"))
-		return
-	}
-	if messagingRawAtTagRe.MatchString(in.Text) {
-		writeErrCode(w, http.StatusBadRequest, "bad_request", errors.New("raw <at> markup is not allowed in outbound message text"))
-		return
-	}
 	rawClientID := in.ClientKey
 	clientID := sanitizeOutboundNoSpaceToken(rawClientID, maxMessagingOutboundClientLen)
 	if clientID == "" || clientID != rawClientID {
@@ -779,7 +247,11 @@ func (h *Manager) serveMessagingOutbound(w http.ResponseWriter, r *http.Request)
 		writeErrCode(w, http.StatusBadRequest, "bad_request", errors.New("reply_to is required when thread is true"))
 		return
 	}
-	validatedMentions, err := sanitizeMessagingMentions(in.Mentions)
+	mentions := make([]connectorwire.InboxMention, len(in.Mentions))
+	for i, m := range in.Mentions {
+		mentions[i] = connectorwire.InboxMention{ID: connectorwire.MentionUserID(m.Ref), Name: m.Name}
+	}
+	msg, survivingMentions, err := outboundtext.PrepareInboxOutboundPayload(in.Text, mentions)
 	if err != nil {
 		writeErrCode(w, http.StatusBadRequest, "bad_request", err)
 		return
@@ -830,14 +302,13 @@ func (h *Manager) serveMessagingOutbound(w http.ResponseWriter, r *http.Request)
 		}
 	}
 
-	_, prepareMentions := scanMessagingProseMentions(in.Text, validatedMentions, false)
 	// Live server-side whitelist verification before claiming send or calling transport.
 	ownerIdentity := h.messagingOwnerOutboundIdentity(r.Context())
 	prep, err := h.outboundPrepare(r.Context(), assistantwire.InboxOutboundPrepareParams{
 		Channel:         source,
 		Target:          convID,
 		Text:            in.Text,
-		Mentions:        prepareMentions,
+		Mentions:        survivingMentions,
 		DefaultIdentity: connectorwire.OutboundIdentity(ownerIdentity),
 		ReplyTo:         replyTo,
 		ReplyInThread:   in.Thread,
@@ -870,12 +341,11 @@ func (h *Manager) serveMessagingOutbound(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	sendText, survivingMentions := scanMessagingProseMentions(in.Text, validatedMentions, chosen.Connector == "larkcli")
-	if len(sendText) > maxMessagingOutboundTextBytes {
-		writeErrCode(w, http.StatusBadRequest, "bad_request", errors.New("formatted message exceeds 16000 bytes"))
+	sendText, err := outboundtext.InboxSendText(msg, *chosen)
+	if err != nil {
+		writeErrCode(w, http.StatusBadRequest, "bad_request", err)
 		return
 	}
-
 	state, err := st.ClaimSend(r.Context(), claimKey, "messaging", source+"/"+convID)
 	if err != nil {
 		writeErrorBody(w, http.StatusServiceUnavailable, map[string]any{

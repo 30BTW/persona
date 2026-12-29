@@ -215,6 +215,25 @@ type docBriefCardTestHub struct {
 	*batchTestHub
 }
 
+func (h *docBriefCardTestHub) prepareOutbound(_ context.Context, p assistantwire.InboxOutboundPrepareParams) (assistantwire.InboxOutboundPrepareResult, error) {
+	return assistantwire.InboxOutboundPrepareResult{
+		HasCapOutboundSend: true,
+		Options: []assistantwire.InboxOutboundOption{
+			{
+				Key:            proto.SenderKey("larkcli:bot"),
+				Connector:      "larkcli",
+				OptionKey:      "bot",
+				Label:          "Bot (larkcli)",
+				Identity:       connectorwire.OutboundIdentityBot,
+				ChatScope:      connectorwire.OutboundChatScopeGroup,
+				DispatchTarget: "oc_group_1",
+				ResolvedTarget: "oc_group_1",
+				ResolvedName:   "Proposal Review Group",
+			},
+		},
+	}, nil
+}
+
 func (h *docBriefCardTestHub) AppCall(_ context.Context, call assistant.AppCall) (json.RawMessage, error) {
 	if call.AppID != assistantwire.AppInbox {
 		return json.RawMessage(`{}`), nil
@@ -222,23 +241,6 @@ func (h *docBriefCardTestHub) AppCall(_ context.Context, call assistant.AppCall)
 	switch call.Method {
 	case assistantwire.InboxConfigMethod:
 		return json.Marshal(assistantwire.InboxConfig{})
-	case assistantwire.InboxOutboundPrepare:
-		return json.Marshal(assistantwire.InboxOutboundPrepareResult{
-			HasCapOutboundSend: true,
-			Options: []assistantwire.InboxOutboundOption{
-				{
-					Key:            proto.SenderKey("larkcli:bot"),
-					Connector:      "larkcli",
-					OptionKey:      "bot",
-					Label:          "Bot (larkcli)",
-					Identity:       connectorwire.OutboundIdentityBot,
-					ChatScope:      connectorwire.OutboundChatScopeGroup,
-					DispatchTarget: "oc_group_1",
-					ResolvedTarget: "oc_group_1",
-					ResolvedName:   "Proposal Review Group",
-				},
-			},
-		})
 	case assistantwire.InboxChatTitle:
 		return json.Marshal(map[string]string{"title": "Proposal Review Group"})
 	default:
@@ -277,11 +279,12 @@ func TestMessageSendStaleDocLocalHintEndToEndAcrossModes(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := assistant.New(assistant.Options{
-		Hub:     hub,
-		Store:   func() assistant.Store { return store },
-		KB:      &knowledge.Options{Dir: kbDir},
-		Modules: []modapi.Module{},
-		Logf:    safeBatchLogf(t),
+		Hub:             hub,
+		PrepareOutbound: hub.prepareOutbound,
+		Store:           func() assistant.Store { return store },
+		KB:              &knowledge.Options{Dir: kbDir},
+		Modules:         []modapi.Module{},
+		Logf:            safeBatchLogf(t),
 	})
 
 	type cardSnapshot struct {

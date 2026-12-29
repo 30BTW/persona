@@ -43,6 +43,29 @@ func (h *urlGuardIntegrationHub) Hello(ctx context.Context) (assistant.Hello, er
 	return hello, nil
 }
 
+func (h *urlGuardIntegrationHub) prepareOutbound(_ context.Context, p assistantwire.InboxOutboundPrepareParams) (assistantwire.InboxOutboundPrepareResult, error) {
+	tgt := p.Target
+	if tgt == "" {
+		tgt = "oc_group_alpha"
+	}
+	return assistantwire.InboxOutboundPrepareResult{
+		HasCapOutboundSend: true,
+		Options: []assistantwire.InboxOutboundOption{
+			{
+				Key:            proto.SenderKey("larkcli:bot"),
+				Connector:      "larkcli",
+				OptionKey:      "bot",
+				Label:          "Bot (larkcli)",
+				Identity:       connectorwire.OutboundIdentityBot,
+				ChatScope:      connectorwire.OutboundChatScopeGroup,
+				DispatchTarget: tgt,
+				ResolvedTarget: tgt,
+				ResolvedName:   "Group " + tgt,
+			},
+		},
+	}, nil
+}
+
 func (h *urlGuardIntegrationHub) AppCall(ctx context.Context, call assistant.AppCall) (json.RawMessage, error) {
 	if call.AppID != assistantwire.AppInbox {
 		return h.batchTestHub.AppCall(ctx, call)
@@ -53,29 +76,6 @@ func (h *urlGuardIntegrationHub) AppCall(ctx context.Context, call assistant.App
 		vis := h.visCfg
 		h.visMu.Unlock()
 		return json.Marshal(assistantwire.InboxConfig{Visibility: vis})
-	case assistantwire.InboxOutboundPrepare:
-		var prepIn assistantwire.InboxOutboundPrepareParams
-		_ = json.Unmarshal(call.Params, &prepIn)
-		tgt := prepIn.Target
-		if tgt == "" {
-			tgt = "oc_group_alpha"
-		}
-		return json.Marshal(assistantwire.InboxOutboundPrepareResult{
-			HasCapOutboundSend: true,
-			Options: []assistantwire.InboxOutboundOption{
-				{
-					Key:            proto.SenderKey("larkcli:bot"),
-					Connector:      "larkcli",
-					OptionKey:      "bot",
-					Label:          "Bot (larkcli)",
-					Identity:       connectorwire.OutboundIdentityBot,
-					ChatScope:      connectorwire.OutboundChatScopeGroup,
-					DispatchTarget: tgt,
-					ResolvedTarget: tgt,
-					ResolvedName:   "Group " + tgt,
-				},
-			},
-		})
 	case assistantwire.InboxOutboundSend:
 		h.sendCount.Add(1)
 		return json.Marshal(assistantwire.InboxOutboundSendResult{
@@ -226,11 +226,12 @@ func TestMessageSendURLTruncationGuardEndToEnd(t *testing.T) {
 	}
 
 	svc := assistant.New(assistant.Options{
-		Hub:     hub,
-		Store:   func() assistant.Store { return store },
-		KB:      &knowledge.Options{Dir: kbDir},
-		Modules: []modapi.Module{},
-		Logf:    safeBatchLogf(t),
+		Hub:             hub,
+		PrepareOutbound: hub.prepareOutbound,
+		Store:           func() assistant.Store { return store },
+		KB:              &knowledge.Options{Dir: kbDir},
+		Modules:         []modapi.Module{},
+		Logf:            safeBatchLogf(t),
 	})
 
 	callSend := func(payload map[string]any) proto.ToolResult {

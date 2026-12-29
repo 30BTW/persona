@@ -46,15 +46,23 @@ type OutboundPrepare struct {
 	SourceAccount string            `json:"source_account,omitempty"`
 }
 
+// InlineAtVersion identifies the existing inline-tag rendering in a frozen
+// option. Only an in-process source can select this renderer.
+const InlineAtVersion = "inline-at-v1"
+
 // OutboundPrepareResult is PrepareOutbound's answer. Supported false tells the
 // hub this connector does not handle the requested channel. CanonicalTarget is
 // an optional shared conversation target resolved from a connector-private
 // target alias so the hub can re-probe peer connectors in a second phase.
 type OutboundPrepareResult struct {
-	Supported       bool             `json:"supported"`
-	Options         []OutboundOption `json:"options,omitempty"`
-	CanonicalTarget string           `json:"canonical_target,omitempty"`
-	ReplyPreview    string           `json:"reply_preview,omitempty"`
+	// PlainMentions is the in-process preview by option key, before display
+	// shortening or localization. It never crosses the extension protocol.
+	InlineTags      bool                         `json:"-"`
+	PlainMentions   map[string][]OutboundMention `json:"-"`
+	Supported       bool                         `json:"supported"`
+	Options         []OutboundOption             `json:"options,omitempty"`
+	CanonicalTarget string                       `json:"canonical_target,omitempty"`
+	ReplyPreview    string                       `json:"reply_preview,omitempty"`
 }
 
 // OutboundSend delivers one owner-approved outbound message through the chosen

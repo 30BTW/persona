@@ -179,19 +179,12 @@ func seededLarkInboxItemJSON(t *testing.T, id string) []byte {
 }
 
 func registerSampleInboxPrepare(h *Hub) {
-	fakeExtOf(h).onApp(assistantwire.AppInbox, assistantwire.InboxOutboundPrepare, func(json.RawMessage) (any, error) {
-		return assistantwire.InboxOutboundPrepareResult{
-			Options: []assistantwire.InboxOutboundOption{
-				{
-					Key:       "lark:acct:2:user",
-					Connector: "lark",
-					OptionKey: "acct:2",
-					Label:     "Example User",
-					Identity:  connectorwire.OutboundIdentityUser,
-				},
-			},
-		}, nil
-	})
+	fakeExtOf(h).prepareOutbound = func(context.Context, assistantwire.InboxOutboundPrepareParams) (assistantwire.InboxOutboundPrepareResult, error) {
+		return assistantwire.InboxOutboundPrepareResult{Options: []assistantwire.InboxOutboundOption{{
+			Key: "lark:acct:2:user", Connector: "lark", OptionKey: "acct:2",
+			Label: "Example User", Identity: connectorwire.OutboundIdentityUser,
+		}}}, nil
+	}
 }
 
 func countOutboundBusMethod(h *Hub, method string) int64 {

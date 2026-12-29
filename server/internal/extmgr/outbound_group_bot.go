@@ -91,7 +91,7 @@ func (h *Manager) prepareGroupBot(ctx context.Context, p assistantwire.InboxOutb
 		Key: proto.SenderKey(cliwire.ConnectorID + ":" + key), Connector: cliwire.ConnectorID, OptionKey: key,
 		Label:    i18n.T(i18n.From(ctx), "assistant-outbound.bot"),
 		Identity: connectorwire.OutboundIdentityBot, ChatScope: connectorwire.OutboundChatScopeGroup,
-		DispatchTarget: p.Target, ResolvedTarget: p.Target,
+		DispatchTarget: p.Target, ResolvedTarget: p.Target, InlineTags: true,
 	}}
 }
 

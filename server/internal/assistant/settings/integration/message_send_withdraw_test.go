@@ -462,21 +462,6 @@ func newWithdrawBusEnv(t *testing.T, st assistant.Store, sessions ...proto.Sessi
 					switch call.Method {
 					case w.InboxConfigMethod:
 						return w.InboxConfig{}, nil
-					case w.InboxOutboundPrepare:
-						return w.InboxOutboundPrepareResult{
-							HasCapOutboundSend: true,
-							Options: []w.InboxOutboundOption{{
-								Key:            proto.SenderKey("larkcli:bot"),
-								Connector:      "larkcli",
-								OptionKey:      "bot",
-								Label:          "Bot (larkcli)",
-								Identity:       connectorwire.OutboundIdentityBot,
-								ChatScope:      connectorwire.OutboundChatScopeGroup,
-								DispatchTarget: "oc_group_1",
-								ResolvedTarget: "oc_group_1",
-								ResolvedName:   "Release Group",
-							}},
-						}, nil
 					case w.InboxOutboundSend:
 						if env.sendDelay != nil {
 							env.sendDelay()
@@ -505,6 +490,22 @@ func newWithdrawBusEnv(t *testing.T, st assistant.Store, sessions ...proto.Sessi
 		ID: "assistant", Hub: wsSrv.URL, Token: "test-token", Devices: devs, Logf: safeBatchLogf(t),
 	})
 	svc := assistant.New(assistant.Options{
+		PrepareOutbound: func(context.Context, w.InboxOutboundPrepareParams) (w.InboxOutboundPrepareResult, error) {
+			return w.InboxOutboundPrepareResult{
+				HasCapOutboundSend: true,
+				Options: []w.InboxOutboundOption{{
+					Key:            proto.SenderKey("larkcli:bot"),
+					Connector:      "larkcli",
+					OptionKey:      "bot",
+					Label:          "Bot (larkcli)",
+					Identity:       connectorwire.OutboundIdentityBot,
+					ChatScope:      connectorwire.OutboundChatScopeGroup,
+					DispatchTarget: "oc_group_1",
+					ResolvedTarget: "oc_group_1",
+					ResolvedName:   "Release Group",
+				}},
+			}, nil
+		},
 		ID: "assistant", Hub: bh, Devices: devs, Store: func() assistant.Store { return st },
 		Modules: []modapi.Module{}, Logf: safeBatchLogf(t),
 	})

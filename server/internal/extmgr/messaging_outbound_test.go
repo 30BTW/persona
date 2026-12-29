@@ -554,7 +554,7 @@ func TestMessagingOutboundWhitelistDispatchIdempotencyAndZeroFallback(t *testing
 					return connector.OutboundPrepareResult{Supported: true}, nil
 				}
 				return connector.OutboundPrepareResult{
-					Supported: true,
+					InlineTags: true, Supported: true,
 					Options: []connector.OutboundOption{
 						{OptionKey: "bot", Label: "Bot", Identity: connector.OutboundIdentityBot, ChatScope: connector.OutboundChatScopeGroup, ResolvedTarget: req.Target},
 						{OptionKey: "user", Label: "Me", Identity: connector.OutboundIdentityUser, ChatScope: connector.OutboundChatScopeGroup, ResolvedTarget: req.Target},
@@ -775,7 +775,7 @@ func TestMessagingOutboundMentionSmugglingProseOnlyAndCrossChannelThreadGuard(t 
 					return connector.OutboundPrepareResult{Supported: true}, nil
 				}
 				return connector.OutboundPrepareResult{
-					Supported: true,
+					InlineTags: true, Supported: true,
 					Options: []connector.OutboundOption{{
 						OptionKey:      "user",
 						Label:          "Me (lark-cli)",

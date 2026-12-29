@@ -24,10 +24,11 @@ import (
 
 // fakeExt is the manager's extensions as a hub test sets them up.
 type fakeExt struct {
-	installations *extmgr.Manager
-	h             *Hub
-	mu            sync.Mutex
-	tokens        map[string]extwire.Authorized // token hash → whose
+	prepareOutbound func(context.Context, assistantwire.InboxOutboundPrepareParams) (assistantwire.InboxOutboundPrepareResult, error)
+	installations   *extmgr.Manager
+	h               *Hub
+	mu              sync.Mutex
+	tokens          map[string]extwire.Authorized // token hash → whose
 	// calls answer extensions.hub_call by method (nil: {}).
 	calls map[string]func(json.RawMessage) (any, error)
 	// emitted are the events the hub told the extensions (extensions.emit).

@@ -143,43 +143,27 @@ func TestExtmgrOutboundPrepareFanoutOrderTimeoutAndSanitization(t *testing.T) {
 	}
 
 	m := &Manager{connectors: reg}
-	params, _ := json.Marshal(assistantwire.InboxOutboundPrepareParams{
-		Channel:         "larkcli",
-		Target:          "oc_example_group",
-		Text:            "Hello team",
+	res, err := OutboundPreparer(m)(t.Context(), assistantwire.InboxOutboundPrepareParams{
+		Channel: "larkcli", Target: "oc_example_group", Text: "Hello team",
 		DefaultIdentity: connectorwire.OutboundIdentityUser,
 	})
-	raw, handled, err := m.inboxAppCall(context.Background(), assistantwire.AppCall{
-		AppID:  assistantwire.AppInbox,
-		Method: assistantwire.InboxOutboundPrepare,
-		Params: params,
-	})
-	if err != nil || !handled {
-		t.Fatalf("inboxAppCall prepare: handled=%v err=%v", handled, err)
-	}
-	var res assistantwire.InboxOutboundPrepareResult
-	if err := json.Unmarshal(raw, &res); err != nil {
+	if err != nil {
 		t.Fatal(err)
 	}
 
 	// Keep source order within each offering, even if a user precedes a bot.
-	wantKeys := []string{"alpha:unavailable", "larkcli:user", "larkcli:bot", "zeta:acct:2", "zeta:acct:1"}
+	wantKeys := []string{"larkcli:user", "larkcli:bot", "zeta:acct:2", "zeta:acct:1"}
 	if len(res.Options) != len(wantKeys) {
 		t.Fatalf("options = %+v, want %d entries", res.Options, len(wantKeys))
 	}
 	for i, want := range wantKeys {
-		if string(res.Options[i].Key) != want {
+		if !res.Options[i].Identity.Valid() || string(res.Options[i].Key) != want {
 			t.Fatalf("option[%d].Key = %q, want %q (all=%+v)", i, res.Options[i].Key, want, res.Options)
 		}
 	}
 
-	// Timed-out connector degraded ONLY its own option.
-	if !res.Options[0].Disabled || !strings.Contains(res.Options[0].UnavailableReason, "timed out") {
-		t.Fatalf("slow option = %+v, want disabled timeout", res.Options[0])
-	}
-
 	// Sanitization stripped ANSI/CSI/OSC/BiDi/C0/C1 and bounded lengths.
-	z := res.Options[3]
+	z := res.Options[2]
 	for _, field := range []string{z.Label, z.Detail, z.ResolvedName, z.UnavailableReason, z.Hint} {
 		if strings.ContainsAny(field, "\x1b\x00\x07\x7f\r\n") || strings.ContainsRune(field, '\u202e') || strings.ContainsRune(field, '\u200f') {
 			t.Fatalf("unsanitized control/bidi sequence remained in %q", field)
@@ -190,6 +174,24 @@ func TestExtmgrOutboundPrepareFanoutOrderTimeoutAndSanitization(t *testing.T) {
 	}
 	if len([]rune(z.Hint)) > maxOutboundHintRunes+1 {
 		t.Fatalf("hint rune len = %d, want <= %d", len([]rune(z.Hint)), maxOutboundHintRunes+1)
+	}
+}
+
+func TestExtmgrOutboundPrepareFailureDoesNotInventIdentity(t *testing.T) {
+	m := &Manager{connectors: connector.NewRegistry(nil)}
+	c := &testOutboundConnector{id: "local", caps: []connector.Capability{connector.CapOutboundSend},
+		prepareFn: func(context.Context, connector.OutboundPrepare) (connector.OutboundPrepareResult, error) {
+			return connector.OutboundPrepareResult{}, errors.New("probe failed")
+		},
+	}
+	if err := m.connectors.Add(c); err != nil {
+		t.Fatal(err)
+	}
+	res, err := m.outboundPrepare(t.Context(), assistantwire.InboxOutboundPrepareParams{
+		Channel: c.id, Target: "oc_team", DefaultIdentity: connector.OutboundIdentityUser,
+	})
+	if err != nil || !res.HasCapOutboundSend || len(res.Options) != 0 {
+		t.Fatalf("failed probe must retain capability without claiming an identity: %+v, %v", res, err)
 	}
 }
 
@@ -763,18 +765,10 @@ func TestExtmgrOutboundPrepareTwoPhaseConflictsSanitizationTimeoutAndPanic(t *te
 		if phase1Dead.IsZero() || !phase1Dead.Equal(phase2Dead) {
 			t.Fatalf("phase 1 deadline %v != phase 2 deadline %v (must share one prepCtx)", phase1Dead, phase2Dead)
 		}
-		// All three connectors present: larkcli timed out in phase 2, phase2fail degraded, plugok enabled with phase-1 DispatchTarget.
-		if len(res.Options) != 3 {
-			t.Fatalf("options = %+v, want 3", res.Options)
-		}
-		if res.Options[0].Connector != "larkcli" || !res.Options[0].Disabled || !strings.Contains(res.Options[0].UnavailableReason, "timed out") || res.Options[0].DispatchTarget != "oc_example_shared_budget" {
-			t.Fatalf("slow phase2 option = %+v", res.Options[0])
-		}
-		if res.Options[1].Connector != "phase2fail" || !res.Options[1].Disabled || res.Options[1].DispatchTarget != "oc_example_shared_budget" {
-			t.Fatalf("failing phase2 option = %+v", res.Options[1])
-		}
-		if res.Options[2].Connector != "plugok" || res.Options[2].Disabled || res.Options[2].DispatchTarget != "700123456" {
-			t.Fatalf("healthy phase1 option = %+v", res.Options[2])
+		// Neither a timeout nor an error supplies a sender identity.
+		if len(res.Options) != 1 || res.Options[0].Connector != "plugok" || res.Options[0].Disabled ||
+			!res.Options[0].Identity.Valid() || res.Options[0].DispatchTarget != "700123456" {
+			t.Fatalf("expected only the healthy phase-1 sender, got %+v", res.Options)
 		}
 		if len(res.CanonicalTargets) != 1 || res.CanonicalTargets[0] != "oc_example_shared_budget" {
 			t.Fatalf("CanonicalTargets = %v, want [oc_example_shared_budget]", res.CanonicalTargets)
@@ -1285,7 +1279,7 @@ func TestExtmgrOutboundPreparePass1Hardening(t *testing.T) {
 		t.Fatalf("leading-dash canonical_target leaked: %+v err=%v", dashCanon, err)
 	}
 
-	// 5. Phase-2 degradedOutboundOption preserves DispatchTarget = canonicalTarget.
+	// 5. A failed second probe preserves canonical visibility evidence without inventing a sender.
 	reg2 := connector.NewRegistry(nil)
 	resolver := &testOutboundConnector{
 		id: "extim", name: "Ext IM", caps: []connector.Capability{connector.CapOutboundSend},
@@ -1326,17 +1320,9 @@ func TestExtmgrOutboundPreparePass1Hardening(t *testing.T) {
 	if len(res2.CanonicalTargets) != 1 || res2.CanonicalTargets[0] != "oc_phase2_fail" {
 		t.Fatalf("phase-2 fail CanonicalTargets = %v, want [oc_phase2_fail]", res2.CanonicalTargets)
 	}
-	foundDegraded := false
-	for _, opt := range res2.Options {
-		if opt.Connector == "larkcli" {
-			foundDegraded = true
-			if !opt.Disabled || opt.DispatchTarget != "oc_phase2_fail" || opt.OptionKey != "unavailable" || opt.Identity.Valid() {
-				t.Fatalf("phase-2 degraded option lost DispatchTarget: %+v", opt)
-			}
-		}
-	}
-	if !foundDegraded {
-		t.Fatalf("missing degraded larkcli option: %+v", res2.Options)
+	if len(res2.Options) != 1 || res2.Options[0].Connector != resolver.ID() || !res2.Options[0].Identity.Valid() ||
+		res2.Options[0].DispatchTarget != "741234567890" {
+		t.Fatalf("unexpected senders after phase-2 failure: %+v", res2.Options)
 	}
 }
 

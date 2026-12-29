@@ -653,7 +653,149 @@ func TestReplyUsesPreparedAddress(t *testing.T) {
 	})
 }
 
-// Compare enabled choices against the priorities on main before source preparation.
+func TestBotDefaultScopesAccountsBeforeChoosing(t *testing.T) {
+	bot := func(source, key string) assistantwire.InboxOutboundOption {
+		return assistantwire.InboxOutboundOption{Connector: source, OptionKey: key, Key: proto.SenderKey(source + ":" + key), Identity: connectorwire.OutboundIdentityBot}
+	}
+	local, peer := bot("larkcli", "acct:1:bot"), bot("alpha", "bot")
+	first, second := bot("lark", "acct:1:bot"), bot("lark", "acct:2:bot")
+	user := assistantwire.InboxOutboundOption{Connector: "larkcli", OptionKey: "user", Key: "larkcli:user", Identity: connectorwire.OutboundIdentityUser}
+	off := user
+	off.Disabled = true
+	offlineBot := bot("larkcli", "bot")
+	offlineBot.Disabled, offlineBot.ResolvedTarget = true, "oc_team"
+	for _, tc := range []struct {
+		name, target string
+		options      []assistantwire.InboxOutboundOption
+		want         proto.SenderKey
+	}{
+		{"unresolved", "ou_alice", []assistantwire.InboxOutboundOption{peer, local}, local.Key},
+		{"chat_with_disabled_sibling", "oc_team", []assistantwire.InboxOutboundOption{peer, local, off}, local.Key},
+		{"local_before_family", "ou_alice", []assistantwire.InboxOutboundOption{first, local}, local.Key},
+		{"ambiguous_family", "ou_alice", []assistantwire.InboxOutboundOption{first, second, user}, ""},
+		{"ambiguous_local", "ou_alice", []assistantwire.InboxOutboundOption{local, bot("larkcli", "acct:2:bot")}, ""},
+		{"ambiguous_local_with_disabled_sibling", "oc_team", []assistantwire.InboxOutboundOption{local, bot("larkcli", "acct:2:bot"), off}, ""},
+		{"ambiguous_family_with_disabled_sibling", "oc_team", []assistantwire.InboxOutboundOption{first, second, off}, ""},
+		{"mixed_family", "ou_alice", []assistantwire.InboxOutboundOption{first, peer}, ""},
+		{"mixed_family_chat", "oc_team", []assistantwire.InboxOutboundOption{first, peer}, ""},
+		{"configured_bot_before_accounts", "ou_alice", []assistantwire.InboxOutboundOption{local, bot("larkcli", "bot")}, "larkcli:bot"},
+		{"unavailable_preference_with_several_bots", "oc_team", []assistantwire.InboxOutboundOption{local, bot("larkcli", "acct:2:bot"), offlineBot}, ""},
+		{"unavailable_preference_with_mapped_accounts", "ou_alice", []assistantwire.InboxOutboundOption{first, second, offlineBot}, ""},
+		{"no_personal_substitution", "ou_alice", []assistantwire.InboxOutboundOption{peer, user}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for range 2 {
+				got := ChooseMessageSendDefaultSenderWithUserFallback(tc.options, "larkcli", tc.target, "", "", "bot", true)
+				if got != tc.want {
+					t.Errorf("first option %q: got %q, want %q", tc.options[0].Key, got, tc.want)
+				}
+				slices.Reverse(tc.options)
+			}
+		})
+	}
+	for _, options := range [][]assistantwire.InboxOutboundOption{{local, bot("larkcli", "acct:2:bot")}, {first, second}} {
+		for range 2 {
+			got := ChooseMessageSendDefaultSenderWithUserFallback(options, "larkcli", "oc_team", "", "", "bot", true)
+			if got != options[0].Key {
+				t.Errorf("unrestricted chat: got %q, want first prepared bot %q", got, options[0].Key)
+			}
+			slices.Reverse(options)
+		}
+	}
+}
+
+func TestDisabledSiblingKeepsPreparedBotDefault(t *testing.T) {
+	for _, tc := range []struct{ source, bot, want string }{
+		{"local", "local", "local:acct:2:bot"},
+		{"larkcli", "lark", "lark:acct:2:bot"},
+		{"local", "peer", ""},
+	} {
+		options := []assistantwire.InboxOutboundOption{
+			{Connector: tc.source, Key: proto.SenderKey(tc.source + ":user"), OptionKey: "user", Identity: connectorwire.OutboundIdentityUser, Disabled: true},
+			{Connector: tc.bot, Key: proto.SenderKey(tc.bot + ":acct:2:bot"), OptionKey: "acct:2:bot", Identity: connectorwire.OutboundIdentityBot},
+		}
+		for _, fallback := range []bool{false, true} {
+			for range 2 {
+				got := ChooseMessageSendDefaultSenderWithUserFallback(options, tc.source, "oc_team", "", "", "bot", fallback)
+				if string(got) != tc.want {
+					t.Errorf("requested %s, prepared %s, fallback=%t: got %q, want %q", tc.source, tc.bot, fallback, got, tc.want)
+				}
+				slices.Reverse(options)
+			}
+		}
+	}
+}
+
+// Model the pre-change priorities for account bots. Main picked the first bot in
+// an unrestricted chat, otherwise the unique local bot or a sole family bot.
+func TestPreparedAccountBotDefaultsAgainstMain(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		channel := rapid.SampledFrom([]string{"larkcli", "lark", "alpha"}).Draw(t, "channel")
+		target := rapid.SampledFrom([]string{"oc_team", "ou_alice", "a@example.com"}).Draw(t, "target")
+		account := rapid.SampledFrom([]string{"", "", "1", "2"}).Draw(t, "account")
+		var options []assistantwire.InboxOutboundOption
+		for _, source := range []string{"alpha", "lark", "larkcli"} {
+			for _, key := range []string{"acct:1:bot", "acct:2:bot"} {
+				state := rapid.SampledFrom([]string{"absent", "enabled", "disabled"}).Draw(t, source+":"+key)
+				if state != "absent" {
+					options = append(options, assistantwire.InboxOutboundOption{
+						Connector: source, OptionKey: key, Key: proto.SenderKey(source + ":" + key),
+						Identity: connectorwire.OutboundIdentityBot, Disabled: state == "disabled",
+					})
+				}
+			}
+		}
+		options = rapid.Permutation(options).Draw(t, "order")
+		var enabled, local, family []proto.SenderKey
+		var restricted bool
+		for _, o := range options {
+			if o.Disabled {
+				restricted = restricted || o.Connector == channel
+				continue
+			}
+			if account != "" && (o.Connector != channel || o.OptionKey != "acct:"+account+":bot") {
+				continue
+			}
+			enabled = append(enabled, o.Key)
+			if o.Connector == channel {
+				local = append(local, o.Key)
+			} else if o.Connector == ChannelFamily(channel) {
+				family = append(family, o.Key)
+			}
+		}
+		var previous proto.SenderKey
+		switch {
+		case !restricted && account == "" && ValidMessageChat(target) && len(enabled) > 0:
+			previous = enabled[0]
+		case len(local) == 1:
+			previous = local[0]
+		case !restricted && len(enabled) == 1 && len(family) == 1:
+			previous = family[0]
+		}
+		got := ChooseMessageSendDefaultSenderWithUserFallback(options, channel, target, "", account, "bot", true)
+		if slices.Contains(local, previous) && got != previous {
+			t.Fatalf("lost requested bot %q, got %q", previous, got)
+		}
+		candidates := local
+		if len(candidates) == 0 && len(family) == len(enabled) {
+			candidates = family
+		}
+		if len(candidates) == 1 && got != candidates[0] {
+			t.Fatalf("lost sole eligible bot %q, got %q", candidates[0], got)
+		}
+		if !restricted && account == "" && ValidMessageChat(target) && len(candidates) > 1 && got != candidates[0] {
+			t.Fatalf("lost first scoped chat bot %q, got %q", candidates[0], got)
+		}
+		if got != "" && !slices.Contains(candidates, got) {
+			t.Fatalf("selected %q outside %q", got, candidates)
+		}
+		if previous == "" && got != "" && len(candidates) != 1 {
+			t.Fatalf("selected %q from ambiguous accounts %q", got, candidates)
+		}
+	})
+}
+
+// Check the other paths too, including replies, explicit accounts and personal senders.
 // Use the same prepared addresses for both sides, as reply validation has its own tests.
 func TestPreparedDefaultOnlyWidensForRequestedIdentity(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
@@ -678,15 +820,13 @@ func TestPreparedDefaultOnlyWidensForRequestedIdentity(t *testing.T) {
 		}
 
 		got := ChooseMessageSendDefaultSenderWithUserFallback(opts, channel, target, reply, account, preference, fallback)
-		if got == "" {
-			return
-		}
-		// The old priority was an exact preference, then the first bot for
-		// native chats and CLI requests, then an unambiguous opt-in fallback.
+		// A source name alone never makes the first account unambiguous.
+		var disabledOnSource bool
 		var exact, firstBot proto.SenderKey
 		var bots, users []assistantwire.InboxOutboundOption
 		var chosen assistantwire.InboxOutboundOption
 		for _, o := range opts {
+			disabledOnSource = disabledOnSource || o.Connector == channel && o.Disabled
 			if o.Key == got {
 				chosen = o
 			}
@@ -708,16 +848,12 @@ func TestPreparedDefaultOnlyWidensForRequestedIdentity(t *testing.T) {
 				users = append(users, o)
 			}
 		}
-		if chosen.Disabled {
-			return
-		}
-		if chosen.Identity == connectorwire.OutboundIdentityBot && !ValidMessageChat(target) &&
-			chosen.Connector != channel && chosen.Connector != ChannelFamily(channel) {
-			t.Fatalf("unresolved recipient on %q switched to %q", channel, chosen.Connector)
-		}
 		var previous proto.SenderKey
-		if account == "" && (channel == "larkcli" || ValidMessageChat(target)) {
-			previous = cmp.Or(exact, firstBot)
+		if account == "" {
+			previous = exact
+			if !fallback || ValidMessageChat(target) && !disabledOnSource {
+				previous = cmp.Or(exact, firstBot)
+			}
 		}
 		if previous == "" && fallback {
 			candidates := users
@@ -730,6 +866,18 @@ func TestPreparedDefaultOnlyWidensForRequestedIdentity(t *testing.T) {
 			if len(candidates) == 1 {
 				previous = candidates[0].Key
 			}
+		}
+		for _, o := range opts {
+			if o.Key == previous && !o.Disabled && got != previous &&
+				(o.Connector == channel || o.Connector == ChannelFamily(channel) && (!fallback || len(bots) <= 1)) {
+				t.Fatalf("lost enabled default %q for %q, got %q", previous, channel, got)
+			}
+		}
+		if got == "" || chosen.Disabled {
+			return
+		}
+		if chosen.Connector != channel && chosen.Connector != ChannelFamily(channel) {
+			t.Fatalf("request on %q switched to %q", channel, chosen.Connector)
 		}
 		if got != previous && (chosen.Connector != channel || string(chosen.Identity) != preference) {
 			t.Fatalf("enabled sender %q differs from main %q outside the requested source and identity", got, previous)

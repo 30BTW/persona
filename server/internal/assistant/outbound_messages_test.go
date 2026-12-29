@@ -708,7 +708,9 @@ func TestOutboundRegistryAndLedgerPersistInDatabase(t *testing.T) {
 	database := taskRecoveryDatabase(t)
 	f := newFakeHub().withMachine()
 	f.answerApp(AppInbox, assistantwire.InboxConfigMethod, func(json.RawMessage) (any, error) { return assistantwire.InboxConfig{}, nil })
-	f.answerApp(AppInbox, assistantwire.InboxOutboundPrepare, func(json.RawMessage) (any, error) { return assistantwire.InboxOutboundPrepareResult{}, nil })
+	f.prepareOutbound = func(context.Context, assistantwire.InboxOutboundPrepareParams) (assistantwire.InboxOutboundPrepareResult, error) {
+		return assistantwire.InboxOutboundPrepareResult{}, nil
+	}
 	f.answerApp(AppInbox, assistantwire.InboxMessagePolicy, func(json.RawMessage) (any, error) { return map[string]bool{"sender_identity": true}, nil })
 	sends := 0
 	f.answerApp(AppInbox, assistantwire.InboxReply, func(raw json.RawMessage) (any, error) {
@@ -1790,12 +1792,9 @@ func TestMessageSendPairedGroupBot(t *testing.T) {
 		t.Run(tc, func(t *testing.T) {
 			f := newFakeHub().withMachine()
 			st := &outboundMemoryStore{inboxMemStore: newInboxMemStore()}
-			s := newTestService(t, f)
-			s.setStore(func() Store { return st })
 			f.answerApp(AppInbox, assistantwire.InboxConfigMethod, func(json.RawMessage) (any, error) { return assistantwire.InboxConfig{}, nil })
-			f.answerApp(AppInbox, assistantwire.InboxOutboundPrepare, func(raw json.RawMessage) (any, error) {
-				var p assistantwire.InboxOutboundPrepareParams
-				if json.Unmarshal(raw, &p) != nil || !p.IncludeGroupBot || p.Target != target || (tc == "exact grant" && p.Connector != "larkcli") {
+			f.prepareOutbound = func(_ context.Context, p assistantwire.InboxOutboundPrepareParams) (assistantwire.InboxOutboundPrepareResult, error) {
+				if !p.IncludeGroupBot || p.Target != target || (tc == "exact grant" && p.Connector != "larkcli") {
 					t.Errorf("unexpected probe: %+v", p)
 				}
 				opts := []assistantwire.InboxOutboundOption{{Key: sender, Connector: "larkcli", OptionKey: key, Label: "Bot", Identity: connectorwire.OutboundIdentityBot, ChatScope: connectorwire.OutboundChatScopeGroup, DispatchTarget: target, ResolvedTarget: target}}
@@ -1809,7 +1808,9 @@ func TestMessageSendPairedGroupBot(t *testing.T) {
 					opts = append(opts, assistantwire.InboxOutboundOption{Key: "lark:user", Connector: "lark", OptionKey: "user", Label: "Me", Identity: connectorwire.OutboundIdentityUser, ChatScope: connectorwire.OutboundChatScopeGroup})
 				}
 				return assistantwire.InboxOutboundPrepareResult{Options: opts, HasCapOutboundSend: true}, nil
-			})
+			}
+			s := newTestService(t, f)
+			s.setStore(func() Store { return st })
 			calls := 0
 			f.answerApp(AppInbox, assistantwire.InboxOutboundSend, func(raw json.RawMessage) (any, error) {
 				var p assistantwire.InboxOutboundSendParams
@@ -1881,13 +1882,11 @@ func TestMessageSendPairedGroupBot(t *testing.T) {
 				want = 1
 			}
 			expectedDefault := proto.SenderKey(sender)
-			if tc == "failed probe" {
-				expectedDefault = "other:bot"
-			}
-			if tc == "user default" {
+			if tc == "user default" || tc == "failed probe" {
 				expectedDefault = ""
 			}
 			if calls != want || len(card.SenderOptions) != 2 || card.DefaultSender != expectedDefault ||
+				tc == "failed probe" && (card.SenderOptions[0].Key != "other:bot" || card.SenderOptions[0].Disabled) ||
 				tc == "private" && !card.Private || tc == "strict lint" && (card.LintReport == nil || len(card.LintReport.HardBlocks) == 0) {
 				t.Fatalf("calls=%d card=%+v", calls, card)
 			}

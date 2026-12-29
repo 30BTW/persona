@@ -190,13 +190,11 @@ func ChooseMessageSendDefaultSenderWithUserFallback(options []assistantwire.Inbo
 	if sourceAccount != "" && !allowUserFallback {
 		return ""
 	}
-	var bot, disabled proto.SenderKey
-	var restrictToSource bool
-	var enabledBots, enabledUsers []assistantwire.InboxOutboundOption
+	chat := ValidMessageChat(target)
+	var disabled proto.SenderKey
+	bots := make(map[string][]proto.SenderKey)
+	users := make(map[string][]proto.SenderKey)
 	for _, opt := range options {
-		if opt.Connector == channel && opt.Disabled {
-			restrictToSource = true
-		}
 		if IsBotInviteOption(opt) || opt.DispatchTarget != "" && opt.DispatchTarget != target ||
 			replyTo != "" && !OptionSupportsNativeReply(opt, target, replyTo) {
 			continue
@@ -206,70 +204,50 @@ func ChooseMessageSendDefaultSenderWithUserFallback(options []assistantwire.Inbo
 			continue
 		}
 		if sourceAccount == "" && opt.Connector == channel && opt.OptionKey == preferredIdentity && string(opt.Identity) == preferredIdentity {
-			if !opt.Disabled {
+			if !opt.Disabled || chat && !allowUserFallback {
 				return opt.Key
 			}
-			// Keep an unavailable preference on its card only for a known destination.
-			if ValidMessageChat(target) || opt.ResolvedTarget != "" {
-				if !allowUserFallback {
-					return opt.Key
-				}
+			if chat || opt.ResolvedTarget != "" {
 				disabled = opt.Key
 			}
 		}
-		if opt.Disabled {
+		// Only a native chat can retain a disabled bot as its original default.
+		if opt.Disabled && (allowUserFallback || !chat || opt.Connector != channel) {
 			continue
 		}
-		if preferredIdentity == "bot" && opt.Identity == connectorwire.OutboundIdentityBot {
-			if bot == "" {
-				bot = opt.Key
-				// Scope unresolved recipients to the requested source or its
-				// channel family. Dropping this bot could select a user instead.
-				if !ValidMessageChat(target) && opt.Connector != channel && opt.Connector != ChannelFamily(channel) {
-					restrictToSource = true
-				}
-			}
-			if allowUserFallback {
-				enabledBots = append(enabledBots, opt)
-			}
+		if preferredIdentity == "bot" && opt.Identity == connectorwire.OutboundIdentityBot && (allowUserFallback || len(bots) == 0) {
+			bots[opt.Connector] = append(bots[opt.Connector], opt.Key)
 		}
 		if allowUserFallback && opt.Identity == connectorwire.OutboundIdentityUser {
-			enabledUsers = append(enabledUsers, opt)
+			users[opt.Connector] = append(users[opt.Connector], opt.Key)
 		}
 	}
-	if !allowUserFallback {
-		if restrictToSource {
-			return ""
-		}
-		return bot
+
+	// Even an unrelated bot prevents falling back to a personal sender.
+	candidates := users
+	if len(bots) > 0 {
+		candidates = bots
 	}
-	pickUniqueByConn := func(candidates []assistantwire.InboxOutboundOption) proto.SenderKey {
-		if len(candidates) == 1 && (!restrictToSource || candidates[0].Connector == channel) {
-			return candidates[0].Key
-		}
-		if len(candidates) > 1 {
-			var sameConn []assistantwire.InboxOutboundOption
-			for _, opt := range candidates {
-				if opt.Connector == channel {
-					sameConn = append(sameConn, opt)
-				}
-			}
-			if len(sameConn) == 1 {
-				return sameConn[0].Key
-			}
-		}
+	keys := candidates[channel]
+	if len(keys) == 0 && len(candidates) == 1 {
+		keys = candidates[ChannelFamily(channel)]
+	}
+	if len(keys) == 1 {
+		return keys[0]
+	}
+	if len(bots) == 0 || !allowUserFallback {
+		return disabled
+	}
+	// Only an unrestricted native chat can use the first of several bots.
+	if len(keys) == 0 || !chat || sourceAccount != "" {
 		return ""
 	}
-	if len(enabledBots) > 0 {
-		if !restrictToSource && sourceAccount == "" && ValidMessageChat(target) {
-			return enabledBots[0].Key
+	for _, opt := range options {
+		if opt.Connector == channel && opt.Disabled {
+			return ""
 		}
-		return pickUniqueByConn(enabledBots)
 	}
-	if key := pickUniqueByConn(enabledUsers); key != "" {
-		return key
-	}
-	return disabled
+	return keys[0]
 }
 
 // ResolveMessageSendAutoSend re-evaluates whether a prepared message_send draft is eligible for

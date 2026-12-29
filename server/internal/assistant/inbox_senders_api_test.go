@@ -136,7 +136,7 @@ func makeLarkDualConnectors(t *testing.T) (larkPlug, larkCLI *stubSenderConnecto
 				botHint = ""
 			}
 			return connector.OutboundPrepareResult{
-				Supported: true,
+				InlineTags: true, Supported: true,
 				Options: []connector.OutboundOption{
 					{OptionKey: "bot", Label: "Bot (lark-cli)", Identity: connector.OutboundIdentityBot, ChatScope: connector.OutboundChatScopeGroup, ResolvedTarget: req.Target, Disabled: botOff, UnavailableReason: "bot not in chat", Hint: botHint},
 					{OptionKey: "user", Label: "Me (lark-cli)", Identity: connector.OutboundIdentityUser, ChatScope: connector.OutboundChatScopeGroup, ResolvedTarget: req.Target, Hint: hint},

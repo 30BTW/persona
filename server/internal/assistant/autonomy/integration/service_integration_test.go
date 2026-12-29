@@ -99,7 +99,6 @@ func (h *autonomyTestHub) AppCall(_ context.Context, call assistant.AppCall) (js
 	h.mu.Lock()
 	h.appCalls = append(h.appCalls, call)
 	webURL := h.webURL
-	prepFn := h.inboxPrepare
 	sendFn := h.inboxSend
 	titleFn := h.inboxChatTitle
 	h.mu.Unlock()
@@ -111,18 +110,6 @@ func (h *autonomyTestHub) AppCall(_ context.Context, call assistant.AppCall) (js
 	}
 	if call.AppID == assistantwire.AppInbox {
 		switch call.Method {
-		case assistantwire.InboxOutboundPrepare:
-			if prepFn != nil {
-				var p assistantwire.InboxOutboundPrepareParams
-				if err := json.Unmarshal(call.Params, &p); err != nil {
-					return nil, err
-				}
-				res, err := prepFn(p)
-				if err != nil {
-					return nil, err
-				}
-				return json.Marshal(res)
-			}
 		case assistantwire.InboxChatTitle:
 			if titleFn != nil {
 				var p assistantwire.InboxChatTitleParams
@@ -627,8 +614,17 @@ func seedTrustedService(t *testing.T, tier string) (*assistant.Service, *autonom
 		logMu.Unlock()
 	})
 	svc := assistant.New(assistant.Options{
-		ID:      "assistant",
-		Hub:     hub,
+		ID:  "assistant",
+		Hub: hub,
+		PrepareOutbound: func(_ context.Context, p assistantwire.InboxOutboundPrepareParams) (assistantwire.InboxOutboundPrepareResult, error) {
+			hub.mu.Lock()
+			prepare := hub.inboxPrepare
+			hub.mu.Unlock()
+			if prepare == nil {
+				return assistantwire.InboxOutboundPrepareResult{}, nil
+			}
+			return prepare(p)
+		},
 		Devices: &autonomyTestDevices{hub: hub},
 		Store:   func() assistant.Store { return st },
 		Modules: []modapi.Module{},

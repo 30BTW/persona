@@ -1217,72 +1217,6 @@ func PreviewLabels(bindings []Binding, larkCLIOnly bool) (boundLabels, plainLabe
 	return boundLabels, plainLabels
 }
 
-// ParseLarkCLIDegradedHint extracts the degraded mention list emitted by
-// larkcli.PrepareOutbound in any supported locale so approval card previews
-// show plain-text warnings only for mentions that truly failed resolution.
-func ParseLarkCLIDegradedHint(hint string) (list string, hasHint, truncated bool) {
-	if hint == "" {
-		return "", false, false
-	}
-	for _, l := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
-		tpl := i18n.T(l, "assistant-outbound.larkcli_mentions_plain_text", i18n.Args{"mentions": "\x00"})
-		prefix, suffix, ok := strings.Cut(tpl, "\x00")
-		if !ok || prefix == "" {
-			continue
-		}
-		idx := strings.Index(hint, prefix)
-		if idx < 0 {
-			continue
-		}
-		rest := strings.TrimSpace(hint[idx+len(prefix):])
-		for _, bl := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
-			btpl := i18n.T(bl, "assistant-outbound.mentions_boundary_plain_text", i18n.Args{"mentions": "\x00"})
-			bpre, bsuf, bok := strings.Cut(btpl, "\x00")
-			if !bok {
-				continue
-			}
-			if bpre != "" {
-				if bi := strings.Index(rest, " "+bpre); bi >= 0 {
-					rest = strings.TrimSpace(rest[:bi])
-					break
-				}
-			} else if bsuf != "" && suffix != "" && strings.Contains(rest, bsuf) {
-				if bi := strings.Index(rest, suffix+" @"); bi >= 0 {
-					rest = rest[:bi+len(suffix)]
-					break
-				}
-			}
-		}
-		if suffix != "" {
-			if strings.HasSuffix(rest, suffix) {
-				rest = strings.TrimSuffix(rest, suffix)
-			} else {
-				truncated = true
-			}
-		}
-		rest = strings.TrimSpace(rest)
-		if plus := strings.LastIndex(rest, " +"); plus >= 0 {
-			head, digits := strings.TrimSpace(rest[:plus]), rest[plus+2:]
-			if strings.Count(head, ", @") >= 2 && IsNumericMentionUserID(digits) && digits != "0" && digits != "1" {
-				rest = head
-				truncated = true
-			}
-		}
-		return rest, true, truncated
-	}
-	return "", false, false
-}
-
-func MentionListContainsLabel(list, label string) bool {
-	if list == "" || label == "" {
-		return false
-	}
-	return list == label ||
-		strings.HasPrefix(list, label+", @") ||
-		strings.HasSuffix(list, ", "+label) ||
-		strings.Contains(list, ", "+label+", @")
-}
-
 func formatMentionHintList(labels []string) string {
 	const maxListed = 4
 	if len(labels) <= maxListed {
@@ -1309,29 +1243,6 @@ func appendOutboundHint(existing, addition string) string {
 	return existing + " " + addition
 }
 
-// hintContainsMentionTemplate reports whether existing already contains the
-// static prefix of the localized hint template key in any supported locale, so
-// hints already emitted by a connector are never appended a second time.
-func hintContainsMentionTemplate(existing, key string) bool {
-	if existing == "" {
-		return false
-	}
-	for _, l := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
-		tpl := i18n.T(l, key, i18n.Args{"mentions": "\x00"})
-		prefix, suffix, ok := strings.Cut(tpl, "\x00")
-		if !ok {
-			continue
-		}
-		if p := strings.TrimSpace(prefix); p != "" && strings.Contains(existing, p) {
-			return true
-		}
-		if s := strings.TrimSpace(suffix); len([]rune(s)) >= 8 && strings.Contains(existing, s) {
-			return true
-		}
-	}
-	return false
-}
-
 // AnnotateMentionHints attaches localized boundary-mismatch hints
 // (unmatchedPlain) to enabled sender options without modifying disabled or
 // excluded options. larkcli plain-text mention degradation hints are emitted
@@ -1347,9 +1258,7 @@ func AnnotateMentionHints(lang i18n.Lang, options []assistantwire.InboxOutboundO
 		if options[i].Disabled {
 			continue
 		}
-		if !hintContainsMentionTemplate(options[i].Hint, "assistant-outbound.mentions_boundary_plain_text") {
-			options[i].Hint = appendOutboundHint(options[i].Hint, boundaryHint)
-		}
+		options[i].Hint = appendOutboundHint(options[i].Hint, boundaryHint)
 	}
 }
 
@@ -1514,9 +1423,8 @@ func ActiveReplyMentions(text string, mentions []connectorwire.InboxMention) []c
 
 // ValidatedInboxMention is one validated structured Inbox mention (unexported fields).
 type ValidatedInboxMention struct {
-	ref       string
-	name      string
-	larkCanon string
+	ref  string
+	name string
 }
 
 // ValidateInboxMentions strictly validates structured mentions, rejecting invalid tokens and conflicting mappings.
@@ -1541,10 +1449,9 @@ func ValidateInboxMentions(mentions []connectorwire.InboxMention) ([]ValidatedIn
 			strings.Contains(name, "@") || utf8.RuneCountInString(name) > MaxMentionNameRunes {
 			return nil, ErrMentionBad
 		}
-		canon, _, isLark := NormalizeLarkCLIAtUserID(ref)
 		dedupeKey := ref
-		if isLark {
-			dedupeKey = canon
+		if strings.EqualFold(ref, "all") {
+			dedupeKey = "all"
 		}
 		if prevName, exists := byRef[dedupeKey]; exists {
 			if prevName != name {
@@ -1557,76 +1464,49 @@ func ValidateInboxMentions(mentions []connectorwire.InboxMention) ([]ValidatedIn
 		}
 		byRef[dedupeKey] = name
 		byName[name] = dedupeKey
-		vm := ValidatedInboxMention{ref: ref, name: name}
-		if isLark {
-			vm.larkCanon = canon
-		}
-		out = append(out, vm)
+		out = append(out, ValidatedInboxMention{ref: ref, name: name})
 	}
 	return out, nil
 }
 
-// ScanInboxProseMentions performs a single-pass prose scan over rawText using FindProseMentionHits.
-func ScanInboxProseMentions(rawText string, validated []ValidatedInboxMention, emitLarkXML bool) (string, []connectorwire.OutboundMention, error) {
-	if len(validated) == 0 || !strings.ContainsRune(rawText, '@') {
-		return rawText, nil, nil
-	}
+// scanInboxProseMentions binds only prose occurrences. Both forms share
+// the same matches, including the protected spans and longest-name rule.
+func scanInboxProseMentions(text string, validated []ValidatedInboxMention) (Message, []connectorwire.OutboundMention) {
 	candidates := make([]ProseMentionCandidate, len(validated))
-	for i, c := range validated {
-		candidates[i] = ProseMentionCandidate{Name: c.name, Order: i}
+	for i, m := range validated {
+		candidates[i] = ProseMentionCandidate{Name: m.name, Order: i}
 	}
-	hits := FindProseMentionHits(rawText, candidates)
-	if len(hits) == 0 {
-		return rawText, nil, nil
-	}
-	tags := make(map[string]string, len(validated))
-	if emitLarkXML {
-		for _, c := range validated {
-			if c.larkCanon == "" {
-				continue
-			}
-			tag, err := FormatAtTag(c.larkCanon, c.name)
-			if err != nil {
-				return "", nil, err
-			}
-			tags[c.ref] = tag
-		}
-	}
-	var (
-		b       strings.Builder
-		matched []connectorwire.OutboundMention
-		seen    = map[string]struct{}{}
-	)
-	b.Grow(len(rawText))
+	var matched []connectorwire.OutboundMention
+	seen := make(map[string]bool, len(validated))
+	var wire strings.Builder
 	pos := 0
-	for _, h := range hits {
-		b.WriteString(rawText[pos:h.Start])
-		c := validated[h.Order]
-		if emitLarkXML {
-			if tag, ok := tags[c.ref]; ok {
-				b.WriteString(tag)
-				if _, dup := seen[c.larkCanon]; !dup {
-					seen[c.larkCanon] = struct{}{}
-					matched = append(matched, connectorwire.OutboundMention{Ref: c.larkCanon, Name: c.name})
-				}
-			} else {
-				b.WriteString(rawText[h.Start:h.End])
-				if _, dup := seen[c.ref]; !dup {
-					seen[c.ref] = struct{}{}
-					matched = append(matched, connectorwire.OutboundMention{Ref: c.ref, Name: c.name})
-				}
-			}
-		} else {
-			b.WriteString(rawText[h.Start:h.End])
-			if _, dup := seen[c.ref]; !dup {
-				seen[c.ref] = struct{}{}
-				matched = append(matched, connectorwire.OutboundMention{Ref: c.ref, Name: c.name})
-			}
+	for _, hit := range FindProseMentionHits(text, candidates) {
+		m := validated[hit.Order]
+		if !seen[m.ref] {
+			matched = append(matched, connectorwire.OutboundMention{Ref: m.ref, Name: m.name})
+			seen[m.ref] = true
 		}
-		pos = h.End
+		if tag, err := FormatAtTag(m.ref, m.name); err == nil {
+			wire.WriteString(text[pos:hit.Start])
+			wire.WriteString(tag)
+			pos = hit.End
+		}
 	}
-	b.WriteString(rawText[pos:])
-	return b.String(), matched, nil
+	wire.WriteString(text[pos:])
+	return Message{EditableText: text, WireText: wire.String()}, matched
+}
+
+// InboxSendText selects the prepared representation and checks the final
+// size after expansion. A send must never silently truncate an approved body.
+func InboxSendText(msg Message, opt assistantwire.InboxOutboundOption) (string, error) {
+	text := msg.EditableText
+	if opt.InlineTags {
+		text = msg.WireText
+	}
+	if len(text) > MaxMessageBytes {
+		return "", ErrEditedLimit
+	}
+	return text, nil
 }
 
 // InboxMentionsForPrepareDetail computes surviving prose-matched mentions and unmatched plain @Name labels.
@@ -1638,10 +1518,7 @@ func InboxMentionsForPrepareDetail(text string, mentions []connectorwire.InboxMe
 	if err != nil || len(validated) == 0 {
 		return nil, nil
 	}
-	_, surviving, err = ScanInboxProseMentions(text, validated, false)
-	if err != nil {
-		return nil, nil
-	}
+	_, surviving = scanInboxProseMentions(text, validated)
 	matchedRef := make(map[string]bool, len(surviving))
 	for _, m := range surviving {
 		matchedRef[m.Ref] = true
@@ -1665,31 +1542,25 @@ func InboxMentionsForPrepareDetail(text string, mentions []connectorwire.InboxMe
 	return surviving, unmatchedPlain
 }
 
-// PrepareInboxOutboundPayload converts raw inbox reply text and structured InboxMention entries into wire text and surviving mentions.
-func PrepareInboxOutboundPayload(rawText string, mentions []connectorwire.InboxMention, targetConnector string) (sendText, auditText string, wireMentions []connectorwire.OutboundMention, err error) {
-	if !utf8.ValidString(rawText) {
-		return "", "", nil, ErrEditedUTF8
+// PrepareInboxOutboundPayload validates a direct reply before any source is
+// consulted and prepares the text together with its surviving references.
+func PrepareInboxOutboundPayload(text string, mentions []connectorwire.InboxMention) (Message, []connectorwire.OutboundMention, error) {
+	if !utf8.ValidString(text) {
+		return Message{}, nil, ErrEditedUTF8
 	}
-	if strings.TrimSpace(rawText) == "" {
-		return "", "", nil, ErrEditedEmpty
+	if strings.TrimSpace(text) == "" {
+		return Message{}, nil, ErrEditedEmpty
 	}
-	if RawAtTagRe.MatchString(rawText) {
-		return "", "", nil, ErrMentionBad
+	if len(text) > MaxMessageBytes {
+		return Message{}, nil, ErrEditedLimit
+	}
+	if RawAtTagRe.MatchString(text) {
+		return Message{}, nil, ErrMentionBad
 	}
 	validated, err := ValidateInboxMentions(mentions)
 	if err != nil {
-		return "", "", nil, err
+		return Message{}, nil, err
 	}
-	sendText, wireMentions, err = ScanInboxProseMentions(rawText, validated, targetConnector == "larkcli")
-	if err != nil {
-		return "", "", nil, err
-	}
-	auditText = sendText
-	if strings.TrimSpace(sendText) == "" {
-		return "", "", nil, ErrEditedEmpty
-	}
-	if len(sendText) > MaxMessageBytes {
-		return "", "", nil, ErrEditedLimit
-	}
-	return sendText, auditText, wireMentions, nil
+	msg, refs := scanInboxProseMentions(text, validated)
+	return msg, refs, nil
 }
