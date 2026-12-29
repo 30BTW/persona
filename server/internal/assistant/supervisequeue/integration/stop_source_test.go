@@ -198,7 +198,7 @@ func TestNonUnfinishedJudgedStopsKeepSourceAndSiblingAcrossQueueing(t *testing.T
 						blocked := w.kept(scopeOther, "blocked", w.born.Add(-time.Millisecond))
 						stopKey := w.work.Format(time.RFC3339Nano)
 						qCopy, bCopy := question.copy(), blocked.copy()
-						qCopy["NotBefore"], bCopy["NotBefore"] = w.born.Add(time.Hour), w.born.Add(time.Hour)
+						qCopy["NotBefore"] = w.born.Add(time.Hour)
 						w.raise(qCopy, bCopy)
 						w.busy(true)
 						w.life(func(svc *assistant.Service) { w.passes(svc) })

@@ -1414,12 +1414,16 @@ func (s *Service) signalReplacing(old *superviseSignal, g superviseSignal) bool 
 			return false // still owed: told once the ledger has it
 		}
 	}
-	return s.queueSignalReplacing(old, g)
+	stopM, stopS := g.Machine, g.Session
+	if turnSignalKind(g) && !g.Handoff && g.Todo != "" && (stopM == "" || stopS == "") {
+		stopM, stopS, _ = s.noticeTurnSource(context.Background(), g)
+	}
+	return s.queueSignalReplacing(old, g, stopM, stopS)
 }
 
 // queueSignal only adds a validated signal to the in-memory digest. It does not change the turn ledger.
 func (s *Service) queueSignal(g superviseSignal) {
-	s.queueSignalReplacing(nil, g)
+	s.queueSignalReplacing(nil, g, g.Machine, g.Session)
 }
 
 // preserveIdleHandoff lets a newer turn idle replace the handoff's key without erasing the undelivered decision.
@@ -1506,38 +1510,31 @@ func (s *Service) dropDoneReportForAutoReview(todoID string) {
 	b.mu.Unlock()
 }
 
-// releaseReportsLocked: g ends its task's turn, so the reports of that task held for it (reportStopHold) are due now
-// and go out with it. It returns their ids for the durable outbox; s.supervise.mu is held.
-func (s *Service) releaseReportsLocked(g superviseSignal) []string {
-	if !turnSignalKind(g) || g.Todo == "" {
-		return nil
+func (s *Service) releaseScopeFor(g superviseSignal, turn bool) (supervisequeue.ReportReleaseScope, string) {
+	if g.Todo == "" || !turn && (g.Kind != sigReview || g.Recipient != "") {
+		return supervisequeue.ReportReleaseScope{}, ""
 	}
-	b := &s.supervise
-	var ids []string
-	for id, cur := range b.pending {
-		if cur.Kind == sigReport && cur.Todo == g.Todo && !cur.NotBefore.IsZero() {
-			cur.NotBefore = time.Time{}
-			b.pending[id] = cur
-			ids = append(ids, id)
-		}
+	t, ok := s.todoNow(g.Todo)
+	var supervisor, soleM, soleS string
+	if ok && g.Kind == sigReview && g.Recipient == "" && t.Supervision != nil {
+		supervisor = t.Supervision.Supervisor
 	}
-	return ids
+	if ok && len(t.Agents) == 1 {
+		soleM, soleS = s.canonical(t.Agents[0].MachineID), t.Agents[0].SessionID
+	}
+	return supervisequeue.NewReportReleaseScope(ok, len(t.Agents), soleM, soleS), supervisor
 }
 
 // queueSignalReplacing also removes the older stretch it supersedes from the durable outbox.
-func (s *Service) queueSignalReplacing(old *superviseSignal, g superviseSignal) bool {
+func (s *Service) queueSignalReplacing(old *superviseSignal, g superviseSignal, stopM, stopS string) bool {
 	if !s.supervisionAllowed(context.Background(), g) {
 		return false // the same for a signal that skipped signal (supervise_switch.go)
 	}
 	if g.Kind != sigAsk {
 		g = s.currentSupervisorSignal(g)
 	}
-	currentSupervisor := ""
-	if g.Kind == sigReview && g.Recipient == "" {
-		if t, ok := s.todoNow(g.Todo); ok && t.Supervision != nil {
-			currentSupervisor = t.Supervision.Supervisor
-		}
-	}
+	turn := turnSignalKind(g) && !g.Handoff
+	releaseScope, currentSupervisor := s.releaseScopeFor(g, turn)
 	if g.At.IsZero() {
 		g.At = time.Now()
 	}
@@ -1658,7 +1655,9 @@ func (s *Service) queueSignalReplacing(old *superviseSignal, g superviseSignal) 
 		}
 		g, absorbedIDs = absorbPendingOutageSiblingLocked(b, g)
 	}
-	held := s.releaseReportsLocked(g)
+	held := supervisequeue.ReleaseHeldReports(b.pending, g.Todo, turn, releaseScope, s.canonical(stopM), stopS, func(cur superviseSignal) (bool, string, string, string, time.Time) {
+		return cur.Kind == sigReport, cur.Todo, s.canonical(cur.Machine), cur.Session, cur.NotBefore
+	}, func(cur superviseSignal) superviseSignal { cur.NotBefore = time.Time{}; return cur })
 	stale := false
 	persisted := (g.Kind != sigAllStopped || b.pendingLoaded) && s.updateSupervisePending(func(pending map[string]superviseSignal) {
 		saved := pending[g.id()]
