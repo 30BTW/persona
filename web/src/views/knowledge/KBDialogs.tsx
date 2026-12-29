@@ -212,9 +212,14 @@ export function DayDialog({ chat, chatName, auth, day, focus, query, onClose }: 
   const [shown, setShown] = useState(day);
   const [page, setPage] = useState<KBDay | null>(null);
   const [error, setError] = useState("");
+  const [retryTick, setRetryTick] = useState(0);
+  const [lastGoodDay, setLastGoodDay] = useState<{ chat: string; day: string } | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const reqSeqRef = useRef(0);
-  useEffect(() => setShown(day), [day]);
+  useEffect(() => {
+    setShown(day);
+    setLastGoodDay(null);
+  }, [chat, day]);
   useEffect(() => {
     const seq = ++reqSeqRef.current;
     setPage(null);
@@ -223,7 +228,10 @@ export function DayDialog({ chat, chatName, auth, day, focus, query, onClose }: 
     const ac = new AbortController();
     api<KBDay>(`/kb/chats/${enc(chat)}/days/${enc(shown)}`, { ...auth, signal: ac.signal })
       .then((res) => {
-        if (!ac.signal.aborted && reqSeqRef.current === seq) setPage(res);
+        if (!ac.signal.aborted && reqSeqRef.current === seq) {
+          setPage(res);
+          setLastGoodDay({ chat, day: shown });
+        }
       })
       .catch((e) => {
         if (!ac.signal.aborted && reqSeqRef.current === seq && !isAbort(e)) setError(plainErrorText(e));
@@ -232,8 +240,9 @@ export function DayDialog({ chat, chatName, auth, day, focus, query, onClose }: 
       reqSeqRef.current += 1;
       ac.abort();
     };
-  }, [chat, shown, auth]);
+  }, [chat, shown, auth, retryTick]);
   const msgs = page?.messages ?? [];
+  const backDay = lastGoodDay && lastGoodDay.chat === chat && lastGoodDay.day !== shown ? lastGoodDay.day : null;
   // The found line may be a continuation of a longer message: the last one starting at or before it.
   const target = shown === day && focus !== undefined ? msgs.filter((m) => m.n <= focus).pop()?.n : undefined;
   useEffect(() => {
@@ -272,7 +281,36 @@ export function DayDialog({ chat, chatName, auth, day, focus, query, onClose }: 
             <Loading />
           </div>
         )}
-        {error && <p className="py-6 text-tree-row text-red">{error}</p>}
+        {error && (
+          <div role="alert" className="my-4 flex flex-col gap-3 rounded-card bg-red-tint p-3.5 text-tree-row text-red">
+            <p className="min-w-0 break-words">{error}</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                tone="secondary"
+                className="touch-hit"
+                onClick={() => {
+                  if (!shown) return;
+                  setError("");
+                  setRetryTick((n) => n + 1);
+                }}
+              >
+                {t("sidebar.retry")}
+              </Button>
+              {backDay && (
+                <Button
+                  tone="quiet"
+                  className="touch-hit"
+                  onClick={() => {
+                    setError("");
+                    setShown(backDay);
+                  }}
+                >
+                  {t("sidebar.back")}
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
         {page && (
           <>
             <p className="mb-2 text-submeta text-ink-3">{t("knowledge-kbdialogs.message_count", { count: msgs.length })}</p>

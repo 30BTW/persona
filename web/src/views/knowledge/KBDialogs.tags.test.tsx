@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 // The tag editor saves on Enter in its tags field: a fast second Enter while the first save is out must not save again.
-import { act } from "react";
+import { act, useLayoutEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { initI18n } from "../../i18n";
+import { initI18n, t } from "../../i18n";
 import { setToken } from "../../lib/api";
 import type { KBEntry, KBMomentRef } from "../../lib/kb";
 import { createPrng } from "../../test/mbt-engine";
@@ -360,4 +360,247 @@ it("maintains single-flight TagEditor saves and stale-response isolation across 
   expect(hits.staleMomentDropped).toBeGreaterThanOrEqual(3);
   expect(hits.abaSwitch).toBeGreaterThanOrEqual(3);
   expect(hits.unmountSettledSafely).toBeGreaterThanOrEqual(3);
+});
+
+const dialogButtons = () => [...document.querySelectorAll<HTMLButtonElement>("[role=dialog] button")];
+const findDialogButton = (label: string) => dialogButtons().find((b) => b.textContent?.trim() === label);
+const dayJson = (body: Record<string, unknown>) =>
+  new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+const dayError = (status = 503, text = "upstream unavailable") =>
+  new Response(JSON.stringify({ error: text }), { status, headers: { "Content-Type": "application/json" } });
+
+it("recovers from adjacent-day failures in DayDialog via Retry and Back without stale messages or self-back", async () => {
+  await act(async () => root.render(<DayDialog chat="c1" chatName="Chat 1" day="2026-12-01" onClose={() => {}} />));
+  await flush();
+  expect(requests).toHaveLength(1);
+  expect(requests[0]!.url).toContain("/kb/chats/c1/days/2026-12-01");
+
+  await act(async () => {
+    requests[0]!.resolve(dayJson({
+      day: "2026-12-01",
+      next: "2026-12-02",
+      messages: [{ n: 1, text: "09:00 Alice: day1-original" }],
+    }));
+  });
+  await flush();
+  expect(document.body.textContent).toContain("day1-original");
+
+  // Switch to next day (2026-12-02) and fail with 503.
+  const nextBtn = dialogButtons().find((b) => b.textContent?.includes("Dec 2"))!;
+  expect(nextBtn.disabled).toBe(false);
+  await act(async () => nextBtn.click());
+  await flush();
+  expect(requests).toHaveLength(2);
+  expect(requests[1]!.url).toContain("/kb/chats/c1/days/2026-12-02");
+
+  await act(async () => {
+    requests[1]!.resolve(dayError(503, "day2-unavailable"));
+  });
+  await flush();
+
+  expect(document.querySelector("[role=dialog] [role=alert]")?.textContent).toContain("day2-unavailable");
+  expect(document.body.textContent).not.toContain("day1-original");
+  const retryBtn = findDialogButton(t("sidebar.retry"));
+  const backBtn = findDialogButton(t("sidebar.back"));
+  expect(retryBtn).toBeTruthy();
+  expect(backBtn).toBeTruthy();
+
+  // Synchronous double click on Retry must trigger only one re-fetch for 2026-12-02.
+  act(() => {
+    retryBtn!.click();
+    retryBtn!.click();
+  });
+  await flush();
+  expect(requests).toHaveLength(3);
+  expect(requests[2]!.url).toContain("/kb/chats/c1/days/2026-12-02");
+  expect(document.querySelector("[role=dialog] [role=alert]")).toBeNull();
+
+  await act(async () => {
+    requests[2]!.resolve(dayJson({
+      day: "2026-12-02",
+      prev: "2026-12-01",
+      next: "2026-12-03",
+      messages: [{ n: 1, text: "10:00 Bob: day2-recovered" }],
+    }));
+  });
+  await flush();
+  expect(document.body.textContent).toContain("day2-recovered");
+
+  // Switch to 2026-12-03, fail, then click Back to return to 2026-12-02.
+  const next3Btn = dialogButtons().find((b) => b.textContent?.includes("Dec 3"))!;
+  await act(async () => next3Btn.click());
+  await flush();
+  expect(requests).toHaveLength(4);
+  expect(requests[3]!.url).toContain("/kb/chats/c1/days/2026-12-03");
+  await act(async () => {
+    requests[3]!.resolve(dayError(503, "day3-unavailable"));
+  });
+  await flush();
+  expect(document.body.textContent).not.toContain("day2-recovered");
+  expect(findDialogButton(t("sidebar.retry"))).toBeTruthy();
+  const backTo2 = findDialogButton(t("sidebar.back"))!;
+  expect(backTo2).toBeTruthy();
+
+  await act(async () => backTo2.click());
+  await flush();
+  expect(requests).toHaveLength(5);
+  expect(requests[4]!.url).toContain("/kb/chats/c1/days/2026-12-02");
+
+  // If loading the last good day itself fails, Back must NOT offer a self-jump; Retry recovers it.
+  await act(async () => {
+    requests[4]!.resolve(dayError(503, "day2-back-failed"));
+  });
+  await flush();
+  expect(document.querySelector("[role=dialog] [role=alert]")?.textContent).toContain("day2-back-failed");
+  expect(findDialogButton(t("sidebar.retry"))).toBeTruthy();
+  expect(findDialogButton(t("sidebar.back"))).toBeUndefined();
+
+  await act(async () => findDialogButton(t("sidebar.retry"))!.click());
+  await flush();
+  expect(requests).toHaveLength(6);
+  expect(requests[5]!.url).toContain("/kb/chats/c1/days/2026-12-02");
+  await act(async () => {
+    requests[5]!.resolve(dayJson({
+      day: "2026-12-02",
+      prev: "2026-12-01",
+      next: "2026-12-03",
+      messages: [{ n: 1, text: "10:00 Bob: day2-restored" }],
+    }));
+  });
+  await flush();
+  expect(document.body.textContent).toContain("day2-restored");
+
+  // One more adjacent-day failure followed by immediate Back recovery on 200.
+  const prevBtn = dialogButtons().find((b) => b.textContent?.includes("Dec 1"))!;
+  await act(async () => prevBtn.click());
+  await flush();
+  expect(requests).toHaveLength(7);
+  await act(async () => {
+    requests[6]!.resolve(dayError(503, "day1-transient"));
+  });
+  await flush();
+  await act(async () => findDialogButton(t("sidebar.back"))!.click());
+  await flush();
+  expect(requests).toHaveLength(8);
+  expect(requests[7]!.url).toContain("/kb/chats/c1/days/2026-12-02");
+  await act(async () => {
+    requests[7]!.resolve(dayJson({
+      day: "2026-12-02",
+      prev: "2026-12-01",
+      messages: [{ n: 1, text: "10:00 Bob: day2-back-ok" }],
+    }));
+  });
+  await flush();
+  expect(document.body.textContent).toContain("day2-back-ok");
+});
+
+it("offers Retry without Back when DayDialog fails on first open and recovers on Retry", async () => {
+  await act(async () => root.render(<DayDialog chat="c1" chatName="Chat 1" day="2026-12-01" onClose={() => {}} />));
+  await flush();
+  expect(requests).toHaveLength(1);
+  await act(async () => {
+    requests[0]!.resolve(dayError(503, "initial-load-failed"));
+  });
+  await flush();
+
+  expect(document.querySelector("[role=dialog] [role=alert]")?.textContent).toContain("initial-load-failed");
+  expect(findDialogButton(t("sidebar.retry"))).toBeTruthy();
+  expect(findDialogButton(t("sidebar.back"))).toBeUndefined();
+
+  await act(async () => findDialogButton(t("sidebar.retry"))!.click());
+  await flush();
+  expect(requests).toHaveLength(2);
+  expect(requests[1]!.url).toContain("/kb/chats/c1/days/2026-12-01");
+  await act(async () => {
+    requests[1]!.resolve(dayJson({
+      day: "2026-12-01",
+      messages: [{ n: 1, text: "09:00 Alice: first-open-ok" }],
+    }));
+  });
+  await flush();
+  expect(document.body.textContent).toContain("first-open-ok");
+});
+
+it("isolates lastGoodDay across chat and day prop switches in DayDialog", async () => {
+  let backVisibleOnChatSwitchCommit = false;
+  function CommitProbe({ chat }: { chat: string }) {
+    useLayoutEffect(() => {
+      if (chat === "c2" && findDialogButton(t("sidebar.back"))) {
+        backVisibleOnChatSwitchCommit = true;
+      }
+    }, [chat]);
+    return null;
+  }
+
+  // Load c1/2026-12-01, then fail c1/2026-12-02 so Back is currently visible for c1.
+  await act(async () => root.render(
+    <>
+      <DayDialog chat="c1" chatName="Chat 1" day="2026-12-01" onClose={() => {}} />
+      <CommitProbe chat="c1" />
+    </>,
+  ));
+  await flush();
+  await act(async () => {
+    requests[0]!.resolve(dayJson({
+      day: "2026-12-01",
+      next: "2026-12-02",
+      messages: [{ n: 1, text: "09:00 Alice: c1-day1" }],
+    }));
+  });
+  await flush();
+
+  const nextBtn = dialogButtons().find((b) => b.textContent?.includes("Dec 2"))!;
+  await act(async () => nextBtn.click());
+  await flush();
+  await act(async () => {
+    requests[1]!.resolve(dayError(503, "c1-day2-fail"));
+  });
+  await flush();
+  expect(findDialogButton(t("sidebar.back"))).toBeTruthy();
+
+  // Switch chat prop from c1 to c2: Back must NOT appear even on the synchronous commit frame before effects flush.
+  await act(async () => root.render(
+    <>
+      <DayDialog chat="c2" chatName="Chat 2" day="2026-12-01" onClose={() => {}} />
+      <CommitProbe chat="c2" />
+    </>,
+  ));
+  await flush();
+  expect(backVisibleOnChatSwitchCommit).toBe(false);
+
+  const c2Req = requests[requests.length - 1]!;
+  expect(c2Req.url).toContain("/kb/chats/c2/days/2026-12-01");
+  await act(async () => {
+    c2Req.resolve(dayError(503, "c2-day1-fail"));
+  });
+  await flush();
+  expect(findDialogButton(t("sidebar.retry"))).toBeTruthy();
+  expect(findDialogButton(t("sidebar.back"))).toBeUndefined();
+
+  // Switch to same chat c2 with a fresh day after loading c2/2026-12-01: changing day prop must clear lastGoodDay.
+  await act(async () => findDialogButton(t("sidebar.retry"))!.click());
+  await flush();
+  const c2RetryReq = requests[requests.length - 1]!;
+  await act(async () => {
+    c2RetryReq.resolve(dayJson({
+      day: "2026-12-01",
+      next: "2026-12-02",
+      messages: [{ n: 1, text: "09:00 Carol: c2-day1-ok" }],
+    }));
+  });
+  await flush();
+  expect(document.body.textContent).toContain("c2-day1-ok");
+
+  await act(async () => root.render(
+    <DayDialog chat="c2" chatName="Chat 2" day="2026-12-02" onClose={() => {}} />,
+  ));
+  await flush();
+  const c2Day2Req = requests[requests.length - 1]!;
+  expect(c2Day2Req.url).toContain("/kb/chats/c2/days/2026-12-02");
+  await act(async () => {
+    c2Day2Req.resolve(dayError(503, "c2-day2-prop-fail"));
+  });
+  await flush();
+  expect(findDialogButton(t("sidebar.retry"))).toBeTruthy();
+  expect(findDialogButton(t("sidebar.back"))).toBeUndefined();
 });
