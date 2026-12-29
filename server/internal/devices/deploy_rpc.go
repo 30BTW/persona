@@ -792,7 +792,8 @@ func outOfBandConvergedHealthy(info proto.NodeInfo, prior *nodeDeployRecord) boo
 		if !info.Instance.Valid() || !outOfBandSessionHostHandoverHealthy(info.Handover) {
 			return false
 		}
-		if info.RunnersBefore != nil || info.RunnersReattached != nil {
+		needRunnerEvidence := (prior != nil && prior.HotUpdate) || info.RunnersBefore != nil || info.RunnersReattached != nil
+		if needRunnerEvidence {
 			if info.RunnersBefore == nil || info.RunnersReattached == nil {
 				return false
 			}
@@ -814,6 +815,15 @@ func outOfBandConvergedHealthy(info proto.NodeInfo, prior *nodeDeployRecord) boo
 			return false
 		}
 		return true
+	}
+	if info.RunnersBefore != nil || info.RunnersReattached != nil {
+		if info.RunnersBefore == nil || info.RunnersReattached == nil {
+			return false
+		}
+		before, attached := *info.RunnersBefore, *info.RunnersReattached
+		if before < 0 || before != attached {
+			return false
+		}
 	}
 	return true
 }

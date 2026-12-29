@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"pgregory.net/rapid"
+
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/nodeupdate"
@@ -378,6 +380,14 @@ func TestSessionHostReconnectConvergesStaleOlderTargetFailedRecord(t *testing.T)
 					info.Capabilities = []string{nodeproto.Sessions, nodeproto.NodeUpdate, nodeproto.NodeInstance, nodeproto.NodeHotUpdate}
 					info.RunnersBefore = &zero
 					info.RunnersReattached = &zero
+				},
+			},
+			{
+				name: "session_host_replacement_omitting_runner_counters",
+				mutate: func(info *proto.NodeInfo) {
+					info.Capabilities = []string{nodeproto.Sessions, nodeproto.NodeUpdate, nodeproto.NodeInstance, nodeproto.SessionHost}
+					info.RunnersBefore = nil
+					info.RunnersReattached = nil
 				},
 			},
 		}
@@ -1430,6 +1440,559 @@ func TestAutoDeployBeginAlreadyRunningTargetConvergesIdempotently(t *testing.T) 
 		defer n.mu.Unlock()
 		if n.confirms != 0 {
 			t.Fatalf("confirms = %d, want 0", n.confirms)
+		}
+	})
+}
+
+func rapidDrawOptionalInt(t *rapid.T, label string) *int {
+	if !rapid.Bool().Draw(t, label+"_present") {
+		return nil
+	}
+	v := rapid.IntRange(-1, 5).Draw(t, label+"_val")
+	return &v
+}
+
+func rapidDrawHandover(t *rapid.T) *sessionhost.Report {
+	kind := rapid.IntRange(0, 7).Draw(t, "handover_kind")
+	validDigest := strings.Repeat("a", 64)
+	switch kind {
+	case 0:
+		return nil
+	case 1:
+		return &sessionhost.Report{
+			Generation:   uint64(rapid.IntRange(1, 5).Draw(t, "gen")),
+			Before:       2,
+			Reattached:   2,
+			DigestBefore: validDigest,
+			DigestAfter:  validDigest,
+			Outcome:      sessionhost.OutcomeCommitted,
+		}
+	case 2:
+		// Transaction-bound report belongs to an RPC deploy, never out-of-band.
+		return &sessionhost.Report{
+			Update:       "tx-rpc-1",
+			Generation:   2,
+			Before:       1,
+			Reattached:   1,
+			DigestBefore: validDigest,
+			DigestAfter:  validDigest,
+			Outcome:      sessionhost.OutcomeCommitted,
+		}
+	case 3:
+		// Committed report with generation 0.
+		return &sessionhost.Report{
+			Generation:   0,
+			Before:       1,
+			Reattached:   1,
+			DigestBefore: validDigest,
+			DigestAfter:  validDigest,
+			Outcome:      sessionhost.OutcomeCommitted,
+		}
+	case 4:
+		// Committed report missing valid digests.
+		return &sessionhost.Report{
+			Generation:   2,
+			Before:       1,
+			Reattached:   1,
+			DigestBefore: "",
+			DigestAfter:  "",
+			Outcome:      sessionhost.OutcomeCommitted,
+		}
+	case 5:
+		// Rollback failure.
+		return &sessionhost.Report{
+			Generation:  2,
+			Before:      1,
+			Reattached:  0,
+			Missing:     []sessionhost.ConvID{"c1"},
+			Outcome:     sessionhost.OutcomeRollbackFailed,
+			FailedStage: sessionhost.StageRollback,
+		}
+	case 6:
+		// Unexpected session count mismatch.
+		return &sessionhost.Report{
+			Generation:   2,
+			Before:       2,
+			Reattached:   1,
+			DigestBefore: validDigest,
+			DigestAfter:  validDigest,
+			Outcome:      sessionhost.OutcomeCommitted,
+		}
+	default:
+		// Rolled back outcome.
+		return &sessionhost.Report{
+			Generation: 2,
+			Before:     1,
+			Reattached: 1,
+			Outcome:    sessionhost.OutcomeRolledBack,
+		}
+	}
+}
+
+func rapidDrawCapabilities(t *rapid.T) []string {
+	caps := []string{nodeproto.Sessions, nodeproto.NodeUpdate}
+	if rapid.Bool().Draw(t, "cap_instance") {
+		caps = append(caps, nodeproto.NodeInstance)
+	}
+	if rapid.Bool().Draw(t, "cap_hot") {
+		caps = append(caps, nodeproto.NodeHotUpdate)
+	}
+	if rapid.Bool().Draw(t, "cap_session_host") {
+		caps = append(caps, nodeproto.SessionHost)
+	}
+	return caps
+}
+
+func TestConvergencePredicateInvariantsRapid(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		phase := rapid.SampledFrom([]string{
+			"", "waiting_idle", "transferring", "draining", "switching", "restarting", "confirming",
+		}).Draw(t, "phase")
+		txID := rapid.SampledFrom([]string{"", "tx-1"}).Draw(t, "tx_id")
+		beginSent := rapid.Bool().Draw(t, "begin_sent")
+		commitSent := rapid.Bool().Draw(t, "commit_sent")
+		resuming := rapid.Bool().Draw(t, "resuming")
+		auto := rapid.Bool().Draw(t, "auto")
+		online := rapid.Bool().Draw(t, "online")
+		hasPeer := rapid.Bool().Draw(t, "has_peer")
+		nodeUpdate := rapid.Bool().Draw(t, "node_update")
+
+		priorHot := rapid.Bool().Draw(t, "prior_hot")
+		priorSH := rapid.Bool().Draw(t, "prior_sh")
+		priorRunners := rapid.IntRange(0, 4).Draw(t, "prior_runners")
+
+		fromVer := rapid.SampledFrom([]string{"", "v0", "v1"}).Draw(t, "from_ver")
+		targetVer := rapid.SampledFrom([]string{"", "v1", "v2"}).Draw(t, "target_ver")
+		infoVer := rapid.SampledFrom([]string{"", "v0", "v1", "v2"}).Draw(t, "info_ver")
+
+		prevInst := proto.NodeInstanceID(rapid.SampledFrom([]string{"", "inst-a", "inst-b"}).Draw(t, "prev_inst"))
+		baseInst := proto.NodeInstanceID(rapid.SampledFrom([]string{"", "inst-a", "inst-b"}).Draw(t, "base_inst"))
+		infoInstID := proto.NodeInstanceID(rapid.SampledFrom([]string{"", "inst-a", "inst-b", "inst-c"}).Draw(t, "info_inst"))
+		var infoInst *proto.NodeInstance
+		if infoInstID != "" {
+			infoInst = &proto.NodeInstance{ID: infoInstID, PID: 100, StartedAt: time.Now().UTC()}
+		}
+
+		info := proto.NodeInfo{
+			Version:           infoVer,
+			NodeUpdate:        nodeUpdate,
+			Protocol:          nodeproto.Version,
+			Capabilities:      rapidDrawCapabilities(t),
+			Instance:          infoInst,
+			Handover:          rapidDrawHandover(t),
+			RunnersBefore:     rapidDrawOptionalInt(t, "runners_before"),
+			RunnersReattached: rapidDrawOptionalInt(t, "runners_reattached"),
+		}
+		record := nodeDeployRecord{
+			Target:           targetVer,
+			From:             fromVer,
+			Phase:            phase,
+			TransactionID:    txID,
+			Auto:             auto,
+			HotUpdate:        priorHot,
+			RunnersBefore:    priorRunners,
+			SessionHost:      priorSH,
+			PreviousInstance: prevInst,
+			baselineInstance: baseInst,
+			beginSent:        beginSent,
+			commitSent:       commitSent,
+		}
+		var peer *rpc.Peer
+		if hasPeer {
+			peer = &rpc.Peer{}
+		}
+
+		// Invariant 1: committed / post-commit install intent is always fail-closed.
+		committed := hasCommittedInstallIntent(record, resuming)
+		if (txID != "" || commitSent || phase == "draining" || phase == "restarting" || phase == "confirming") && !committed {
+			t.Fatalf("hasCommittedInstallIntent=false for committed state: %+v resuming=%v", record, resuming)
+		}
+		if phase == "switching" && (resuming || beginSent) && !committed {
+			t.Fatalf("hasCommittedInstallIntent=false for resumed/begun switching phase: %+v resuming=%v", record, resuming)
+		}
+		if phase == "switching" && !resuming && !beginSent && !commitSent && txID == "" && committed {
+			t.Fatalf("hasCommittedInstallIntent=true for fresh pre-begin legacy switching phase: %+v", record)
+		}
+
+		// Invariant 2: outOfBandConvergedHealthy enforces capability retention, valid instance,
+		// non-transaction handover health, and fail-closed HotUpdate runner evidence.
+		healthy := outOfBandConvergedHealthy(info, &record)
+		if healthy {
+			if priorSH && !nodeHas(info, nodeproto.SessionHost) {
+				t.Fatalf("allowed SessionHost capability downgrade: info=%+v record=%+v", info, record)
+			}
+			if priorHot && !nodeHas(info, nodeproto.NodeHotUpdate) && !nodeHas(info, nodeproto.SessionHost) {
+				t.Fatalf("allowed HotUpdate capability downgrade: info=%+v record=%+v", info, record)
+			}
+			if priorHot {
+				if info.RunnersBefore == nil || info.RunnersReattached == nil {
+					t.Fatalf("allowed missing runner counters for HotUpdate predecessor: info=%+v record=%+v", info, record)
+				}
+				if *info.RunnersBefore < 0 || *info.RunnersBefore != *info.RunnersReattached || *info.RunnersBefore < priorRunners {
+					t.Fatalf("allowed mismatched or dropped runners for HotUpdate predecessor: info=%+v record=%+v", info, record)
+				}
+			}
+			if nodeHas(info, nodeproto.SessionHost) {
+				if !info.Instance.Valid() {
+					t.Fatalf("allowed SessionHost convergence without valid instance: info=%+v", info)
+				}
+				if info.Handover != nil {
+					if info.Handover.Update != "" || info.Handover.Generation == 0 || legacySessionHostHandoverProblem(info.Handover) != nil {
+						t.Fatalf("allowed unhealthy or transaction-bound handover: handover=%+v", info.Handover)
+					}
+					if info.Handover.Outcome == sessionhost.OutcomeCommitted &&
+						(!validHandoverDigest(info.Handover.DigestBefore) || !validHandoverDigest(info.Handover.DigestAfter)) {
+						t.Fatalf("allowed committed handover with invalid digests: handover=%+v", info.Handover)
+					}
+				}
+			}
+			if (info.RunnersBefore != nil || info.RunnersReattached != nil) &&
+				(info.RunnersBefore == nil || info.RunnersReattached == nil || *info.RunnersBefore < 0 || *info.RunnersBefore != *info.RunnersReattached) {
+				t.Fatalf("allowed partial/mismatched runner counters: before=%v attached=%v", info.RunnersBefore, info.RunnersReattached)
+			}
+		}
+
+		// Invariant 3: canAutoConvergeWithoutInstall never permits manual Redeploy, offline/nil-peer
+		// NodeUpdate nodes, wrong version, committed intent, unreplaced baseline instance, or unhealthy state.
+		canConverge := canAutoConvergeWithoutInstall(online, peer, info, record, resuming)
+		if canConverge {
+			if !online || !auto || targetVer == "" || infoVer != targetVer || committed || !healthy {
+				t.Fatalf("canAutoConvergeWithoutInstall violated precondition: online=%v auto=%v target=%q infoVer=%q committed=%v healthy=%v",
+					online, auto, targetVer, infoVer, committed, healthy)
+			}
+			if nodeUpdate && peer == nil {
+				t.Fatalf("canAutoConvergeWithoutInstall allowed nil peer when NodeUpdate=true")
+			}
+			effBase := record.effectiveBaselineInstance()
+			if effBase != "" && (!info.Instance.Valid() || info.Instance.ID == effBase) {
+				if info.Instance.Valid() || nodeHas(info, nodeproto.NodeInstance) || nodeHas(info, nodeproto.SessionHost) || nodeHas(info, nodeproto.NodeHotUpdate) {
+					t.Fatalf("canAutoConvergeWithoutInstall allowed unreplaced baseline instance %q (got %+v)", effBase, info.Instance)
+				}
+			}
+			if fromVer == targetVer && !info.Instance.Valid() {
+				t.Fatalf("canAutoConvergeWithoutInstall allowed same-version convergence without valid instance")
+			}
+		}
+	})
+}
+
+func TestReconnectConvergenceTransitionsRapid(t *testing.T) {
+	origConfirmTimeout, origConfirmPoll := nodeUpdateConfirmTimeout, nodeUpdateConfirmPoll
+	nodeUpdateConfirmTimeout = 30 * time.Millisecond
+	nodeUpdateConfirmPoll = 5 * time.Millisecond
+	t.Cleanup(func() {
+		nodeUpdateConfirmTimeout, nodeUpdateConfirmPoll = origConfirmTimeout, origConfirmPoll
+	})
+
+	h, m, n, _ := linkedDeployFixture(t, kindLink)
+	store := newMemStore()
+	h.opts.Store = store
+	origHandler := n.peer.OnRequest
+
+	rapid.Check(t, func(rt *rapid.T) {
+		ctx := t.Context()
+
+		hubVer := "v2-current"
+		h.mu.Lock()
+		h.cfg.HubVersion = hubVer
+		// Keep AutoUpdateNodes=false so rapid exercises synchronous reconnect convergence
+		// paths (failed cleanup + pre-commit queued convergence) without queueing async
+		// fleet transfers against a non-existent release manifest.
+		h.cfg.AutoUpdateNodes = false
+		h.cfg.DevelopmentHold = rapid.Bool().Draw(rt, "dev_hold")
+		devHold := h.cfg.DevelopmentHold
+		h.mu.Unlock()
+
+		recState := rapid.SampledFrom([]string{"failed", "queued"}).Draw(rt, "rec_state")
+		recTarget := rapid.SampledFrom([]string{"v1-older", hubVer}).Draw(rt, "rec_target")
+		recPhase := ""
+		if recState == "queued" {
+			recPhase = rapid.SampledFrom([]string{"transferring", "waiting_idle", "draining", "switching", "restarting", "confirming"}).Draw(rt, "rec_phase")
+		}
+		recTxID := rapid.SampledFrom([]string{"", "tx-live"}).Draw(rt, "rec_tx")
+		recAuto := rapid.Bool().Draw(rt, "rec_auto")
+		recHot := rapid.Bool().Draw(rt, "rec_hot")
+		recSH := !recHot && rapid.Bool().Draw(rt, "rec_sh")
+		recRunners := rapid.IntRange(0, 3).Draw(rt, "rec_runners")
+
+		infoVer := rapid.SampledFrom([]string{"v1-older", hubVer}).Draw(rt, "info_ver")
+		n.mu.Lock()
+		n.target = infoVer
+		n.mu.Unlock()
+		sameInst := rapid.Bool().Draw(rt, "same_instance")
+		confirmErr := rapid.Bool().Draw(rt, "confirm_err")
+		peerSwitchedDuringConfirm := rapid.Bool().Draw(rt, "peer_switched_during_confirm")
+		concurrentDeploy := rapid.Bool().Draw(rt, "concurrent_deploy")
+
+		instID := proto.NodeInstanceID("inst-new")
+		if sameInst {
+			instID = "inst-prev"
+		}
+		caps := []string{nodeproto.Sessions, nodeproto.NodeUpdate, nodeproto.NodeInstance}
+		switch rapid.IntRange(0, 2).Draw(rt, "node_cap_mode") {
+		case 0:
+			caps = append(caps, nodeproto.SessionHost)
+		case 1:
+			caps = append(caps, nodeproto.NodeHotUpdate)
+		}
+		info := proto.NodeInfo{
+			OS:                "linux",
+			Arch:              "amd64",
+			Version:           infoVer,
+			NodeUpdate:        true,
+			Protocol:          nodeproto.Version,
+			Capabilities:      caps,
+			Instance:          &proto.NodeInstance{ID: instID, PID: 202, StartedAt: time.Now().UTC()},
+			Handover:          rapidDrawHandover(rt),
+			RunnersBefore:     rapidDrawOptionalInt(rt, "node_runners_before"),
+			RunnersReattached: rapidDrawOptionalInt(rt, "node_runners_reattached"),
+		}
+		initialRec := nodeDeployRecord{
+			Target:           recTarget,
+			From:             "v0-base",
+			State:            recState,
+			Phase:            recPhase,
+			TransactionID:    recTxID,
+			Error:            "prior error",
+			Auto:             recAuto,
+			HotUpdate:        recHot,
+			RunnersBefore:    recRunners,
+			SessionHost:      recSH,
+			PreviousInstance: "inst-prev",
+			At:               time.Now().UTC().Add(-time.Minute),
+		}
+		if recState == "queued" {
+			initialRec.Error = ""
+		}
+
+		// Reset machine & store state for each property trial.
+		m.mu.Lock()
+		m.deploying = false
+		m.deployRun = nil
+		m.deployErr = ""
+		m.deployFailedInstance = ""
+		m.deploySource = ""
+		m.deployVersion = ""
+		m.info = info
+		m.online = true
+		peer := m.peer
+		m.mu.Unlock()
+		if err := m.saveDeployRecord(ctx, initialRec); err != nil {
+			rt.Fatal(err)
+		}
+
+		n.peer.OnRequest = func(c context.Context, method string, params json.RawMessage) (any, error) {
+			if method == "node.update.confirm" {
+				if peerSwitchedDuringConfirm {
+					m.mu.Lock()
+					m.online = false
+					m.mu.Unlock()
+				}
+				if concurrentDeploy {
+					m.mu.Lock()
+					m.deploying = true
+					m.mu.Unlock()
+				}
+				if confirmErr {
+					return nil, errors.New("confirm refused")
+				}
+			}
+			return origHandler(c, method, params)
+		}
+
+		m.nodeUpdateConnected(ctx, peer, info)
+
+		// Drain any background confirmation worker spawned by post-commit resume paths
+		// before starting the next property trial on the shared fixture.
+		m.mu.Lock()
+		run := m.deployRun
+		m.mu.Unlock()
+		if run != nil {
+			_ = m.waitDeploy(ctx, run)
+		}
+
+		var saved nodeDeployRecord
+		found, err := store.Setting(ctx, m.deployRecordKey(), &saved)
+		if err != nil || !found {
+			rt.Fatalf("load saved record: found=%v err=%v", found, err)
+		}
+
+		// Transition invariants when saved moved to "succeeded":
+		if saved.State == "succeeded" {
+			if sameInst {
+				rt.Fatalf("converged to succeeded on unreplaced previous instance: initial=%+v info=%+v saved=%+v", initialRec, info, saved)
+			}
+			if confirmErr {
+				rt.Fatalf("converged to succeeded despite confirm refusal: initial=%+v info=%+v saved=%+v", initialRec, info, saved)
+			}
+			if peerSwitchedDuringConfirm || concurrentDeploy {
+				rt.Fatalf("converged to succeeded despite peer disconnect or concurrent deploy: peerSwitched=%v concurrent=%v saved=%+v",
+					peerSwitchedDuringConfirm, concurrentDeploy, saved)
+			}
+			if recTarget != infoVer && (infoVer != hubVer || devHold) {
+				rt.Fatalf("superseded convergence violated authoritative target or dev hold: infoVer=%q devHold=%v initial=%+v",
+					infoVer, devHold, initialRec)
+			}
+			if recState == "queued" {
+				if recPhase == "draining" || recPhase == "restarting" || recPhase == "confirming" || recPhase == "switching" {
+					// Post-commit resume is only valid when replacementProcessReady passed on recTarget.
+					if !replacementProcessReady(info, &initialRec, nil, peer, "") {
+						rt.Fatalf("post-commit queued record converged without replacementProcessReady: initial=%+v info=%+v saved=%+v", initialRec, info, saved)
+					}
+				} else if !recAuto || recTxID != "" {
+					rt.Fatalf("pre-commit queued convergence fired for non-auto or tx-bound record: initial=%+v saved=%+v", initialRec, saved)
+				}
+			}
+			if recTarget != infoVer || (recState == "queued" && recPhase != "draining" && !isPostCommitPhase(recPhase)) {
+				if !outOfBandConvergedHealthy(info, &initialRec) {
+					rt.Fatalf("out-of-band convergence succeeded despite unhealthy info: initial=%+v info=%+v", initialRec, info)
+				}
+			}
+			if recHot {
+				if info.RunnersBefore == nil || info.RunnersReattached == nil ||
+					*info.RunnersBefore < 0 || *info.RunnersBefore != *info.RunnersReattached ||
+					*info.RunnersBefore < recRunners {
+					rt.Fatalf("HotUpdate predecessor converged without valid non-dropping runner evidence: initial=%+v info=%+v", initialRec, info)
+				}
+			}
+		}
+	})
+}
+
+func TestAutoConvergeAlreadyRunningTargetRapid(t *testing.T) {
+	h, m, n, _ := linkedDeployFixture(t, kindLink)
+	store := newMemStore()
+	h.opts.Store = store
+
+	rapid.Check(t, func(rt *rapid.T) {
+		ctx := t.Context()
+
+		targetVer := "v2-target"
+		h.mu.Lock()
+		h.cfg.HubVersion = targetVer
+		h.cfg.DevelopmentHold = rapid.Bool().Draw(rt, "dev_hold")
+		devHold := h.cfg.DevelopmentHold
+		h.mu.Unlock()
+
+		auto := rapid.Bool().Draw(rt, "auto")
+		resuming := rapid.Bool().Draw(rt, "resuming")
+		phase := rapid.SampledFrom([]string{"transferring", "waiting_idle", "switching", "draining", "restarting", "confirming"}).Draw(rt, "phase")
+		txID := rapid.SampledFrom([]string{"", "tx-live"}).Draw(rt, "tx_id")
+		beginSent := rapid.Bool().Draw(rt, "begin_sent")
+		commitSent := rapid.Bool().Draw(rt, "commit_sent")
+		priorHot := rapid.Bool().Draw(rt, "prior_hot")
+		priorSH := !priorHot && rapid.Bool().Draw(rt, "prior_sh")
+		priorRunners := rapid.IntRange(0, 3).Draw(rt, "prior_runners")
+
+		refreshedVer := rapid.SampledFrom([]string{"v1-old", targetVer}).Draw(rt, "refreshed_ver")
+		sameBaseline := rapid.Bool().Draw(rt, "same_baseline")
+		peerSwitchesBeforeConfirm := rapid.Bool().Draw(rt, "peer_switches_before_confirm")
+		confirmFails := rapid.Bool().Draw(rt, "confirm_fails")
+
+		instID := proto.NodeInstanceID("inst-new")
+		if sameBaseline {
+			instID = "inst-baseline"
+		}
+		caps := []string{nodeproto.Sessions, nodeproto.NodeUpdate, nodeproto.NodeInstance}
+		switch rapid.IntRange(0, 2).Draw(rt, "node_cap_mode") {
+		case 0:
+			caps = append(caps, nodeproto.SessionHost)
+		case 1:
+			caps = append(caps, nodeproto.NodeHotUpdate)
+		}
+		refreshedInfo := proto.NodeInfo{
+			OS:                "linux",
+			Arch:              "amd64",
+			Version:           refreshedVer,
+			NodeUpdate:        true,
+			Protocol:          nodeproto.Version,
+			Capabilities:      caps,
+			Instance:          &proto.NodeInstance{ID: instID, PID: 303, StartedAt: time.Now().UTC()},
+			Handover:          rapidDrawHandover(rt),
+			RunnersBefore:     rapidDrawOptionalInt(rt, "refreshed_runners_before"),
+			RunnersReattached: rapidDrawOptionalInt(rt, "refreshed_runners_reattached"),
+		}
+
+		m.mu.Lock()
+		m.online = true
+		m.info = proto.NodeInfo{
+			OS:           "linux",
+			Arch:         "amd64",
+			Version:      "v1-old",
+			NodeUpdate:   true,
+			Protocol:     nodeproto.Version,
+			Capabilities: caps,
+			Instance:     &proto.NodeInstance{ID: "inst-baseline", PID: 101, StartedAt: time.Now().UTC()},
+		}
+		peer := m.peer
+		m.mu.Unlock()
+
+		n.peer.OnRequest = func(c context.Context, method string, params json.RawMessage) (any, error) {
+			switch method {
+			case "node.info":
+				if peerSwitchesBeforeConfirm {
+					m.mu.Lock()
+					m.online = false
+					m.mu.Unlock()
+				}
+				return refreshedInfo, nil
+			case "node.update.confirm":
+				if confirmFails {
+					return nil, errors.New("confirm refused: handover incomplete")
+				}
+				return map[string]any{"ok": true}, nil
+			default:
+				return nil, errors.New("unexpected method " + method)
+			}
+		}
+
+		rec := nodeDeployRecord{
+			Target:           targetVer,
+			From:             "v1-old",
+			State:            "queued",
+			Phase:            phase,
+			TransactionID:    txID,
+			Auto:             auto,
+			HotUpdate:        priorHot,
+			RunnersBefore:    priorRunners,
+			SessionHost:      priorSH,
+			PreviousInstance: "inst-baseline",
+			baselineInstance: "inst-baseline",
+			beginSent:        beginSent,
+			commitSent:       commitSent,
+			At:               time.Now().UTC(),
+		}
+
+		err := m.convergeAlreadyRunningTarget(ctx, &rec, &alreadyRunsTargetError{
+			peer:  peer,
+			cause: errors.New(nodeupdate.AlreadyRunsTargetMessage),
+		}, resuming)
+
+		if err == nil {
+			if !auto || hasCommittedInstallIntent(rec, resuming) {
+				rt.Fatalf("convergeAlreadyRunningTarget succeeded for manual or committed intent: rec=%+v resuming=%v", rec, resuming)
+			}
+			if devHold || refreshedVer != targetVer || sameBaseline || peerSwitchesBeforeConfirm || confirmFails {
+				rt.Fatalf("convergeAlreadyRunningTarget violated fail-closed guard: devHold=%v refreshedVer=%q sameBaseline=%v peerSwitched=%v confirmFails=%v",
+					devHold, refreshedVer, sameBaseline, peerSwitchesBeforeConfirm, confirmFails)
+			}
+			if !outOfBandConvergedHealthy(refreshedInfo, &rec) {
+				rt.Fatalf("convergeAlreadyRunningTarget succeeded despite unhealthy info: info=%+v rec=%+v", refreshedInfo, rec)
+			}
+			if priorHot && (refreshedInfo.RunnersBefore == nil || refreshedInfo.RunnersReattached == nil ||
+				*refreshedInfo.RunnersBefore < 0 || *refreshedInfo.RunnersBefore != *refreshedInfo.RunnersReattached ||
+				*refreshedInfo.RunnersBefore < priorRunners) {
+				rt.Fatalf("convergeAlreadyRunningTarget succeeded without HotUpdate runner evidence: info=%+v rec=%+v", refreshedInfo, rec)
+			}
+			if !rec.convergedNoOp {
+				rt.Fatalf("convergeAlreadyRunningTarget succeeded without marking convergedNoOp")
+			}
+		} else if confirmFails && auto && !hasCommittedInstallIntent(rec, resuming) &&
+			!devHold && refreshedVer == targetVer && !sameBaseline && !peerSwitchesBeforeConfirm &&
+			outOfBandConvergedHealthy(refreshedInfo, &rec) {
+			if !strings.Contains(err.Error(), "confirm refused: handover incomplete") {
+				rt.Fatalf("confirm refusal error was swallowed: got %v", err)
+			}
 		}
 	})
 }
