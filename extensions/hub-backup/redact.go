@@ -228,48 +228,64 @@ var (
 	reIPv4 = regexp.MustCompile(`\b(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(?:\.(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){3}(?::[0-9]{1,5})?\b`)
 	// rePortPhrase matches "port 22" style phrases so SSH/DB ports are never echoed.
 	rePortPhrase = regexp.MustCompile(`(?i)\bport\s+[0-9]{1,5}\b`)
-	// reMarkerPort drops a port that trails an already-redacted marker so repeated redaction stays idempotent.
-	reMarkerPort = regexp.MustCompile(`(\[REDACTED[^\]]*\]):[0-9]{1,5}\b`)
+	// reMarkerPort drops a valid port that trails an already-redacted marker so repeated
+	// redaction stays idempotent while out-of-range numeric suffixes stay preserved.
+	reMarkerPort = regexp.MustCompile(`(\[REDACTED[^\]]*\]):([0-9]{1,5})\b`)
 	// reUnixPath matches absolute and home-relative Unix paths (including path segments with
 	// spaces) after a boundary so URL host/path pairs without a scheme are not partially preserved.
 	reUnixPath = regexp.MustCompile(`(^|[\s"'=(,:;\[\]{}])((?:~[A-Za-z0-9._-]*)?/` + pathFirst + pathRest + `*)`)
 )
 
-func isIPv6Delimiter(b byte) bool {
-	switch b {
-	case ' ', '\t', '\r', '\n', '\v', '\f',
-		'[', ']', '(', ')', '<', '>', ',', '"', '\'', ';', '=', '{', '}', '|', '\\', '/', '@', '#':
-		return true
-	}
-	return false
+func redactMarkerPort(s string) string {
+	return reMarkerPort.ReplaceAllStringFunc(s, func(m string) string {
+		sub := reMarkerPort.FindStringSubmatch(m)
+		if len(sub) < 3 {
+			return m
+		}
+		port, err := strconv.Atoi(sub[2])
+		if err != nil || port < 1 || port > 65535 {
+			return m
+		}
+		return sub[1]
+	})
 }
 
-func parseIPv6Candidate(cand string) bool {
-	if cand == "" {
+func isIPv6Delimiter(b byte) bool {
+	if (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') {
 		return false
+	}
+	switch b {
+	case '.', ':', '_', '%', '-':
+		return false
+	}
+	return true
+}
+
+func redactIPv6Candidate(cand string) (string, bool) {
+	if cand == "" {
+		return "", false
 	}
 	if addr, err := netip.ParseAddr(cand); err == nil && addr.Is6() {
-		return true
+		return "[REDACTED_HOST]", true
 	}
 	idx := strings.LastIndexByte(cand, ':')
-	if idx <= 0 || idx == len(cand)-1 {
-		return false
+	if idx <= 0 || cand[idx-1] == ':' || idx == len(cand)-1 {
+		return "", false
 	}
 	portStr := cand[idx+1:]
-	if len(portStr) > 5 {
-		return false
-	}
 	for i := 0; i < len(portStr); i++ {
 		if portStr[i] < '0' || portStr[i] > '9' {
-			return false
+			return "", false
 		}
 	}
-	port, err := strconv.Atoi(portStr)
-	if err != nil || port < 1 || port > 65535 {
-		return false
-	}
 	addr, err := netip.ParseAddr(cand[:idx])
-	return err == nil && addr.Is6()
+	if err != nil || !addr.Is6() {
+		return "", false
+	}
+	if port, err := strconv.Atoi(portStr); err == nil && port >= 1 && port <= 65535 {
+		return "[REDACTED_HOST]", true
+	}
+	return "[REDACTED_HOST]" + cand[idx:], true
 }
 
 func redactIPv6Token(tok string) (string, bool) {
@@ -288,8 +304,8 @@ func redactIPv6Token(tok string) (string, bool) {
 	}
 	work := tok[:end]
 	suffix := tok[end:]
-	if parseIPv6Candidate(work) {
-		return "[REDACTED_HOST]" + suffix, true
+	if rep, ok := redactIPv6Candidate(work); ok {
+		return rep + suffix, true
 	}
 	for i := 0; i < len(work); i++ {
 		if work[i] != ':' {
@@ -301,8 +317,8 @@ func redactIPv6Token(tok string) (string, bool) {
 		if i == 0 || i+1 >= len(work) {
 			continue
 		}
-		if parseIPv6Candidate(work[i+1:]) {
-			return work[:i+1] + "[REDACTED_HOST]" + suffix, true
+		if rep, ok := redactIPv6Candidate(work[i+1:]); ok {
+			return work[:i+1] + rep + suffix, true
 		}
 	}
 	return "", false
@@ -548,7 +564,7 @@ func RedactToolText(s string) string {
 	out = reHostPort.ReplaceAllString(out, "[REDACTED_HOST]")
 	out = reIPv4.ReplaceAllString(out, "[REDACTED_HOST]")
 	out = rePortPhrase.ReplaceAllString(out, "[REDACTED_PORT]")
-	out = reMarkerPort.ReplaceAllString(out, "$1")
+	out = redactMarkerPort(out)
 	out = reUnixPath.ReplaceAllString(out, "${1}[REDACTED_PATH]")
 	return out
 }

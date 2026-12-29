@@ -1097,3 +1097,98 @@ func TestRedactToolTextIPv6PunctuationBracketAndPrefixEdges(t *testing.T) {
 		}
 	}
 }
+
+func TestRedactToolTextIPv6DelimiterWhitelistAndPortOverflow(t *testing.T) {
+	cases := []struct {
+		name     string
+		input    string
+		want     string
+		leaks    []string
+		preserve []string
+	}{
+		{
+			name:     "backtick_wrapped_ipv6",
+			input:    "`2001:db8::1`",
+			want:     "`[REDACTED_HOST]`",
+			leaks:    []string{"2001", "db8", "::1"},
+			preserve: []string{"`[REDACTED_HOST]`"},
+		},
+		{
+			name:     "markdown_star_wrapped_ipv6",
+			input:    `**2001:db8::1**`,
+			want:     `**[REDACTED_HOST]**`,
+			leaks:    []string{"2001", "db8", "::1"},
+			preserve: []string{`**[REDACTED_HOST]**`},
+		},
+		{
+			name:     "tilde_wrapped_ipv6",
+			input:    `~fe80::1~`,
+			want:     `~[REDACTED_HOST]~`,
+			leaks:    []string{"fe80", "::1"},
+			preserve: []string{`~[REDACTED_HOST]~`},
+		},
+		{
+			name:     "backtick_wrapped_ipv6_with_period",
+			input:    "`2001:db8::1.`",
+			want:     "`[REDACTED_HOST].`",
+			leaks:    []string{"2001", "db8", "::1"},
+			preserve: []string{"`[REDACTED_HOST].`"},
+		},
+		{
+			name:     "full_ipv6_port_overflow_70000",
+			input:    `2001:db8:0:0:0:0:0:1:70000`,
+			want:     `[REDACTED_HOST]:70000`,
+			leaks:    []string{"2001", "db8", "0:0:0:0"},
+			preserve: []string{`[REDACTED_HOST]:70000`},
+		},
+		{
+			name:     "compressed_ipv6_port_zero",
+			input:    `2001:db8::1:0`,
+			want:     `[REDACTED_HOST]`,
+			leaks:    []string{"2001", "db8", "::1"},
+			preserve: []string{`[REDACTED_HOST]`},
+		},
+		{
+			name:     "compressed_ipv6_port_overflow_99999",
+			input:    `2001:db8::1:99999`,
+			want:     `[REDACTED_HOST]:99999`,
+			leaks:    []string{"2001", "db8", "::1"},
+			preserve: []string{`[REDACTED_HOST]:99999`},
+		},
+		{
+			name:     "compressed_ipv6_port_overflow_123456",
+			input:    `2001:db8::1:123456`,
+			want:     `[REDACTED_HOST]:123456`,
+			leaks:    []string{"2001", "db8", "::1"},
+			preserve: []string{`[REDACTED_HOST]:123456`},
+		},
+		{
+			name:     "label_prefix_with_port_overflow",
+			input:    `error:host:2001:db8::1:70000`,
+			want:     `error:host:[REDACTED_HOST]:70000`,
+			leaks:    []string{"2001", "db8", "::1"},
+			preserve: []string{`error:host:[REDACTED_HOST]:70000`},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := RedactToolText(tc.input)
+			if got != tc.want {
+				t.Fatalf("RedactToolText(%q) = %q, want %q", tc.input, got, tc.want)
+			}
+			for _, leak := range tc.leaks {
+				if strings.Contains(got, leak) {
+					t.Errorf("RedactToolText leaked %q in %q", leak, got)
+				}
+			}
+			for _, keep := range tc.preserve {
+				if !strings.Contains(got, keep) {
+					t.Errorf("RedactToolText dropped %q in %q", keep, got)
+				}
+			}
+			if again := RedactToolText(got); again != got {
+				t.Fatalf("RedactToolText is not idempotent: once=%q twice=%q", got, again)
+			}
+		})
+	}
+}
