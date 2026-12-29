@@ -58,7 +58,7 @@ fn launched_id(text: &str) -> Option<&str> {
     for prefix in [
         "running in background with ID",
         "Monitor started (task",
-        "moved to the background (ID)",
+        "moved to the background (ID",
         "agentId:",
     ] {
         let mut rest = text.split(prefix);
@@ -224,5 +224,103 @@ mod tests {
         ] {
             assert_eq!(started_at(&item(input)).as_deref(), Some(expected));
         }
+    }
+
+    #[test]
+    fn launched_id_matches_background_timeout_and_existing_prefixes() {
+        let timed_out = "Command timed out after 10000ms and moved to the background (ID: b7k2m9).";
+        let no_colon = "Command moved to the background (ID b7k2m9).";
+        let running = "Command running in background with ID: bk2.";
+        let monitor = "Monitor started (task mon_1, timeout 1000ms).";
+        let agent = "Async agent launched successfully.\nagentId: agent-42";
+        let closed_paren = "Command moved to the background (ID) trailing";
+        let no_agent_colon = "Async agent launched successfully, see the agentId below.";
+
+        assert_eq!(launched_id(timed_out), Some("b7k2m9"));
+        assert_eq!(launched_id(no_colon), Some("b7k2m9"));
+        assert_eq!(launched_id(running), Some("bk2"));
+        assert_eq!(launched_id(monitor), Some("mon_1"));
+        assert_eq!(launched_id(agent), Some("agent-42"));
+        assert_eq!(launched_id(closed_paren), None);
+        assert_eq!(launched_id(no_agent_colon), None);
+    }
+
+    #[test]
+    fn background_timeout_receipt_associates_call_and_notice() {
+        let receipt_text = "Command timed out after 10000ms and moved to the background (ID: b7k2m9).";
+        let tool_use = Item {
+            id: "1#0".into(),
+            ts: Some("2026-01-01T00:01:00Z".into()),
+            kind: "tool_use".into(),
+            text: None,
+            tool_use_id: Some("call_bg".into()),
+            tool_name: Some("Bash".into()),
+            tool_input: Some(serde_json::json!({"description": "Run build"})),
+            task: None,
+        };
+        let tool_result = Item {
+            id: "2#0".into(),
+            ts: Some("2026-01-01T00:01:10Z".into()),
+            kind: "tool_result".into(),
+            text: Some(receipt_text.into()),
+            tool_use_id: Some("call_bg".into()),
+            tool_name: None,
+            tool_input: None,
+            task: None,
+        };
+        let notice = Item {
+            id: "3#0".into(),
+            ts: Some("2026-01-01T00:01:20Z".into()),
+            kind: "notice".into(),
+            text: Some("completed".into()),
+            tool_use_id: None,
+            tool_name: None,
+            tool_input: None,
+            task: Some(Task {
+                kind: "bash".into(),
+                status: Some("completed".into()),
+                task_id: Some("b7k2m9".into()),
+                tool_use_id: None,
+                detail: None,
+            }),
+        };
+
+        assert!(receipt(&tool_result));
+
+        let mut agent_running = tool_result.clone();
+        agent_running.task = Some(Task {
+            kind: "agent".into(),
+            status: Some("running".into()),
+            task_id: None,
+            tool_use_id: None,
+            detail: None,
+        });
+        assert!(receipt(&agent_running));
+
+        let mut agent_done = tool_result.clone();
+        agent_done.task = Some(Task {
+            kind: "agent".into(),
+            status: Some("completed".into()),
+            task_id: None,
+            tool_use_id: None,
+            detail: None,
+        });
+        assert!(!receipt(&agent_done));
+
+        let index = project(&Input {
+            items: vec![tool_use, tool_result, notice],
+        });
+        let call = "call_bg".to_owned();
+        let expected_started = BTreeSet::from([call.clone()]);
+        let expected_calls = BTreeMap::from([("3#0".to_owned(), call.clone())]);
+        let expected_descriptions = BTreeMap::from([(call.clone(), "Run build".to_owned())]);
+        let expected_started_at = BTreeMap::from([(call.clone(), "2026-01-01T00:01:00Z".to_owned())]);
+        let expected_statuses = BTreeMap::from([(call, vec![Some("completed".to_owned())])]);
+
+        assert_eq!(index.started, expected_started);
+        assert_eq!(index.calls, expected_calls);
+        assert_eq!(index.descriptions, expected_descriptions);
+        assert_eq!(index.started_at, expected_started_at);
+        assert_eq!(index.statuses, expected_statuses);
     }
 }
