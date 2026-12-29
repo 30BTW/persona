@@ -17,6 +17,7 @@ import (
 // A task notice is tied to its task when the assistant's report names one open task by that title. A reply's language
 // (text_lang) comes from the node with the item and passes through unchanged.
 func Project(items []proto.Item, lang i18n.Lang, taskByTitle func(string) string) []proto.Item {
+	items = proto.WithoutMemoryInjections(items)
 	if slices.ContainsFunc(items, transcript.IsRefusedNotice) {
 		items = slices.Clone(items) // the machine's own page stays as it was read
 	}

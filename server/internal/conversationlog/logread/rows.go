@@ -34,6 +34,7 @@ func scanStored(row pgx.Row) (storedItem, error) {
 func (s storedItem) decode() (logwire.Item, error) {
 	row := logwire.Item{Complete: s.Complete, SourceBytes: s.SourceBytes}
 	err := json.Unmarshal(s.Payload, &row.Item)
+	row.Item.MemoryInjections = nil
 	return row, err
 }
 

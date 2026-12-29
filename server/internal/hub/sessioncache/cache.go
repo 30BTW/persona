@@ -162,7 +162,7 @@ func (p *Page) UnmarshalJSON(raw []byte) error {
 		return err
 	}
 	*p = Page{
-		items: w.Items, tailBranches: w.TailBranches, hasMore: w.HasMore, moreAfter: w.MoreAfter,
+		items: proto.WithoutMemoryInjections(w.Items), tailBranches: w.TailBranches, hasMore: w.HasMore, moreAfter: w.MoreAfter,
 		more: w.More, strictRead: w.StrictRead, partial: w.Partial, fallback: w.Fallback, stale: w.Stale, nextBeforeSeq: w.NextBeforeSeq,
 		committedToSeq:  w.CommittedToSeq,
 		timelineEntries: w.TimelineEntries,
@@ -971,7 +971,7 @@ func (c *Cache) commit(key Key, session Session, q Query, p Page, ticket *Ticket
 	if c == nil || session.assistant || session.deleted || !q.cacheable() || p.strictRead || p.partial || p.fallback || p.stale || p.span.history == "" {
 		return false
 	}
-	items := cloneItems(p.items)
+	items := proto.WithoutMemoryInjections(cloneItems(p.items))
 	if p.span.toSeq == nil && len(items) == 0 {
 		return false
 	}
@@ -1338,7 +1338,7 @@ func (c *Cache) ApplyPushFrame(key Key, session Session, span Span, moreAfter, b
 	if c == nil || session.assistant || session.deleted || span.history == "" {
 		return
 	}
-	raw := sliceItems(items)
+	raw := proto.WithoutMemoryInjections(sliceItems(items))
 	to := intOf(span.toSeq)
 	if span.toSeq == nil {
 		if len(raw) == 0 {

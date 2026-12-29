@@ -29,6 +29,7 @@ func projectTurnOrigin(seg logwire.Segment, origin *proto.TurnOrigin, c *db.Logi
 		if agyHandoff && projected.Kind == proto.KindText && projected.Role == "user" {
 			projected.Text = compat.CleanAgyHandoffUserText(projected.Text)
 		}
+		projected.MemoryInjections = nil
 		return projected, true, nil
 	}
 	out := &proto.TurnOrigin{Complete: true}

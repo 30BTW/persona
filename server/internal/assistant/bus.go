@@ -1212,6 +1212,9 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 	}
 	if d := b.opts.Devices; d != nil {
 		var commitEffort func()
+		projectTurnMemory := func(c context.Context, callMethod string, req, raw json.RawMessage) json.RawMessage {
+			return memoryapp.ProjectSessionReadTurnMemory(c, s.store(), func(cc context.Context) bool { return settings.BoolOn(s.settings(cc).MemoryTurnDisplay) }, s.logicalSessionRoot, callMethod, req, raw)
+		}
 		if method == devicewire.MethodCall || method == devicewire.MethodReadCall || method == devicewire.MethodRetireCall {
 			var p devicewire.NodeCall
 			if err := json.Unmarshal(params, &p); err != nil {
@@ -1292,35 +1295,28 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 					}
 				}
 			}
-			if out, handled, err := s.logicalCall(withLogicalTransport(pre, method, p), machine, p.Method, p.Params); handled {
+			finishRead := func(out json.RawMessage, err error, wrap func(context.Context, error) error) (json.RawMessage, error) {
 				if err != nil && p.Method == assistantwire.DeviceSessionItem {
 					if archived, ok := s.logicalHistory().ArchivedItem(pre, machine, p.Params, err); ok {
-						return archived, nil
+						return projectTurnMemory(pre, p.Method, p.Params, archived), nil
 					}
 				}
-				if err == nil && highlightOn {
-					out = s.viewsComp().OverlayTimelineHighlights(pre, machine, highlightReq.SessionID, out)
+				if err == nil {
+					if highlightOn {
+						out = s.viewsComp().OverlayTimelineHighlights(pre, machine, highlightReq.SessionID, out)
+					}
+					if p.Method == DeviceSessionItems {
+						out = s.logicalHistory().OverlayBranches(pre, machine, p.Params, out)
+					}
+					out = projectTurnMemory(pre, p.Method, p.Params, out)
 				}
-				if err == nil && p.Method == DeviceSessionItems {
-					out = s.logicalHistory().OverlayBranches(pre, machine, p.Params, out)
-					out = memoryapp.OverlayTurnMemoryInjections(pre, s.store(), settings.BoolOn(s.settings(pre).MemoryTurnDisplay), s.logicalSessionRoot(pre, memoryapp.SessionItemsID(p.Params)), p.Params, out)
-				}
-				return out, managerhost.DispatchError(pre, err)
+				return out, wrap(pre, err)
+			}
+			if out, handled, err := s.logicalCall(withLogicalTransport(pre, method, p), machine, p.Method, p.Params); handled {
+				return finishRead(out, err, managerhost.DispatchError)
 			}
 			if out, handled, err := s.historyCall(pre, machine, p.Method, p.Params); handled {
-				if err != nil && p.Method == assistantwire.DeviceSessionItem {
-					if archived, ok := s.logicalHistory().ArchivedItem(pre, machine, p.Params, err); ok {
-						return archived, nil
-					}
-				}
-				if err == nil && highlightOn {
-					out = s.viewsComp().OverlayTimelineHighlights(pre, machine, highlightReq.SessionID, out)
-				}
-				if err == nil && p.Method == DeviceSessionItems {
-					out = s.logicalHistory().OverlayBranches(pre, machine, p.Params, out)
-					out = memoryapp.OverlayTurnMemoryInjections(pre, s.store(), settings.BoolOn(s.settings(pre).MemoryTurnDisplay), s.logicalSessionRoot(pre, memoryapp.SessionItemsID(p.Params)), p.Params, out)
-				}
-				return out, entryDeadline(pre, err)
+				return finishRead(out, err, entryDeadline)
 			}
 		}
 		if out, ok, err := d.Request(ctx, method, params); ok { // devices.* (devices.go)
@@ -1337,7 +1333,7 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 				var p devicewire.NodeCall
 				if json.Unmarshal(params, &p) == nil && p.Method == assistantwire.DeviceSessionItem {
 					if archived, found := s.logicalHistory().ArchivedItem(ctx, d.Canonical(p.MachineID), p.Params, err); found {
-						return archived, nil
+						return projectTurnMemory(ctx, p.Method, p.Params, archived), nil
 					}
 				}
 			}
@@ -1352,13 +1348,15 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 			}
 			if err == nil && (method == devicewire.MethodCall || method == devicewire.MethodReadCall) {
 				var p devicewire.NodeCall
-				if json.Unmarshal(params, &p) == nil && p.Method == DeviceSessionItems {
+				if json.Unmarshal(params, &p) == nil {
 					if raw, ok := out.(json.RawMessage); ok {
-						if hp, ok := views.ParseHighlightRequest(p.Params); ok {
-							raw = s.viewsComp().OverlayTimelineHighlights(ctx, d.Canonical(p.MachineID), hp.SessionID, raw)
+						if p.Method == DeviceSessionItems {
+							if hp, ok := views.ParseHighlightRequest(p.Params); ok {
+								raw = s.viewsComp().OverlayTimelineHighlights(ctx, d.Canonical(p.MachineID), hp.SessionID, raw)
+							}
+							raw = s.logicalHistory().OverlayBranches(ctx, d.Canonical(p.MachineID), p.Params, raw)
 						}
-						raw = s.logicalHistory().OverlayBranches(ctx, d.Canonical(p.MachineID), p.Params, raw)
-						out = memoryapp.OverlayTurnMemoryInjections(ctx, s.store(), settings.BoolOn(s.settings(ctx).MemoryTurnDisplay), s.logicalSessionRoot(ctx, memoryapp.SessionItemsID(p.Params)), p.Params, raw)
+						out = projectTurnMemory(ctx, p.Method, p.Params, raw)
 					}
 				}
 				out = s.logicalHistory().PlainRewindPreview(ctx, d.Canonical(p.MachineID), p, out)

@@ -19,6 +19,11 @@ import (
 // Physical notifications remain synchronization hints. Only an authoritative pull
 // may change a source generation; a delayed notification cannot roll it back.
 func (s *Component) NodeEvent(machine, event string, raw json.RawMessage) bool {
+	if event == "session.items" {
+		if stripped, changed := proto.StripSessionItemsPayloadMemoryInjectionsJSON(raw); changed {
+			raw = stripped
+		}
+	}
 	if event == "session.echo" {
 		var receipt struct {
 			ClientMsgID string `json:"client_msg_id"`

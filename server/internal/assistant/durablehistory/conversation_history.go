@@ -222,6 +222,8 @@ func (c *Component) historyAfter(ctx context.Context, machine, sid string, after
 	err := c.Source(read, machine, assistantwire.DeviceSessionItems, map[string]any{
 		"session_id": sid, "after_seq": after, "limit": 500, "lazy_images": true,
 	}, &page)
+	page.Items = proto.WithoutMemoryInjections(page.Items)
+	page.TurnOrigin = page.TurnOrigin.WithoutMemoryInjections()
 	return page, err
 }
 
@@ -422,7 +424,9 @@ func (s *Component) Answer(ctx context.Context, machine, method string, raw json
 		if err != nil || row == nil || !row.Complete || isIncompleteExternalToolRow(row.Item) {
 			return nil, false, nil
 		}
-		var result any = row.Item
+		item := row.Item
+		item.MemoryInjections = nil
+		var result any = item
 		if method == "session.image" {
 			if row.Item.Image == nil || row.Item.Image.Data == "" {
 				return nil, false, nil
@@ -593,7 +597,8 @@ func FinalizePage(page Page, p Params) Page {
 	if p.LazyImages && page.TurnOrigin != nil {
 		page.TurnOrigin = withoutTurnOriginImageData(page.TurnOrigin)
 	}
-	page.Items = finalizeItems(page.Items, p, tailTruncated)
+	page.TurnOrigin = page.TurnOrigin.WithoutMemoryInjections()
+	page.Items = proto.WithoutMemoryInjections(finalizeItems(page.Items, p, tailTruncated))
 	return page
 }
 
@@ -689,8 +694,8 @@ func (c *Component) SharedRead(ctx context.Context, machine string, params map[s
 		err = c.Source(readCtx, machine, assistantwire.DeviceSessionItems, params, &read)
 		return read, err
 	}, func(shared Page) Page {
-		shared.Items = slices.Clone(shared.Items) // folded and stripped per request afterwards
-		shared.TurnOrigin = shared.TurnOrigin.Clone()
+		shared.Items = proto.WithoutMemoryInjections(slices.Clone(shared.Items)) // folded and stripped per request afterwards
+		shared.TurnOrigin = shared.TurnOrigin.Clone().WithoutMemoryInjections()
 		return shared
 	})
 }
@@ -797,6 +802,7 @@ func isIncompleteExternalToolRow(it proto.Item) bool {
 
 func historyItem(row logwire.Item, h *db.ConversationHistory) proto.Item {
 	it := row.Item
+	it.MemoryInjections = nil
 	if row.Complete && isIncompleteExternalToolRow(it) {
 		it.FullSize = max(it.FullSize, len(it.Text))
 		row.Complete = false
@@ -1426,6 +1432,7 @@ func (c *Component) Remember(ctx context.Context, st PageStore, machine, sid str
 			return db.ErrConversationHistoryChanged
 		}
 	}
+	items = proto.WithoutMemoryInjections(items)
 	return st.PutConversationPage(persistCtx, db.ConversationPage{MachineID: machine, SessionID: sid, History: history, ExpectedHistory: expected,
 		Revision: revision, FromSeq: from, ThroughSeq: through, Tail: tail, ClearFloorSeq: page.ClearFloorSeq, Items: items})
 }

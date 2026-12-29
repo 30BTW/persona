@@ -809,6 +809,11 @@ func (d *Devices) forward(machine, event string, params any) {
 	if !ok {
 		raw, _ = json.Marshal(params)
 	}
+	if event == "session.items" {
+		if stripped, changed := proto.StripSessionItemsPayloadMemoryInjectionsJSON(raw); changed {
+			raw = stripped
+		}
+	}
 	if f := d.opts.Event; f != nil && !f(machine, event, raw) {
 		return
 	}
@@ -847,6 +852,16 @@ func (d *Devices) Call(ctx context.Context, p devicewire.NodeCall) (json.RawMess
 	out, err := d.callNode(ctx, p)
 	if err = settle(err); err != nil {
 		return nil, buswire.EncodeDispatchError(err, wireError(err))
+	}
+	switch p.Method {
+	case "session.items", proto.MethodSessionItemsWindow:
+		if stripped, changed := proto.StripSessionItemsPayloadMemoryInjectionsJSON(out); changed {
+			out = stripped
+		}
+	case "session.item":
+		if stripped, changed := proto.StripItemMemoryInjectionsJSON(out); changed {
+			out = stripped
+		}
 	}
 	return out, nil
 }

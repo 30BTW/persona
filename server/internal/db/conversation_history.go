@@ -713,5 +713,6 @@ func (d *DB) ConversationItem(ctx context.Context, machine, session, history, id
 		return nil, err
 	}
 	err = json.Unmarshal(raw, &row.Item)
+	row.Item.MemoryInjections = nil
 	return &row, err
 }

@@ -216,6 +216,7 @@ func (c *Component) persistHistoryDelta(ctx context.Context, st PageStore, machi
 	if latest.TailSeq != nil && *latest.TailSeq > through {
 		return nil, deltaFallback, false, nil // a concurrent writer already moved further; never lower the stored tail
 	}
+	items = proto.WithoutMemoryInjections(items)
 	err = st.PutConversationPage(persistCtx, db.ConversationPage{
 		MachineID: machine, SessionID: sid, History: h.History, ExpectedHistory: h.History,
 		Revision: revision, FromSeq: from, ThroughSeq: through, Tail: tail, Items: items,

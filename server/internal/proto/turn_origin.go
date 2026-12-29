@@ -73,3 +73,43 @@ func (t *TurnOrigin) MapItems(fn func([]Item) []Item) *TurnOrigin {
 	}
 	return cp
 }
+
+// WithoutMemoryInjections returns a TurnOrigin whose Opening, UserItems, and
+// BriefItems carry no MemoryInjections, copying only when needed (including when
+// Complete is false).
+func (t *TurnOrigin) WithoutMemoryInjections() *TurnOrigin {
+	if t == nil {
+		return nil
+	}
+	dirty := t.Opening != nil && len(t.Opening.MemoryInjections) > 0
+	if !dirty {
+		for _, it := range t.UserItems {
+			if len(it.MemoryInjections) > 0 {
+				dirty = true
+				break
+			}
+		}
+	}
+	if !dirty {
+		for _, it := range t.BriefItems {
+			if len(it.MemoryInjections) > 0 {
+				dirty = true
+				break
+			}
+		}
+	}
+	if !dirty {
+		return t
+	}
+	cp := t.Clone()
+	if cp.Opening != nil {
+		cp.Opening.MemoryInjections = nil
+	}
+	if len(cp.UserItems) > 0 {
+		cp.UserItems = WithoutMemoryInjections(cp.UserItems)
+	}
+	if len(cp.BriefItems) > 0 {
+		cp.BriefItems = WithoutMemoryInjections(cp.BriefItems)
+	}
+	return cp
+}

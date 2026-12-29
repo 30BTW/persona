@@ -390,12 +390,12 @@ func TestNodeAnswerContextClientMsgIDForwarding(t *testing.T) {
 		}
 		return out
 	}
-	hasSummary := func(items proto.TurnMemoryInjections, want string) bool {
-		return len(items) == 1 && strings.Contains(items[0].Summary, want)
+	noSummary := func(items proto.TurnMemoryInjections) bool {
+		return len(items) == 1 && items[0].Summary == "" && items[0].Source == proto.MemoryInjectionSourceLocalKB
 	}
-	overlay := func(items []proto.Item) []proto.Item {
+	overlay := func(enabled bool, items []proto.Item) []proto.Item {
 		respRaw, _ := json.Marshal(map[string]any{"items": items})
-		out := memoryapp.OverlayTurnMemoryInjections(ctx, memStore, true, "qa-main", json.RawMessage(`{"session_id":"qa-main"}`), respRaw)
+		out := memoryapp.OverlayTurnMemoryInjections(ctx, memStore, enabled, "qa-main", json.RawMessage(`{"session_id":"qa-main"}`), respRaw)
 		var doc struct {
 			Items []proto.Item `json:"items"`
 		}
@@ -410,41 +410,36 @@ func TestNodeAnswerContextClientMsgIDForwarding(t *testing.T) {
 	res1 := ask("qa-machine", map[string]any{"session_id": "qa-main", "query": sharedQuery, "client_msg_id": "turn-1"}).(ContextResult)
 	seed("acme-release", "Acme release schedule moved to Thursday afternoon.")
 	res2 := ask("qa-machine", map[string]any{"session_id": "qa-main", "query": sharedQuery, "client_msg_id": "turn-2"}).(ContextResult)
-	if !hasSummary(res1.MemoryInjections, "Tuesday morning") || !hasSummary(res2.MemoryInjections, "Thursday afternoon") {
-		t.Fatalf("live injections = %+v / %+v", res1.MemoryInjections, res2.MemoryInjections)
+	if len(res1.MemoryInjections) != 0 || len(res2.MemoryInjections) != 0 {
+		t.Fatalf("live context leaked memory capsules = %+v / %+v", res1.MemoryInjections, res2.MemoryInjections)
 	}
 	recs := memStore.snapshot()
-	if len(recs) != 2 || recs[0].ClientMsgID != "turn-1" || recs[1].ClientMsgID != "turn-2" {
+	if len(recs) != 2 || recs[0].ClientMsgID != "turn-1" || recs[1].ClientMsgID != "turn-2" || !noSummary(recs[0].Items) || !noSummary(recs[1].Items) {
 		t.Fatalf("distinct turns records = %+v", recs)
 	}
-	now := time.Now().UTC().Truncate(time.Second)
-	bound := overlay([]proto.Item{
-		{ID: "u1#0", Seq: 1, TS: now.Add(-10 * time.Minute), Role: "user", Kind: proto.KindText, ClientMsgID: "turn-1", Text: sharedQuery},
-		{ID: "u2#0", Seq: 2, TS: now.Add(-9 * time.Minute), Role: "user", Kind: proto.KindText, ClientMsgID: "turn-2", Text: sharedQuery},
-	})
-	if !hasSummary(bound[0].MemoryInjections, "Tuesday morning") || !hasSummary(bound[1].MemoryInjections, "Thursday afternoon") {
-		t.Fatalf("repeated-text turns bound wrong: u1=%+v u2=%+v", bound[0].MemoryInjections, bound[1].MemoryInjections)
-	}
-	// Retrying the same client_msg_id updates the stored turn record without adding a duplicate row.
+	// Retrying the same client_msg_id updates the stored turn record without adding a duplicate row or storing summaries.
 	seed("acme-release", "Acme release schedule finalized for Friday.")
 	_ = ask("qa-machine", map[string]any{"session_id": "qa-main", "query": sharedQuery, "client_msg_id": "turn-2"})
-	if recs = memStore.snapshot(); len(recs) != 2 || recs[1].ClientMsgID != "turn-2" || !hasSummary(recs[1].Items, "Friday") {
-		t.Fatalf("retry duplicated or missed update: %+v", recs)
+	if recs = memStore.snapshot(); len(recs) != 2 || recs[1].ClientMsgID != "turn-2" || !noSummary(recs[1].Items) {
+		t.Fatalf("retry duplicated or leaked summary: %+v", recs)
 	}
-	// Older nodes omitting client_msg_id remain compatible via normalized query hash and timestamp window.
+	// Older nodes omitting client_msg_id record normalized query hash without summaries; legacy replay never surfaces old summaries.
 	const legacyQuery = "check beacon backup window"
 	seed("beacon-backup", "Beacon backup window runs on Sunday nights.")
 	_ = ask("qa-machine", map[string]any{"session_id": "qa-main", "query": legacyQuery})
-	if recs = memStore.snapshot(); len(recs) != 3 || recs[2].ClientMsgID != "" || recs[2].QueryHash != memoryapp.TurnQueryHash(legacyQuery) {
+	if recs = memStore.snapshot(); len(recs) != 3 || recs[2].ClientMsgID != "" || recs[2].QueryHash != memoryapp.TurnQueryHash(legacyQuery) || !noSummary(recs[2].Items) {
 		t.Fatalf("legacy record = %+v", recs)
 	}
-	replayed := overlay([]proto.Item{
-		{ID: "u1#0", Seq: 1, TS: now.Add(-10 * time.Minute), Role: "user", Kind: proto.KindText, ClientMsgID: "turn-1", Text: sharedQuery},
-		{ID: "u2#0", Seq: 2, TS: now.Add(-9 * time.Minute), Role: "user", Kind: proto.KindText, ClientMsgID: "turn-2", Text: sharedQuery},
-		{ID: "u3#0", Seq: 3, TS: now, Role: "user", Kind: proto.KindText, Text: legacyQuery},
-	})
-	if !hasSummary(replayed[0].MemoryInjections, "Tuesday morning") || !hasSummary(replayed[1].MemoryInjections, "Friday") || !hasSummary(replayed[2].MemoryInjections, "Sunday nights") {
-		t.Fatalf("mixed replay bound wrong: %+v", replayed)
+	now := time.Now().UTC().Truncate(time.Second)
+	legacyCapsule := proto.TurnMemoryInjections{{Summary: "Old cached summary", Source: proto.MemoryInjectionSourceLocalKB}}
+	for _, enabled := range []bool{false, true} {
+		replayed := overlay(enabled, []proto.Item{
+			{ID: "u1#0", Seq: 1, TS: now.Add(-10 * time.Minute), Role: "user", Kind: proto.KindText, ClientMsgID: "turn-1", Text: sharedQuery, MemoryInjections: legacyCapsule},
+			{ID: "u3#0", Seq: 3, TS: now, Role: "user", Kind: proto.KindText, Text: legacyQuery, MemoryInjections: legacyCapsule},
+		})
+		if len(replayed[0].MemoryInjections) != 0 || len(replayed[1].MemoryInjections) != 0 || replayed[0].Text != sharedQuery || replayed[1].Text != legacyQuery {
+			t.Fatalf("enabled=%v replay leaked legacy capsule or altered text: %+v", enabled, replayed)
+		}
 	}
 	// Guest sessions and forged machine_id fields never bypass authorization or override connection machine identity.
 	if err := s.guestSet(ctx, "qa-machine", "qa-guest", []string{"qa-tool"}); err != nil {

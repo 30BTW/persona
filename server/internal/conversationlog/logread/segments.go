@@ -47,6 +47,7 @@ func Project(s logwire.Segment, it proto.Item, machine, session, history string)
 		return proto.Item{}, false, err
 	}
 	it.ID, it.Seq = s.ItemID(it.ID), seq
+	it.MemoryInjections = nil
 	if it.Image != nil {
 		img := *it.Image
 		img.SourceMachine = s.MachineID

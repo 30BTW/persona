@@ -291,6 +291,25 @@ func WithoutImageData(items []Item) []Item {
 	return out
 }
 
+// WithoutMemoryInjections returns items with any pre-attached turn memory
+// capsules removed, copying the slice only when at least one item carries them.
+func WithoutMemoryInjections(items []Item) []Item {
+	var out []Item
+	for i, it := range items {
+		if len(it.MemoryInjections) == 0 {
+			continue
+		}
+		if out == nil {
+			out = append([]Item(nil), items...)
+		}
+		out[i].MemoryInjections = nil
+	}
+	if out == nil {
+		return items
+	}
+	return out
+}
+
 // PositionalItemID identifies the fallback IDs assigned to JSONL records that lack a runtime ID.
 func PositionalItemID(id string) bool {
 	if _, source, ok := ParseSegmentItemID(id); ok {

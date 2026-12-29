@@ -165,8 +165,8 @@ func (s *Service) Context(ctx context.Context, p ContextParams) ContextResult {
 	}
 	res := s.contextResult(ctx, p, text, c.BackgroundStarted, cleanRound)
 	res.Revision = revision
-	if len(injectedMemories) > 0 && assistantsettings.BoolOn(s.settings(ctx).MemoryTurnDisplay) {
-		res.MemoryInjections = injectedMemories
+	if assistantsettings.BoolOn(s.settings(ctx).MemoryTurnDisplay) {
+		res.MemoryInjections = memoryapp.ProjectTurnMemoryInjections(injectedMemories)
 	}
 	return res
 }

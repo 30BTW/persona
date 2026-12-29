@@ -20,6 +20,7 @@ func Bound(it proto.Item) (logwire.Item, error) {
 	if !conversationlog.ValidIdentity(it.ID, it.Seq, it.Role, it.Kind) {
 		return logwire.Item{}, errors.New("invalid conversation item identity")
 	}
+	it.MemoryInjections = nil
 	raw, err := json.Marshal(it)
 	if err != nil {
 		return logwire.Item{}, err
