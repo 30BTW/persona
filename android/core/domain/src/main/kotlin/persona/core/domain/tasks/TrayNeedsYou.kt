@@ -148,7 +148,11 @@ data class TrayNeedsYou(
     val drafts: List<TrayDraft>,
     val groups: List<NeedsYouGroup>,
 ) {
-    val count: Int get() = asking.size + own.size + plans.size + deciding.size + drafts.size
+    /** Listed rows left out of the count (a quiet task, a Can wait or briefing-held decision, a muted row or a
+     *  dock-owned pipeline); they stay in [rows] so the tray still shows them. */
+    val count: Int
+        get() = asking.count { (it as? NeedsYouEntry.Task)?.listedNotCounted != true } +
+            own.size + plans.size + deciding.count { !it.listedNotCounted } + drafts.size
 
     /** Every row, in the order the tray lists them: group by group, the asking ones, the own cards, plans, decisions, drafts. */
     val rows: List<TrayNeedsYouRow> by lazy {

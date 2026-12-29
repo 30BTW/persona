@@ -63,22 +63,9 @@
       "source": [
         "server/internal/assistant/todo/projection/view.go:362",
         "web/src/lib/conversation-subtask-status.ts:503",
-        "web/src/lib/conversation-subtask-status.ts:506"
-      ],
-      "known_differences": [
-        {
-          "client": "android",
-          "decision": "U8-P1-3-NATIVE-SUPERVISED",
-          "why": "Android counts supervised failures and interruptions because waits does not check supervision.",
-          "source": [
-            "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt:321",
-            "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt:322"
-          ],
-          "replace": {
-            "requests.r1.total_count": 1,
-            "surface_totals.main_tray": 1
-          }
-        }
+        "web/src/lib/conversation-subtask-status.ts:506",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt:444",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt:442"
       ],
       "expected": {
         "converged": true,
@@ -216,7 +203,8 @@
         "web/src/lib/conversation-subtask-status.ts:503",
         "web/src/lib/conversation-subtask-status.ts:506",
         "server/internal/assistant/todo/projection/view.go:407",
-        "harmony/entry/src/main/ets/models/AssistantTrays.ets:539"
+        "harmony/entry/src/main/ets/models/AssistantTrays.ets:539",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt:446"
       ],
       "known_differences": [
         {
@@ -225,18 +213,6 @@
           "why": "Apple counts supervised interruptions in its Needs You decision path.",
           "source": [
             "apple/Persona/Views/Assistant/Tasks/AssistantActionBar.swift:428"
-          ],
-          "replace": {
-            "requests.r1.total_count": 1,
-            "surface_totals.main_tray": 1
-          }
-        },
-        {
-          "client": "android",
-          "decision": "U8-P1-3-NATIVE-SUPERVISED",
-          "why": "Android counts supervised interruptions in its Needs You decision path.",
-          "source": [
-            "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt:322"
           ],
           "replace": {
             "requests.r1.total_count": 1,
@@ -667,7 +643,10 @@
         "web/src/views/assistant/Tasks.tsx:746",
         "harmony/entry/src/main/ets/models/AssistantTrays.ets:148",
         "harmony/entry/src/main/ets/models/AssistantTrays.ets:173",
-        "harmony/entry/src/main/ets/models/AssistantTrays.ets:528"
+        "harmony/entry/src/main/ets/models/AssistantTrays.ets:528",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt:436",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt:437",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt:438"
       ],
       "known_differences": [
         {
@@ -678,20 +657,6 @@
             "apple/Persona/Views/Assistant/Tasks/AssistantActionBar.swift:427",
             "apple/Persona/Views/Assistant/Tasks/AssistantActionBar.swift:432",
             "apple/Persona/Views/Assistant/Tasks/AssistantActionBar.swift:433"
-          ],
-          "replace": {
-            "requests.r1.total_count": 0,
-            "surface_totals.main_tray": 0
-          }
-        },
-        {
-          "client": "android",
-          "decision": "U8-P1-2-ANDROID-IGNORES-PIPELINE",
-          "why": "Android's Needs You counting ignores role_pipeline owner_action_required.",
-          "source": [
-            "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt:321",
-            "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt:323",
-            "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt:330"
           ],
           "replace": {
             "requests.r1.total_count": 0,
@@ -835,7 +800,8 @@
       "source": [
         "web/src/views/assistant/role-pipeline-open.ts:43",
         "server/internal/assistant/task/projection/summary.go:372",
-        "harmony/entry/src/main/ets/models/AssistantTrays.ets:173"
+        "harmony/entry/src/main/ets/models/AssistantTrays.ets:173",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt:438"
       ],
       "known_differences": [
         {
@@ -844,18 +810,6 @@
           "why": "Apple ignores role_pipeline owner_action_required.",
           "source": [
             "apple/Persona/Views/Assistant/Tasks/AssistantActionBar.swift:427"
-          ],
-          "replace": {
-            "requests.r1.total_count": 0,
-            "surface_totals.dock": 0
-          }
-        },
-        {
-          "client": "android",
-          "decision": "U8-P1-2-ANDROID-IGNORES-PIPELINE",
-          "why": "Android ignores role_pipeline owner_action_required.",
-          "source": [
-            "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt:321"
           ],
           "replace": {
             "requests.r1.total_count": 0,
@@ -1007,21 +961,10 @@
         "web/src/lib/assistant-entries.ts:360",
         "web/src/lib/conversation-subtask-status.ts:743",
         "harmony/entry/src/main/ets/models/AssistantTrays.ets:181",
-        "harmony/entry/src/main/ets/models/AssistantTrays.ets:216"
+        "harmony/entry/src/main/ets/models/AssistantTrays.ets:216",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/TrayNeedsYou.kt:131"
       ],
       "known_differences": [
-        {
-          "client": "android",
-          "decision": "U8-P1-5-ANDROID-DOUBLE-COUNT",
-          "why": "Android's TrayNeedsYou count adds asking, own, plans, deciding and drafts without a visibleWaitingParent carrier, so the parent and child both count.",
-          "source": [
-            "android/core/domain/src/main/kotlin/persona/core/domain/tasks/TrayNeedsYou.kt:126"
-          ],
-          "replace": {
-            "requests.r2.total_count": 1,
-            "surface_totals.d1_tree": 1
-          }
-        },
         {
           "client": "apple",
           "decision": "U8-P1-5-APPLE-NO-CARRIER",
@@ -1174,21 +1117,10 @@
         "server/internal/assistant/tray/entries.go:220",
         "web/src/lib/assistant-entries.ts:363",
         "web/src/lib/assistant-entries.ts:364",
-        "harmony/entry/src/main/ets/models/AssistantTrays.ets:195"
+        "harmony/entry/src/main/ets/models/AssistantTrays.ets:195",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/TrayNeedsYou.kt:131"
       ],
       "known_differences": [
-        {
-          "client": "android",
-          "decision": "U8-P1-5-ANDROID-DOUBLE-COUNT",
-          "why": "Android's TrayNeedsYou count includes the parked parent beside the active child.",
-          "source": [
-            "android/core/domain/src/main/kotlin/persona/core/domain/tasks/TrayNeedsYou.kt:126"
-          ],
-          "replace": {
-            "requests.r1.total_count": 1,
-            "surface_totals.main_tray": 1
-          }
-        },
         {
           "client": "apple",
           "decision": "U8-P1-5-APPLE-NO-CARRIER",
@@ -1806,24 +1738,11 @@
         "web/src/lib/conversation-subtask-status.ts:789",
         "harmony/entry/src/main/ets/models/AssistantTrays.ets:74",
         "harmony/entry/src/main/ets/models/AssistantTrays.ets:525",
-        "harmony/entry/src/main/ets/models/AssistantTrays.ets:534"
-      ],
-      "known_differences": [
-        {
-          "client": "android",
-          "decision": "U8-P1-4-ANDROID-NO-DECISION-LATER",
-          "why": "Android's Needs You entry reads no decision_later, so a later-deferred decision stays counted.",
-          "source": [
-            "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt:321",
-            "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt:323",
-            "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt:329",
-            "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt:330"
-          ],
-          "replace": {
-            "requests.r1.total_count": 1,
-            "surface_totals.main_tray": 1
-          }
-        }
+        "harmony/entry/src/main/ets/models/AssistantTrays.ets:534",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt:432",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt:448",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt:465",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt:467"
       ],
       "expected": {
         "converged": true,
@@ -2413,23 +2332,10 @@
       ],
       "source": [
         "docs/protocol/counts.md:180",
-        "android/core/domain/src/main/kotlin/persona/core/domain/sort/AgentsNeedsYou.kt:80"
-      ],
-      "known_differences": [
-        {
-          "client": "android",
-          "decision": "U8-P2-4-ANDROID-ARCHIVED",
-          "why": "Android's badge rows filter on countsAsNeedsYou or mutes and do not exclude archived sessions.",
-          "source": [
-            "android/core/domain/src/main/kotlin/persona/core/domain/sort/AgentsNeedsYou.kt:79",
-            "android/core/domain/src/main/kotlin/persona/core/domain/sort/AgentsNeedsYou.kt:80",
-            "android/core/domain/src/main/kotlin/persona/core/domain/sort/AgentsNeedsYou.kt:82"
-          ],
-          "replace": {
-            "requests.r1.total_count": 1,
-            "surface_totals.main_tray": 1
-          }
-        }
+        "android/core/domain/src/main/kotlin/persona/core/domain/sort/AgentsNeedsYou.kt:86",
+        "android/core/domain/src/main/kotlin/persona/core/domain/sort/AgentsNeedsYou.kt:35",
+        "android/core/domain/src/main/kotlin/persona/core/domain/sort/AgentsNeedsYou.kt:67",
+        "android/core/domain/src/main/kotlin/persona/core/domain/sort/AgentsNeedsYou.kt:83"
       ],
       "expected": {
         "converged": true,
@@ -2570,22 +2476,10 @@
         "docs/protocol/counts.md:183",
         "spec/fixtures/needs-you/README.md:25",
         "harmony/entry/src/main/ets/models/AgentAttention.ets:98",
-        "harmony/entry/src/main/ets/models/AgentAttention.ets:140"
-      ],
-      "known_differences": [
-        {
-          "client": "android",
-          "decision": "U8-P2-4-ANDROID-BOT-HOMES",
-          "why": "Android's needs-you badge rows have no bot_homes tally for waiting bot Home Chats.",
-          "source": [
-            "android/core/domain/src/main/kotlin/persona/core/domain/sort/AgentsNeedsYou.kt:79",
-            "android/core/domain/src/main/kotlin/persona/core/domain/sort/AgentsNeedsYou.kt:80",
-            "android/core/domain/src/main/kotlin/persona/core/domain/sort/AgentsNeedsYou.kt:86"
-          ],
-          "replace": {
-            "totals.bot_homes": 0
-          }
-        }
+        "harmony/entry/src/main/ets/models/AgentAttention.ets:140",
+        "android/core/domain/src/main/kotlin/persona/core/domain/sort/AgentsNeedsYou.kt:83",
+        "android/core/domain/src/main/kotlin/persona/core/domain/sort/AgentsNeedsYou.kt:97",
+        "android/core/domain/src/main/kotlin/persona/core/domain/sort/AgentsNeedsYou.kt:106"
       ],
       "expected": {
         "converged": true,
@@ -3034,23 +2928,10 @@
         "docs/protocol/counts.md:190",
         "spec/fixtures/needs-you/README.md:18",
         "harmony/entry/src/main/ets/models/AssistantTrays.ets:526",
-        "harmony/entry/src/main/ets/models/AssistantTrays.ets:565"
-      ],
-      "known_differences": [
-        {
-          "client": "android",
-          "decision": "U8-P2-3-ANDROID-QUIET-SUPERVISOR",
-          "why": "Android's Needs You entry does not route a quiet task's owner request to its supervisor conversation, so it still counts on the owner surface.",
-          "source": [
-            "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt:321",
-            "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt:322",
-            "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt:323"
-          ],
-          "replace": {
-            "requests.r1.total_count": 1,
-            "surface_totals.main_tray": 1
-          }
-        }
+        "harmony/entry/src/main/ets/models/AssistantTrays.ets:565",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt:450",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt:456",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/TrayNeedsYou.kt:131"
       ],
       "expected": {
         "converged": true,

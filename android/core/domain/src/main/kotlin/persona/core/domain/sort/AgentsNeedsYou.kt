@@ -30,15 +30,19 @@ fun directoryVisibleSessions(sessions: List<Session>): List<Session> {
     return sessions.filterNot { it.hiddenByDirectory || it.foldedUnderKey?.let(hidden::contains) == true }
 }
 
-/** The Agents tab lists one authoritative card per request from visible agents outside the Persona tab. */
+/** The Agents tab lists one authoritative card per request from visible agents outside the Persona tab. Archived
+ *  sessions and archived card homes are neither listed nor counted (U8-LISTED-NOT-COUNTED: archived rows have no row). */
 fun needsYouCards(cards: List<Interaction>, sessions: Map<SessionKey, Session>): List<Interaction> =
     cards.filter {
-        !it.isDisplayMirror && it.isDirectoryVisible(sessions) && (sessions[it.homeKey] ?: sessions[it.sessionKey])?.assistant != true
+        !it.isDisplayMirror && it.isDirectoryVisible(sessions) &&
+            sessions[it.sessionKey]?.archived != true && sessions[it.homeKey]?.archived != true &&
+            (sessions[it.homeKey] ?: sessions[it.sessionKey])?.assistant != true
     }
 
-/** The sessions that wait for the user whether or not a card was read; never the Persona tab's own conversations. */
+/** The sessions that wait for the user whether or not a card was read; never the Persona tab's own conversations
+ *  and never archived sessions. */
 fun needsYouWaiting(sessions: List<Session>): List<Session> =
-    foldedSessions(directoryVisibleSessions(sessions)).filter { !it.assistant && it.agentState == AgentState.NeedsYou }
+    foldedSessions(directoryVisibleSessions(sessions)).filter { !it.assistant && !it.archived && it.agentState == AgentState.NeedsYou }
 
 /**
  * The rows for [cards] (pending) and [waiting] (sessions in Needs you): a session's cards under it, oldest first, the
@@ -60,7 +64,7 @@ fun needsYouRows(cards: List<Interaction>, waiting: List<Session>): List<NeedsYo
             }
         }
     }
-    waiting.forEach { session ->
+    waiting.filter { !it.archived }.forEach { session ->
         val home = session.foldedUnderKey ?: session.key
         if (home !in at) {
             at[home] = rows.size
@@ -79,9 +83,25 @@ fun needsYouRows(cards: List<Interaction>, waiting: List<Session>): List<NeedsYo
 fun needsYouBadgeRows(rows: List<NeedsYouRow>, sessions: Map<SessionKey, Session>, mutes: AgentPreferences): List<NeedsYouRow> =
     rows.filter { row ->
         val session = sessions[row.key]
-        session?.countsAsNeedsYou ?: !mutes.mutes(row.key.path, null)
+        if (session?.archived == true) false else session?.countsAsNeedsYou ?: !mutes.mutes(row.key.path, null)
     }
 
 /** The Agents tab's badge: how many [needsYouBadgeRows] there are. */
 fun needsYouBadge(rows: List<NeedsYouRow>, sessions: Map<SessionKey, Session>, mutes: AgentPreferences): Int =
     needsYouBadgeRows(rows, sessions, mutes).size
+
+/** One badge tally: the counted rows and how many of them are waiting bot Home Chats (`Session.bot.home`). A bot Home
+ *  Chat stays listed and counted once; `botHomes` reports it without changing the count (U8-LISTED-NOT-COUNTED). */
+data class NeedsYouBadgeTally(val count: Int, val botHomes: Int)
+
+fun needsYouBadgeTally(rows: List<NeedsYouRow>, sessions: Map<SessionKey, Session>, mutes: AgentPreferences): NeedsYouBadgeTally {
+    val counted = needsYouBadgeRows(rows, sessions, mutes)
+    return NeedsYouBadgeTally(
+        count = counted.size,
+        botHomes = counted.count { sessions[it.key]?.bot?.home == true },
+    )
+}
+
+/** How many of the counted Agents badge rows are waiting bot Home Chats (`bot_homes`). */
+fun needsYouBotHomes(rows: List<NeedsYouRow>, sessions: Map<SessionKey, Session>, mutes: AgentPreferences): Int =
+    needsYouBadgeTally(rows, sessions, mutes).botHomes

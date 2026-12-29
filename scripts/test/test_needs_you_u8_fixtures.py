@@ -1181,17 +1181,30 @@ class NeedsYouU8FixtureTests(unittest.TestCase):
         errors = validate_document(document, self.validator, self.schema, SCHEMA_PATH.name)
         self.assertTrue(any("ScopeDisjoint" in error for error in errors), errors)
 
+    def synthetic_mark(self, case, client="android", vacuous=False):
+        """A valid synthetic known_differences mark for the tamper self-tests, so they do not depend on any
+        checked-in drift mark remaining (they pass both while Apple carries marks and when every client is 0)."""
+        current = case["expected"]["requests"]["r1"]["total_count"]
+        return {
+            "client": client,
+            "decision": "U8-TAMPER-SELF-TEST",
+            "why": "Synthetic mark used by the validator tamper self-tests.",
+            "source": [case["source"][0]],
+            "replace": {"requests.r1.total_count": current if vacuous else current + 1},
+        }
+
     def test_tamper_known_difference_shape_is_rejected(self):
         document = self.tampered()
         case = self.case(document, "supervised_failed_start_suppressed")
-        mark = case["known_differences"][0]
+        mark = self.synthetic_mark(case)
         mark["client"] = "desktop"
+        case.setdefault("known_differences", []).append(mark)
         errors = validate_document(document, self.validator, self.schema, SCHEMA_PATH.name)
         self.assertTrue(any("desktop" in error or "client" in error for error in errors), errors)
         document = self.tampered()
         case = self.case(document, "supervised_failed_start_suppressed")
-        mark = case["known_differences"][0]
-        mark["replace"] = {"requests.r1.total_count": case["expected"]["requests"]["r1"]["total_count"]}
+        mark = self.synthetic_mark(case, vacuous=True)
+        case.setdefault("known_differences", []).append(mark)
         errors = validate_document(document, self.validator, self.schema, SCHEMA_PATH.name)
         self.assertTrue(any("changes nothing" in error for error in errors), errors)
 
@@ -1202,19 +1215,27 @@ class NeedsYouU8FixtureTests(unittest.TestCase):
     def test_tamper_new_known_difference_is_rejected_by_baseline(self):
         document = self.tampered()
         case = self.case(document, "supervised_failed_start_suppressed")
-        mark = case["known_differences"][0]
-        case["known_differences"].append(copy.deepcopy(mark))
+        mark = self.synthetic_mark(case)
+        case.setdefault("known_differences", []).append(mark)
         errors = validate_document(document, self.validator, self.schema, SCHEMA_PATH.name,
                                    self.baseline, None)
         self.assertTrue(any("baseline exceeded" in error for error in errors), errors)
 
     def test_removing_a_known_difference_requires_lowering_the_baseline(self):
         document = self.tampered()
-        case = self.case(document, "supervised_failed_start_suppressed")
+        case = next((item for item in document["cases"] if item.get("known_differences")), None)
+        if case is None:
+            case = self.case(document, "supervised_failed_start_suppressed")
+            mark = self.synthetic_mark(case)
+            case["known_differences"] = [mark]
+            baseline = copy.deepcopy(self.baseline)
+            baseline["by_client"][mark["client"]] += 1
+        else:
+            baseline = self.baseline
         removed = case["known_differences"].pop(0)
-        errors = baseline_problems(document, self.baseline)
+        errors = baseline_problems(document, baseline)
         self.assertTrue(any("below baseline" in error for error in errors), errors)
-        lowered = copy.deepcopy(self.baseline)
+        lowered = copy.deepcopy(baseline)
         lowered["by_client"][removed["client"]] -= 1
         self.assertEqual(baseline_problems(document, lowered), [])
 
