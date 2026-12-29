@@ -4,7 +4,9 @@ import { t } from "../i18n";
 import { api, credentialOwner, enc } from "./api";
 import { invalidateDomainDetailCache } from "./domain-detail-cache";
 import { currentHeaders, MANAGER_HEADER, noteItemManager, sameManager } from "./manager-choice";
-import { acceptTodoWrite, getState } from "./store";
+import { acceptTodoWrite, getState, waitForTaskDiscovery } from "./store";
+import { currentRoster } from "./managers";
+import { uuid } from "./format";
 import { forgetScopedTaskMembership } from "./task-conversation-memberships";
 import { invalidateScopedTaskMembership } from "./conversation-task-scope";
 import { apiTaskTwin, taskOwnerHeaders } from "./task-twin";
@@ -101,11 +103,6 @@ export async function confirmCoreTaskCreate(
   return confirmTodoCreate({ todo }, images, request, "task");
 }
 
-/** Whether the strict domain backbone should create through Core `/tasks` (advertised contract or kernel). */
-function taskCreateDomainEnabled(): boolean {
-  return taskDomainBackboneEnabled(getState().features);
-}
-
 /** Fold a Core `{task: TaskWritten}` create reply (or a legacy `{todo}` reply) into the wide Todo cache row. */
 function createdTodoFromReply(raw: unknown): Todo | undefined {
   const normalized = normalizeTaskWriteReply(raw);
@@ -117,7 +114,10 @@ function createdTodoFromReply(raw: unknown): Todo | undefined {
 export async function createTodo(title: string, notes?: string, due?: { due_at?: string; due_date?: string }, options?: TodoCreateOptions): Promise<Todo> {
   const withImages = Boolean(options?.images?.length);
   const managerHeaders = options?.manager ? { [MANAGER_HEADER]: options.manager } : currentHeaders();
-  const headers = withImages ? { ...managerHeaders, "X-Persona-Op-Id": options!.operationId! } : managerHeaders;
+  // One op id per logical create, built before the transport decision so the Core attempt and its strict pre-handler
+  // legacy replay carry the identical id. The hub receipts it; a repeated click settles on the same created row.
+  const operationId = options?.operationId ?? uuid();
+  const headers = { ...managerHeaders, "X-Persona-Op-Id": operationId };
   const plan = options?.plan;
   // Domain dispatch (#34745): an explicit domain wins; otherwise a personal plan is personal, and the AI/Agent
   // association default is the Core task domain. Ungated/N-1 hubs use the legacy /todos transport below.
@@ -139,21 +139,26 @@ export async function createTodo(title: string, notes?: string, due?: { due_at?:
     return confirmTodoCreate({ todo }, options?.images, { headers }, "personal");
   }
 
-  // An explicit task domain (AI/Agent association creates such as LinkTodoDialog) always tries Core /tasks first;
-  // the strict pre-handler twin falls back once to /todos on an N-1 hub. The ungated default keeps the legacy
-  // transport until the hub advertises the contract.
-  if (options?.domain === "task" || taskCreateDomainEnabled()) {
-    // Canonical Core create first; a strict pre-handler absence replays the identical create once at /todos. A genuine
-    // handler refusal is never replayed.
-    const raw = await apiTaskTwin<unknown>("/tasks", "/todos", { method: "POST", headers, json: body });
-    const todo = createdTodoFromReply(raw);
-    // A narrow Core receipt lacks images; re-read the authoritative detail before the image rollback check.
-    return confirmCoreTaskCreate({ todo }, options?.images, { headers });
+  // Task domain (the default for new to-dos). Wait for the startup capability window: a hub that advertised the
+  // contract writes Core; a released window without it is an older hub and keeps the legacy transport. If the target
+  // roster explicitly withholds the contract the same conclusion is authoritative. While the signal is still unknown
+  // after the wait, try Core first and let the strict pre-handler route-absence fallback prove the legacy route
+  // exists, rather than guessing /todos against a new server.
+  await waitForTaskDiscovery();
+  const backbone = taskDomainBackboneEnabled(getState().features);
+  const targetManager = options?.manager ?? currentHeaders()?.[MANAGER_HEADER];
+  const rosterEntry = currentRoster()?.managers.find((item) => sameManager(item.id, targetManager));
+  const coreAbsent = !backbone && rosterEntry?.tasks_contracts_v1 === false;
+  if (coreAbsent) {
+    const r = await api<TodoCreateResponse>("/todos", { method: "POST", headers, json: body });
+    return confirmTodoCreate(r, options?.images, { headers });
   }
-
-  // Legacy merged transport for pre-contract hubs.
-  const r = await api<TodoCreateResponse>("/todos", { method: "POST", headers, json: body });
-  return confirmTodoCreate(r, options?.images, { headers });
+  // Canonical Core create first; a strict pre-handler absence replays the identical create once at /todos with the
+  // same op id. A genuine handler refusal is never replayed.
+  const raw = await apiTaskTwin<unknown>("/tasks", "/todos", { method: "POST", headers, json: body });
+  const todo = createdTodoFromReply(raw);
+  // A narrow Core receipt lacks images; re-read the authoritative detail before the image rollback check.
+  return confirmCoreTaskCreate({ todo }, options?.images, { headers });
 }
 
 export function confirmedTodoWrite<T extends TodoWriteDelta & { todo?: Todo }>(reply: T, owner: string, manager?: string): T["todo"] {

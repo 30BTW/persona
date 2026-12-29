@@ -527,6 +527,27 @@ describe("a slow refresh() does not put back an older snapshot", () => {
     expect(fetched(fetcher)).not.toContain("/api/v1/todos");
   });
 
+  it("re-reads through /tasks when the contract arrives after the legacy discovery window", async () => {
+    mainPending = true;
+    const turns = holdFetch(["/assistant", "/todos", "/tasks"]);
+    online([]);
+    await settle();
+    // An empty roster keeps discovery pending for one extra interval; after the bound it releases without contracts.
+    await vi.advanceTimersByTimeAsync(8000);
+    expect(turns["/todos"]).toHaveLength(1);
+    turns["/todos"][0]({ todos: [] });
+    await settle();
+    expect(fetched(fetcher)).toContain("/api/v1/todos");
+
+    last().push({ type: "features_changed", features: ["tasks_contracts_v1"] });
+    await settle();
+    // The invalidating refresh must reach /tasks (the active backbone), not issue a second legacy read.
+    expect(turns["/tasks"]).toHaveLength(1);
+    turns["/tasks"][0]({ tasks: [], next_cursor: undefined }, { headers: { "X-Persona-Tasks-Owner-Rows": "1" } });
+    await settle();
+    expect(fetched(fetcher).filter((p) => p === "/api/v1/todos")).toHaveLength(1);
+  });
+
   it("releases immediately on the first interval once the default manager roster entry is known without the contract", async () => {
     mainPending = true;
     setRoster({ default: "assistant", managers: [{ id: "assistant", name: "assistant", online: true }] });

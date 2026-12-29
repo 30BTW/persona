@@ -257,6 +257,7 @@
             "server/internal/todocli/commands.go",
             "extensions/household/internal/remind/hub.go",
             "web/src/lib/task-repositories.ts",
+            "web/src/lib/todo-writes.ts",
             "web/src/lib/todos.ts"
           ]
         }

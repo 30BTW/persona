@@ -7,6 +7,7 @@ import { getState, setClosedHistoryLoading, updateTodoCache, type State } from "
 import { taskInConversation } from "../../lib/task-cards";
 import { isClosedForHistory, type Todo } from "../../lib/todos";
 import {
+  TASK_OWNER_ROWS_HEADER,
   taskDomainBackboneEnabled,
   taskSummaryToTodo,
 } from "../../lib/todo-domain-wire";
@@ -133,17 +134,38 @@ async function readOlderClosed(
   const domainGate = taskDomainBackboneEnabled(getState().features);
   for (const [manager, start] of starts) {
     delete errors[manager];
-    let cursor = start.next_cursor;
-    for (let page = 0; cursor && page < 3; page++) {
+    const heldPosition = start.next_cursor;
+    // A cursor minted by the legacy /todos ledger (created_at dialect) cannot be replayed against /tasks. While the
+    // Core capability is live, restart the Core closed window from its first page — but keep the legacy position until
+    // that first page is authoritatively honored (the owner_rows header). A server that ignores include=owner_rows
+    // (v0.18–v0.22) or a first-page 503/timeout leaves the original legacy walk intact: the position is written
+    // back and the error stays visible, so a retry resumes the same recovery and no older row is lost.
+    const restart = domainGate && cursorTransport(heldPosition, domainGate) === "legacy";
+    let cursor = restart ? "" : heldPosition;
+    let coreConfirmed = !restart;
+    for (let page = 0; page < 3 && (cursor || (page === 0 && restart)); page++) {
       try {
         const domain = cursorTransport(cursor, domainGate) === "tasks";
         if (domain) {
           // The backbone seeds these cursors from an include=owner_rows closed window; the server binds the cursor to
           // that projection and rejects a replay without the same include.
-          const query = new URLSearchParams({ filter: "closed", limit: "50", cursor, include: "owner_rows" });
-          const answer = await api<TaskClosedPageAnswer>(`/tasks?${query}`, { headers: stampedHeaders(manager), isAuthContextCurrent });
+          let honoredOwnerRows = false;
+          const query = new URLSearchParams({ filter: "closed", limit: "50", include: "owner_rows" });
+          if (cursor) query.set("cursor", cursor);
+          const answer = await api<TaskClosedPageAnswer>(`/tasks?${query}`, {
+            headers: stampedHeaders(manager),
+            isAuthContextCurrent,
+            onResponse: (headers) => { honoredOwnerRows = headers?.get(TASK_OWNER_ROWS_HEADER) === "1"; },
+          });
           const known = currentIds();
           if (!known) return;
+          if (restart && !coreConfirmed && !honoredOwnerRows) {
+            // This server answered the Core list without the owner_rows projection: do not use the page (it omits
+            // standalone concern/ask rows), and continue the original legacy walk from its held position.
+            cursor = heldPosition;
+            continue;
+          }
+          coreConfirmed = true;
           const before = added.size;
           for (const summary of answer.tasks ?? []) {
             const todo = taskSummaryToTodo(summary);
@@ -165,6 +187,14 @@ async function readOlderClosed(
         }
       } catch (reason) {
         if (!currentIds()) return;
+        if (restart && !coreConfirmed && isPreHandlerRouteAbsent(reason)) {
+          // The Core route is absent before its handler ran on this manager: fall through to the legacy ledger once.
+          cursor = heldPosition;
+          continue;
+        }
+        // A transient failure (503/timeout) or a business refusal on the first Core page must not drop the held
+        // position: restore it so the next click retries the same recovery and the error remains associated with it.
+        if (restart && !coreConfirmed) cursor = heldPosition;
         errors[manager] = { cursor, message: errorText(reason) };
         break;
       }
@@ -242,7 +272,7 @@ export async function loadConversationHistoryPage({
   /** The transport the previous page used; its cursor cannot be replayed against the other domain. */
   transport?: "tasks" | "legacy";
   signal?: AbortSignal;
-}): Promise<{ nextCursor: string; hasMore: boolean; rows: Todo[]; transport: "tasks" | "legacy" }> {
+}): Promise<{ nextCursor: string; hasMore: boolean; rows: Todo[]; transport?: "tasks" | "legacy" }> {
   const owner = credentialOwner();
   syncAuthoritativeOwner();
   const isAuthContextCurrent = () => credentialOwner() === owner;
@@ -260,17 +290,28 @@ export async function loadConversationHistoryPage({
 
   let fetched: Todo[];
   let nextCursor: string;
-  // A cursor is self-describing (Core keyset JSON has manager+updated_at; legacy has created_at). Once the stale
-  // capability fallback returned a legacy cursor the caller carries `transport`, so following pages stay on /todos
-  // even though the roster still advertises the filter.
+  // A cursor is self-describing (Core keyset JSON has manager+updated_at; legacy has created_at). An explicit
+  // transport carries the domain a prior page negotiated (including a stale-capability 409 replay), so its cursor
+  // stays on that domain. With no negotiated transport, a legacy-dialect position held while the Core capability is
+  // live cannot be replayed against /tasks either: restart the Core walk from its first page and merge by id.
+  const capabilityOn = conversationTasksEnabled(manager);
+  const dialect = cursor ? cursorTransport(cursor, capabilityOn) : capabilityOn ? "tasks" : "legacy";
+  const restartLegacyPosition = !transport && Boolean(cursor) && capabilityOn && dialect === "legacy";
+  const explicitLegacy = transport === "legacy";
   const useTasks = transport
     ? transport === "tasks"
-    : cursorTransport(cursor ?? "", conversationTasksEnabled(manager)) === "tasks";
-  const startsAuthoritativeRead = useTasks && !cursor && Boolean(conversationId);
-  const previousRun = useTasks && cursor ? authoritativeReads.get(readKey) : undefined;
+    : dialect === "tasks" || restartLegacyPosition;
+  const effectiveCursor = restartLegacyPosition ? undefined : cursor;
+  // A legacy read is "fixed" only when the Core domain was explicitly tried and refused before dispatch (the 409
+  // stale-capability fallback), or the caller already carries a negotiated legacy transport. A legacy read made
+  // merely because the capability had not arrived yet stays unnegotiated (undefined), so a later page re-judges once
+  // the capability lands and restarts the Core walk instead of paging /todos forever.
+  let fixedLegacy = explicitLegacy;
+  const startsAuthoritativeRead = useTasks && !effectiveCursor && Boolean(conversationId);
+  const previousRun = useTasks && effectiveCursor ? authoritativeReads.get(readKey) : undefined;
   const readRun: AuthoritativeRead | undefined = startsAuthoritativeRead
     ? { owner, nextCursor: "", ids: new Set() }
-    : previousRun?.owner === owner && previousRun.nextCursor === cursor ? previousRun : undefined;
+    : previousRun?.owner === owner && previousRun.nextCursor === effectiveCursor ? previousRun : undefined;
   if (startsAuthoritativeRead && readRun) authoritativeReads.set(readKey, readRun);
   const runIsCurrent = () => readRun !== undefined && authoritativeReads.get(readKey) === readRun;
   if (useTasks) {
@@ -282,7 +323,7 @@ export async function loadConversationHistoryPage({
       // the server binds the page cursor to this projection. Every page must ask for the same owner rows.
       include: "owner_rows",
     });
-    if (cursor) query.set("cursor", cursor);
+    if (effectiveCursor) query.set("cursor", effectiveCursor);
     try {
       const answer = await api<TaskClosedPageAnswer>(`/tasks?${query}`, { ...(headers ? { headers } : {}), signal, isAuthContextCurrent });
       fetched = (answer.tasks ?? []).map((summary) => taskSummaryToTodo(summary));
@@ -293,7 +334,7 @@ export async function loadConversationHistoryPage({
       if (credentialOwner() !== owner || signal?.aborted) {
         return { nextCursor: "", hasMore: false, rows: [], transport: "tasks" };
       }
-      const staleCapability = !cursor && (isPreHandlerRouteAbsent(error) || isConversationFilterUnavailable(error));
+      const staleCapability = !effectiveCursor && (isPreHandlerRouteAbsent(error) || isConversationFilterUnavailable(error));
       if (!staleCapability) throw error;
       const answer = await readLegacy();
       fetched = answer.todos ?? [];
@@ -304,17 +345,22 @@ export async function loadConversationHistoryPage({
       noteScopedConversationTasks(conversationId, explicitlyRelatedIds(fetched, conversationId));
       noteFetchedRows(fetched);
       mergeFetchedRows(fetched);
+      // A Core refusal before dispatch fixes this walk on legacy; later pages carry `transport: "legacy"`.
       return { nextCursor, hasMore: Boolean(nextCursor), rows: fetched, transport: "legacy" };
     }
   } else {
     const answer = await readLegacy();
     fetched = answer.todos ?? [];
     nextCursor = answer.has_more ? answer.next_cursor || "" : "";
+    // A legacy read chosen because the capability had not arrived (no negotiated transport) is deliberately not
+    // fixed: return undefined so the caller's next page re-judges against the roster once it lands. An explicit
+    // `transport: "legacy"` (a prior refusal replay) stays fixed and is echoed unchanged.
+    fixedLegacy = explicitLegacy;
   }
 
   if (credentialOwner() !== owner || signal?.aborted) {
     if (runIsCurrent()) authoritativeReads.delete(readKey);
-    return { nextCursor: "", hasMore: false, rows: [], transport: useTasks ? "tasks" : "legacy" };
+    return { nextCursor: "", hasMore: false, rows: [], transport: useTasks ? "tasks" : fixedLegacy ? "legacy" : undefined };
   }
   // A negotiated Core filter is authoritative for every returned row; a legacy answer only proves the relations
   // its own fields name because an N-1 server may not have applied the filter.
@@ -338,7 +384,8 @@ export async function loadConversationHistoryPage({
   }
   noteFetchedRows(fetched);
   mergeFetchedRows(fetched);
-  return { nextCursor, hasMore: Boolean(nextCursor), rows: fetched, transport: useTasks ? "tasks" : "legacy" };
+  const resolvedTransport: "tasks" | "legacy" | undefined = useTasks ? "tasks" : fixedLegacy ? "legacy" : undefined;
+  return { nextCursor, hasMore: Boolean(nextCursor), rows: fetched, ...(resolvedTransport ? { transport: resolvedTransport } : {}) };
 }
 
 /** Remember each row's owner for later item-scoped writes/reads, which resolve by the legacy path stamp. */

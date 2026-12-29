@@ -1837,7 +1837,17 @@ function onMessage(msg: Record<string, unknown>, refreshOnHello: () => Promise<v
     }
     case FEATURES_CHANGED:
       // a manager connected, left or changed what it offers since this connection's hello
-      if (appSocketReady()) set({ features: readFeatures(msg) });
+      if (appSocketReady()) {
+        // readFeatures resolves a pending discovery, whose queued read already re-dispatches through the new backbone.
+        // Only a change arriving after the window settled (e.g. a late manager relay) needs an explicit invalidating read.
+        const discoveryWasPending = Boolean(taskDiscovery);
+        const hadContracts = state.features.includes(TASK_CONTRACTS_FEATURE);
+        const features = readFeatures(msg);
+        set({ features });
+        if (!discoveryWasPending && !hadContracts && features.includes(TASK_CONTRACTS_FEATURE)) {
+          void refreshTodos({ invalidate: true });
+        }
+      }
       break;
     case "directions":
       // the direction tree changed (#4352): a leader made or ended anywhere, a name, a task's state. The sidebar's 常驻
@@ -2975,6 +2985,12 @@ function beginTaskDiscovery() {
       resolve(current);
     };
   });
+}
+
+/** Resolve once the startup capability window has settled (hello/roster advertisement or its bound). Writes that must
+ *  not guess the transport await this instead of creating through the legacy route while capabilities are unknown. */
+export function waitForTaskDiscovery(): Promise<void> {
+  return taskDiscovery ? taskDiscovery.then(() => undefined) : Promise.resolve();
 }
 
 async function readTodos(dedupe = false) {
