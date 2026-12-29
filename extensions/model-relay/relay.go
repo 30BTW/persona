@@ -8,7 +8,9 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/http/httputil"
+	"net/textproto"
 	"net/url"
 	"slices"
 	"strings"
@@ -85,13 +87,35 @@ var droppedRequestHeaders = map[string]struct{}{
 	"authorization":       {},
 	"x-api-key":           {},
 	"cookie":              {},
+	"proxy-authenticate":  {},
 	"proxy-authorization": {},
 	"proxy-connection":    {},
 	"keep-alive":          {},
 	"te":                  {},
 	"trailer":             {},
+	"transfer-encoding":   {},
 	"upgrade":             {},
 	"forwarded":           {},
+	"x-real-ip":           {},
+}
+
+// droppedResponseHeaders are lowercase upstream response header and trailer
+// names that must never cross back through the relay: cookies, redirect
+// targets, HTTP/3 origin redirects, and hop-by-hop headers across all casing
+// variants.
+var droppedResponseHeaders = map[string]struct{}{
+	"set-cookie":          {},
+	"set-cookie2":         {},
+	"location":            {},
+	"alt-svc":             {},
+	"proxy-authenticate":  {},
+	"proxy-authorization": {},
+	"proxy-connection":    {},
+	"keep-alive":          {},
+	"te":                  {},
+	"trailer":             {},
+	"transfer-encoding":   {},
+	"upgrade":             {},
 }
 
 // isDroppedHeader reports whether a header name (canonical or non-canonical)
@@ -154,12 +178,16 @@ type transportEntry struct {
 }
 
 // transportPool shares one upstream transport across concurrent requests for
-// the active (origin, timeout) pair and closes retired transports' idle
-// connections without interrupting in-flight streams.
+// the active (origin, timeout, authDigest) tuple and closes retired transports'
+// idle connections without interrupting in-flight streams. Epoch fencing stops
+// requests carrying superseded snapshots from evicting a newer generation's
+// pool or installing a zombie transport after shutdown or fail-closed reload.
 type transportPool struct {
-	mu      sync.Mutex
-	factory func(time.Duration) pooledTransport
-	current *transportEntry
+	mu        sync.Mutex
+	factory   func(time.Duration) pooledTransport
+	current   *transportEntry
+	epoch     uint64
+	accepting bool
 }
 
 func (p *transportPool) build(timeout time.Duration) pooledTransport {
@@ -170,24 +198,41 @@ func (p *transportPool) build(timeout time.Duration) pooledTransport {
 }
 
 func (p *transportPool) acquire(key transportKey) (pooledTransport, func()) {
+	return p.acquireForGen(key, 0)
+}
+
+func (p *transportPool) acquireForGen(key transportKey, gen uint64) (pooledTransport, func()) {
 	var toClose pooledTransport
 	p.mu.Lock()
-	entry := p.current
-	if entry == nil || entry.retired || entry.key != key {
-		if entry != nil && !entry.retired {
-			entry.retired = true
-			toClose = entry.transport
-			if entry.active == 0 {
-				entry.finalClosed = true
-			}
-		}
+	pooled := (gen == 0 && p.epoch == 0) || (gen > 0 && gen == p.epoch && p.accepting)
+	var entry *transportEntry
+	if !pooled {
+		// Stale or post-shutdown generation: never touch p.current; hand out an
+		// ephemeral already-retired transport whose idle sockets close on release.
 		entry = &transportEntry{
 			key:       key,
 			transport: p.build(key.timeout),
+			active:    1,
+			retired:   true,
 		}
-		p.current = entry
+	} else {
+		entry = p.current
+		if entry == nil || entry.retired || entry.key != key {
+			if entry != nil && !entry.retired {
+				entry.retired = true
+				toClose = entry.transport
+				if entry.active == 0 {
+					entry.finalClosed = true
+				}
+			}
+			entry = &transportEntry{
+				key:       key,
+				transport: p.build(key.timeout),
+			}
+			p.current = entry
+		}
+		entry.active++
 	}
-	entry.active++
 	rt := entry.transport
 	p.mu.Unlock()
 
@@ -217,9 +262,7 @@ func (p *transportPool) release(entry *transportEntry) {
 	}
 }
 
-func (p *transportPool) detachRetired(keep *transportKey) pooledTransport {
-	p.mu.Lock()
-	defer p.mu.Unlock()
+func (p *transportPool) detachCurrentLocked(keep *transportKey) pooledTransport {
 	entry := p.current
 	if entry == nil || entry.retired || (keep != nil && entry.key == *keep) {
 		return nil
@@ -232,6 +275,23 @@ func (p *transportPool) detachRetired(keep *transportKey) pooledTransport {
 	return entry.transport
 }
 
+func (p *transportPool) detachRetired(keep *transportKey) pooledTransport {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.detachCurrentLocked(keep)
+}
+
+func (p *transportPool) syncEpoch(gen uint64, keep *transportKey) pooledTransport {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if gen < p.epoch {
+		return nil
+	}
+	p.epoch = gen
+	p.accepting = keep != nil
+	return p.detachCurrentLocked(keep)
+}
+
 func (p *transportPool) retire(keep *transportKey) {
 	if toClose := p.detachRetired(keep); toClose != nil {
 		toClose.CloseIdleConnections()
@@ -241,9 +301,10 @@ func (p *transportPool) retire(keep *transportKey) {
 // relay is the HTTP front door: access control, path allowlist and the
 // streaming reverse proxy.
 type relay struct {
-	current func() *snapshot
-	counts  *counters
-	hubURL  string
+	current    func() *snapshot
+	counts     *counters
+	hubURL     string
+	beginDrain func() (func(), bool)
 
 	pool transportPool
 
@@ -267,6 +328,14 @@ func (rl *relay) detachStaleTransport(snap *snapshot) pooledTransport {
 	}
 	key := snap.transportKey()
 	return rl.pool.detachRetired(&key)
+}
+
+func (rl *relay) syncTransportEpoch(gen uint64, snap *snapshot) pooledTransport {
+	if snap == nil || !snap.ready {
+		return rl.pool.syncEpoch(gen, nil)
+	}
+	key := snap.transportKey()
+	return rl.pool.syncEpoch(gen, &key)
 }
 
 // ServeHTTP implements http.Handler.
@@ -341,6 +410,19 @@ func (rl *relay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+
+	if rl.beginDrain != nil {
+		releaseDrain, ok := rl.beginDrain()
+		if !ok {
+			w.Header().Set("Retry-After", "5")
+			writeRelayError(w, http.StatusServiceUnavailable, "relay_draining", "relay is draining")
+			return
+		}
+		defer releaseDrain()
+	}
+
+	rl.counts.inFlight.Add(1)
+	defer rl.counts.inFlight.Add(-1)
 
 	rl.proxy(w, r, snap, rest)
 }
@@ -421,6 +503,11 @@ func validatePathEncoding(escaped string) string {
 	decoded, err := url.PathUnescape(escaped)
 	if err != nil {
 		return "invalid URL encoding"
+	}
+	for i := 0; i < len(decoded); i++ {
+		if decoded[i] < 0x20 || decoded[i] == 0x7f {
+			return "control characters in path are not allowed"
+		}
 	}
 	for segment := range strings.SplitSeq(decoded, "/") {
 		if segment == ".." {
@@ -528,7 +615,7 @@ func (rl *relay) proxy(w http.ResponseWriter, r *http.Request, snap *snapshot, a
 
 	transport := rl.upstreamTransport
 	if transport == nil {
-		base, release := rl.pool.acquire(snap.transportKey())
+		base, release := rl.pool.acquireForGen(snap.transportKey(), snap.gen)
 		defer release()
 		transport = &upstreamRoundTripper{
 			snap: snap,
@@ -547,6 +634,7 @@ func (rl *relay) proxy(w http.ResponseWriter, r *http.Request, snap *snapshot, a
 			out.URL.Path = target.Path
 			out.URL.RawPath = target.RawPath
 			out.Host = target.Host
+			out.Trailer = nil
 			if apiPath == "/v1/models" && r.Method == http.MethodGet {
 				out.Body = nil
 				out.ContentLength = 0
@@ -558,10 +646,11 @@ func (rl *relay) proxy(w http.ResponseWriter, r *http.Request, snap *snapshot, a
 			// RoundTripper, the final boundary before bytes leave the process.
 		},
 		ModifyResponse: func(resp *http.Response) error {
-			// Never pass cookies or redirect locations back to the client.
-			deleteHeaderFold(resp.Header, "Set-Cookie")
-			deleteHeaderFold(resp.Header, "Location")
-			if resp.StatusCode == http.StatusSwitchingProtocols {
+			// Never pass cookies, redirect targets, Alt-Svc origin hints, or
+			// hop-by-hop headers (across any casing variant) back to clients.
+			sanitizeResponseHeaders(resp.Header)
+			sanitizeResponseHeaders(resp.Trailer)
+			if resp.StatusCode >= 100 && resp.StatusCode < 200 {
 				return errUpstreamUpgrade
 			}
 			if resp.StatusCode >= 300 && resp.StatusCode < 400 {
@@ -569,6 +658,9 @@ func (rl *relay) proxy(w http.ResponseWriter, r *http.Request, snap *snapshot, a
 			}
 			if resp.StatusCode >= 500 {
 				rl.counts.requestsUpstreamErr.Add(1)
+			}
+			if resp.Body != nil {
+				resp.Body = &trailerSanitizingBody{ReadCloser: resp.Body, resp: resp}
 			}
 			return nil
 		},
@@ -643,6 +735,60 @@ func filterRequestHeaders(h http.Header) {
 	}
 }
 
+// sanitizeResponseHeaders strips forbidden upstream response headers and
+// trailers across both canonical and non-canonical map keys, including any
+// headers nominated by a Connection header.
+func sanitizeResponseHeaders(h http.Header) {
+	if len(h) == 0 {
+		return
+	}
+	var connTokens []string
+	for name, vals := range h {
+		lower := strings.ToLower(name)
+		if lower == "connection" {
+			for _, v := range vals {
+				for token := range strings.SplitSeq(v, ",") {
+					if t := strings.ToLower(strings.TrimSpace(token)); t != "" {
+						connTokens = append(connTokens, t)
+					}
+				}
+			}
+			delete(h, name)
+			continue
+		}
+		if _, drop := droppedResponseHeaders[lower]; drop {
+			delete(h, name)
+		}
+	}
+	if len(connTokens) > 0 {
+		tokenSet := make(map[string]struct{}, len(connTokens))
+		for _, t := range connTokens {
+			tokenSet[t] = struct{}{}
+		}
+		for name := range h {
+			if _, ok := tokenSet[strings.ToLower(name)]; ok {
+				delete(h, name)
+			}
+		}
+	}
+}
+
+// trailerSanitizingBody scrubs forbidden keys from resp.Trailer after the
+// upstream body closes (when net/http populates unannounced trailers) and
+// before ReverseProxy copies resp.Trailer to the client.
+type trailerSanitizingBody struct {
+	io.ReadCloser
+	resp *http.Response
+}
+
+func (b *trailerSanitizingBody) Close() error {
+	err := b.ReadCloser.Close()
+	if b.resp != nil {
+		sanitizeResponseHeaders(b.resp.Trailer)
+	}
+	return err
+}
+
 // injectAuth sets exactly one upstream credential header per auth mode.
 func injectAuth(h http.Header, snap *snapshot) {
 	switch snap.cfg.AuthMode {
@@ -654,17 +800,26 @@ func injectAuth(h http.Header, snap *snapshot) {
 }
 
 // upstreamRoundTripper is the single header boundary: it strips every inbound
-// credential and forwarding header, injects the sealed upstream credential,
-// and removes any X-Forwarded-* metadata ReverseProxy may append. Doing this
-// here (rather than in Rewrite) guarantees the injected key is never removed
-// by a second filtering pass and that no forbidden header reaches the wire.
+// credential, trailer and forwarding header, injects the sealed upstream
+// credential, scrubs 1xx informational response headers before ReverseProxy
+// forwards them, and removes any X-Forwarded-* metadata ReverseProxy may
+// append. Doing this here (rather than in Rewrite) guarantees the injected key
+// is never removed by a second filtering pass and that no forbidden header
+// reaches the wire.
 type upstreamRoundTripper struct {
 	snap *snapshot
 	base http.RoundTripper
 }
 
 func (rt *upstreamRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
-	out := req.Clone(req.Context())
+	ctx := httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+		Got1xxResponse: func(_ int, header textproto.MIMEHeader) error {
+			sanitizeResponseHeaders(http.Header(header))
+			return nil
+		},
+	})
+	out := req.Clone(ctx)
+	out.Trailer = nil
 	filterRequestHeaders(out.Header)
 	deleteHeaderFold(out.Header, "Accept-Encoding")
 	injectAuth(out.Header, rt.snap)

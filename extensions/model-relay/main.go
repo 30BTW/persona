@@ -9,9 +9,12 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"sync"
+	"sync/atomic"
 
 	"github.com/nwverse/persona/sdk/go/ext"
+	"github.com/nwverse/persona/sdk/go/wire"
 )
 
 //go:embed persona-extension.json
@@ -36,6 +39,50 @@ func packagedManifest(raw []byte) []byte {
 	return out
 }
 
+// drainControl wraps ext.DrainGate with synchronized draining state tracking
+// for status reporting and idle-connection cleanup on drain entry.
+type drainControl struct {
+	mu       sync.Mutex
+	gate     ext.DrainGate
+	draining atomic.Bool
+}
+
+func (d *drainControl) enable(enabled bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.gate.Enable(enabled)
+	if !enabled {
+		d.draining.Store(false)
+	}
+}
+
+func (d *drainControl) begin() (func(), bool) {
+	return d.gate.Begin()
+}
+
+func (d *drainControl) isDraining() bool {
+	return d.draining.Load()
+}
+
+func (d *drainControl) handle(ctx context.Context, req wire.DrainParams, onDrain func()) (wire.DrainResult, error) {
+	d.mu.Lock()
+	res, err := d.gate.Handler()(ctx, req)
+	if err == nil {
+		switch req.Action {
+		case wire.DrainActionDrain:
+			d.draining.Store(true)
+		case wire.DrainActionResume:
+			d.draining.Store(false)
+		}
+	}
+	d.mu.Unlock()
+
+	if err == nil && req.Action == wire.DrainActionDrain && onDrain != nil {
+		onDrain()
+	}
+	return res, err
+}
+
 // app holds the hot configuration snapshot, the shared relay handler, and the
 // request counters.
 type app struct {
@@ -44,6 +91,7 @@ type app struct {
 	counts    *counters
 	hubBase   string
 	relay     *relay
+	drain     drainControl
 	initGen   uint64
 	stopClose func() bool
 }
@@ -51,6 +99,7 @@ type app struct {
 func newApp() *app {
 	a := &app{counts: &counters{}}
 	a.relay = newRelay(a.current, a.counts, "")
+	a.relay.beginDrain = a.drain.begin
 	return a
 }
 
@@ -68,6 +117,13 @@ func (a *app) hubURL() string {
 	return a.hubBase
 }
 
+// state returns the active snapshot and hub base URL atomically.
+func (a *app) state() (*snapshot, string) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.snap, a.hubBase
+}
+
 // init decodes settings and the hub-sealed secret and builds the validated
 // snapshot the HTTP handler reads without taking the write lock per request.
 // Failed re-initialization fails closed by clearing the active snapshot and
@@ -77,6 +133,7 @@ func (a *app) init(ctx context.Context, in *ext.Init, _ *ext.Hub) (map[string]an
 		a.applySnapshot(ctx, invalidSnapshot("configuration is invalid"), "", false)
 		return nil, errors.New("initialize params missing")
 	}
+	a.drain.enable(slices.Contains(in.Hub.Capabilities, wire.HubCapabilityExtensionDrain))
 	var cfg Config
 	if err := in.Config(&cfg); err != nil {
 		a.applySnapshot(ctx, invalidSnapshot("configuration is invalid"), in.Hub.URL, true)
@@ -99,6 +156,9 @@ func (a *app) applySnapshot(ctx context.Context, snap *snapshot, hubBase string,
 	a.mu.Lock()
 	a.initGen++
 	gen := a.initGen
+	if snap != nil {
+		snap.gen = gen
+	}
 	a.snap = snap
 	if setHub {
 		a.hubBase = hubBase
@@ -112,7 +172,7 @@ func (a *app) applySnapshot(ctx context.Context, snap *snapshot, hubBase string,
 			a.closeIdleForGen(gen)
 		})
 	}
-	toClose := a.relay.detachStaleTransport(snap)
+	toClose := a.relay.syncTransportEpoch(gen, snap)
 	a.mu.Unlock()
 
 	if toClose != nil {
@@ -134,6 +194,10 @@ func (a *app) closeIdleForGen(gen uint64) {
 	}
 }
 
+func (a *app) handleDrain(ctx context.Context, req wire.DrainParams) (wire.DrainResult, error) {
+	return a.drain.handle(ctx, req, a.relay.CloseIdleConnections)
+}
+
 // httpHandler returns the relay bound to this app's snapshot source.
 func (a *app) httpHandler() http.Handler {
 	return a.relay
@@ -151,6 +215,7 @@ func (a *app) program() ext.Program {
 		Version:  m.Version,
 		Manifest: manifest,
 		Init:     a.init,
+		Drain:    a.handleDrain,
 		UI: map[string]ext.Page{
 			"status": {Render: a.renderStatus},
 		},

@@ -15,8 +15,10 @@ import (
 // in-memory counters and the client endpoint hint. The sealed key is never
 // rendered.
 func (a *app) renderStatus(_ context.Context, _ *ext.UIRequest) (*wire.View, error) {
-	snap := a.current()
+	snap, hub := a.state()
+	draining := a.drain.isDraining()
 	total, denied, upstreamErr := a.counts.snapshot()
+	active := a.counts.activeStreams()
 
 	v := &wire.View{
 		Title:        "Model Relay",
@@ -28,9 +30,14 @@ func (a *app) renderStatus(_ context.Context, _ *ext.UIRequest) (*wire.View, err
 	ready := snap != nil && snap.ready
 	readinessTitle := "Not ready"
 	readinessDetail := "Set the upstream base URL and the upstream API key to start relaying."
-	if ready {
+	readinessTone := wire.ToneCaution
+	if ready && draining {
+		readinessTitle = "Draining"
+		readinessDetail = "Draining active streams before restart; new requests are paused."
+	} else if ready {
 		readinessTitle = "Ready"
 		readinessDetail = "Requests from full-role devices are being relayed."
+		readinessTone = wire.TonePositive
 	} else if snap != nil && snap.reason != "" {
 		readinessDetail = snap.reason
 	}
@@ -39,7 +46,7 @@ func (a *app) renderStatus(_ context.Context, _ *ext.UIRequest) (*wire.View, err
 		Items: []wire.Component{{
 			Type: wire.ComponentText,
 			Text: readinessDetail,
-			Tone: map[bool]string{true: wire.TonePositive, false: wire.ToneCaution}[ready],
+			Tone: readinessTone,
 			Key:  "readiness",
 		}},
 	})
@@ -109,6 +116,7 @@ func (a *app) renderStatus(_ context.Context, _ *ext.UIRequest) (*wire.View, err
 	v.Sections = append(v.Sections, wire.Section{
 		Title: "Traffic (since start)",
 		Items: []wire.Component{
+			textRow("count-active", "Active streams", fmt.Sprintf("%d", active)),
 			textRow("count-total", "Requests seen", fmt.Sprintf("%d", total)),
 			textRow("count-denied", "Denied by access control", fmt.Sprintf("%d", denied)),
 			textRow("count-upstream", "Upstream errors", fmt.Sprintf("%d", upstreamErr)),
@@ -116,9 +124,9 @@ func (a *app) renderStatus(_ context.Context, _ *ext.UIRequest) (*wire.View, err
 	})
 
 	// Client setup hint.
-	hub := a.hubURL()
-	baseHint := strings.TrimRight(hub, "/") + extensionPrefix
-	if hub == "" {
+	cleanHub := sanitizeHubURL(hub)
+	baseHint := cleanHub + extensionPrefix
+	if cleanHub == "" {
 		baseHint = "<hub-url>" + extensionPrefix
 	}
 	v.Sections = append(v.Sections, wire.Section{
@@ -133,6 +141,25 @@ func (a *app) renderStatus(_ context.Context, _ *ext.UIRequest) (*wire.View, err
 	})
 
 	return v, nil
+}
+
+// sanitizeHubURL trims whitespace and strips any embedded credentials, query
+// string, or fragment from the hub URL before rendering it in the status UI.
+func sanitizeHubURL(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Hostname() == "" {
+		return ""
+	}
+	clean := url.URL{
+		Scheme: u.Scheme,
+		Host:   u.Host,
+		Path:   strings.TrimRight(u.Path, "/"),
+	}
+	return strings.TrimRight(clean.String(), "/")
 }
 
 // textRow builds a labelled text component with a unique key.
