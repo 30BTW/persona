@@ -314,7 +314,7 @@ func (s *Service) conversationExecutionViewWith(ctx context.Context, machine, id
 	if !loaded && (s.store() != nil || b.st.Queue == nil) {
 		loaded = s.relayLocked(ctx)
 	}
-	mq, known, draining, held := len(b.st.Queue[id]), loaded || b.st.Queue != nil, b.draining[id], supervisequeue.OnlyChangeHelps(b.holdsLocked(&b.st), id, b.st.Queue[id], b.sentByLocked(id), b.clock())
+	mq, known, draining, held := len(b.st.Queue[id]), loaded || b.st.Queue != nil, b.sending.Sending(id), supervisequeue.OnlyChangeHelps(b.holdsLocked(&b.st), id, b.st.Queue[id], b.sentByLocked(id), b.clock())
 	b.mu.Unlock()
 	rec, blocker := s.relays.patrol.Load().Status(id)
 	return reconcile.DeriveConversationState(reconcile.NewConversationSignals(row, hasPending, mq, known, draining, logicalSwitchPending, false, rec, blocker).Held(held && !draining))

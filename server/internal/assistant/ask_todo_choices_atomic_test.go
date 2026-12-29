@@ -112,7 +112,7 @@ func TestExpiredQuestionLostCommitReplyNeverReleasesAnAcceptedAnswer(t *testing.
 	todo := e.onlyAskTodo()
 	e.s.relays.mu.Lock()
 	e.s.relayLocked(context.Background())
-	e.s.relays.draining["other_conversation"] = true
+	markSending(&e.s.relays, "other_conversation")
 	e.s.relays.ownerTurns["other_conversation"] = ownerTurn{at: time.Now().UTC(), working: true}
 	e.s.relays.mu.Unlock()
 	answer := map[string]any{"option": "Wait"}
@@ -128,7 +128,7 @@ func TestExpiredQuestionLostCommitReplyNeverReleasesAnAcceptedAnswer(t *testing.
 	}
 	e.s.relays.mu.Lock()
 	reloaded := e.s.relayLocked(context.Background())
-	draining := e.s.relays.draining["other_conversation"]
+	draining := e.s.relays.sending.Sending("other_conversation")
 	_, ownerWorking := e.s.relays.ownerTurns["other_conversation"]
 	e.s.relays.mu.Unlock()
 	if !reloaded || !draining || !ownerWorking {
@@ -184,7 +184,7 @@ func TestExpiredQuestionLostCommitReplySurvivesConcurrentDrain(t *testing.T) {
 	waitFor(t, "the earlier drain to finish", func() bool {
 		e.s.relays.mu.Lock()
 		defer e.s.relays.mu.Unlock()
-		return !e.s.relays.draining["m1"]
+		return !e.s.relays.sending.Sending("m1")
 	})
 	var persisted relayState
 	if _, err := database.Setting(ctx, relayKey, &persisted); err != nil {

@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
-	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -429,71 +428,7 @@ func (s *Service) dropQueuedTool(conversation, tool string) int {
 // dropQueued takes the queued messages drop picks off conversation's relay queue (one going in right now stays) and
 // says how many went.
 func (s *Service) dropQueued(conversation string, drop func(relayMsg) bool) int {
-	return len(s.takeQueued(conversation, false, false, drop))
-}
-
-func (s *Service) takeQueued(conversation string, durable, reserve bool, drop func(relayMsg) bool) []relayMsg {
-	b := &s.relays
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !s.relayLocked(context.Background()) {
-		return nil
-	}
-	q := b.st.Queue[conversation]
-	taken, kept := relaypriority.SelectConvInTurn(q, b.draining[conversation], durable, drop)
-	if reserve || len(taken) == 0 {
-		return taken
-	}
-	if len(kept) == 0 {
-		delete(b.st.Queue, conversation)
-	} else {
-		b.st.Queue[conversation] = kept
-	}
-	if !durable {
-		s.saveRelayBestEffortLocked()
-	} else if s.saveRelayLocked() != nil {
-		b.st.Queue[conversation] = q
-		return nil
-	}
-	return taken
-}
-
-// restoreQueued puts card-routed relays removed by takeQueued back onto conversation's queue when a merged assistant
-// wake fails without delivery, avoiding duplicates if an identical relay is already queued.
-func (s *Service) restoreQueued(conversation string, msgs []relayMsg) bool {
-	if conversation == "" || len(msgs) == 0 {
-		return false
-	}
-	b := &s.relays
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !s.relayLocked(context.Background()) {
-		return false
-	}
-	if b.st.Queue == nil {
-		b.st.Queue = map[string][]relayMsg{}
-	}
-	q := b.st.Queue[conversation]
-	added := false
-	for _, m := range msgs {
-		dup := false
-		for _, cur := range q {
-			if cur.CardRouted == m.CardRouted && cur.Card == m.Card && cur.At.Equal(m.At) {
-				dup = true
-				break
-			}
-		}
-		if !dup {
-			q = append(q, m)
-			added = true
-		}
-	}
-	if !added {
-		return false
-	}
-	b.st.Queue[conversation] = q
-	s.saveRelayBestEffortLocked()
-	return true
+	return len(s.delivery().Take(context.Background(), conversation, drop))
 }
 
 // UserStopped: the user stopped a conversation's turn in an app. A reporting one is stopped with what it handed out,

@@ -31,8 +31,8 @@ ASSISTANT = ROOT / "server/internal/assistant"
 # touched): what is out, the file, the text, what stands there instead, the drills that must notice, what they say.
 PROOFS = [
     ("the look in the transcript before a second try", "relay_once.go",
-     "func (s *Service) relayArrived(machine, to string, msg relayMsg) (bool, error) {\n",
-     "func (s *Service) relayArrived(machine, to string, msg relayMsg) (bool, error) {\n\tif to != \"\" {\n\t\treturn false, nil\n\t}\n",
+     "func scanRelay(s *Service, machine, to string, msg *relayMsg) (bool, error) {\n",
+     "func scanRelay(s *Service, machine, to string, msg *relayMsg) (bool, error) {\n\tif to != \"\" {\n\t\treturn false, nil\n\t}\n",
      "TestMatrix/(approval|message)/2b", "arrived 2 time(s), today it is 1"),
     ("the save of a try before it is sent", "relay_once.go",
      "\tq[0] = msg\n\terr := s.saveRelayLocked()\n", "\tq[0] = msg\n\terr := error(nil)\n",

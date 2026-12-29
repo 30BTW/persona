@@ -134,7 +134,7 @@ func TestNewestByTimeOwnerNoticeReorder(t *testing.T) {
 	older := quoteSample{at: olderAt, text: "older correction: keep the old endpoint"}
 	newer := quoteSample{at: newerAt, text: "newer correction: use the new endpoint instead"}
 
-	// Move-to-front reorder exactly as relayBook.frontLocked: newer at index 0, older at tail.
+	// Move-to-front reorder exactly as relay.Begin: newer at index 0, older at tail.
 	reordered := []quoteSample{newer, older}
 	got := NewestByTime(reordered, func(q quoteSample) time.Time { return q.at })
 	if got.text != newer.text {

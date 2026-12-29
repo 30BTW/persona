@@ -194,46 +194,25 @@ type relayState struct {
 	ConsumedConclusions map[string]time.Time `json:"consumed_conclusions,omitempty"`
 }
 type relayBook struct {
-	timingOverride  atomic.Pointer[relayTimings]
-	daemonAlerts    daemonalert.Book // local daemon alert rate/cooldown state; not persisted (queue state is)
-	holdCallbacks   supervisequeue.HoldCallbacks
-	cardWakeActions cardLocks // serialized transcript reconciliation, by conversation
-	mu              sync.Mutex
-	loaded          bool
-	rows            relayrows.Book // per-conversation storage of st, when in use
-	st              relayState
-	rev             int64
-	persisted       relayState
-	inflight        sync.WaitGroup
-	inflightCount   atomic.Int64
-	retry           relayrows.Retry           // a failed best-effort save, cleared by a save or reload
-	sent            map[[2]string][]time.Time // (from, to) -> when; in memory: a restart only resets the rate
-	a2aSent         map[[2]string][]time.Time // peer A2A (from, to) -> when; feeds round-trip cutoff without consuming conversation_send's rate cap
-	draining        map[string]bool
-	// drainActive counts drainRelays goroutines still running for each conversation, including post-unlock
-	drainActive map[string]int
-	drainTurns  supervisequeue.DrainTurns
-	doubted     map[string]time.Time      // by relayMsgID: when a try that ended in doubt began, its line not found then (relay_once.go)
-	holds       supervisequeue.HoldTimers // by conversation: drains its queue again when the hold for the owner ends
-	stuck       map[string]relayMsg       // by conversation: the message that could not go in at the last drain (pickLocked)
-	// failedAt: by conversation, when a delivery into it last failed because it did not take the message (it did not
-	failedAt map[string]time.Time
-	// msgFailedAt: by conversation and relayMsgID, when each queued message last failed with a retryable error. Keeps
-	// multi-message queues from ping-ponging past relayRetryGap once every eligible message has tried and failed (#17592),
-	// while still letting a never-failed message try once without waiting on an earlier failed head (#10194). In memory.
-	msgFailedAt        map[string]map[string]time.Time
+	timingOverride     atomic.Pointer[relayTimings]
+	daemonAlerts       daemonalert.Book // local daemon alert rate/cooldown state; not persisted (queue state is)
+	holdCallbacks      supervisequeue.HoldCallbacks
+	cardWakeActions    cardLocks // serialized transcript reconciliation, by conversation
+	mu                 sync.Mutex
+	loaded             bool
+	rows               relayrows.Book // per-conversation storage of st, when in use
+	st                 relayState
+	rev                int64
+	persisted          relayState
+	inflight           sync.WaitGroup
+	inflightCount      atomic.Int64
+	retry              relayrows.Retry                 // a failed best-effort save, cleared by a save or reload
+	sent               map[[2]string][]time.Time       // (from, to) -> when; in memory: a restart only resets the rate
+	a2aSent            map[[2]string][]time.Time       // peer A2A (from, to) -> when; feeds round-trip cutoff without consuming conversation_send's rate cap
+	sending            relay.Occupancy                 // whose queue's head is being sent
+	tries              relay.Attempts[relayMsg]        // what the tries of the queued messages came to
+	holds              supervisequeue.HoldTimers       // by conversation: drains its queue again when the hold for the owner ends
 	deliveredSupervise supervisequeue.DeliveredTracker // guards retirement forwarding against concurrent delivery
-	// msgBackoff: by conversation and relayMsgID, exponential retry backoff overriding relayRetryGap for repeated
-	msgBackoff    map[string]map[string]time.Duration
-	originChecked map[string]map[string]bool // first origin refusal per conversation and relayMsgID, independent of retry delay
-	// roleChange: by conversation, a role-change busy refusal waits for the old process's work to end. The value says a
-	roleChange map[string]bool
-	// placeholderGone: by relayMsgID, consecutive "is gone" failures observed while the receiver was projected as a
-	placeholderGone map[string]int
-	// permanentFails: by relayMsgID, consecutive permanent RPC failures (archived thread, missing rollout, -32600).
-	permanentFails map[string]int
-	// placeholderWait: by conversation, a retryable failure occurred while the receiver was a LogicalPlaceholder; when
-	placeholderWait map[string]bool
 	// ownerTurns: the conversations whose round the owner is on, in memory only (#6394). While one is set, every
 	ownerTurns map[string]ownerTurn
 	// ownerNoticeAnnounced: stable "<session>/<relayMsgID>" keys of verified owner-quote messages already surfaced
@@ -344,29 +323,21 @@ func (s *Service) relayLocked(ctx context.Context) bool {
 	}
 	// Reloading after an uncertain answer commit or handover restore must never overwrite maps already populated.
 	writerlease.EnsureMap(&b.sent)
-	writerlease.EnsureMap(&b.draining)
 	writerlease.EnsureMap(&b.replacing)
 	if b.holds == nil {
 		b.holds = supervisequeue.HoldTimers{}
 	}
 	writerlease.EnsureMap(&b.drainHolds)
-	writerlease.EnsureMap(&b.doubted)
 	writerlease.EnsureMap(&b.woke)
 	writerlease.EnsureMap(&b.quoted)
 	writerlease.EnsureMap(&b.roundsFrom)
-	writerlease.EnsureMap(&b.stuck)
-	writerlease.EnsureMap(&b.failedAt)
-	writerlease.EnsureMap(&b.msgFailedAt)
-	writerlease.EnsureMap(&b.roleChange)
-	writerlease.EnsureMap(&b.placeholderGone)
-	writerlease.EnsureMap(&b.placeholderWait)
 	writerlease.EnsureMap(&b.ownerTurns)
 	return true
 }
 
 const (
 	relayWriteTimeout = 5 * time.Second
-	relayWriteBackoff = 2 * time.Second
+	relayWriteBackoff = relay.ResaveAfter
 )
 
 // saveRelayLocked writes the relay queue now, under relayWriteTimeout. The write does not end with the manager's run
@@ -433,7 +404,7 @@ func (s *Service) userSpoke(id string, clientMsgID ...string) {
 	}
 	b.ownerSpokeLocked(id, time.Now(), clientMsgID...)
 	b.holdsLocked(&b.st).RetryNow(id)
-	delete(b.msgBackoff, id)
+	b.tries.Spoken(id)
 	delete(b.st.Hops, id)
 	delete(b.st.Handed, id)       // the owner is in it again: what they ask for there starts as they ask (relay_lead_hold.go)
 	b.roundsFrom[id] = time.Now() // the owner is in it again: its round trips count from here (#10400)
@@ -623,12 +594,11 @@ func (s *Service) queueRelay(to string, msg relayMsg) int {
 	}
 	return n
 }
-func relayWakeMeta(to string, m relayMsg, doubted map[string]time.Time) reconcile.WakeMeta {
+func relayWakeMeta(m relayMsg, inDoubt bool) reconcile.WakeMeta {
 	sigs, structured := decodeDigestSignals(m.Signals)
 	tracked := structured && slices.ContainsFunc(sigs, func(g superviseSignal) bool { return hasTodoDelivery(g) || g.TaskResultID != "" })
-	doubtedNow := !m.DoubtedAt.IsZero() || (doubted != nil && !doubted[relayMsgID(to, m)].IsZero())
 	return reconcile.NewWakeMeta(m.Tool, m.From, m.State, m.WakeReason, structured && len(sigs) > 0, tracked,
-		!m.TriedAt.IsZero() || m.Looks > 0 || !m.LookAfter.IsZero(), doubtedNow, m.DeliveryQueued, m.Withdrawn,
+		!m.TriedAt.IsZero() || m.Looks > 0 || !m.LookAfter.IsZero(), inDoubt || !m.DoubtedAt.IsZero(), m.DeliveryQueued, m.Withdrawn,
 		m.Owner, m.Private, m.Quote != nil, m.Handover != "", m.Answers != "", m.Card != "", m.Continuation, m.TodoDeliveryID != "", m.Chat != nil, !m.Due.IsZero()).OnOwnClock(m.Tool == superviseTool && anyDecision(sigs)) // a decision's escalation times its own QueuedAt
 }
 
@@ -670,7 +640,7 @@ func (p conversationPatrolSource) ListPatrolSnapshots(ctx context.Context) ([]re
 				queues[id] = slices.Clone(q)
 			}
 		}
-		draining, ownerTurns, doubted = maps.Clone(b.draining), maps.Clone(b.ownerTurns), maps.Clone(b.doubted)
+		draining, ownerTurns, doubted = b.sending.All(), maps.Clone(b.ownerTurns), b.tries.Doubts()
 	}
 	b.mu.Unlock()
 	var snaps []reconcile.ConversationPatrolSnapshot
@@ -688,7 +658,9 @@ func (p conversationPatrolSource) ListPatrolSnapshots(ctx context.Context) ([]re
 			seen[c.SessionID] = true
 			m := cmp.Or(c.MachineID, machine)
 			mgr := reconcile.InspectPatrolManagerQueue(queues[c.SessionID],
-				func(item relayMsg) reconcile.WakeMeta { return relayWakeMeta(c.SessionID, item, doubted) },
+				func(item relayMsg) reconcile.WakeMeta {
+					return relayWakeMeta(item, !doubted[relayMsgID(c.SessionID, item)].IsZero())
+				},
 				func(item relayMsg) time.Time { return cmp.Or(item.QueuedAt, item.At) })
 			hasPending := slices.ContainsFunc(pending, func(ix proto.Interaction) bool {
 				return ix.SessionID == c.SessionID && p.s.sameMachine(ix.MachineID, m)
@@ -724,13 +696,15 @@ type relayEntry struct {
 
 func (e relayEntry) Message() relayMsg {
 	if e.msg.Tool == superviseTool && e.msg.DoubtedAt.IsZero() {
-		e.msg.DoubtedAt = e.s.relays.doubted[e.ID(e.msg)] // a direct send became doubtful before it was queued
+		e.msg.DoubtedAt, _ = e.s.relays.tries.Doubted(e.ID(e.msg)) // a direct send became doubtful before it was queued
 	}
 	return e.msg
 }
 
 func (e relayEntry) Join(queue []relayMsg, inc relayMsg, sending bool) (int, relayMsg, bool) {
-	at, _, ok := reconcile.CoalesceWakeIndex(queue, inc, sending, func(m relayMsg) reconcile.WakeMeta { return relayWakeMeta(e.to, m, e.s.relays.doubted) })
+	at, _, ok := reconcile.CoalesceWakeIndex(queue, inc, sending, func(m relayMsg) reconcile.WakeMeta {
+		return relayWakeMeta(m, e.s.relays.tries.InDoubt(e.ID(m)))
+	})
 	if !ok {
 		return at, inc, false
 	}
@@ -1825,11 +1799,7 @@ func (s *Service) toolConversationSend(ctx context.Context, self string, args js
 	if !interject && msg.TriedAt.IsZero() && !errors.Is(err, safetyrefusal.ErrWaits) { // waiting is no failure
 		b := &s.relays
 		b.mu.Lock()
-		if b.failedAt != nil {
-			now := time.Now()
-			b.failedAt[c.SessionID] = now
-			b.recordMsgFailedLocked(c.SessionID, msg, now)
-		}
+		b.tries.Missed(c.SessionID, relayMsgID(c.SessionID, msg), time.Now())
 		b.mu.Unlock()
 	}
 	n := s.queueRelay(c.SessionID, msg)

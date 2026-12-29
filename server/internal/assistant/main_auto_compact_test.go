@@ -672,8 +672,8 @@ func TestMainAutoCompactTurnEndPreemptsQueuedSupervisionAndDrainsAfterDone(t *te
 		t.Fatalf("queued relays during compaction = %d, want 1", s.queuedFor(mainID))
 	}
 	s.relays.mu.Lock()
-	_, isStuck := s.relays.stuck[mainID]
-	_, hasFailed := s.relays.failedAt[mainID]
+	isStuck := len(relayFacts(s).MsgFail[mainID]) != 0
+	_, hasFailed := relayFacts(s).Failed[mainID]
 	s.relays.mu.Unlock()
 	if isStuck || hasFailed {
 		t.Fatalf("compaction-deferred relay must not record stuck=%v or failedAt=%v", isStuck, hasFailed)

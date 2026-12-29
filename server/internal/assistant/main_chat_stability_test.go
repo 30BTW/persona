@@ -332,15 +332,12 @@ func TestRelayPermanentRPCErrorBackoffAndCap(t *testing.T) {
 				t.Helper()
 				s.relays.mu.Lock()
 				if past := time.Now().Add(-age); age > 0 {
-					s.relays.failedAt[tc.to] = past
-					if per := s.relays.msgFailedAt[tc.to]; per != nil {
-						per[msgID] = past
-					}
+					s.relays.tries.Missed(tc.to, msgID, past)
 				}
 				s.relays.mu.Unlock()
 				drainSettled(t, s, target)
 				s.relays.mu.Lock()
-				backoff := s.relays.msgBackoff[tc.to][msgID]
+				backoff := relayFacts(s).MsgBack[tc.to][msgID]
 				s.relays.mu.Unlock()
 				if n, q := len(triesOf(f, tries)), s.queuedFor(tc.to); n != wantTries || q != wantQueued || q > 0 && backoff != wantBackoff {
 					t.Fatalf("drain %s after the last failure: %d tries, %d queued, backoff %s; want %d, %d, %s", age, n, q, backoff, wantTries, wantQueued, wantBackoff)

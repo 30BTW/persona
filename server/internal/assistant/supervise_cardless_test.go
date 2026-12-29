@@ -702,7 +702,7 @@ func drainMainRelays(t *testing.T, s *Service) {
 		b := &s.relays
 		b.mu.Lock()
 		queued := len(b.st.Queue["conv1"])
-		draining := b.draining["conv1"]
+		draining := b.sending.Sending("conv1")
 		b.mu.Unlock()
 		if queued == 0 && !draining {
 			return true

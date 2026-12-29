@@ -221,7 +221,8 @@ func (r *rig) goes(k kind) {
 	r.waitFor("the manager to stop", r.p.dead.Load)
 }
 
-// hookAsks is the Agent's hook asking for r.hookCard, as it does again when its manager comes back.
+// hookAsks is the Agent's hook asking for r.hookCard, as it does again when its manager comes back. It returns once that
+// manager has the card, or turned the hook away: before, nobody can answer it.
 func (r *rig) hookAsks() {
 	p, ix := r.p, r.hookCard
 	ctx, stop := context.WithCancel(context.Background())
@@ -237,6 +238,14 @@ func (r *rig) hookAsks() {
 		}
 	}()
 	r.t.Cleanup(func() { stop(); <-done })
+	r.waitFor("the manager to have the card of the hook", func() bool {
+		select {
+		case <-done: // the hook was turned away
+			return true
+		default:
+			return strings.Contains(r.tool("conv_main", "agents_list", `{}`), ix.ID)
+		}
+	})
 }
 
 // cutTaken stops the manager once side has taken k, before it hears so.
@@ -250,6 +259,19 @@ func (r *rig) cutTaken(k kind) {
 			return nil
 		}
 	})
+}
+
+// told waits until k's notice came as often as it does today in cell, so that no answer goes ahead of the last one. A
+// notice that does not come is for judge to report.
+func (r *rig) told(k kind, cell string) {
+	times, noted := today[cell]
+	if !noted {
+		times = 1
+	}
+	for end := time.Now().Add(15 * time.Second); r.node.arrived(k.to, mark) < times && time.Now().Before(end); {
+		r.pass(0)
+	}
+	r.quiet()
 }
 
 // queues says whether a saved value has k waiting in the queue, in either layout.
@@ -473,6 +495,9 @@ func TestMatrix(t *testing.T) {
 						}
 					}
 					note := fmt.Sprintf("from a receipt %d, still queued %d, settled in %s", r.node.repeats, len(r.queued(k.to)), took)
+					if k.decide != nil {
+						r.told(k, k.name+"/"+at.name)
+					}
 					n := r.node.arrived(k.to, mark)
 					if k.again != nil {
 						k.again(r)

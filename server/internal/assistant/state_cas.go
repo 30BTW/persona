@@ -3,7 +3,6 @@ package assistant
 import (
 	"context"
 	"errors"
-	"slices"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/conversation/relay"
@@ -95,7 +94,7 @@ func (s *Service) commitRelayLocked(ctx context.Context, candidate relayState) (
 		base.Later, base.LaterSends, target.Later, target.LaterSends = nil, nil, nil, nil
 	}
 	return s.commitRelayWithLocked(ctx, candidate.Later, candidate.LaterSends, target, func(fresh relayState) relayState {
-		return mergeRelayStateDelta(base, target, fresh, s.relays.draining)
+		return mergeRelayStateDelta(base, target, fresh, s.relays.sending.All())
 	})
 }
 
@@ -157,7 +156,7 @@ func (s *Service) relayWriteCtx() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.WithoutCancel(s.runCtx()), relayWriteTimeout)
 }
 func (b *relayBook) mergeDelta(base, target, cur relayState) relayState {
-	return mergeRelayStateDelta(base, target, cur, b.draining)
+	return mergeRelayStateDelta(base, target, cur, b.sending.All())
 }
 func (s *Service) flushRelayLocked(ids ...string) error {
 	b := &s.relays
@@ -235,7 +234,7 @@ func (r *relayStock) Admit(change func(*relayState), must bool) error {
 			applyWhole(&initial)
 			_, ferr := s.commitRelayWithLocked(fctx, b.st.Later, b.st.LaterSends, initial, func(fresh relayState) relayState {
 				if !relayrows.StatesEqual(&base, &preTarget) {
-					fresh = mergeRelayStateDelta(base, preTarget, fresh, b.draining)
+					fresh = mergeRelayStateDelta(base, preTarget, fresh, b.sending.All())
 				}
 				applyWhole(&fresh)
 				return fresh
@@ -257,6 +256,15 @@ func (r *relayStock) Admit(change func(*relayState), must bool) error {
 	}
 	return err
 }
+func (r *relayStock) Retire(change func(*relayState) bool, whole func()) (bool, error) {
+	s, b := r.s, &r.s.relays
+	r.bound = s.boundWriterLease()
+	ctx, cancel := s.relayWriteCtx()
+	defer cancel()
+	return relayrows.RetireOrFallback(ctx, &b.rows, &b.mu, &b.st, &b.persisted, &b.loaded, r.to, r.tool == superviseTool, change,
+		func(base, target, cur relayState) relayState { return mergeRelayStateDelta(base, target, cur, nil) }, whole, s.saveRelayLocked,
+		func(err error) { s.observeStoreWriteErr(err); s.logf("save conversation relay rows: %v", err) }, r.retry)
+}
 
 // admitDeploymentWake queues msg for conversation to if deploymentwake.Admit lets failure key through. The failure table and
 // the queue are saved in one write; when it fails both are as before (the relay's other upkeep in that write is not undone).
@@ -272,27 +280,4 @@ func (s *Service) admitDeploymentWake(ctx context.Context, cfg Settings, to, key
 		s.drainIfIdle(ctx, s.directionMachine(ctx, cfg, to), to)
 	}
 	return admitted, err
-}
-func (s *Service) retireRelayHeadLocked(id string, msg relayMsg, replayOK, ended bool) (taken bool, replay []superviseSignal, headChanged bool, err error) {
-	b, bound := &s.relays, s.boundWriterLease()
-	ctx, cancel := s.relayWriteCtx()
-	defer cancel()
-	taken, err = relayrows.RetireOrFallback(ctx, &b.rows, &b.mu, &b.st, &b.persisted, &b.loaded, id, msg.Tool == superviseTool,
-		func(rs *relayState) bool {
-			if replay, taken = takeRelayHeadInState(rs, id, msg, replayOK); taken {
-				supervisequeue.Left(b.holdsLocked(rs), id, rs.Queue[id], b.sentByLocked(id), ended)
-			}
-			return taken
-		}, func(base, target, cur relayState) relayState { return mergeRelayStateDelta(base, target, cur, nil) },
-		func() { delete(b.draining, id) }, s.saveRelayLocked,
-		func(rerr error) { s.observeStoreWriteErr(rerr); s.logf("save conversation relay rows: %v", rerr) },
-		func(ferr error) { s.observeStoreWriteErr(ferr); s.scheduleRelayRetryLocked(bound, ferr) })
-	if err != nil || !taken {
-		return false, nil, false, err
-	}
-	if slices.ContainsFunc(b.st.Queue[id], func(m relayMsg) bool { return relayMsgID(id, m) == relayMsgID(id, msg) }) {
-		return false, nil, true, nil
-	}
-	s.clearRelayHeadBookLocked(id, msg)
-	return true, replay, false, nil
 }

@@ -1030,7 +1030,7 @@ type supersedingDigest struct {
 // Blocked: a withdrawn, tried, or doubtful supervision relay still owns the outcome of its original send. drainRelays
 // reconciles and removes it before a replacement can replay any of the same signals under a new message id (#5732).
 func (r supersedingDigest) Blocked(m relayMsg) bool {
-	return m.unresolvedSupervision() || m.Tool == superviseTool && !r.s.relays.doubted[relayMsgID(r.to, m)].IsZero()
+	return m.unresolvedSupervision() || m.Tool == superviseTool && r.s.relays.tries.InDoubt(relayMsgID(r.to, m))
 }
 
 func (r supersedingDigest) Over(m relayMsg) (relayMsg, bool) {

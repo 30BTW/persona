@@ -54,6 +54,7 @@ type post struct {
 	sending map[string]bool
 	held    map[string]bool
 	left    []string
+	going   *Occupancy // whose heads are being sent, beside sending
 }
 
 func newPost(disk *mail) *post {
@@ -81,8 +82,8 @@ func (p *post) All() map[string][]note         { return p.now.queues }
 func (p *post) SetAll(q map[string][]note)     { p.now.queues = q }
 func (p *post) Entries() map[string]string     { return p.now.entries }
 func (p *post) SetEntries(e map[string]string) { p.now.entries = e }
-func (p *post) Sending(to string) bool         { return p.sending[to] }
-func (p *post) Held(to string) bool            { return p.sending[to] || p.held[to] }
+func (p *post) Sending(to string) bool         { return p.sending[to] || p.going != nil && p.going.Sending(to) }
+func (p *post) Held(to string) bool            { return p.Sending(to) || p.held[to] }
 func (p *post) Unsure(n note) bool             { return n.unsure || n.struck }
 func (p *post) Tried(n note) bool              { return n.tried || n.unsure || n.struck }
 func (p *post) Left(to string, gone ...note)   { p.left = append(p.left, to+":"+ids(gone)) }

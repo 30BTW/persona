@@ -1122,7 +1122,9 @@ func TestAgentStartConfirmationAcknowledgesOtherSignalsAfterSuccessfulHead(t *te
 				if tc.restart {
 					simulateSupervisionRestart(t, s)
 					s.relays.mu.Lock()
-					s.relays.doubted = nil // a real process restart loses the in-memory doubt book too
+					for id := range s.relays.tries.Doubts() {
+						s.relays.tries.Settled(id)
+					} // a real process restart loses the in-memory doubt book too
 					s.relays.mu.Unlock()
 				}
 				f.setItems(append(f.items, proto.Item{Seq: 1, Role: "user", Kind: proto.KindText, Text: sent, TS: time.Now()})...)

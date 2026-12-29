@@ -47,22 +47,3 @@ func TestSelectConvInTurnClaimEmptyQueue(t *testing.T) {
 		t.Fatalf("empty queue = (%d,%v), want (-1,false)", idx, allow)
 	}
 }
-
-func TestSelectConvInTurnPreservesReservedOrderAndDrainingHead(t *testing.T) {
-	queue := []string{"one", "two", "three"}
-	r := ConvInTurnReservation{}
-	r.Add("one")
-	r.Add("three")
-	taken, kept := SelectConvInTurn(queue, true, true, r.Includes)
-	if len(taken) != 0 || len(kept) != 3 {
-		t.Fatal("batch passed an owned head")
-	}
-	taken, kept = SelectConvInTurn(queue, true, false, r.Includes)
-	if len(taken) != 1 || taken[0] != "three" || len(kept) != 2 || kept[0] != "one" {
-		t.Fatal(taken, kept)
-	}
-	taken, kept = SelectConvInTurn(queue, false, true, r.Includes)
-	if len(taken) != 2 || taken[0] != "one" || taken[1] != "three" || len(kept) != 1 || kept[0] != "two" || queue[0] != "one" || queue[1] != "two" {
-		t.Fatal(queue, taken, kept)
-	}
-}

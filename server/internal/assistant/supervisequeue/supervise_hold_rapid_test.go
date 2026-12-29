@@ -564,7 +564,7 @@ func TestRapidQueueOrdering(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// DrainTurns lifecycle
+// relay.Occupancy turn lifecycle
 // ---------------------------------------------------------------------------
 
 type superviseDrainOracle struct {
@@ -631,13 +631,13 @@ func (o *superviseDrainOracle) remaining(now time.Time) time.Duration {
 
 func superviseDrainModeCheck(tb superviseRapidTB, hits map[string]int, mode string, limit time.Duration) {
 	now := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
-	var d DrainTurns
+	var d relay.Occupancy
 	var o superviseDrainOracle
 	working := []proto.Session{{SessionID: "conv", Status: proto.StatusWorking}}
 	idle := []proto.Session{{SessionID: "conv", Status: proto.StatusIdle}}
 
 	checkEnd := func(waitForStart bool, at time.Time) bool {
-		got := d.End("conv", waitForStart, at, limit)
+		got := d.TurnEnded("conv", waitForStart, at, limit)
 		want := o.end(waitForStart, at, limit)
 		if got != want {
 			tb.Fatalf("%s End = %v, want %v", mode, got, want)
@@ -645,7 +645,7 @@ func superviseDrainModeCheck(tb superviseRapidTB, hits map[string]int, mode stri
 		return got
 	}
 	checkRemaining := func(at time.Time) time.Duration {
-		got := d.Remaining("conv", at)
+		got := d.TurnWait("conv", at)
 		want := o.remaining(at)
 		if got != want {
 			tb.Fatalf("%s Remaining = %v, want %v", mode, got, want)
@@ -661,7 +661,7 @@ func superviseDrainModeCheck(tb superviseRapidTB, hits map[string]int, mode stri
 		o.observe(workingNow, at)
 	}
 	begin := func() {
-		d.Begin("conv")
+		relay.Begin(&d, "conv", []string{"msg"}, 0)
 		o.begin()
 	}
 	settling := func(at time.Time) {
@@ -1169,7 +1169,7 @@ func superviseOraclePickRelay(items []supervisePickCandidate, now time.Time, max
 	return idx, wait
 }
 
-func TestRapidPickRelayIndex(t *testing.T) {
+func TestRapidpickRelay(t *testing.T) {
 	now := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
 	type mode struct {
 		name        string
@@ -1244,11 +1244,11 @@ func TestRapidPickRelayIndex(t *testing.T) {
 		"pick_rank", "pick_all_held", "pick_stuck_fallback", "pick_urgent_disabled", "pick_empty",
 	}
 	check := func(tb superviseRapidTB, hits map[string]int, m mode) {
-		candidates := make([]RelayCandidate, len(m.candidates))
+		candidates := make([]relayCandidate, len(m.candidates))
 		for i, c := range m.candidates {
-			candidates[i] = NewRelayCandidate(c.hold, c.stuck, c.owner, c.urgentConv, c.rank, c.queuedSince)
+			candidates[i] = relayCandidate{c.hold, c.stuck, c.owner, c.urgentConv, c.rank, c.queuedSince}
 		}
-		gotIdx, gotWait := PickRelayIndex(candidates, now, 5*time.Minute, m.urgentRelay)
+		gotIdx, gotWait := pickRelay(candidates, now, 5*time.Minute, m.urgentRelay)
 		wantIdx, wantWait := superviseOraclePickRelay(m.candidates, now, 5*time.Minute, m.urgentRelay)
 		if gotIdx != wantIdx || gotWait != wantWait {
 			tb.Fatalf("%s PickRelayIndex = (%d, %v), want (%d, %v)", m.name, gotIdx, gotWait, wantIdx, wantWait)

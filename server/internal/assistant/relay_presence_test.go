@@ -6,11 +6,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/availability"
+	"github.com/nwverse/persona/server/internal/assistant/conversation/relay"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -176,7 +178,7 @@ func TestAMessageThatCannotGoDoesNotBlockTheQueue(t *testing.T) {
 	draining := func() bool {
 		s.relays.mu.Lock()
 		defer s.relays.mu.Unlock()
-		return s.relays.draining["conv1"]
+		return s.relays.sending.Sending("conv1")
 	}
 	f.mu.Lock()
 	f.failAssistant = errors.New("the launcher did not start")
@@ -185,7 +187,9 @@ func TestAMessageThatCannotGoDoesNotBlockTheQueue(t *testing.T) {
 	waitFor(t, "the failed delivery", func() bool {
 		s.relays.mu.Lock()
 		defer s.relays.mu.Unlock()
-		return s.relays.stuck["conv1"].Text == "decision-1"
+		return slices.ContainsFunc(s.relays.st.Queue["conv1"], func(m relayMsg) bool {
+			return m.Text == "decision-1" && !relayFacts(s).MsgFail["conv1"][relayMsgID("conv1", m)].IsZero()
+		})
 	})
 	f.mu.Lock()
 	f.failAssistant = nil
@@ -381,13 +385,13 @@ func TestRelayHoldEndsWithOwnerTurn(t *testing.T) {
 		{Tool: "conversation_send", Text: "other", At: now},
 		{Tool: superviseTool, Urgent: true, Text: "soon", At: now.Add(-4 * time.Minute)},
 	}
-	if i, wait := b.pickLocked("conv1", false, now, false); i != 1 || wait != 0 {
+	if i, wait := pickNext(b, "conv1", now); i != 1 || wait != 0 {
 		t.Fatalf("pick %d, wait %s", i, wait)
 	}
-	if i, wait := b.pickLocked("conv1", false, now.Add(time.Minute), false); i != 1 || wait != 0 {
+	if i, wait := pickNext(b, "conv1", now.Add(time.Minute)); i != 1 || wait != 0 {
 		t.Fatalf("after the decision's hold: pick %d, wait %s", i, wait)
 	}
-	b.frontLocked("conv1", 1)
+	relay.Begin(&b.sending, "conv1", b.st.Queue["conv1"], 1)
 	if q := b.st.Queue["conv1"]; q[0].Text != "soon" || q[1].Text != "other" {
 		t.Fatalf("the picked message is not at the head: %+v", q)
 	}
@@ -674,6 +678,10 @@ func TestRelayStateReadsAcrossVersions(t *testing.T) {
 	}
 }
 
+func pickNext(b *relayBook, to string, now time.Time) (int, time.Duration) {
+	return relay.NewDelivery[relayMsg, *relayState](nil, nil, &b.tries, &b.sending, nil).Every(relayRetryGap).Within(relayRankMaxWait).Next(relayLine{book: b, to: to}, b.st.Queue[to], now)
+}
+
 // New high-priority automatic messages must not consume every idle boundary
 // ahead of an older ordinary relay. Aging changes rank only, never eligibility.
 func TestRelayRankAgingPreventsAutomaticMessageStarvation(t *testing.T) {
@@ -688,36 +696,35 @@ func TestRelayRankAgingPreventsAutomaticMessageStarvation(t *testing.T) {
 		if minute >= 5 {
 			want = 1
 		}
-		if got, _ := b.pickLocked("conv1", false, at, false); got != want {
+		if got, _ := pickNext(&b, "conv1", at); got != want {
 			t.Fatalf("minute %d: picked %d, want %d", minute, got, want)
 		}
 	}
 	owner := relayMsg{Tool: askAnswerTool, Owner: true, At: now.Add(8 * time.Minute)}
 	b.st.Queue["conv1"] = []relayMsg{old, owner}
-	if got, _ := b.pickLocked("conv1", false, now.Add(8*time.Minute), false); got != 1 {
+	if got, _ := pickNext(&b, "conv1", now.Add(8*time.Minute)); got != 1 {
 		t.Fatalf("automatic message overtook the owner's answer: picked %d", got)
 	}
 	b.st.Queue["conv1"] = []relayMsg{{Tool: noticeTool, State: "done", At: now.Add(8 * time.Minute)}, old}
-	b.stuck = map[string]relayMsg{"conv1": old}
-	if got, _ := b.pickLocked("conv1", false, now.Add(8*time.Minute), false); got != 1 {
+	b.tries.HeadMissed("conv1", relayMsgID("conv1", old), old, now.Add(-time.Hour), false, false)
+	if got, _ := pickNext(&b, "conv1", now.Add(8*time.Minute)); got != 1 {
 		t.Fatalf("previous failure starved aged eligible message: picked %d", got)
 	}
-	b.stuck = nil
 	old.Due = now.Add(time.Hour)
 	b.st.Queue["conv1"][1] = old
-	if got, _ := b.pickLocked("conv1", false, now.Add(8*time.Minute), false); got != 0 {
+	if got, _ := pickNext(&b, "conv1", now.Add(8*time.Minute)); got != 0 {
 		t.Fatalf("aging bypassed future Due: picked %d", got)
 	}
 	old.Due = time.Time{}
 	old.LookAfter = now.Add(time.Hour)
 	b.st.Queue["conv1"][1] = old
-	if got, _ := b.pickLocked("conv1", false, now.Add(8*time.Minute), false); got != 0 {
+	if got, _ := pickNext(&b, "conv1", now.Add(8*time.Minute)); got != 0 {
 		t.Fatalf("aging bypassed delivery reconciliation: picked %d", got)
 	}
 	old.LookAfter = time.Time{}
 	b.st.Queue["conv1"][1] = old
-	b.recordMsgFailedLocked("conv1", old, now.Add(8*time.Minute))
-	if got, _ := b.pickLocked("conv1", false, now.Add(8*time.Minute), false); got != 0 {
+	b.tries.Missed("conv1", relayMsgID("conv1", old), now.Add(8*time.Minute))
+	if got, _ := pickNext(&b, "conv1", now.Add(8*time.Minute)); got != 0 {
 		t.Fatalf("aging bypassed failure backoff: picked %d", got)
 	}
 }

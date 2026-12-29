@@ -3298,7 +3298,7 @@ func waitForTodoRelayDrain(t testing.TB, s *Service) {
 		r := &s.relays
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		for to := range r.draining {
+		for to := range r.sending.All() {
 			if q := r.st.Queue[to]; len(q) > 0 && q[0].TodoDeliveryID != "" {
 				return false
 			}

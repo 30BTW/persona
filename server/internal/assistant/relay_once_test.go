@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversation/relay"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -800,6 +801,14 @@ func TestRelayMixedNodeReceiptsReconcileByID(t *testing.T) {
 	}
 }
 
+func retireRelay(s *Service, id string, msg relayMsg, again, ended bool) (bool, []superviseSignal, error) {
+	sent := s.sentRelay(id, msg, again, ended)
+	if left, _, err := relay.Retire(id, msg, sent, sent, &s.relays.tries, &s.relays.sending); !left {
+		return false, nil, err
+	}
+	return true, sent.replay, nil
+}
+
 // A second exact confirmation can rewrite a withdrawn head while its earlier copy is being drained. The old copy must
 // not restore signals from a head it did not actually remove. The head's durable doubt time must also survive restart
 // and a landed check that could not remove that changed head, or a later drain replays delivered signals (#5732).
@@ -819,13 +828,13 @@ func TestWithdrawnRelayReplayRequiresRemovingSameHead(t *testing.T) {
 	r := &s.relays
 	r.mu.Lock()
 	r.st.Queue["conv1"][0] = updated
-	r.doubted = nil // only the durable head survives a real restart
+	r.tries.Settled(relayMsgID("conv1", msg)) // only the durable head survives a real restart
 	r.mu.Unlock()
 	if !s.relayLanded("server", "conv1", msg) {
 		t.Fatal("the persisted in-doubt original was not recognized after restart")
 	}
 	r.mu.Lock()
-	_, replay, _, _ := s.retireRelayHeadLocked("conv1", msg, true, false)
+	_, replay, _ := retireRelay(s, "conv1", msg, true, false)
 	queued := len(r.st.Queue["conv1"])
 	restored := r.st.SupervisePending[start.id()]
 	r.mu.Unlock()
@@ -839,60 +848,11 @@ func TestWithdrawnRelayReplayRequiresRemovingSameHead(t *testing.T) {
 		t.Fatal("the changed-head check discarded the durable delivery evidence before removal")
 	}
 	r.mu.Lock()
-	_, replay, _, _ = s.retireRelayHeadLocked("conv1", updated, false, false)
+	_, replay, _ = retireRelay(s, "conv1", updated, false, false)
 	queued = len(r.st.Queue["conv1"])
 	r.mu.Unlock()
 	if len(replay) != 0 || queued != 0 {
 		t.Fatalf("the landed updated head was replayed or retained: replay=%+v queued=%d", replay, queued)
-	}
-}
-
-// A successful send may finish after another writer replaced the queue head. Only the exact sent head may leave;
-// a different head is not delivery evidence and must remain queued (#5732).
-func TestSuccessfulRelayRemovalRequiresSameHead(t *testing.T) {
-	s, _ := newQuietServiceOn(t, &memStore{})
-	if s.queueRelay("conv1", relayMsg{Tool: "conversation_send", Text: "current head", At: time.Now()}) != 1 {
-		t.Fatal("the current head was not queued")
-	}
-	r := &s.relays
-	r.mu.Lock()
-	head := r.st.Queue["conv1"][0]
-	older := head
-	older.Text = "an older send"
-	_, replay, _, _ := s.retireRelayHeadLocked("conv1", older, true, false)
-	queued := len(r.st.Queue["conv1"])
-	r.mu.Unlock()
-	if len(replay) != 0 || queued != 1 {
-		t.Fatalf("a successful older send removed the current head: replay=%+v queued=%d", replay, queued)
-	}
-	r.mu.Lock()
-	_, replay, _, _ = s.retireRelayHeadLocked("conv1", head, true, false)
-	queued = len(r.st.Queue["conv1"])
-	r.mu.Unlock()
-	if len(replay) != 0 || queued != 0 {
-		t.Fatalf("the exact successful head was not removed: replay=%+v queued=%d", replay, queued)
-	}
-}
-
-// The queue's own pre-send write adds attempt metadata to the head. That is still the exact message being sent,
-// not a concurrent replacement; a successful send must remove it (#5732).
-func TestSuccessfulRelayRemovalAllowsOwnAttemptMetadata(t *testing.T) {
-	s, _ := newQuietServiceOn(t, &memStore{})
-	if s.queueRelay("conv1", relayMsg{Tool: superviseTool, Text: "current head", At: time.Now()}) != 1 {
-		t.Fatal("the current head was not queued")
-	}
-	r := &s.relays
-	r.mu.Lock()
-	sent := r.st.Queue["conv1"][0]
-	r.st.Queue["conv1"][0].TriedAt = time.Now().UTC()
-	r.st.Queue["conv1"][0].Looks = 2
-	r.st.Queue["conv1"][0].LookAfter = time.Now().Add(time.Second).UTC()
-	r.st.Queue["conv1"][0].DoubtedAt = time.Now().UTC()
-	_, replay, _, _ := s.retireRelayHeadLocked("conv1", sent, true, false)
-	queued := len(r.st.Queue["conv1"])
-	r.mu.Unlock()
-	if len(replay) != 0 || queued != 0 {
-		t.Fatalf("the sender's own attempt metadata blocked exact-head removal: replay=%+v queued=%d", replay, queued)
 	}
 }
 
@@ -912,11 +872,11 @@ func TestSuccessfulRelayRemovalRejectsUncoveredSupervisionSignals(t *testing.T) 
 	r.st.Queue["conv1"][0].Withdrawn = true
 	r.st.Queue["conv1"][0].Signals = encodeDigestSignals([]superviseSignal{newSignal})
 	r.st.SupervisePending = map[string]superviseSignal{newSignal.id(): newSignal}
-	taken, replay, _, err := s.retireRelayHeadLocked("conv1", sent, true, false)
+	left, replay, err := retireRelay(s, "conv1", sent, true, false)
 	queued := len(r.st.Queue["conv1"])
 	retained := r.st.SupervisePending[newSignal.id()]
 	r.mu.Unlock()
-	if taken || err != nil || len(replay) != 0 || queued != 1 || retained.Key != newSignal.Key {
+	if left || err != nil || len(replay) != 0 || queued != 1 || retained.Key != newSignal.Key {
 		t.Fatalf("an uncovered new signal was acknowledged: replay=%+v queued=%d retained=%+v", replay, queued, retained)
 	}
 }

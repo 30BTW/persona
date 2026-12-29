@@ -18,9 +18,9 @@ func drainingRound(s *Service, id string, going bool) {
 	defer b.mu.Unlock()
 	s.relayLocked(context.Background())
 	if going {
-		b.draining[id] = true
+		markSending(b, id)
 	} else {
-		delete(b.draining, id)
+		b.sending.Release(id)
 	}
 }
 

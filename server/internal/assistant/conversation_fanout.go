@@ -354,9 +354,9 @@ func (r relayReceiver) Queued(m relayMsg, depth int) relayMsg {
 }
 func (r relayReceiver) Tier(m relayMsg) int   { return relayQueueTier(m) }
 func (r relayReceiver) Tried(m relayMsg) bool { return isRelayHeadPinned(m) }
-func (r relayReceiver) Sending() bool         { return r.s.relays.draining[r.to] }
+func (r relayReceiver) Sending() bool         { return r.s.relays.sending.Sending(r.to) }
 func (r relayReceiver) Busy() bool {
-	return r.s.relays.draining[r.to] || r.s.relays.laterTrack.HasOwnerInFlight(r.to, r.now)
+	return r.Sending() || r.s.relays.laterTrack.HasOwnerInFlight(r.to, r.now)
 }
 func (r relayReceiver) Reserved(quiet []relayMsg) bool {
 	return keptwatch.AnyCarried(r.s.relays.st.LaterSends, func(c relayLaterSend) []relayMsg { return c.Items }, quiet, sameKept)

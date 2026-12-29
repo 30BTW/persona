@@ -243,14 +243,11 @@ type handoverOwnerTurn struct {
 	Working, SinceInput, Agy bool
 }
 type handoverRelayMem struct {
-	Sent, A2A                          map[string][]time.Time
-	Doubted, Failed, Woke, Quoted, Rnd map[string]time.Time
-	MsgFail                            map[string]map[string]time.Time
-	MsgBack                            map[string]map[string]time.Duration
-	Gone, Perm                         map[string]int
-	Wait                               map[string]bool
-	Owner                              map[string]handoverOwnerTurn
-	Announced                          []string
+	db.DeliveryTries  // its fields are the payload's own
+	Sent, A2A         map[string][]time.Time
+	Woke, Quoted, Rnd map[string]time.Time
+	Owner             map[string]handoverOwnerTurn
+	Announced         []string
 }
 type handoverChannelPush struct {
 	Answered, Notified map[string]time.Time
@@ -404,10 +401,8 @@ func registerHandoverParticipants(s *Service, reg *writerlease.HandoverRegistry)
 		b.mu.Lock()
 		d := handoverRelayMem{
 			Sent: writerlease.PackPairTimes(b.sent, cut, lim, 64), A2A: writerlease.PackPairTimes(b.a2aSent, cut, lim, 64),
-			Doubted: writerlease.PruneTimeMap(b.doubted, cut, lim), Failed: writerlease.PruneTimeMap(b.failedAt, cut, lim),
 			Woke: writerlease.PruneTimeMap(b.woke, cut, lim), Quoted: writerlease.PruneTimeMap(b.quoted, cut, lim), Rnd: writerlease.PruneTimeMap(b.roundsFrom, cut, lim),
-			Gone: writerlease.CapMap(b.placeholderGone, lim), Perm: writerlease.CapMap(b.permanentFails, lim), Wait: writerlease.CapMap(b.placeholderWait, lim),
-			MsgFail: writerlease.PruneNestedTimeMap(b.msgFailedAt, cut, 64, lim), MsgBack: writerlease.CapNestedMap(b.msgBackoff, 64, lim), Owner: map[string]handoverOwnerTurn{},
+			DeliveryTries: b.tries.Snapshot(cut, lim, 64), Owner: map[string]handoverOwnerTurn{},
 		}
 		for k, ot := range b.ownerTurns {
 			if !ot.at.Before(cut) {
@@ -432,16 +427,10 @@ func registerHandoverParticipants(s *Service, reg *writerlease.HandoverRegistry)
 		defer b.mu.Unlock()
 		writerlease.UnpackPairTimes(&b.sent, d.Sent, cut)
 		writerlease.UnpackPairTimes(&b.a2aSent, d.A2A, cut)
-		writerlease.CopyMapInto(&b.doubted, writerlease.PruneTimeMap(d.Doubted, cut, lim))
-		writerlease.CopyMapInto(&b.failedAt, writerlease.PruneTimeMap(d.Failed, cut, lim))
 		writerlease.CopyMapInto(&b.woke, writerlease.PruneTimeMap(d.Woke, cut, lim))
 		writerlease.CopyMapInto(&b.quoted, writerlease.PruneTimeMap(d.Quoted, cut, lim))
 		writerlease.CopyMapInto(&b.roundsFrom, writerlease.PruneTimeMap(d.Rnd, cut, lim))
-		writerlease.CopyMapInto(&b.placeholderGone, d.Gone)
-		writerlease.CopyMapInto(&b.permanentFails, d.Perm)
-		writerlease.CopyMapInto(&b.placeholderWait, d.Wait)
-		writerlease.UnpackNestedTimeMap(&b.msgFailedAt, d.MsgFail, cut, 64)
-		writerlease.CloneNestedMap(&b.msgBackoff, d.MsgBack)
+		b.tries.Restore(d.DeliveryTries, cut, lim, 64)
 		for k, ot := range d.Owner {
 			if !ot.At.Before(cut) {
 				writerlease.SetMapEntry(&b.ownerTurns, k, ownerTurn{ot.Msg, ot.At, ot.Working, ot.SinceInput, ot.Agy})

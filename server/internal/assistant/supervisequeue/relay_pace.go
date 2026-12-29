@@ -145,8 +145,8 @@ func SentBy(id, from, tool string, mayBeThere bool, queued time.Time) Sender {
 
 // SenderOf is the Sender of queued message m. An earlier try of it may have arrived when any mark of a try is left on it: a
 // refusal that says that nothing was taken leaves none. doubted has those that are not on the message.
-func SenderOf[Q, R any](id string, m *db.RelayMessage[Q, R], doubted map[string]time.Time) Sender {
-	mayBeThere := m.DeliveryQueued || !m.TriedAt.IsZero() || !m.DoubtedAt.IsZero() || !doubted[id].IsZero()
+func SenderOf[Q, R any](id string, m *db.RelayMessage[Q, R], inDoubt bool) Sender {
+	mayBeThere := m.DeliveryQueued || !m.TriedAt.IsZero() || !m.DoubtedAt.IsZero() || inDoubt
 	return SentBy(id, m.From, m.Tool, mayBeThere, QueuedSince(m.QueuedAt, m.At))
 }
 
@@ -183,8 +183,8 @@ func NoticeState(about prompts.RelayRefused) string {
 
 // Holding reports whether what conversation from was told still stands: that its messages wait at conversation at, where queue
 // is what waits. A notice of it that waits itself is not news once they went in there, ended or were taken back.
-func Holding[M any](notified map[string][]string, at, from string, queue []M, sentBy func(M) Sender) bool {
-	return slices.ContainsFunc(notified[at], func(mark string) bool { sender, isTold := toldSender(mark); return isTold && sender == from }) &&
+func Holding[M any](h *HeldQueues, at, from string, queue []M, sentBy func(M) Sender) bool {
+	return slices.ContainsFunc((*h.notified)[at], func(mark string) bool { sender, isTold := toldSender(mark); return isTold && sender == from }) &&
 		slices.ContainsFunc(queue, func(msg M) bool { by := sentBy(msg); return by.from == from && by.hears(at) })
 }
 
@@ -235,16 +235,16 @@ func (f Failed[M]) Tell(answered []string, owner func(code, on string), sender f
 // Next is what follows for message id, queued at queued for conv, after a refusal with err that did not end it: delay is its
 // own wait (previous is the last one, gap the first), or end the code it ends with now. permanent counts the refusals in a
 // row that a few tries end (PermanentRPCError), which are at most tries. What can't leave the queue goes on with delay.
-func (h *HeldQueues) Next(permanent *map[string]int, conv, id string, err error, failure, tries int, queued time.Time, gap, previous time.Duration, now time.Time) (end string, delay time.Duration) {
+func (h *HeldQueues) Next(finals int, mended bool, conv string, err error, failure, tries int, queued time.Time, gap, previous time.Duration, now time.Time) (end string, delay time.Duration) {
 	code, permanently := PermanentRPCError(err)
-	delay, fails := RelayRetryDelay(permanent, id, failure, permanently, gap, previous)
+	delay = RelayRetryDelay(finals, permanently, mended, failure, gap, previous)
 	if pace := PaceOf(HeldCode(err)); !permanently && Paced(failure) && !pace.together && pace.gap > gap && gap > 0 {
 		delay = min(max(gap, 2*previous), pace.gap)
 	}
 	if h.ended(conv, err, failure, queued, now) {
 		return CodeExpired, delay
 	}
-	if permanently && fails >= tries {
+	if permanently && finals >= tries {
 		return code, delay
 	}
 	return "", delay

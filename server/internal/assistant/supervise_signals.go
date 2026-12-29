@@ -713,7 +713,7 @@ type relayQueues struct{ s *Service }
 func (q relayQueues) Load(ctx context.Context) bool       { return q.s.relayLocked(ctx) }
 func (q relayQueues) All() map[string][]relayMsg          { return q.s.relays.st.Queue }
 func (q relayQueues) SetAll(queues map[string][]relayMsg) { q.s.relays.st.Queue = queues }
-func (q relayQueues) Sending(to string) bool              { return q.s.relays.draining[to] }
+func (q relayQueues) Sending(to string) bool              { return q.s.relays.sending.Sending(to) }
 func (q relayQueues) Held(to string) bool                 { return q.Sending(to) || q.s.relays.replacingLocked(to) }
 func (q relayQueues) Unsure(m relayMsg) bool              { return m.Withdrawn || !m.DoubtedAt.IsZero() }
 func (q relayQueues) Tried(m relayMsg) bool               { return isRelayHeadPinned(m) }
@@ -726,7 +726,7 @@ func (q relayQueues) SaveWithin(ctx context.Context) error {
 func (q relayQueues) Left(to string, gone ...relayMsg) {
 	b := &q.s.relays
 	for _, m := range gone {
-		delete(b.doubted, relayMsgID(to, m))
+		b.tries.Settled(relayMsgID(to, m))
 	}
 	if len(q.All()[to]) == 0 {
 		b.clearRetryLocked(to)

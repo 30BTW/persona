@@ -1,4 +1,4 @@
-package supervisequeue
+package relay
 
 import (
 	"time"
@@ -6,12 +6,12 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// DrainTurns separates acceptance of a queued input from the first list that
+// turns separates acceptance of a queued input from the first list that
 // shows its turn. Session updates and the turn-settled callback can both see
 // the same idle row. The caller holds the relay lock throughout each operation.
-type DrainTurns struct {
+type turns struct {
 	bySession map[string]drainTurn
-	settling  map[string]time.Time
+	settled   map[string]time.Time
 }
 
 type drainTurn struct {
@@ -19,28 +19,28 @@ type drainTurn struct {
 	waitUntil         time.Time
 }
 
-// Settling records a real working-to-idle edge before either of its two
+// settling records a real working-to-idle edge before either of its two
 // callbacks runs. Plain idle snapshots used to drain a backlog have no edge.
-func (d *DrainTurns) Settling(id string, now time.Time, limit time.Duration) {
-	if d.settling == nil {
-		d.settling = make(map[string]time.Time)
+func (d *turns) settling(id string, now time.Time, limit time.Duration) {
+	if d.settled == nil {
+		d.settled = make(map[string]time.Time)
 	}
-	d.settling[id] = now.Add(limit)
+	d.settled[id] = now.Add(limit)
 }
 
-// Begin tracks a send, including a fast turn that starts and ends during the RPC.
-func (d *DrainTurns) Begin(id string) {
+// begin tracks a send, including a fast turn that starts and ends during the RPC.
+func (d *turns) begin(id string) {
 	if d.bySession == nil {
 		d.bySession = make(map[string]drainTurn)
 	}
 	d.bySession[id] = drainTurn{}
 }
 
-// Observe sees even working updates coalesced before the next queue drain.
-func (d *DrainTurns) Observe(list []proto.Session, now time.Time) {
-	for id, until := range d.settling {
+// observe sees even working updates coalesced before the next queue drain.
+func (d *turns) observe(list []proto.Session, now time.Time) {
+	for id, until := range d.settled {
 		if !now.Before(until) {
-			delete(d.settling, id)
+			delete(d.settled, id)
 		}
 	}
 	if len(d.bySession) == 0 {
@@ -71,12 +71,12 @@ func (d *DrainTurns) Observe(list []proto.Session, now time.Time) {
 	}
 }
 
-// End reports a completed fast turn. Once an input was accepted, bound the
+// end reports a completed fast turn. Once an input was accepted, bound the
 // wait for its working edge so a dropped update cannot strand its successor.
-func (d *DrainTurns) End(id string, waitForStart bool, now time.Time, limit time.Duration) bool {
+func (d *turns) end(id string, waitForStart bool, now time.Time, limit time.Duration) bool {
 	turn, tracked := d.bySession[id]
-	if tracked && waitForStart && !turn.started && d.settling[id].After(now) {
-		delete(d.settling, id)
+	if tracked && waitForStart && !turn.started && d.settled[id].After(now) {
+		delete(d.settled, id)
 		turn.waitUntil = now.Add(limit)
 		d.bySession[id] = turn
 	} else {
@@ -85,7 +85,7 @@ func (d *DrainTurns) End(id string, waitForStart bool, now time.Time, limit time
 	return turn.finished
 }
 
-// Remaining returns the retry delay for an idle row that predates the new turn.
-func (d *DrainTurns) Remaining(id string, now time.Time) time.Duration {
+// remaining returns the retry delay for an idle row that predates the new turn.
+func (d *turns) remaining(id string, now time.Time) time.Duration {
 	return max(0, d.bySession[id].waitUntil.Sub(now))
 }

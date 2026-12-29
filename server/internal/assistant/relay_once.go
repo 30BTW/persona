@@ -229,20 +229,17 @@ func (s *Service) confirmSupervisionRelay(ctx context.Context, machine, to strin
 }
 
 func (s *Service) noteDoubt(to string, msg relayMsg, tried time.Time) {
-	b := &s.relays
-	b.mu.Lock()
-	supervisequeue.FirstDoubt(&b.doubted, relayMsgID(to, msg), tried)
-	b.mu.Unlock()
+	s.delivery().NoteDoubt(relayMsgID(to, msg), tried)
 }
 
 func (s *Service) recordQueuedDoubt(to string, msg *relayMsg) {
 	b := &s.relays
 	b.mu.Lock()
 	id := relayMsgID(to, *msg)
-	triedAt := supervisequeue.FirstDoubt(&b.doubted, id, cmp.Or(msg.DoubtedAt, msg.TriedAt))
+	triedAt := b.tries.NoteDoubt(id, cmp.Or(msg.DoubtedAt, msg.TriedAt))
 	if msg.holdsSupervisionTurn() {
 		msg.DoubtedAt = triedAt
-		// Keep the doubt with the durable queue head too. A restart loses b.doubted, and a confirmation may rewrite
+		// Keep the doubt with the durable queue head too. A restart loses b.tries, and a confirmation may rewrite
 		// the head's signals while this send is in flight; neither may turn a late-visible original into a replay (#5732).
 		q := b.st.Queue[to]
 		if i := slices.IndexFunc(q, func(m relayMsg) bool { return relayMsgID(to, m) == id }); i >= 0 {
@@ -422,10 +419,7 @@ func (s *Service) tryQueuedRelayText(ctx context.Context, machine, to string, he
 // relayLanded says whether an earlier try of msg that ended in doubt has gone in since: its line may come after the
 // look (relaySettled), and a node restarted in between no longer knows the once_id. Found, it is noted as delivered.
 func (s *Service) relayLanded(machine, to string, msg relayMsg) bool {
-	b := &s.relays
-	b.mu.Lock()
-	tried, ok := b.doubted[relayMsgID(to, msg)]
-	b.mu.Unlock()
+	tried, ok := s.delivery().Doubted(relayMsgID(to, msg))
 	if !ok && !msg.DoubtedAt.IsZero() {
 		tried, ok = msg.DoubtedAt, true // the durable head survived a manager restart
 	}
@@ -450,8 +444,5 @@ func (s *Service) relayLanded(machine, to string, msg relayMsg) bool {
 }
 
 func (s *Service) forgetDoubt(to string, msg relayMsg) {
-	b := &s.relays
-	b.mu.Lock()
-	delete(b.doubted, relayMsgID(to, msg))
-	b.mu.Unlock()
+	s.delivery().Settled(relayMsgID(to, msg))
 }

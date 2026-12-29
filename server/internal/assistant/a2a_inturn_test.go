@@ -115,11 +115,11 @@ func TestConversationRelayReachesRunningTurnInTurn(t *testing.T) {
 		}
 	}
 	r.relays.mu.Lock()
-	r.relays.draining["conv2"] = true
+	markSending(&r.relays, "conv2")
 	r.relays.mu.Unlock()
 	during := r.a2aAttachInTurn(ctx, "conv2", small)
 	r.relays.mu.Lock()
-	delete(r.relays.draining, "conv2")
+	r.relays.sending.Release("conv2")
 	r.relays.mu.Unlock()
 	if len(during.Content) != 1 || r.queuedFor("conv2") != 2 {
 		t.Fatal("ordinary message overtook the draining head")

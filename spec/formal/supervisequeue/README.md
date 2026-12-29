@@ -9,7 +9,7 @@ timeout decisions in `server/internal/assistant/supervisequeue`:
   when a listed busy recipient leaves its turn, `Hold.Pending` / `Holds`
   expiry, `Hold.Due`, `Hold.Later`, `Hold.Notable` and `InTurn`.
 - `relay_policy.go` supplies the `HoldForSessionAt` gate (stalled context,
-  active usage limit, blocked continuation), `PickRelayIndex` priority,
+  active usage limit, blocked continuation), `relay.Pick` priority,
   owner, aging, urgent-conversation and stuck selection, and
   `AdvanceRelayLook` delivery-queued timeout with `DeliveryQueuedSince`,
   `DeliveryQueuedExpired`, `DeliveryQueuedElapsed` and `DeliveryQueuedGap`.
@@ -17,7 +17,7 @@ timeout decisions in `server/internal/assistant/supervisequeue`:
   stop, fire, drain, stale callback fencing and close without rearm.
 - `queue_order.go` supplies `InsertQueued` / `OrderQueued` stable priority
   ordering (lower tier first, FIFO within a tier, pinned in-flight head).
-- `drain_turns.go` supplies `DrainTurns` acceptance, settling wait, working
+- `conversation/relay/turns.go`, behind `relay.Occupancy`, supplies acceptance, settling wait, working
   and finished observation (including a waiting turn deleted when a working
   row arrives and active settling entries cleared by End or expiry), bounded
   wait expiry and `Remaining`.
@@ -87,9 +87,9 @@ operators hold every non-active variable.
 | `gate` | `stalled`, `usageHold`, `blocked`, `supervision`, `continuation`, `gated`, `evaluated`, `dispatched`, `dispatchedWhileGated` | `relay_policy.go` (`HoldForSessionAt`, `QueuedReceiptCompletesSupervision`) |
 | `timer` | `timerPhase`, `timerReplaced`, `timerStaleFired`, `timerDrains` (0..2), `drainInFlight`, `everClosed`, `staleDrained` | `hold_timer.go` (`ScheduleLocked`, `StopLocked`, `Close`) |
 | `queue` | `queueSeq` (length 0..4 of `id*10+tier`), `pinHead`, `pinnedHeadId` (0..4), `queueReorders` (0..1) | `queue_order.go` (`InsertQueued`, `OrderQueued`) |
-| `drain` | `drainPhase`, `drainRetry`, `settling`, `drainStarted`, `drainWaitSettled`, `drainRegressed`, `drainSettlingExpired`, `heldBackState`, `heldBackIssued` (0..1), `heldBackReturned` (0..1) | `drain_turns.go` (`Begin`, `Settling`, `Observe`, `End`, `Remaining`) and `held_back.go` (`Add`, `Take`) |
+| `drain` | `drainPhase`, `drainRetry`, `settling`, `drainStarted`, `drainWaitSettled`, `drainRegressed`, `drainSettlingExpired`, `heldBackState`, `heldBackIssued` (0..1), `heldBackReturned` (0..1) | `conversation/relay/occupancy.go` (`Begin`, `Settling`, `Observe`, `TurnEnded`, `TurnWait`) and `held_back.go` (`Add`, `Take`) |
 | `parked` | `parkedMode`, `parkedPickKind`, `parkedIndex` (-1..1), `parkedWaitStep` (0..1), `parkedDone`, `sessionStatus`, `starting`, `queueSendNow`, `waitingQueued`, `parkedSession`, `lookGap` (0..3), `maxWait` (0..5), `recheckWait` (0..3) | `parked_queue.go` (`IdleParkedRuntimeQueue`, `SelectForParkedRuntimeQueue`, `ParkedDeliveryQueuedRecheckWait`) |
-| `select` | `selectMode` (9 closed expected-outcome modes), `selectDone`, `selectIdx` (-1..1), `selectWait` (0..1) | `relay_policy.go` (`PickRelayIndex`, `NewRelayCandidate`); full candidate comparison algorithm is covered by the independent Go rapid oracle `TestRapidPickRelayIndex` |
+| `select` | `selectMode` (9 closed expected-outcome modes), `selectDone`, `selectIdx` (-1..1), `selectWait` (0..1) | `conversation/relay/pick.go` (`Pick`, `NewCandidate`); full candidate comparison algorithm is covered by the independent Go rapid oracle `TestRapidPick` |
 | `delivered` | `deliveredState`, `deliveredAged`, `deliveredPruned`, `deliveredLiveK1`, `deliveredLiveK2`, `deliveredFresh` | `delivered.go` (`DeliveredTracker.Record`, `Has`, `Snapshot`, `SignalKey`) |
 | `timeout` | `lookPhase`, `lookElapsed` (0..4; one 30s step), `restState`, `restTicks` (0..3), `restEverTold`, `restDueWhenReady`, `wakePhase`, `wakeEverDelivered` | `relay_policy.go` (`AdvanceRelayLook`), `unconfirmed_rest.go` (`UnconfirmedRestDue`), `stuck_wake.go` (`WakePhase`) |
 | `offline` | `offlineFails` (0..4), `offlineBackoffStep` (0..3), `offlineRemaining` (0..3), `offlineLogState`, `offlineLogCount` (0..2; logs in the current interval), `offlineSuppressed` (0..2), `offlineClock` (0..1), `offlineCleared` | `relay_offline.go` (`OfflineTracker.Record`, `Remaining`, `Fails`, `Len`, `Clear`, `IsOfflineRelayError`, `RecordIfOffline`) and `relay_setup.go` (`SetupDelay`) |
@@ -111,8 +111,8 @@ Abstraction choices:
   resulting abstract wait.
 - `select` models a closed table of nine expected-outcome modes (one per
   representative two-candidate configuration) rather than the full candidate
-  comparison algorithm; the full `PickRelayIndex` comparison algorithm is
-  covered by the independent Go rapid oracle `TestRapidPickRelayIndex`.
+  comparison algorithm; the full `relay.Pick` comparison algorithm is
+  covered by the independent Go rapid oracle `TestRapidPick`.
 - `timeout` maps the unconfirmed-rest threshold to two rest ticks; the trace
   test calls `UnconfirmedRestDue` at 0, 10, 20 and 30 minutes and verifies
   the real due result.
@@ -155,7 +155,7 @@ The full graph has 2266 distinct states, 18091 edges and 78 initial states.
 | `QueueSafe` | suffix tiers are nondecreasing, FIFO holds before any coalesce reorder, and a pinned head id stays at index 0 |
 | `DrainSafe` | a turn finishes only after it started, started implies working or finished, a waiting retry is only on an accepted settled drain with no active settling entry, an expired retry is idle, a waiting regression is idle with retry none and unstarted, expired settling observation clears settling, and held-back items are conserved across Add/Take |
 | `ParkedSafe` | classification, recheck wait and selection match their formulas after the component action ran |
-| `SelectSafe` | the picked index and wait match the closed PickRelayIndex configuration table |
+| `SelectSafe` | the picked index and wait match the closed `relay.Pick` configuration table |
 | `DeliveredSafe` | the delivered state always matches the live key ghosts (including post-prune union states) and a fresh record never remains aged |
 | `TimeoutSafe` | delivery-queued release only at the four-step maxWait cap, rest due only after the threshold, a told rest stays told, delivered wake is terminal |
 | `OfflineSafe` | zero-failure states (including Clear) reset every field including the log clock, backoff equals the capped doubling step, remaining is bounded by backoff, every interval has at most one log with consistent clock/count/suppression relations, and suppressed log state counts at least one |
@@ -170,10 +170,10 @@ Symbol names are the durable anchors; line numbers move as `main` advances.
 | session gate | `relay_policy.go` (`HoldForSessionAt`, `HoldForSessionInto`, `QueuedReceiptCompletesSupervision`) |
 | hold timers | `hold_timer.go` (`HoldCallbacks.ScheduleLocked`, `Close`, `HoldTimers.StopLocked`, `HoldTimer.Stop`) |
 | queue ordering | `queue_order.go` (`InsertQueued`, `OrderQueued`) |
-| drain turns | `drain_turns.go` (`DrainTurns.Begin`, `Settling`, `Observe`, `End`, `Remaining`) |
+| drain turns | `conversation/relay/occupancy.go` (`Begin`, `Occupancy.Settling`, `Observe`, `TurnEnded`, `TurnWait`) |
 | held-back set | `held_back.go` (`HeldBack.Add`, `Take`) |
 | parked runtime queue | `parked_queue.go` (`IdleParkedRuntimeQueue`, `SelectForParkedRuntimeQueue`, `ParkedDeliveryQueuedRecheckWait`) |
-| relay selection | `relay_policy.go` (`PickRelayIndex`, `NewRelayCandidate`, `RelayRankInWith`) |
+| relay selection | `conversation/relay/pick.go` (`Pick`, `NewCandidate`), `relay_policy.go` (`RelayRankInWith`) |
 | delivered tracker | `delivered.go` (`DeliveredTracker.Record`, `Has`, `Snapshot`, `SignalKey`) |
 | delivery timeout | `relay_policy.go` (`AdvanceRelayLook`, `DeliveryQueuedSince`, `DeliveryQueuedElapsed`, `DeliveryQueuedExpired`, `DeliveryQueuedGap`) |
 | unconfirmed rest | `unconfirmed_rest.go` (`SetupTracker.UnconfirmedRestDue`, `UnconfirmedRestAfter`) |
@@ -331,8 +331,8 @@ shared hit state exists.
 - `TestRapidQueueOrdering` compares `InsertQueued` and `OrderQueued` (tier
   order, FIFO ties, pinned head, coalesce reorder, input immutability) with an
   independent stable insertion-sort oracle.
-- `TestRapidDrainTurns` compares `Begin`, `Settling`, `Observe`, `End` and
-  `Remaining` across fast turn, wait-then-start, wait-expiry, idle-only,
+- `TestRapidDrainTurns` compares `Begin`, `Settling`, `Observe`, `TurnEnded` and
+  `TurnWait` across fast turn, wait-then-start, wait-expiry, idle-only,
   untracked and settling-only sequences.
 - `TestRapidHeldBackConservation` verifies `HeldBack.Add`/`Take` dedup,
   return-all and second-Take-empty behavior.
@@ -344,7 +344,7 @@ shared hit state exists.
   alternate-withdrawn, alternate-due, minimum-wait and no-candidate cases.
 - `TestRapidParkedRecheckWait` compares `ParkedDeliveryQueuedRecheckWait`
   with an independent cap oracle.
-- `TestRapidPickRelayIndex` compares the full `PickRelayIndex` candidate
+- `TestRapidPick` compares the full `relay.Pick` candidate
   comparison algorithm with an independent selection oracle across decision
   rank, owner, aging, urgent conversation, routine rank, all-held, stuck
   fallback, urgent-disabled normalization and empty candidates; the TLA
@@ -400,7 +400,7 @@ clean.
   `QueueHasSignal`, `WithDeferred`, `RelayRankInWith` edge combinations,
   `HoldForSessionInto` reset-grace arithmetic, `RunHold`, `RelayHoldWith`,
   `RelayRetryDelay`, `SetupTracker` setup backoff and the full
-  `DrainTurns` multi-session interleaving are not modeled in TLA+. The rapid
+  `relay.Occupancy` multi-session interleaving are not modeled in TLA+. The rapid
   suite covers the specific entrypoints listed above and nothing more.
 - `unconfirmed_rest.go` key-change reset is covered by the rapid test
   `TestRapidUnconfirmedRest` and is not modeled in the TLA `timeout`

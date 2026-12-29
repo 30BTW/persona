@@ -4,45 +4,58 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversation/relay"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-func TestPickRelayIndexMultipleStuckCandidatesDeferBehindHealthy(t *testing.T) {
-	now := time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC)
-	maxWait := 5 * time.Minute
+// relayCandidate is a queued message; stuck: it is the one that failed last.
+type relayCandidate struct {
+	hold                     time.Duration
+	stuck, owner, urgentConv bool
+	rank                     int
+	queuedSince              time.Time
+}
 
-	items := []RelayCandidate{
-		NewRelayCandidate(0, true, false, false, RankOther, now.Add(-time.Minute)),
-		NewRelayCandidate(0, true, false, false, RankOther, now.Add(-30*time.Second)),
-		NewRelayCandidate(0, false, false, false, RankOther, now.Add(-10*time.Second)),
-	}
-	if idx, wait := PickRelayIndex(items, now, maxWait, true); idx != 2 || wait != 0 {
-		t.Fatalf("healthy candidate behind two stuck items: got (%d, %v), want (2, 0)", idx, wait)
-	}
+// relayLine is the queue a relay.Delivery picks from, by index. A message of an urgent rank is an ordinary one while urgent
+// relays are off, as RelayRankInWith has it.
+type relayLine struct {
+	items  []relayCandidate
+	urgent bool
+}
 
-	higherRankStuck := []RelayCandidate{
-		NewRelayCandidate(0, true, false, false, RankOther, now.Add(-time.Minute)),
-		NewRelayCandidate(0, true, false, false, RankDecision, now.Add(-30*time.Second)),
-		NewRelayCandidate(0, false, false, false, RankReport, now.Add(-10*time.Second)),
+func (l relayLine) To() string      { return "conv" }
+func (l relayLine) ID(i int) string { return strconv.Itoa(i) }
+func (l relayLine) Line(queue []int, _ time.Time) (line []relay.Candidate) {
+	for _, i := range queue {
+		line = append(line, l.candidate(i))
 	}
-	if idx, wait := PickRelayIndex(higherRankStuck, now, maxWait, true); idx != 2 || wait != 0 {
-		t.Fatalf("healthy report behind two stuck items: got (%d, %v), want (2, 0)", idx, wait)
+	return line
+}
+func (l relayLine) candidate(i int) relay.Candidate {
+	c := l.items[i]
+	if !l.urgent && (c.rank == RankUrgentP0 || c.rank == RankUrgent) {
+		c.rank = RankOther
 	}
+	return relay.NewCandidate(strconv.Itoa(i), c.rank, c.queuedSince).Hold(c.hold).Owner(c.owner).Awaited(c.rank <= RankDecision).Urgent(l.urgent && c.urgentConv)
+}
 
-	allStuck := []RelayCandidate{
-		NewRelayCandidate(0, true, false, false, RankOther, now.Add(-time.Minute)),
-		NewRelayCandidate(0, true, false, false, RankOther, now.Add(-30*time.Second)),
+func pickRelay(items []relayCandidate, now time.Time, maxWait time.Duration, urgentRelay bool) (int, time.Duration) {
+	var tries relay.Attempts[int]
+	queue := make([]int, len(items))
+	for i, c := range items {
+		if queue[i] = i; c.stuck {
+			tries.HeadMissed("conv", strconv.Itoa(i), i, now, false, false)
+		}
 	}
-	if idx, wait := PickRelayIndex(allStuck, now, maxWait, true); idx != 0 || wait != 0 {
-		t.Fatalf("all-stuck fallback should select first stuck item FIFO: got (%d, %v), want (0, 0)", idx, wait)
-	}
+	return relay.NewDelivery[int, any](nil, nil, &tries, nil, nil).Within(maxWait).Next(relayLine{items, urgentRelay}, queue, now)
 }
 
 func TestFoldDirectionBatchPreservesFoldedSiblingsWhenPrimaryRepeats(t *testing.T) {

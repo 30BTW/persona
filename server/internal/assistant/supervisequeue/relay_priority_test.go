@@ -104,18 +104,18 @@ func TestRelayRankInWithUrgentPriority(t *testing.T) {
 
 func TestPriorityOvertakesRoutineWorkButNotDecision(t *testing.T) {
 	now := time.Unix(500, 0)
-	items := []RelayCandidate{
-		NewRelayCandidate(0, false, false, false, RankOther, now.Add(-time.Minute)),
-		NewRelayCandidate(0, false, false, true, RankUrgentP0, now),
-		NewRelayCandidate(0, false, false, false, RankDecision, now),
+	items := []relayCandidate{
+		relayCandidate{0, false, false, false, RankOther, now.Add(-time.Minute)},
+		relayCandidate{0, false, false, true, RankUrgentP0, now},
+		relayCandidate{0, false, false, false, RankDecision, now},
 	}
-	if idx, _ := PickRelayIndex(items, now, 5*time.Minute, true); idx != 2 {
+	if idx, _ := pickRelay(items, now, 5*time.Minute, true); idx != 2 {
 		t.Fatalf("picked index %d, want the pending decision", idx)
 	}
-	if idx, _ := PickRelayIndex(items[:2], now, 5*time.Minute, true); idx != 1 {
+	if idx, _ := pickRelay(items[:2], now, 5*time.Minute, true); idx != 1 {
 		t.Fatalf("picked index %d, want the p0 ahead of routine work when enabled", idx)
 	}
-	if idx, _ := PickRelayIndex(items[:2], now, 5*time.Minute, false); idx != 0 {
+	if idx, _ := pickRelay(items[:2], now, 5*time.Minute, false); idx != 0 {
 		t.Fatalf("picked index %d, want routine FIFO when priority is disabled", idx)
 	}
 }
@@ -251,55 +251,55 @@ func TestPickRelayIndexUrgentAndDefaultOff(t *testing.T) {
 	t0 := time.Date(2026, 12, 7, 11, 0, 0, 0, time.UTC)
 	now := t0.Add(10 * time.Minute) // older normal message is past maxWait (5m)
 
-	items := []RelayCandidate{
-		NewRelayCandidate(0, false, false, false, RankOther, t0),                         // aged normal message
-		NewRelayCandidate(0, false, false, true, RankUrgent, now.Add(-time.Minute)),      // urgent
-		NewRelayCandidate(0, false, false, true, RankUrgentP0, now.Add(-10*time.Second)), // p0
-		NewRelayCandidate(0, false, false, true, RankUrgentP0, now.Add(-5*time.Second)),  // second p0 (FIFO behind idx 2)
+	items := []relayCandidate{
+		relayCandidate{0, false, false, false, RankOther, t0},                           // aged normal message
+		relayCandidate{0, false, false, true, RankUrgent, now.Add(-time.Minute)},        // urgent
+		relayCandidate{0, false, false, true, RankUrgentP0, now.Add(-10 * time.Second)}, // p0
+		relayCandidate{0, false, false, true, RankUrgentP0, now.Add(-5 * time.Second)},  // second p0 (FIFO behind idx 2)
 	}
 
 	// With urgentRelay enabled, p0 jumps ahead of fresh normal work and urgent, preserving FIFO among p0s.
-	freshItems := append([]RelayCandidate(nil), items...)
+	freshItems := append([]relayCandidate(nil), items...)
 	freshItems[0].queuedSince = now.Add(-time.Minute)
-	if idx, _ := PickRelayIndex(freshItems, now, 5*time.Minute, true); idx != 2 {
-		t.Fatalf("PickRelayIndex(urgentRelay=true with fresh normal) = %d, want 2 (first p0)", idx)
+	if idx, _ := pickRelay(freshItems, now, 5*time.Minute, true); idx != 2 {
+		t.Fatalf("pickRelay(urgentRelay=true with fresh normal) = %d, want 2 (first p0)", idx)
 	}
 	// Once normal work reaches maxWait, it gets a turn even while urgent work keeps arriving.
-	if idx, _ := PickRelayIndex(items, now, 5*time.Minute, true); idx != 0 {
-		t.Fatalf("PickRelayIndex(urgentRelay=true with aged normal) = %d, want 0 (aged normal)", idx)
+	if idx, _ := pickRelay(items, now, 5*time.Minute, true); idx != 0 {
+		t.Fatalf("pickRelay(urgentRelay=true with aged normal) = %d, want 0 (aged normal)", idx)
 	}
 
 	// With urgentRelay disabled, every candidate keeps normal rank and the aged normal message wins.
-	if idx, _ := PickRelayIndex(items, now, 5*time.Minute, false); idx != 0 {
-		t.Fatalf("PickRelayIndex(urgentRelay=false with p0) = %d, want 0 (normal FIFO)", idx)
+	if idx, _ := pickRelay(items, now, 5*time.Minute, false); idx != 0 {
+		t.Fatalf("pickRelay(urgentRelay=false with p0) = %d, want 0 (normal FIFO)", idx)
 	}
-	if idx, _ := PickRelayIndex(items[:2], now, 5*time.Minute, false); idx != 0 {
-		t.Fatalf("PickRelayIndex(urgentRelay=false with urgent) = %d, want 0 (normal FIFO)", idx)
+	if idx, _ := pickRelay(items[:2], now, 5*time.Minute, false); idx != 0 {
+		t.Fatalf("pickRelay(urgentRelay=false with urgent) = %d, want 0 (normal FIFO)", idx)
 	}
 	// With urgentRelay disabled and no explicit priority, normal aged message wins FIFO.
-	offItems := []RelayCandidate{
-		NewRelayCandidate(0, false, false, false, RankOther, t0),
-		NewRelayCandidate(0, false, false, false, RankOther, now.Add(-time.Minute)),
+	offItems := []relayCandidate{
+		relayCandidate{0, false, false, false, RankOther, t0},
+		relayCandidate{0, false, false, false, RankOther, now.Add(-time.Minute)},
 	}
-	if idx, _ := PickRelayIndex(offItems, now, 5*time.Minute, false); idx != 0 {
-		t.Fatalf("PickRelayIndex(urgentRelay=false) = %d, want 0", idx)
+	if idx, _ := pickRelay(offItems, now, 5*time.Minute, false); idx != 0 {
+		t.Fatalf("pickRelay(urgentRelay=false) = %d, want 0", idx)
 	}
 
 	// Owner answer still beats urgent conversation_send.
-	ownerItems := []RelayCandidate{
-		NewRelayCandidate(0, false, false, true, RankUrgentP0, t0),
-		NewRelayCandidate(0, false, true, false, RankAnswer, now),
+	ownerItems := []relayCandidate{
+		relayCandidate{0, false, false, true, RankUrgentP0, t0},
+		relayCandidate{0, false, true, false, RankAnswer, now},
 	}
-	if idx, _ := PickRelayIndex(ownerItems, now, 5*time.Minute, true); idx != 1 {
+	if idx, _ := pickRelay(ownerItems, now, 5*time.Minute, true); idx != 1 {
 		t.Fatalf("PickRelayIndex owner vs p0 = %d, want 1 (owner)", idx)
 	}
 
 	// When all candidates are held, PickRelayIndex returns -1 and the shortest hold.
-	heldItems := []RelayCandidate{
-		NewRelayCandidate(2*time.Minute, false, false, false, RankOther, t0),
-		NewRelayCandidate(30*time.Second, false, false, true, RankUrgent, now),
+	heldItems := []relayCandidate{
+		relayCandidate{2 * time.Minute, false, false, false, RankOther, t0},
+		relayCandidate{30 * time.Second, false, false, true, RankUrgent, now},
 	}
-	if idx, wait := PickRelayIndex(heldItems, now, 5*time.Minute, true); idx != -1 || wait != 30*time.Second {
+	if idx, wait := pickRelay(heldItems, now, 5*time.Minute, true); idx != -1 || wait != 30*time.Second {
 		t.Fatalf("PickRelayIndex all held = (%d, %v), want (-1, 30s)", idx, wait)
 	}
 }
@@ -324,19 +324,6 @@ func TestRenderRelayQueueTimeoutLocales(t *testing.T) {
 		if !strings.Contains(out, "conv-2") || !strings.Contains(out, "check deploy status") || !strings.Contains(out, tc.want) {
 			t.Fatalf("RenderRelayQueueTimeout(%v) = %q, want conv-2, excerpt, and %q", tc.lang, out, tc.want)
 		}
-	}
-}
-
-func TestMsgBackoffPrecedence(t *testing.T) {
-	t0 := time.Date(2026, 12, 7, 14, 0, 0, 0, time.UTC)
-	if got := MsgBackoff(time.Minute, 30*time.Second, 0, false, time.Time{}, time.Time{}, t0); got != time.Minute {
-		t.Fatalf("setupWait precedence = %v, want 1m", got)
-	}
-	if got := MsgBackoff(0, 30*time.Second, 2*time.Minute, true, t0.Add(-30*time.Second), t0.Add(-10*time.Second), t0); got != 90*time.Second {
-		t.Fatalf("stuck failedAt precedence = %v, want 90s", got)
-	}
-	if got := MsgBackoff(0, 30*time.Second, 0, false, time.Time{}, t0.Add(-10*time.Second), t0); got != 20*time.Second {
-		t.Fatalf("msgFailedAt backoff = %v, want 20s", got)
 	}
 }
 

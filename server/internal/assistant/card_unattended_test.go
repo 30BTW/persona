@@ -579,12 +579,9 @@ func setBg1Draining(t testing.TB, e *routeEnv, head relayMsg, extra ...relayMsg)
 	if !e.s.relayLocked(context.Background()) {
 		t.Fatal("relay book did not load")
 	}
-	if b.drainActive == nil {
-		b.drainActive = map[string]int{}
-	}
 	b.st.Queue["bg1"] = append([]relayMsg{head}, extra...)
-	b.draining["bg1"], b.drainActive["bg1"] = true, 1
-	t.Cleanup(func() { b.mu.Lock(); defer b.mu.Unlock(); delete(b.draining, "bg1"); delete(b.drainActive, "bg1") })
+	markSending(b, "bg1")
+	t.Cleanup(func() { b.mu.Lock(); defer b.mu.Unlock(); b.sending.Release("bg1") })
 }
 func runBgLost(e *routeEnv) <-chan struct{} {
 	done := make(chan struct{})
@@ -793,8 +790,7 @@ func TestBackgroundLostRetryableRequeueMovesRouteWithHead(t *testing.T) {
 	done := runBgLost(e)
 	<-gate.entered
 	e.s.relays.mu.Lock() // retryable attempt ends: draining clears, head stays with the same At
-	delete(e.s.relays.draining, "bg1")
-	delete(e.s.relays.drainActive, "bg1")
+	e.s.relays.sending.Release("bg1")
 	e.s.relays.mu.Unlock()
 	gate.open()
 	<-done
@@ -1043,8 +1039,7 @@ func TestMigrationFollowsChangedSupervisor(t *testing.T) {
 	<-gate.entered
 	mustDo(t, e.s.linkTodoAgent(context.Background(), e.todo.ID, "server", ix.SessionID, "Daily report", assistantHome, "claude"))
 	e.s.relays.mu.Lock() // retryable offline end: draining clears, head keeps its At
-	delete(e.s.relays.draining, "bg1")
-	delete(e.s.relays.drainActive, "bg1")
+	e.s.relays.sending.Release("bg1")
 	e.s.relays.mu.Unlock()
 	gate.open()
 	<-done

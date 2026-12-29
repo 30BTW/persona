@@ -771,7 +771,13 @@ func newA2AHopPorts(s *Service) assembly.A2AHopPorts {
 			s.saveRelayBestEffortLocked()
 		},
 		TakeQueued: func(conversation string, durable, reserve bool, drop func(a2ahop.Conv) bool) []a2ahop.Conv {
-			msgs := s.takeQueued(conversation, durable, reserve, func(m relayMsg) bool {
+			take := s.delivery().Take
+			if reserve {
+				take = s.delivery().Look
+			} else if durable {
+				take = s.delivery().TakeSaved
+			}
+			msgs := take(context.Background(), conversation, func(m relayMsg) bool {
 				return drop(toHopConv(m))
 			})
 			out := make([]a2ahop.Conv, len(msgs))
@@ -785,7 +791,9 @@ func newA2AHopPorts(s *Service) assembly.A2AHopPorts {
 			for i, c := range msgs {
 				root[i] = fromHopConv(c)
 			}
-			return s.restoreQueued(conversation, root)
+			return conversation != "" && s.delivery().PutBack(context.Background(), conversation, root, func(a, b relayMsg) bool {
+				return a.CardRouted == b.CardRouted && a.Card == b.Card && a.At.Equal(b.At)
+			})
 		},
 		QueuedFor: func(id string) int { return s.queuedFor(id) },
 		RelayDelivered: func(ctx context.Context, to string, m a2ahop.Conv) {

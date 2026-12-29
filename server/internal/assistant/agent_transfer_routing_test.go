@@ -140,7 +140,7 @@ func TestAgentTransferPendingCardsBeforeAfterAndRestart(t *testing.T) {
 				idle := proto.Session{SessionID: id, MachineID: "server", Assistant: true, Status: proto.StatusIdle}
 				e.f.setSessions("server", idle, proto.Session{SessionID: "lead1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
 				s2.drainRelays("server", []proto.Session{idle})
-				waitFor(t, "drain "+id, func() bool { s2.relays.mu.Lock(); defer s2.relays.mu.Unlock(); return !s2.relays.draining[id] })
+				waitFor(t, "drain "+id, func() bool { s2.relays.mu.Lock(); defer s2.relays.mu.Unlock(); return !s2.relays.sending.Sending(id) })
 			}
 			drain("conv1")
 			drain("lead1")
