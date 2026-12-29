@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { assistantEntries, hasOwnWait, taskAwaitsDecision, type AssistantEntries } from "../../lib/assistant-entries";
+import { assistantEntries, decisionLaterKey, hasOwnWait, taskAwaitsDecision, type AssistantEntries } from "../../lib/assistant-entries";
 import { isBackgroundSupervisorInteraction } from "../../lib/background-supervisor";
 import { sessionKey as pairKey } from "../../lib/child-sessions";
 import { isSuppressedOwnerRequest, suppressedStepRollups, treeDeliveryChecks, treeTaskAgentRequest } from "../../lib/conversation-subtask-status";
@@ -10,10 +10,11 @@ import { loadFeed, retainFeedConversation, useFeed, type FeedItem } from "../../
 import { sameManager, useShownManager } from "../../lib/manager-choice";
 import { assistantSessionRows, taskSessionLookup, useStore } from "../../lib/store";
 import { useStoreRows } from "../../lib/store-rows";
+import { decisionDismissed } from "../../lib/supervision";
 import type { TaskCardMetadata } from "../../lib/task-cards";
 import { useRestoredTodos } from "../../lib/todo-restore";
 import { hubNeedsYouSection, ownerDeliveryApproval, ownerRequestElsewhere, quietOwnerRequestSupervisor, recheckDecision } from "../../lib/todo-triage";
-import { heldForBriefing, isClosedForHistory, type Todo } from "../../lib/todos";
+import { activeDecisionLater, heldForBriefing, isClosedForHistory, type Todo } from "../../lib/todos";
 import type { Interaction, Session } from "../../lib/types";
 import { useSettledTreeAgents } from "../use-conversation-subtask-status";
 import { answeredLookup, answeredSessions } from "./answered-lookup";
@@ -83,7 +84,7 @@ export function useMainWaiting(main?: Session) {
     .map((todo) => [todo.id, todo])), [todos, manager]);
   const stepRollupSuppressed = useMemo(() => suppressedStepRollups(requestTodos.values(), lookup), [requestTodos, lookup]);
   const settledTreeAgents = useSettledTreeAgents();
-  return { waiting, ownAsks, count, requestTodos, stepRollupSuppressed, settledTreeAgents };
+  return { waiting, ownAsks, count, deferred, requestTodos, stepRollupSuppressed, settledTreeAgents };
 }
 
 /** Only rows the sidebar lists can take a request out of Main. A leader without a chat or
@@ -137,10 +138,11 @@ export interface MainScopeCounts {
 }
 
 /** The sidebar shows the union of the chat's direct requests and the tasks behind its disclosure. */
-export function mainScopeCounts(node: Direction | undefined, { waiting, ownAsks, count, requestTodos, stepRollupSuppressed, settledTreeAgents }: {
+export function mainScopeCounts(node: Direction | undefined, { waiting, ownAsks, count, deferred, requestTodos, stepRollupSuppressed, settledTreeAgents }: {
   waiting: ReturnType<typeof useMainWaiting>["waiting"];
   ownAsks: readonly Interaction[];
   count: number;
+  deferred?: Record<string, unknown>;
   requestTodos?: ReadonlyMap<string, Todo>;
   stepRollupSuppressed?: ReturnType<typeof suppressedStepRollups>;
   settledTreeAgents?: ReadonlySet<DirectionAgent>;
@@ -164,9 +166,21 @@ export function mainScopeCounts(node: Direction | undefined, { waiting, ownAsks,
     if (asks.length && taskId) ownAgentTasks.add(taskId);
   }
   const agentRequestFor = (task: DirectionTask) => ownAgentTasks.has(task.id) ? "live" : treeTaskAgentRequest(task, directAgents, settledTreeAgents);
+  const locallyDeferred = (todo: Todo) => Boolean(deferred?.[decisionLaterKey(todo)]);
+  const hasLiveDirectRequest = (todo: Todo) =>
+    ownAgentTasks.has(todo.id) || liveWaitingTaskIds.has(todo.id) ||
+    Boolean(todo.agents?.some((a) => !a.released_at && directAgents.has(pairKey(a.machine_id, a.session_id))));
+  const hasActiveCarriedStep = (item: Extract<AssistantEntries["needsYou"][number], { kind: "task" }>): boolean =>
+    Boolean(item.steps?.some((step) => !isClosedForHistory(step.todo) &&
+      (waitingAsks(step).length > 0 || ownerDeliveryApproval(step.todo) ||
+        (!isSuppressedOwnerRequest(step.todo) && !locallyDeferred(step.todo)) ||
+        hasActiveCarriedStep(step))));
   const requestHidden = (todo: Todo) => {
     const supervisor = quietOwnerRequestSupervisor(todo);
-    return ((heldForBriefing(todo) || recheckDecision(todo)) && !ownerDeliveryApproval(todo)) || !!(node && ownerRequestElsewhere(todo, node.id, true)) ||
+    return ((heldForBriefing(todo) || recheckDecision(todo) ||
+      (!hasLiveDirectRequest(todo) && (decisionDismissed(todo) || activeDecisionLater(todo) || locallyDeferred(todo)))) &&
+      !ownerDeliveryApproval(todo)) ||
+      !!(node && ownerRequestElsewhere(todo, node.id, true)) ||
       !!(supervisor && supervisor !== node?.id && homeIds.has(supervisor));
   };
   const namedTasks = node?.tasks?.filter((task) => task.state === "needs_you") ?? [];
@@ -193,13 +207,47 @@ export function mainScopeCounts(node: Direction | undefined, { waiting, ownAsks,
   // supervised closed failed start) the stale tree still counts in its anonymous remainder is suppressed too.
   // Every listed tree row (not only needs-you rows) is outside that anonymous remainder.
   const namedAll = new Set((node?.tasks ?? []).map((task) => task.id));
-  const hasLiveDirectRequest = (todo: Todo) =>
-    ownAgentTasks.has(todo.id) || liveWaitingTaskIds.has(todo.id) ||
-    Boolean(todo.agents?.some((a) => !a.released_at && directAgents.has(pairKey(a.machine_id, a.session_id))));
+  const activeSubtreeAncestors = new Set<string>();
+  const markAncestors = (todo: Todo | undefined) => {
+    const seen = new Set<string>();
+    for (let cur = todo; cur?.part_of && !cur.id.startsWith("todo_od_") && !seen.has(cur.id); ) {
+      seen.add(cur.id);
+      const parentId = cur.part_of.trim();
+      if (!parentId || activeSubtreeAncestors.has(parentId)) break;
+      activeSubtreeAncestors.add(parentId);
+      cur = requestTodos?.get(parentId);
+    }
+  };
+  if (requestTodos) {
+    for (const row of waiting) {
+      if (row.kind === "task" && !isClosedForHistory(row.todo)) {
+        const activeSteps = hasActiveCarriedStep(row);
+        if (activeSteps) activeSubtreeAncestors.add(row.todo.id);
+        if (activeSteps || waitingAsks(row).length > 0 || ownerDeliveryApproval(row.todo) ||
+          (!isSuppressedOwnerRequest(row.todo) && !locallyDeferred(row.todo))) {
+          markAncestors(row.todo);
+        }
+      } else if (row.kind === "agent" && row.session.todo) {
+        markAncestors(requestTodos.get(row.session.todo.id));
+      }
+    }
+    for (const todo of requestTodos.values()) {
+      if (hasLiveDirectRequest(todo)) markAncestors(todo);
+    }
+  }
+  const anonymousRollupSuppressed = stepRollupSuppressed ?? (requestTodos ? suppressedStepRollups(requestTodos.values()) : undefined);
+  const hiddenAnonymousStep = (step: Todo) =>
+    !hasLiveDirectRequest(step) &&
+    !belongsToOtherScope(step, node?.id, homeIds) &&
+    !(node && ownerRequestElsewhere(step, node.id, true)) &&
+    !ownerDeliveryApproval(step) &&
+    (isSuppressedOwnerRequest(step) || locallyDeferred(step));
   const suppressedAnonymous = requestTodos
     ? Math.min(anonymous, [...requestTodos.values()].reduce((n, todo) =>
         n + (!todo.part_of && !namedAll.has(todo.id) && !belongsToOtherScope(todo, node?.id, homeIds) &&
-          !hasLiveDirectRequest(todo) && isSuppressedOwnerRequest(todo) ? 1 : 0), 0))
+          !hasLiveDirectRequest(todo) && !activeSubtreeAncestors.has(todo.id) && !ownerDeliveryApproval(todo) &&
+          (isSuppressedOwnerRequest(todo) || locallyDeferred(todo) ||
+            Boolean(anonymousRollupSuppressed?.(todo, hiddenAnonymousStep))) ? 1 : 0), 0))
     : 0;
   const anonymousEff = Math.max(0, anonymous - suppressedAnonymous);
   const treeCount = anonymousEff + named;
@@ -254,7 +302,8 @@ export function mainScopeCounts(node: Direction | undefined, { waiting, ownAsks,
   // another scope never counts on Main (U8-SCOPE-DISJOINT).
   const outsideTree = unscopedOutsideTree.filter((item) => {
     if (item.kind === "task") {
-      if (requestTodos && (isClosedForHistory(item.todo) || (!waitingAsks(item).length && isSuppressedOwnerRequest(item.todo)))) return false;
+      if (requestTodos && (isClosedForHistory(item.todo) || (!waitingAsks(item).length && !hasActiveCarriedStep(item) &&
+        !ownerDeliveryApproval(item.todo) && (isSuppressedOwnerRequest(item.todo) || locallyDeferred(item.todo))))) return false;
       if (belongsToOtherScope(item.todo, node?.id, homeIds)) return false;
     } else if (item.kind === "agent") {
       const agentTodo = item.session.todo ? requestTodos?.get(item.session.todo.id) : undefined;
@@ -317,6 +366,7 @@ export function mainDirectionCounts(node: Direction | undefined, input: {
   waiting: ReturnType<typeof useMainWaiting>["waiting"];
   ownAsks: readonly Interaction[];
   count: number;
+  deferred?: Record<string, unknown>;
   requestTodos?: ReadonlyMap<string, Todo>;
   stepRollupSuppressed?: ReturnType<typeof suppressedStepRollups>;
   settledTreeAgents?: ReadonlySet<DirectionAgent>;
