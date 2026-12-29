@@ -684,6 +684,41 @@ func isBareTokenStop(b byte) bool {
 	return false
 }
 
+// isBase64URLTokenSegment reports whether seg looks like one base64url segment
+// of a token (JWT header, payload or signature) rather than an ordinary dotted
+// phrase word: at least 8 characters from the base64url alphabet, with a digit
+// or URL-safe symbol, or at least two case transitions that mixed-case random
+// base64url text has and title-case prose words do not.
+func isBase64URLTokenSegment(seg string) bool {
+	if len(seg) < 8 {
+		return false
+	}
+	transitions := 0
+	prevUpper, prevLower := false, false
+	hasDigitOrSymbol := false
+	for i := 0; i < len(seg); i++ {
+		c := seg[i]
+		switch {
+		case c >= 'A' && c <= 'Z':
+			if prevLower {
+				transitions++
+			}
+			prevUpper, prevLower = true, false
+		case c >= 'a' && c <= 'z':
+			if prevUpper {
+				transitions++
+			}
+			prevUpper, prevLower = false, true
+		case c >= '0' && c <= '9', c == '-', c == '_':
+			hasDigitOrSymbol = true
+			prevUpper, prevLower = false, false
+		default:
+			return false
+		}
+	}
+	return hasDigitOrSymbol || transitions >= 2
+}
+
 // looksLikeCredentialToken reports whether value after a bare Bearer or Basic
 // keyword looks like a credential rather than ordinary prose. A single digit,
 // a single '.' or '-', or an ordinary path or filename such as "notes/plan.md",
@@ -763,19 +798,10 @@ func looksLikeCredentialToken(value string) bool {
 	if digits >= 2 && len(value) >= 12 && (hasUpper || hasLower) && weakSym <= 2 && !strings.ContainsAny(value, "./_") {
 		return true
 	}
-	if dots >= 2 && len(value) >= 24 && hasUpper && hasLower && digits > 0 {
+	if dots >= 2 && len(value) >= 24 && hasUpper && hasLower {
 		segs := strings.Split(value, ".")
-		if len(segs) >= 3 {
-			ok := true
-			for _, seg := range segs {
-				if len(seg) < 8 {
-					ok = false
-					break
-				}
-			}
-			if ok {
-				return true
-			}
+		if len(segs) == 3 && isBase64URLTokenSegment(segs[0]) && isBase64URLTokenSegment(segs[1]) && isBase64URLTokenSegment(segs[2]) {
+			return true
 		}
 	}
 	if len(value) >= 32 && weakSym <= 1 {

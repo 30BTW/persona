@@ -480,6 +480,61 @@ func TestRedactSecretsBareSchemeTokenShapes(t *testing.T) {
 	}
 }
 
+func TestRedactSecretsDottedJWTAndDottedProse(t *testing.T) {
+	clearProxyEnv(t)
+	// Three-segment base64url JWTs without any digits must be redacted after a bare scheme.
+	for _, jwt := range []string{
+		"AbCdEfGhIjKlMnOp.QrStUvWxYzAbCdEf.MnOpQrStUvWxYzAb",
+		"eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJhbGljZSJ9.AbCdEfGhIjKlMnOp",
+		"eyJhbGciOiJub25lIn0.eyJzdWIiOiJhbGljZSJ9.AbCdEfGhIjKlMnOp",
+		"eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJhbGljZSJ9.eyJhdWQiOiJhc2FuYSJ9",
+	} {
+		for _, scheme := range []string{"Bearer", "Basic"} {
+			for _, text := range []string{scheme + " " + jwt + " next", scheme + " \"" + jwt + "\" next"} {
+				out := redactSecrets(text, "unrelated-token")
+				if strings.Contains(out, jwt) || strings.Contains(out, "AbCdEfGhIjKlMnOp") || strings.Contains(out, "eyJhbGci") {
+					t.Fatalf("%s token %q leaked in %q", scheme, jwt, out)
+				}
+				if !strings.Contains(out, "[REDACTED]") || !strings.HasSuffix(out, " next") {
+					t.Fatalf("%s token %q output wrong: %q", scheme, jwt, out)
+				}
+			}
+		}
+	}
+	// Ordinary dotted phrases and filenames must stay intact.
+	for _, sample := range []string{
+		"Basic version.2026.01.release",
+		"Basic Version.Release.Candidate",
+		"Basic Configuration.Settings.Development",
+		"Basic Report.Final.Draft",
+		"Basic notes/plan.md",
+		"Basic readme_v2.md",
+		"Basic phase1",
+		"Basic 2026-01",
+		"Bearer alpha.beta.gamma",
+		"Bearer example.domain.name",
+		"Bearer Release.Candidate.Notes",
+	} {
+		if got := redactSecrets(sample, "unrelated-token"); got != sample {
+			t.Fatalf("ordinary dotted text %q changed to %q", sample, got)
+		}
+	}
+	// A single non-base64url or short segment keeps the value out of the JWT rule.
+	for _, token := range []string{
+		"Configuration.Settings.Development",
+		"Short.AbcDefGhIjKlMnOp.QrStUvWxYzAbCdEf",
+		"AbCdEfGhIjKlMnOp.QrStUvWxYzAbCdEf.Shortword",
+		"AbCdEfGhIjKlMnOp.QrStUvWxYzAbCdEf.MnOpQrStUvWxYzAb.Extra",
+	} {
+		if looksLikeCredentialToken(token) {
+			t.Fatalf("dotted prose token %q matched the credential heuristic", token)
+		}
+	}
+	if !looksLikeCredentialToken("AbCdEfGhIjKlMnOp.QrStUvWxYzAbCdEf.MnOpQrStUvWxYzAb") {
+		t.Fatal("no-digit base64url JWT did not match the credential heuristic")
+	}
+}
+
 func TestSecretVariantsCoverCleanedAndPercentEncodedForms(t *testing.T) {
 	clearProxyEnv(t)
 	set := map[string]struct{}{}
