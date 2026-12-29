@@ -136,7 +136,6 @@ func buildMethodCatalog() map[string]MethodPolicy {
 		{method: assistantwire.MethodAssistantEvent, scope: extension.ScopeAssistantEvents, category: CategoryAgent, nodeSafe: false},
 		{method: assistantwire.MethodAssistantDataStatus, scope: "assistant.data", category: CategoryAgent, nodeSafe: false},
 		{method: "model.complete", scope: extension.ScopeModels, category: CategoryAgent, nodeSafe: false},
-		{method: "cli.call", scope: "host.cli", category: CategoryAgent, nodeSafe: false},
 		{method: "review.run", scope: extension.ScopeReviewRun, category: CategoryAgent, nodeSafe: false},
 		{method: assistantwire.MethodActivityRead, scope: extension.ScopeActivityReadPrefix, category: CategoryAgent, nodeSafe: false},
 		{method: assistantwire.MethodStyleResolve, scope: extension.ScopeStyleRead, category: CategoryAgent, nodeSafe: false},

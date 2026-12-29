@@ -42,7 +42,7 @@ The following capability families are never marked `NodeSafe`, regardless of gra
 
 - **Credential broker**: `secrets.*`, `connector.secrets.*`, `connector.credentials.gh_token`, `lark_tokens.*`.
 - **Other machines and device relay**: `nodes.call`, `machines.*`, `browser.*`, `device.relay.*`.
-- **Agent control, assistant, and host CLI**: `assistant.*`, `model.complete`, `cli.call`, `review.run`, `activity.read`, `style.*`, `transcription.*`.
+- **Agent control and assistant**: `assistant.*`, `model.complete`, `review.run`, `activity.read`, `style.*`, `transcription.*`.
 - **Cross-extension and hub-internal methods**: `extension.call`, `kb.extension_*`, `kb.forget`, `hub.context`, `notify.compat`, `sent.record`, `quota.http`, `gateway.*`, `usage.*`.
 - **Non-v1 storage methods**: `storage.request`, `storage.queue.*`, `storage.blob.*`.
 

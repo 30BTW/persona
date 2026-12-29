@@ -338,8 +338,6 @@ type Manager struct {
 	extensions    *extensions
 	moduleUpdates sync.Mutex // orders module reconciliation with extension startup
 	moduleSwitch  atomic.Pointer[moduleswitch.Set]
-	hostCLIMu     sync.Mutex
-	hostCLIState  *hostCLIState
 	extTokens     extTokens
 	// Private per-module sockets and run credentials live in the module-owned
 	// Runtime supplied through Options; the manager reaches them only through

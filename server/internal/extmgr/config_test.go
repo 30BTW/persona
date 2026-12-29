@@ -59,6 +59,22 @@ func TestConfigInvalidLarkIsAWarning(t *testing.T) {
 	}
 }
 
+// The withdrawn lark.cli.extensions switch stays an unknown, ignored key: manager.json is lenient, so an old file
+// keeps loading and the remaining lark.cli settings still parse.
+func TestConfigOldCLIExtensionsKeyIgnored(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "manager.json")
+	if err := os.WriteFile(file, []byte(`{"lark":{"cli":{"bin":"lark-cli","extensions":true,"inbox_poll_seconds":90}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadConfig(t.TempDir(), file)
+	if err != nil {
+		t.Fatalf("old lark.cli.extensions key must not fail loading: %v", err)
+	}
+	if cfg.Lark.CLI == nil || cfg.Lark.CLI.Bin != "lark-cli" || cfg.Lark.CLI.InboxPollSeconds != 90 {
+		t.Fatalf("remaining cli settings lost: %+v", cfg.Lark.CLI)
+	}
+}
+
 // A manager.json that does not read: its sections are left out and said, hub.json's part still holds; and
 // LoadConfig says why, so the manager does not start without them (assistant.moveConfig).
 func TestConfigUnreadableManagerJSONKeepsTheHubPart(t *testing.T) {

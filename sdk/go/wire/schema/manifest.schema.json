@@ -79,10 +79,6 @@
           "type": "array", "maxItems": 8, "items": {"$ref": "#/$defs/ToolSpec"}
         },
         "auth": {"$ref": "#/$defs/AuthSpec"},
-        "host_integrations": {
-          "description": "Configured host CLI integrations the program may use through a bounded, read-only typed RPC. IDs never name an executable; writes and arbitrary command lines are not part of this contract.",
-          "type": "array", "maxItems": 1, "items": {"$ref": "#/$defs/HostIntegrationSpec"}
-        },
         "upgrade": {"$ref": "#/$defs/UpgradeSpec"}
       },
       "required": ["manifest_version", "id", "name", "version"],
@@ -104,15 +100,6 @@
         {"not": {"anyOf": [{"required": ["runtime"]}, {"required": ["node"]}]}},
         {"required": ["engines"], "properties": {"engines": {"anyOf": [{"required": ["extension_protocol"]}, {"required": ["plugin_protocol"]}]}}}
       ]
-    },
-    "HostIntegrationSpec": {
-      "description": "A configured CLI integration, selected by a closed ID rather than by an extension-provided executable.",
-      "type": "object", "additionalProperties": false,
-      "properties": {
-        "id": {"type": "string", "enum": ["lark-cli"]},
-        "version": {"$ref": "#/$defs/VersionRange"}
-      },
-      "required": ["id", "version"]
     },
     "ToolSpec": {
       "description": "One command-line program. Exactly one of archive and npm.",

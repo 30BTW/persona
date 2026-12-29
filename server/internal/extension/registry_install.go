@@ -178,7 +178,10 @@ func (r *Registry) Rollback(ctx context.Context, id, actor string) (*Extension, 
 	if err != nil {
 		return nil, fmt.Errorf("上一个版本 %s 的包不在了", prev)
 	}
-	m, err := Parse(data)
+	// The previous version's manifest is an installed row: read it stored, so a package that still declares a
+	// withdrawn key (host_integrations) rolls back instead of failing strict parsing. Identity, version, package
+	// fingerprint and grant checks below are unchanged.
+	m, err := ParseStored(data)
 	if err != nil {
 		return nil, err
 	}

@@ -77,9 +77,6 @@ type Manifest struct {
 	// Hubs before them refuse the manifest (strict), so an extension using them asks for a newer hub in engines.
 	Tools []ToolSpec `json:"tools,omitempty"`
 	Auth  *AuthSpec  `json:"auth,omitempty"`
-	// HostIntegrations declares typed, read-only access to a configured host
-	// CLI. Unlike Tools, it never installs a program or accepts a command line.
-	HostIntegrations []HostIntegrationSpec `json:"host_integrations,omitempty"`
 	// Upgrade is what the extension asks of the hub around an automatic upgrade: a backup it may not go without, a
 	// prepare call to the old program, a health check of the new one (docs/extensions/extensions.md "Backup before an
 	// upgrade"). Hubs before it refuse the manifest (strict).
@@ -300,11 +297,40 @@ func prepareNodePermissions(data []byte, installed bool) ([]byte, error) {
 	return json.Marshal(root)
 }
 
+// withdrawnHostIntegrations is the top-level host_integrations manifest key
+// withdrawn by #38391: the host no longer exposes the extension cli.call RPC or
+// the lark.cli.extensions switch. New manifests declaring it are refused; the
+// key is dropped only while reading manifests already stored by older releases
+// so an installed row keeps loading. The field never comes back on the struct
+// or the schema.
+const withdrawnHostIntegrations = "host_integrations"
+
+// prepareHostIntegrations handles the withdrawn top-level key before strict
+// decoding. A manifest that is not a JSON object is left for the strict decoder.
+func prepareHostIntegrations(data []byte, installed bool) ([]byte, error) {
+	var root map[string]json.RawMessage
+	if err := json.Unmarshal(data, &root); err != nil {
+		return data, nil
+	}
+	if _, present := root[withdrawnHostIntegrations]; !present {
+		return data, nil
+	}
+	if !installed {
+		return nil, fmt.Errorf("%s is no longer supported: extensions call the host through the public SDK and do not declare host CLI integrations", withdrawnHostIntegrations)
+	}
+	delete(root, withdrawnHostIntegrations)
+	return json.Marshal(root)
+}
+
 func parseManifest(data []byte, installed bool) (*Manifest, error) {
 	if len(data) > ManifestMost {
 		return nil, fmt.Errorf("%s: %d bytes, more than %d", ManifestFile, len(data), ManifestMost)
 	}
 	data, err := prepareNodePermissions(data, installed)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", ManifestFile, err)
+	}
+	data, err = prepareHostIntegrations(data, installed)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", ManifestFile, err)
 	}

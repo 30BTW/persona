@@ -107,7 +107,7 @@ func githubHandoffActive(m *extension.Manifest) bool {
 
 func githubHandoffManifest(m *extension.Manifest, complete bool) bool {
 	if m == nil || m.ID != githubHandoffID || m.Runtime == nil || !m.Runtime.SpeaksRPC() || m.Runtime.HTTP ||
-		m.Runtime.IsDeno() || m.Node != nil || len(m.Secrets) != 0 || len(m.HostIntegrations) != 0 ||
+		m.Runtime.IsDeno() || m.Node != nil || len(m.Secrets) != 0 ||
 		len(m.Tools) != 0 || m.Auth != nil {
 		return false
 	}

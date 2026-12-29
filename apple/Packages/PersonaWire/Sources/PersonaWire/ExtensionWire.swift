@@ -74,12 +74,9 @@ public nonisolated struct ExtensionManifest: Codable, Hashable, Sendable {
     /// manifest.
     public var tools: [ExtensionToolSpec]?
     public var auth: ExtensionAuthSpec?
-    /// Configured host CLI integrations the program may use through a bounded, read-only typed RPC. IDs never name an
-    /// executable; writes and arbitrary command lines are not part of this contract.
-    public var hostIntegrations: [ExtensionHostIntegrationSpec]?
     public var upgrade: ExtensionUpgradeSpec?
 
-    public init(manifestVersion: Int = 0, id: String = "", name: String = "", version: String = "", description: String? = nil, publisher: String? = nil, homepage: String? = nil, icon: String? = nil, categories: [String]? = nil, tags: [String]? = nil, clients: [String]? = nil, engines: ExtensionEngines? = nil, runtime: ExtensionRuntime? = nil, node: ExtensionNodeRuntime? = nil, activationEvents: [String]? = nil, contributes: ExtensionContributes? = nil, conversationScopes: [ExtensionConversationScope]? = nil, offByDefault: [String]? = nil, depends: [ExtensionDependency]? = nil, exports: ExtensionExports? = nil, extensionPack: [ExtensionPackMember]? = nil, configuration: JSONValue? = nil, secrets: [ExtensionSecretSpec]? = nil, setupGuide: ExtensionSetupGuideSpec? = nil, settingsCheck: Bool? = nil, permissions: ExtensionPermissions? = nil, tools: [ExtensionToolSpec]? = nil, auth: ExtensionAuthSpec? = nil, hostIntegrations: [ExtensionHostIntegrationSpec]? = nil, upgrade: ExtensionUpgradeSpec? = nil) {
+    public init(manifestVersion: Int = 0, id: String = "", name: String = "", version: String = "", description: String? = nil, publisher: String? = nil, homepage: String? = nil, icon: String? = nil, categories: [String]? = nil, tags: [String]? = nil, clients: [String]? = nil, engines: ExtensionEngines? = nil, runtime: ExtensionRuntime? = nil, node: ExtensionNodeRuntime? = nil, activationEvents: [String]? = nil, contributes: ExtensionContributes? = nil, conversationScopes: [ExtensionConversationScope]? = nil, offByDefault: [String]? = nil, depends: [ExtensionDependency]? = nil, exports: ExtensionExports? = nil, extensionPack: [ExtensionPackMember]? = nil, configuration: JSONValue? = nil, secrets: [ExtensionSecretSpec]? = nil, setupGuide: ExtensionSetupGuideSpec? = nil, settingsCheck: Bool? = nil, permissions: ExtensionPermissions? = nil, tools: [ExtensionToolSpec]? = nil, auth: ExtensionAuthSpec? = nil, upgrade: ExtensionUpgradeSpec? = nil) {
         self.manifestVersion = manifestVersion
         self.id = id
         self.name = name
@@ -108,7 +105,6 @@ public nonisolated struct ExtensionManifest: Codable, Hashable, Sendable {
         self.permissions = permissions
         self.tools = tools
         self.auth = auth
-        self.hostIntegrations = hostIntegrations
         self.upgrade = upgrade
     }
 
@@ -141,7 +137,6 @@ public nonisolated struct ExtensionManifest: Codable, Hashable, Sendable {
         case permissions
         case tools
         case auth
-        case hostIntegrations = "host_integrations"
         case upgrade
     }
 
@@ -175,30 +170,7 @@ public nonisolated struct ExtensionManifest: Codable, Hashable, Sendable {
         self.permissions = try? c.decodeIfPresent(ExtensionPermissions.self, forKey: .permissions)
         self.tools = try? c.decodeIfPresent([ExtensionToolSpec].self, forKey: .tools)
         self.auth = try? c.decodeIfPresent(ExtensionAuthSpec.self, forKey: .auth)
-        self.hostIntegrations = try? c.decodeIfPresent([ExtensionHostIntegrationSpec].self, forKey: .hostIntegrations)
         self.upgrade = try? c.decodeIfPresent(ExtensionUpgradeSpec.self, forKey: .upgrade)
-    }
-}
-
-/// A configured CLI integration, selected by a closed ID rather than by an extension-provided executable.
-public nonisolated struct ExtensionHostIntegrationSpec: Codable, Hashable, Sendable {
-    public var id: String
-    public var version: String
-
-    public init(id: String = "", version: String = "") {
-        self.id = id
-        self.version = version
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case id
-        case version
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
-        self.version = (try? c.decodeIfPresent(String.self, forKey: .version)) ?? ""
     }
 }
 

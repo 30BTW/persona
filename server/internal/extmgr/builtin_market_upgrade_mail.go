@@ -27,7 +27,7 @@ func mailHandoff(m *extension.Manifest) bool {
 		return false
 	}
 	allowed := extension.Permissions{Network: []string{"oauth2.googleapis.com", "gmail.googleapis.com", "login.microsoftonline.com", "imap.gmail.com", "smtp.gmail.com", "outlook.office365.com", "smtp.office365.com"}}
-	return reflect.DeepEqual(connectorManifest(items[0]), mailManifest()) && allowed.Covers(m.Permissions) && len(m.Secrets) == 0 && len(m.HostIntegrations) == 0 && len(m.Tools) == 0 && m.Auth == nil
+	return reflect.DeepEqual(connectorManifest(items[0]), mailManifest()) && allowed.Covers(m.Permissions) && len(m.Secrets) == 0 && len(m.Tools) == 0 && m.Auth == nil
 }
 
 // trustedMail is the runtime admission gate. It deliberately does not imply access to the legacy global tables:

@@ -2139,6 +2139,23 @@
       ],
       "state": "removed",
       "removed_in": "v0.29.0"
+    },
+    {
+      "id": "extension.host-integrations-cli-call",
+      "kind": "api",
+      "requires": {"evidence": ["historical-versions", "external-consumers"]},
+      "providers": [
+        {"file": "server/internal/extmgr/extension_host_cli.go", "match": "symbol", "value": "extensionHostCLICall"}
+      ],
+      "consumers": [
+        {"match": "symbol", "value": "HostIntegrationSpec"}
+      ],
+      "evidence": [
+        {"check": "historical-versions", "url": "https://github.com/nwverse/persona/releases/tag/v0.4.0"},
+        {"check": "external-consumers", "url": "https://github.com/nwverse/persona/issues/38391"}
+      ],
+      "state": "removed",
+      "removed_in": "v0.30.0"
     }
   ]
 }

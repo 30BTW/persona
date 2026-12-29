@@ -1990,11 +1990,6 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 			return assistantwire.AssistantDataStatusResult{Items: items}, nil
 		case connector.MethodSentRecord:
 			return ps.extensionSentRecord(ctx, id, params)
-		case "cli.call":
-			if len(p.Manifest.HostIntegrations) != 1 || ps.h == nil {
-				return nil, &rpc.Error{Code: extension.CodePermissionDenied, Message: "host CLI: no declared integration"}
-			}
-			return ps.h.extensionHostCLICall(ctx, id, p.Manifest.HostIntegrations[0], params)
 		}
 		if rest, ok := strings.CutPrefix(method, hostCallNamespace+"."); ok {
 			// Generic, domain-neutral host-action namespace. The extension manager only authenticates the exact active
@@ -2272,12 +2267,13 @@ func (ps *extensions) remoteManifest(ctx context.Context, r extension.Remote) (*
 	go func() { _ = peer.Serve(ctx, bufio.NewReader(conn)) }()
 	ictx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	var m extension.Manifest
-	if err := peer.Call(ictx, extension.MManifest, struct{}{}, &m); err != nil {
+	// Keep the answer's raw bytes: decoding into the struct first would drop a withdrawn key before strict parsing,
+	// accepting a socket plugin that still declares it. Parse rejects it directly.
+	var raw json.RawMessage
+	if err := peer.Call(ictx, extension.MManifest, struct{}{}, &raw); err != nil {
 		return nil, fmt.Errorf("the plugin does not answer manifest: %w", err)
 	}
-	b, _ := json.Marshal(m)
-	return extension.Parse(b)
+	return extension.Parse(raw)
 }
 
 // addExtensionConnector registers a plugin's connector: built-in ones start switched off until the user turns them on,

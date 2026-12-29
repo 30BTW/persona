@@ -15,7 +15,7 @@ func installedForConsent(m *Manifest) *Extension {
 	}
 }
 
-func TestMorePermissionsDetectsSecretProvidersHostIntegrationsAndUploads(t *testing.T) {
+func TestMorePermissionsDetectsSecretProvidersAndUploads(t *testing.T) {
 	baseManifest := mustParse(t)(with(t, func(m map[string]any) {
 		m["contributes"] = map[string]any{
 			"ui": []any{map[string]any{"id": "shelf", "title": "Shelf", "placement": "nav_page"}},
@@ -36,19 +36,6 @@ func TestMorePermissionsDetectsSecretProvidersHostIntegrationsAndUploads(t *test
 			"secret_providers": []any{
 				map[string]any{"id": "vault", "name": "Example Vault", "schemes": []string{"exv", "exv2"}},
 			},
-		}
-	}))
-
-	withHostIntV1 := mustParse(t)(with(t, func(m map[string]any) {
-		m["host_integrations"] = []any{map[string]any{"id": "lark-cli", "version": ">=1.0.72 <2.0.0"}}
-		m["contributes"] = map[string]any{
-			"ui": []any{map[string]any{"id": "shelf", "title": "Shelf", "placement": "nav_page"}},
-		}
-	}))
-	withHostIntV2 := mustParse(t)(with(t, func(m map[string]any) {
-		m["host_integrations"] = []any{map[string]any{"id": "lark-cli", "version": ">=1.1.0 <2.0.0"}}
-		m["contributes"] = map[string]any{
-			"ui": []any{map[string]any{"id": "shelf", "title": "Shelf", "placement": "nav_page"}},
 		}
 	}))
 
@@ -103,9 +90,6 @@ func TestMorePermissionsDetectsSecretProvidersHostIntegrationsAndUploads(t *test
 		{"adding another secret scheme requires consent", withSecretProvider, withExtraScheme, true, true},
 		{"keeping secret_providers needs no consent", withSecretProvider, withSecretProvider, false, false},
 		{"removing secret_providers needs no consent", withSecretProvider, baseManifest, false, false},
-		{"adding host_integrations requires consent", baseManifest, withHostIntV1, true, true},
-		{"bumping host_integrations version range only needs no consent", withHostIntV1, withHostIntV2, false, false},
-		{"removing host_integrations needs no consent", withHostIntV1, baseManifest, false, false},
 		{"adding ui upload requires consent", baseManifest, withUploadBase, true, true},
 		{"widening ui upload accept requires consent", withUploadBase, withUploadWiderExt, true, true},
 		{"raising ui upload max_bytes requires consent", withUploadBase, withUploadLargerBytes, true, true},
@@ -127,7 +111,7 @@ func TestMorePermissionsDetectsSecretProvidersHostIntegrationsAndUploads(t *test
 	}
 }
 
-func TestUpgradeRefusesConsentBypassForSecretProviderHostIntegrationAndUpload(t *testing.T) {
+func TestUpgradeRefusesConsentBypassForSecretProviderAndUpload(t *testing.T) {
 	ctx := context.Background()
 
 	cases := []struct {
@@ -143,12 +127,6 @@ func TestUpgradeRefusesConsentBypassForSecretProviderHostIntegrationAndUpload(t 
 						map[string]any{"id": "vault", "name": "Example Vault", "schemes": []string{"exv"}},
 					},
 				}
-			},
-		},
-		{
-			name: "host_integrations",
-			mutate: func(m map[string]any) {
-				m["host_integrations"] = []any{map[string]any{"id": "lark-cli", "version": ">=1.0.72 <2.0.0"}}
 			},
 		},
 		{
@@ -218,9 +196,6 @@ func TestMorePermissionsConsentGapProperty(t *testing.T) {
 
 	rapid.Check(t, func(rt *rapid.T) {
 		drawManifest := func(prefix string) *Manifest {
-			hasHostInt := rapid.Bool().Draw(rt, prefix+"_hasHostInt")
-			hostIntVer := rapid.SampledFrom([]string{">=1.0.72 <2.0.0", ">=1.1.0 <2.0.0"}).Draw(rt, prefix+"_hostIntVer")
-
 			var schemes []string
 			for _, s := range allSchemes {
 				if rapid.Bool().Draw(rt, prefix+"_scheme_"+s) {
@@ -250,9 +225,6 @@ func TestMorePermissionsConsentGapProperty(t *testing.T) {
 			}
 
 			raw := with(t, func(m map[string]any) {
-				if hasHostInt {
-					m["host_integrations"] = []any{map[string]any{"id": "lark-cli", "version": hostIntVer}}
-				}
 				ui := map[string]any{"id": "shelf", "title": "Shelf", "placement": "nav_page"}
 				if upload != nil {
 					ui["upload"] = upload
@@ -275,7 +247,6 @@ func TestMorePermissionsConsentGapProperty(t *testing.T) {
 		oldM := drawManifest("old")
 		newM := drawManifest("new")
 
-		wantHost := len(newM.HostIntegrations) > 0 && len(oldM.HostIntegrations) == 0
 		wantScheme := slices.ContainsFunc(newM.Schemes(), func(s string) bool {
 			return !slices.Contains(oldM.Schemes(), s)
 		})
@@ -283,15 +254,15 @@ func TestMorePermissionsConsentGapProperty(t *testing.T) {
 		newUp := newM.UIs()[0].Upload
 		wantUpload := newUp != nil && (oldUp == nil || !uploadCovers(oldUp, newUp))
 
-		want := wantHost || wantScheme || wantUpload
+		want := wantScheme || wantUpload
 		gotMore := MorePermissions(installedForConsent(oldM), newM)
 		gotAdded := len(Added(oldM, newM)) > 0
 
 		if gotMore != want {
-			rt.Fatalf("MorePermissions = %v, want %v (host=%v scheme=%v upload=%v)", gotMore, want, wantHost, wantScheme, wantUpload)
+			rt.Fatalf("MorePermissions = %v, want %v (scheme=%v upload=%v)", gotMore, want, wantScheme, wantUpload)
 		}
 		if gotAdded != want {
-			rt.Fatalf("len(Added)>0 = %v, want %v (host=%v scheme=%v upload=%v)", gotAdded, want, wantHost, wantScheme, wantUpload)
+			rt.Fatalf("len(Added)>0 = %v, want %v (scheme=%v upload=%v)", gotAdded, want, wantScheme, wantUpload)
 		}
 	})
 }

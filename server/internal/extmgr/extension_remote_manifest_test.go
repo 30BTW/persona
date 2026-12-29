@@ -2,6 +2,7 @@ package extmgr
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // A plugin serving HTTP only is asked for its manifest on every preview and plan recheck: each read must leave no
@@ -118,4 +120,36 @@ func openFDs() int {
 		return 0
 	}
 	return len(entries)
+}
+
+// The RPC-socket manifest answer is parsed from its raw bytes: decoding into the struct first would drop the
+// withdrawn host_integrations key and accept a socket plugin that still declares it.
+func TestRemoteManifestSocketRawBytesRejectWithdrawnKey(t *testing.T) {
+	sock := filepath.Join(shortTempDir(t), "rpc.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		peer := rpc.New("probe", conn)
+		peer.OnRequest = func(_ context.Context, method string, _ json.RawMessage) (any, error) {
+			if method == extension.MManifest {
+				return rpc.Marshaled([]byte(`{"manifest_version":1,"id":"socket-probe","name":"Socket Probe","version":"1.0.0","host_integrations":{},"engines":{"extension_protocol":1}}`)), nil
+			}
+			return map[string]any{}, nil
+		}
+		_ = peer.Serve(ctx, conn)
+	}()
+	t.Cleanup(func() { cancel(); _ = ln.Close() })
+
+	_, err = (&extensions{}).remoteManifest(context.Background(), extension.Remote{RPCSocket: sock})
+	if err == nil || !strings.Contains(err.Error(), "host_integrations") {
+		t.Fatalf("err=%v, want an error naming host_integrations", err)
+	}
 }

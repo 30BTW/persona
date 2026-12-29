@@ -67,7 +67,7 @@ LEGACY_MANIFEST_FIELDS = {
     "manifest_version", "id", "name", "version", "description", "publisher", "homepage",
     "engines", "runtime", "node", "activation_events", "contributes", "off_by_default",
     "depends", "exports", "extension_pack", "configuration", "secrets", "settings_check",
-    "permissions", "tools", "auth", "host_integrations",
+    "permissions", "tools", "auth",
 }
 VERSION = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-(?:[A-Za-z0-9-]+)(?:\.[A-Za-z0-9-]+)*)?")
 

@@ -58,8 +58,6 @@
   "entry_secrets_more_title": "Use secrets for more entry lists",
   "entry_secrets_detail": "{secret} for every current and future entry in “{list}”; each is write-only and stored sealed",
   "tools_title": "Install command-line tools",
-  "host_integrations_title": "Use the configured host CLI integration",
-  "host_integrations_detail": "{tools}. Bounded, read-only calls through the manager; no shell access, message sending, or credential export.",
   "node_secrets_title": "Send secrets to these computers",
   "tools_more_title": "Install more command-line tools",
   "network_more_title": "Access more network hosts",

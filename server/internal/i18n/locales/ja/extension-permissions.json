@@ -58,8 +58,6 @@
   "entry_secrets_more_title": "追加のエントリリストでシークレットを使用",
   "entry_secrets_detail": "「{list}」の現在および今後追加する各エントリに{secret}を使用。書き込み専用で、密封して保存されます",
   "tools_title": "コマンドラインツールをインストール",
-  "host_integrations_title": "設定済みのホスト CLI 統合を使用",
-  "host_integrations_detail": "{tools}。マネージャー経由の制限された読み取り専用呼び出しのみで、シェル実行、メッセージ送信、認証情報のエクスポートはできません。",
   "node_secrets_title": "これらのコンピューターにシークレットを送信",
   "tools_more_title": "追加のコマンドラインツールをインストール",
   "network_more_title": "追加のホストにアクセス",

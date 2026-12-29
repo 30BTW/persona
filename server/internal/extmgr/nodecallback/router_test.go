@@ -301,12 +301,12 @@ func TestSecretAndOtherMachineMethodsRefused(t *testing.T) {
 		"nodes.call", "machines.pair_link", "machines.status", "machines.usage_snapshot",
 		"browser.machines", "browser.run",
 		"device.relay.devices", "device.relay.call", "device.relay.cancel",
-		// Agent control / assistant / host CLI.
+		// Agent control / assistant.
 		"assistant.conversations", "assistant.messages", "assistant.session_places",
 		"assistant.memory", "assistant.entries.list", "assistant.entries.write",
 		"assistant.entries.withdraw", "assistant.rulebooks.list", "assistant.memory_deliveries.list",
 		"assistant.event", "assistant.data_status",
-		"model.complete", "cli.call", "review.run", "activity.read",
+		"model.complete", "review.run", "activity.read",
 		"style.resolve", "style.current", "style.propose", "style.proposal",
 		"transcription.start", "transcription.audio", "transcription.finish", "transcription.cancel",
 		// Cross-extension and manager-internal methods.

@@ -359,7 +359,7 @@ func deriveStyleSetting(sig *wire.StyleSignals) wire.StyleSetting {
 
 // refuses is the real hub's default-deny refusal of a program's call, or nil: undeclared hub scopes (named-only or
 // legacy full-hub according to the host's InEveryScope rules), undeclared managed secrets or storage keys/collections/
-// queues/blobs, missing launcher_keys/usage_gateways/gh_login flags, missing node or host_integrations declarations,
+// queues/blobs, missing launcher_keys/usage_gateways/gh_login flags, missing node declarations,
 // another extension's connector or channel (no_contribution), missing connector capabilities (no_capability), or
 // malformed scope-bearing parameters (invalid_params / unsupported).
 func refuses(m *wire.Manifest, config json.RawMessage, method string, params json.RawMessage) error {
@@ -563,10 +563,6 @@ func refuses(m *wire.Manifest, config json.RawMessage, method string, params jso
 	case "usage":
 		if rest == "gateway_accounts" && !perms.UsageGateways {
 			return denied("usage_gateways")
-		}
-	case "cli":
-		if rest == "call" && len(m.HostIntegrations) != 1 {
-			return &ext.Error{Code: wire.ErrorCodePermissionDenied, Message: "host CLI: no declared integration"}
 		}
 	case "nodes":
 		if rest == "call" {

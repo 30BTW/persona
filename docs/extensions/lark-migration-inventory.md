@@ -121,7 +121,7 @@ Many of these files also serve other channels. The step covers only their Lark p
 | B-L11 | Workbench projections | extmgr/bots_nudge.go | Keep the nudge preference and its bounds. |
 | B-L12a | Chat dispatch | extmgr/bots_recall.go | Accept a recall only for the same bot, owner and chat. |
 | B-L12c | Push delivery | extmgr/bots_answer_files.go, extmgr/bots_view_links.go | Send a long answer as a file once and add short-lived view links to the owner's private cards. |
-| A-L03 | CLI execution | extmgr/config.go, extmgr/connectors.go, extmgr/extension_host_cli.go, extmgr/manager.go | Read the CLI settings, build the connector and serve bounded extension calls while the module is on. |
+| A-L03 | CLI execution | extmgr/config.go, extmgr/connectors.go, extmgr/manager.go | Read the CLI settings and build the connector while the module is on. |
 | A-L02 | Command classification | extmgr/assistant_gate_rules.go, extmgr/extension_assistant.go, extmgr/serve.go | Collect the command rules from the running extensions and hand them to the assistant's computer. |
 | B-L13 | Provider activation | extmgr/connectors_migrate.go, extmgr/connectors_list.go, extmgr/extension_api.go, extmgr/extensions.go, extmgr/extension_ui.go, extmgr/inbox_read.go, extmgr/sourcesubs/builtin.go, extmgr/integration_reads.go | Let an extension take over the old ID, and give it back. See [Takeover of the old ID](#takeover-of-the-old-id). |
 | ROOT | Root package direction | extmgr/collab_lark.go, extmgr/collab_lark_consent.go, extmgr/collab_lark_delivery.go | Round tables started from a group. |

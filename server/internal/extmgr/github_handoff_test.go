@@ -668,9 +668,6 @@ func TestGitHubHandoffRejectsAnyExtraOrChangedField(t *testing.T) {
 		{"hub api", true, func(t *testing.T, m *extension.Manifest) { m.Permissions.HubAPI = true }},
 		{"extra tool", true, func(t *testing.T, m *extension.Manifest) { m.Tools = []extension.ToolSpec{{}} }},
 		{"extra secret", true, func(t *testing.T, m *extension.Manifest) { m.Secrets = []extension.SecretSpec{{}} }},
-		{"host integration", true, func(t *testing.T, m *extension.Manifest) {
-			m.HostIntegrations = []extension.HostIntegrationSpec{{}}
-		}},
 		{"auth spec", true, func(t *testing.T, m *extension.Manifest) { m.Auth = &extension.AuthSpec{} }},
 		{"node program", true, func(t *testing.T, m *extension.Manifest) { m.Node = &extension.NodeRuntime{} }},
 		{"http runtime", true, func(t *testing.T, m *extension.Manifest) { m.Runtime.HTTP = true }},

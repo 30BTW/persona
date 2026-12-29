@@ -198,9 +198,6 @@ func digestWithWebBundles(m *Manifest, pages []webBundleCapability) string {
 		Tools           []string     `json:"tools,omitempty"`
 		SendsAsUser     []string     `json:"sends_as_user,omitempty"`
 		OutboundSenders []string     `json:"outbound_senders,omitempty"`
-		// HostIntegrations are existing configured CLI profiles, not downloaded
-		// tools or arbitrary host commands; a new integration needs consent.
-		HostIntegrations []string `json:"host_integrations,omitempty"`
 		// SecretSchemes: supplying secret values is agreed to like a permission (empty for any other extension, so
 		// their digests are what they were).
 		SecretSchemes []string `json:"secret_schemes,omitempty"`
@@ -235,7 +232,7 @@ func digestWithWebBundles(m *Manifest, pages []webBundleCapability) string {
 		// surface alone never grants these.
 		QuickActions []quickActionConsent `json:"quick_actions,omitempty"`
 	}{m.Runtime != nil, m.Permissions.normalized(), m.Topics(), m.Surfaces(), m.NodeProgram().consent(), m.ToolsConsent(), sendsAsUserIDs(m), outboundSenderIDs(m),
-		hostIntegrationConsent(m), sortedSchemes(m), sortedRepositoryHosts(m), sortedWebShellIDs(m), agentSkillIDs(m), mcpToolConsent(m), scheduleIDs(m), pages, uploadConsent(m),
+		sortedSchemes(m), sortedRepositoryHosts(m), sortedWebShellIDs(m), agentSkillIDs(m), mcpToolConsent(m), scheduleIDs(m), pages, uploadConsent(m),
 		m.LarkTokenKinds(), m.DeploymentVerifierScopes(), quickActionConsents(m)})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
@@ -254,34 +251,6 @@ func AutoUpgradeNeedsConsent(current *Extension, next *Manifest) bool {
 		return false
 	}
 	return len(prior) == 0 || digestWithWebBundles(next, nil) != granted
-}
-
-// hostIntegrationConsent identifies the integration without its version: a
-// compatible version-range change is not a new host capability grant.
-func hostIntegrationConsent(m *Manifest) []string {
-	out := make([]string, 0, len(m.HostIntegrations))
-	for _, h := range m.HostIntegrations {
-		out = append(out, h.ID)
-	}
-	slices.Sort(out)
-	return out
-}
-
-// newHostIntegrations returns m's host integrations whose IDs old did not declare.
-// Matching by ID keeps Added and MorePermissions aligned with hostIntegrationConsent
-// so a compatible version-range update is not treated as a new capability grant.
-func newHostIntegrations(old, m *Manifest) []HostIntegrationSpec {
-	var had []string
-	if old != nil {
-		had = hostIntegrationConsent(old)
-	}
-	var out []HostIntegrationSpec
-	for _, h := range m.HostIntegrations {
-		if !slices.Contains(had, h.ID) {
-			out = append(out, h)
-		}
-	}
-	return out
 }
 
 // sortedSchemes are the schemes m's secret_providers claim, sorted: what the digest holds of them.
@@ -552,16 +521,6 @@ func toolsLine(l i18n.Lang, tools []ToolSpec, title string) PermissionLine {
 	}
 	return PermissionLine{Key: "tools", Title: title,
 		Detail: permissionText(l, "tools_detail", i18n.Args{"tools": strings.Join(what, permissionText(l, "list_separator"))})}
-}
-
-// hostIntegrationLines makes a host CLI grant visible at install/upgrade.
-func hostIntegrationLines(l i18n.Lang, integrations []HostIntegrationSpec, title string) PermissionLine {
-	parts := make([]string, 0, len(integrations))
-	for _, h := range integrations {
-		parts = append(parts, h.ID+" "+h.Version)
-	}
-	return PermissionLine{Key: "host_integrations", Title: title,
-		Detail: permissionText(l, "host_integrations_detail", i18n.Args{"tools": strings.Join(parts, permissionText(l, "list_separator"))})}
 }
 
 // NewTools are m's tools old did not install the same way (a new name, or from somewhere else).
@@ -941,9 +900,6 @@ func explainWith(l i18n.Lang, m *Manifest, config json.RawMessage, ts Translatio
 	if len(m.Tools) > 0 {
 		out = append(out, toolsLine(l, m.Tools, permissionText(l, "tools_title")))
 	}
-	if len(m.HostIntegrations) > 0 {
-		out = append(out, hostIntegrationLines(l, m.HostIntegrations, permissionText(l, "host_integrations_title")))
-	}
 	if m.NodeProgram() != nil {
 		out = append(out, nodeLines(l, m.Node, nil)...)
 		if names := nodeSecrets(m, nil); len(names) > 0 {
@@ -982,9 +938,6 @@ func addedWith(l i18n.Lang, old, m *Manifest, config json.RawMessage, ts Transla
 	}
 	if more := NewTools(old, m); len(more) > 0 {
 		out = append(out, toolsLine(l, more, permissionText(l, "tools_more_title")))
-	}
-	if moreIntegrations := newHostIntegrations(old, m); len(moreIntegrations) > 0 {
-		out = append(out, hostIntegrationLines(l, moreIntegrations, permissionText(l, "host_integrations_title")))
 	}
 	var hosts []string
 	var configured []ConfiguredNetwork

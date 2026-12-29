@@ -2,6 +2,7 @@ package extmgr
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -449,6 +450,67 @@ func TestWatchUpgradeOnCallStartFailureRollsBack(t *testing.T) {
 	ps.mu.Unlock()
 	verdict, why := ps.watchUpgrade(t.Context(), ps.reg.SnapshotExact("example-ui"), hp, nil, true)
 	if verdict != watchRolledBack || !strings.Contains(why, "exit status 3") || installedVersion(h) != "1.0.0" {
+		t.Fatalf("verdict=%d why=%q version=%s, want rollback to 1.0.0", verdict, why, installedVersion(h))
+	}
+}
+
+// A startup failure rolls back to the previous package even when that package's stored manifest still declares the
+// withdrawn host_integrations key: the rollback reads it with ParseStored.
+func TestWatchUpgradeStartFailureRollsBackStoredWithdrawnManifest(t *testing.T) {
+	h, _, _, mk, dir, mid := upgradeHub(t)
+	autoUpgradeTo(t, h, mk, dir, mid, "1.1.0")
+
+	// The previous package's manifest still carries the withdrawn key (an older release installed it).
+	oldDir := filepath.Join(h.extensions.root, "installed", "example-ui", "1.0.0")
+	manifestPath := extension.ManifestPath(oldDir)
+	raw, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest map[string]any
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	manifest["host_integrations"] = map[string]any{}
+	if err := os.WriteFile(manifestPath, mustJSON(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// The test market is unsigned; use the legacy no-fingerprint allowance so the rollback reaches manifest parsing.
+	store := h.store.(extension.Store)
+	rows, err := store.Extensions(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range rows {
+		if rows[i].ID == "example-ui" {
+			rows[i].PreviousPackageDigest = ""
+			if err := store.PutExtension(t.Context(), rows[i]); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	reg := extension.NewRegistry(h.extensions.root, store, nil, h.build.Number)
+	reg.OnChange = h.extensions.changed
+	if err := reg.Load(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	ps := h.extensions
+	ps.mu.Lock()
+	ps.reg = reg
+	old := ps.byID["example-ui"]
+	delete(ps.byID, "example-ui")
+	ps.mu.Unlock()
+	if old != nil && old.proc != nil {
+		old.proc.Stop()
+	}
+	p := host.Start(t.Context(), host.Spec{ID: "example-ui", Name: "example-ui", Command: "/bin/sh", Args: []string{"-c", "exit 3"}, OnCall: true})
+	t.Cleanup(p.Stop)
+	hp := &hubExtension{id: "example-ui", proc: p}
+	ps.mu.Lock()
+	ps.byID["example-ui"] = hp
+	ps.mu.Unlock()
+	verdict, why := ps.watchUpgrade(t.Context(), reg.SnapshotExact("example-ui"), hp, nil, true)
+	if verdict != watchRolledBack || installedVersion(h) != "1.0.0" {
 		t.Fatalf("verdict=%d why=%q version=%s, want rollback to 1.0.0", verdict, why, installedVersion(h))
 	}
 }

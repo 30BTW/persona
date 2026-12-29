@@ -33,7 +33,7 @@ func (c contract) Complete(m *extension.Manifest) bool {
 	}
 	allowed := extension.Permissions{Hub: c.Hub}
 	if !allowed.Covers(m.Permissions) || m.Permissions.HubAPI || len(m.Permissions.Network) != 0 ||
-		len(m.Secrets) != 0 || len(m.HostIntegrations) != 0 || len(m.Tools) != 0 || m.Auth != nil {
+		len(m.Secrets) != 0 || len(m.Tools) != 0 || m.Auth != nil {
 		return false
 	}
 	declared := map[string]bool{}
