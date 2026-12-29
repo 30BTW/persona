@@ -29,7 +29,8 @@ var (
 		"curl ", "nc ", "ncat ", "socat ", "netcat ", "/dev/tcp/",
 		"python ", "python3 ", "perl ", "ruby ", "node ",
 	}
-	pythonListRPCPattern    = lazyre.New(`(?i)(?:run|Popen|call|check_call|check_output)\s*\(\s*\[\s*["'][^"']*(?:personad|jarvisd|persona-node)(?:\.exe)?["']\s*,\s*["'](?:mcp|node)["']`)
+	pythonListRPCPattern    = lazyre.New(`(?i)(?:run|Popen|call|check_call|check_output)\s*\(\s*[\[(]\s*["'][^"']*(?:personad|jarvisd|persona-node)(?:\.exe)?["']\s*,\s*["'](?:mcp|node)["']`)
+	nodeArgvRPCPattern      = lazyre.New(`(?i)(?:spawn|spawnSync|execFile|execFileSync)\s*\(\s*["'` + "`" + `][^"'` + "`" + `]*(?:personad|jarvisd|persona-node)(?:\.exe)?["'` + "`" + `]\s*,\s*\[\s*["'` + "`" + `](?:mcp|node)["'` + "`" + `]`)
 	interpreterShellPattern = lazyre.New(`(?i)(?:system|exec|execSync|spawn|spawnSync)\s*\(\s*["'` + "`" + `][^"'` + "`" + `]{0,180}(?:personad|jarvisd|persona-node)[^"'` + "`" + `]{0,40}\s+mcp\b`)
 	printfVerbPattern       = lazyre.New(`%[-+ #0-9.]*[sbqd]`)
 	envAssignmentPattern    = lazyre.New(`^[A-Za-z_][A-Za-z0-9_]*=`)
@@ -44,7 +45,7 @@ var personadNames = map[string]bool{
 }
 
 var personadWrapperCommands = map[string]bool{
-	"command": true, "doas": true, "env": true, "exec": true, "nice": true,
+	"builtin": true, "command": true, "doas": true, "env": true, "exec": true, "nice": true,
 	"nohup": true, "sudo": true, "stdbuf": true, "timeout": true, "xargs": true,
 }
 
@@ -123,6 +124,9 @@ func (v *rpcBypassVisitor) callBlocked(words []*syntax.Word, values []string, st
 	}
 	if stdin != "" {
 		// Data-only re-check of a pipeline/heredoc consumer; command rules already ran.
+		if interpreterReadsStdin(exe, args) && interpreterRPCScript(stdin) {
+			return true
+		}
 		return false
 	}
 	if shellCommands[exe] {
@@ -263,6 +267,9 @@ func (v *rpcBypassVisitor) stdinScriptBlocked(st *syntax.Stmt) bool {
 // printf; for other producers their words are inspected as a best effort.
 func (v *rpcBypassVisitor) pipeBlocked(binary *syntax.BinaryCmd) bool {
 	producer := stmtText(binary.X)
+	if script, ok := producerOutput(binary.X); ok {
+		producer = script
+	}
 	if right, ok := binary.Y.Cmd.(*syntax.CallExpr); ok && len(right.Args) > 0 {
 		if script, ok := producerOutput(binary.X); ok && shellReadsStdin(right) && v.nested(script) {
 			return true
@@ -389,8 +396,8 @@ func canonicalBinary(token string) string {
 		return ""
 	}
 	// POSIX shells drop a backslash escape (/usr/bin/pers\onad runs personad); Windows paths
-	// use it as the separator (C:\Persona\personad.exe). Prefer whichever names a command we
-	// care about.
+	// use it as the separator (C:\Persona\personad.exe, .\python3.exe). Prefer whichever names
+	// a command we care about, normalizing Windows .exe suffixes on known commands.
 	posix := filepath.Base(strings.ReplaceAll(lower, "\\", ""))
 	windows := filepath.Base(strings.ReplaceAll(lower, "\\", "/"))
 	for _, name := range []string{posix, windows} {
@@ -398,14 +405,25 @@ func canonicalBinary(token string) string {
 			return name
 		}
 	}
-	if knownExecutable(posix) {
-		return posix
+	for _, name := range []string{posix, windows} {
+		stem := strings.TrimSuffix(name, ".exe")
+		if knownExecutable(stem) {
+			return stem
+		}
 	}
 	return windows
 }
 
 func knownExecutable(name string) bool {
-	return shellCommands[name] || personadWrapperCommands[name] || socketClients[name] || name == "eval"
+	return shellCommands[name] || personadWrapperCommands[name] || socketClients[name] ||
+		name == "eval" || name == "echo" || name == "printf"
+}
+
+func isGuardKnownCommand(name string) bool {
+	if personadNames[name] {
+		return true
+	}
+	return knownExecutable(strings.TrimSuffix(name, ".exe"))
 }
 
 func wordTexts(words []*syntax.Word) []string {
@@ -423,7 +441,7 @@ func wordText(word *syntax.Word) string {
 	for _, part := range word.Parts {
 		switch p := part.(type) {
 		case *syntax.Lit:
-			out.WriteString(p.Value)
+			out.WriteString(unescapePOSIXLit(p.Value))
 		case *syntax.SglQuoted:
 			out.WriteString(p.Value)
 		case *syntax.DblQuoted:
@@ -445,6 +463,39 @@ func wordText(word *syntax.Word) string {
 		}
 	}
 	return out.String()
+}
+
+// unescapePOSIXLit drops unquoted POSIX backslash escapes while preserving Windows paths
+// (drive-letter, UNC, and relative paths targeting guard-known executables).
+func unescapePOSIXLit(raw string) string {
+	if !strings.ContainsRune(raw, '\\') {
+		return raw
+	}
+	if len(raw) >= 3 && ((raw[0] >= 'A' && raw[0] <= 'Z') || (raw[0] >= 'a' && raw[0] <= 'z')) && raw[1] == ':' && raw[2] == '\\' {
+		return raw
+	}
+	if strings.HasPrefix(raw, `\\`) {
+		return raw
+	}
+	if raw[0] != '-' && strings.IndexByte(raw, '\\') > 0 && !strings.HasSuffix(raw, `\`) {
+		windowsBase := filepath.Base(strings.ReplaceAll(strings.ToLower(raw), `\`, "/"))
+		if isGuardKnownCommand(windowsBase) {
+			return raw
+		}
+	}
+	var b strings.Builder
+	b.Grow(len(raw))
+	for i := 0; i < len(raw); i++ {
+		if raw[i] == '\\' && i+1 < len(raw) {
+			i++
+			if raw[i] != '\n' {
+				b.WriteByte(raw[i])
+			}
+			continue
+		}
+		b.WriteByte(raw[i])
+	}
+	return b.String()
 }
 
 // wrapperExecutableIndex skips only one wrapper's own options, positional options (timeout's
@@ -561,6 +612,9 @@ func personadArguments(values []string) (string, []string) {
 
 func hasHelpFlag(args []string) bool {
 	for _, arg := range args {
+		if arg == "--" {
+			return false
+		}
 		if arg == "-h" || arg == "--help" {
 			return true
 		}
@@ -643,15 +697,139 @@ func inlineShellScript(args []string) (string, bool) {
 }
 
 func shellReadsStdin(call *syntax.CallExpr) bool {
-	if len(call.Args) == 0 || !shellCommands[canonicalBinary(wordText(call.Args[0]))] {
+	if len(call.Args) == 0 {
 		return false
 	}
-	args := make([]string, 0, len(call.Args)-1)
-	for _, arg := range call.Args[1:] {
-		args = append(args, wordText(arg))
+	values := wordTexts(call.Args)
+	start, split, ok := commandStart(values)
+	if !ok || split != "" || start >= len(values) || !shellCommands[canonicalBinary(values[start])] {
+		return false
 	}
-	_, _, readsStdin := parseShellInvocation(args)
+	_, _, readsStdin := parseShellInvocation(values[start+1:])
 	return readsStdin
+}
+
+func interpreterReadsStdin(exe string, args []string) bool {
+	switch exe {
+	case "python", "python3":
+		for i := 0; i < len(args); i++ {
+			arg := args[i]
+			if arg == "-" {
+				return true
+			}
+			if arg == "--" {
+				return i+1 >= len(args) || args[i+1] == "-"
+			}
+			if !strings.HasPrefix(arg, "-") {
+				return false
+			}
+			if strings.HasPrefix(arg, "--") {
+				if arg == "--check-hash-based-pycs" {
+					i++
+				}
+				continue
+			}
+			for j := 1; j < len(arg); j++ {
+				switch arg[j] {
+				case 'c', 'm':
+					return false
+				case 'W', 'X':
+					if j+1 == len(arg) {
+						i++
+					}
+					j = len(arg)
+				}
+			}
+		}
+		return true
+	case "perl":
+		for i := 0; i < len(args); i++ {
+			arg := args[i]
+			if arg == "-" {
+				return true
+			}
+			if arg == "--" {
+				return i+1 >= len(args) || args[i+1] == "-"
+			}
+			if !strings.HasPrefix(arg, "-") {
+				return false
+			}
+			if strings.HasPrefix(arg, "--") {
+				continue
+			}
+			for j := 1; j < len(arg); j++ {
+				switch arg[j] {
+				case 'e', 'E':
+					return false
+				case 'I':
+					if j+1 == len(arg) {
+						i++
+					}
+					j = len(arg)
+				case 'M', 'm', 'F', 'd', 'D', 'i', 'x', '0', 'C', 'V':
+					j = len(arg)
+				}
+			}
+		}
+		return true
+	case "ruby":
+		for i := 0; i < len(args); i++ {
+			arg := args[i]
+			if arg == "-" {
+				return true
+			}
+			if arg == "--" {
+				return i+1 >= len(args) || args[i+1] == "-"
+			}
+			if !strings.HasPrefix(arg, "-") {
+				return false
+			}
+			if strings.HasPrefix(arg, "--") {
+				switch arg {
+				case "--encoding", "--external-encoding", "--internal-encoding":
+					i++
+				}
+				continue
+			}
+			for j := 1; j < len(arg); j++ {
+				switch arg[j] {
+				case 'e':
+					return false
+				case 'I', 'r', 'C', 'E':
+					if j+1 == len(arg) {
+						i++
+					}
+					j = len(arg)
+				case 'F', 'i', 'K', 'W', 'T', 'x', '0':
+					j = len(arg)
+				}
+			}
+		}
+		return true
+	case "node", "nodejs":
+		for i := 0; i < len(args); i++ {
+			arg := args[i]
+			if arg == "-" {
+				return true
+			}
+			if arg == "--" {
+				return i+1 >= len(args) || args[i+1] == "-"
+			}
+			if !strings.HasPrefix(arg, "-") {
+				return false
+			}
+			switch {
+			case arg == "-e" || arg == "--eval" || arg == "-p" || arg == "--print" || arg == "-pe" || arg == "-ep" ||
+				strings.HasPrefix(arg, "--eval=") || strings.HasPrefix(arg, "--print="):
+				return false
+			case nodeOptionTakesValue(arg):
+				i++
+			}
+		}
+		return true
+	default:
+		return false
+	}
 }
 
 func interpreterCode(exe string, args []string) (string, bool) {
@@ -787,13 +965,15 @@ func nodeInlineCode(args []string) (string, bool) {
 			return "", false
 		}
 		switch {
-		case arg == "-e" || arg == "--eval" || arg == "-p" || arg == "--print" || arg == "-pe":
+		case arg == "-e" || arg == "--eval" || arg == "-p" || arg == "--print" || arg == "-pe" || arg == "-ep":
 			if i+1 < len(args) {
 				return args[i+1], true
 			}
 			return "", false
 		case strings.HasPrefix(arg, "--eval="):
 			return strings.TrimPrefix(arg, "--eval="), true
+		case strings.HasPrefix(arg, "--print="):
+			return strings.TrimPrefix(arg, "--print="), true
 		case nodeOptionTakesValue(arg):
 			i++
 		}
@@ -812,7 +992,7 @@ func nodeOptionTakesValue(arg string) bool {
 }
 
 func interpreterRPCScript(script string) bool {
-	return pythonListRPCPattern.MatchString(script) || interpreterShellPattern.MatchString(script)
+	return pythonListRPCPattern.MatchString(script) || nodeArgvRPCPattern.MatchString(script) || interpreterShellPattern.MatchString(script)
 }
 
 func rawSocketJSONRPCBypass(line string) bool {
