@@ -31,6 +31,8 @@
   "pin_save_failed": "未能保存将这段对话设为方向的请求。",
   "approval_unconfirmed": "无法确认「{conversation}」是否收到了审批结果，Persona 不会再发。请到对话里看看它是否已经处理；没有的话，直接告诉它怎么做。",
   "approval_unconfirmed_title": "一条审批结果可能没送到",
+  "approval_unreadable": "还无法确认「{conversation}」是否收到了审批结果，因为读不到它的对话记录。Persona 会继续核对。请到对话里看看它是否已经处理。",
+  "approval_unreadable_title": "一条审批结果还没确认送到",
   "input_unconfirmed": "「{conversation}」里排队的一条消息可能没送到。请看一下对话：没有的话，重发或把它从队列里删掉。",
   "input_unconfirmed_title": "一条消息可能没送到",
   "main_chat": "主对话",

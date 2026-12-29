@@ -3,6 +3,7 @@ package integration_test
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -12,12 +13,16 @@ import (
 
 // approval leaves the result of an approval the owner gave, final and not yet handed to conversation side, as a manager
 // saves it before it delivers anything.
-func (r *rig) approval(mark string) {
+func (r *rig) approval(mark string) { r.approvalOf(mark, nil) }
+
+func (r *rig) approvalOf(mark string, more map[string]any) {
 	at := r.clock.Now().UTC().Add(-time.Minute)
-	r.seed("assistant.approval_clarifications", []map[string]any{{
+	entry := map[string]any{
 		"id": "ix_1", "machine_id": "server", "session_id": "side", "created_at": at.Add(-time.Minute), "kind": "permission", "summary": "Terminal",
 		"status": "approved", "result": "The owner approved it. " + mark, "finalized": true, "updated_at": at,
-	}})
+	}
+	maps.Copy(entry, more)
+	r.seed("assistant.approval_clarifications", []map[string]any{entry})
 }
 
 func (r *rig) journal() (left int) {

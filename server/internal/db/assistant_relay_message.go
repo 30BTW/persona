@@ -83,6 +83,8 @@ type RelayMessage[Request, Reply any] struct {
 	ScanFrom     int `json:"scan_from,omitempty"`
 	ScanThrough  int `json:"scan_through,omitempty"`
 	ReadFailures int `json:"read_failures,omitempty"`
+	// UnreadableTold: the owner knows that nobody could read whether this approval result arrived. Older versions drop it.
+	UnreadableTold bool `json:"unreadable_told,omitempty"`
 	// CancellationCount records consecutive explicit cancellation replies.
 	CancellationCount int  `json:"cancellation_count,omitempty"`
 	RetryStopped      bool `json:"retry_stopped,omitempty"` // sender notice saved, only retirement remains

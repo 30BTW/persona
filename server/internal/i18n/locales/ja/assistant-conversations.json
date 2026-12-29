@@ -31,6 +31,8 @@
   "pin_save_failed": "この会話を方向にする申請を保存できませんでした。",
   "approval_unconfirmed": "「{conversation}」が承認結果を受け取ったか確認できませんでした。Persona からの再送は行いません。会話で処理済みか確認し、まだの場合は直接指示してください。",
   "approval_unconfirmed_title": "承認結果が届いていない可能性があります",
+  "approval_unreadable": "「{conversation}」の会話履歴を読み取れないため、承認結果が届いたかをまだ確認できていません。Persona は引き続き確認します。会話を開いて、すでに処理されているか確認してください。",
+  "approval_unreadable_title": "承認結果が届いたかまだ確認できていません",
   "input_unconfirmed": "「{conversation}」で待機中のメッセージが届いていない可能性があります。会話を確認し、見当たらなければ送り直すか、キューから削除してください。",
   "input_unconfirmed_title": "メッセージが届いていない可能性があります",
   "main_chat": "メインチャット",

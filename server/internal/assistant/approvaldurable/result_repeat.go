@@ -39,16 +39,29 @@ func RepeatedResultText(id, text string, continuation bool) string {
 	return strings.TrimSuffix(text, repeatedResultNote) + repeatedResultNote
 }
 
-// UnconfirmedNotice tells the owner that conversation conv, named name, may not have received approval id's result.
+// UnconfirmedNotice tells the owner that conversation conv, named name, may not have received approval id's result, which is
+// not sent again.
 func UnconfirmedNotice(lang i18n.Lang, machine, conv, name, id string) assistantwire.Notification {
+	return notice("unconfirmed", machine, conv, id, i18n.T(lang, "assistant-conversations.approval_unconfirmed_title"),
+		i18n.T(lang, "assistant-conversations.approval_unconfirmed", i18n.Args{"conversation": name}))
+}
+
+// UnreadableNotice tells the owner that nobody can read whether approval id's result reached conversation conv, and that it is
+// still looked for. Its id and key are its own: UnconfirmedNotice may follow, and is no repeat of it.
+func UnreadableNotice(lang i18n.Lang, machine, conv, name, id string) assistantwire.Notification {
+	return notice("unreadable", machine, conv, id, i18n.T(lang, "assistant-conversations.approval_unreadable_title"),
+		i18n.T(lang, "assistant-conversations.approval_unreadable", i18n.Args{"conversation": name}))
+}
+
+func notice(what, machine, conv, id, title, body string) assistantwire.Notification {
 	sum := sha256.Sum256([]byte(conv + "\x00" + id))
 	return assistantwire.Notification{
-		ID:         "approval_unconfirmed_" + hex.EncodeToString(sum[:8]),
+		ID:         "approval_" + what + "_" + hex.EncodeToString(sum[:8]),
 		DeviceID:   machine,
 		SessionID:  conv,
-		RelatedKey: "approval.unconfirmed." + id,
+		RelatedKey: "approval." + what + "." + id,
 		Level:      assistantwire.LevelP1,
-		Title:      i18n.T(lang, "assistant-conversations.approval_unconfirmed_title"),
-		Body:       i18n.T(lang, "assistant-conversations.approval_unconfirmed", i18n.Args{"conversation": name}),
+		Title:      title,
+		Body:       body,
 	}
 }

@@ -107,7 +107,7 @@ func (s *Service) relayRefused(machine, to string, head *relayMsg, err error) (s
 		switch supervisequeue.AnswerFallback((*relayMessage)(&msg), err, supervisionRefusalCode(code), approvalResultFrom) {
 		case supervisequeue.NotifyApprovalUnconfirmed:
 			what = "approval result " + relayMsgID(to, msg) + " remains unconfirmed after retry and leaves the queue. The owner is notified"
-			return false, func(ctx context.Context) { s.approvalUnconfirmed(ctx, machine, to, msg) }
+			return false, func(ctx context.Context) { s.approvalUnconfirmed(ctx, machine, to, msg, false) }
 		case supervisequeue.NotifyOwner:
 			return false, push
 		case supervisequeue.KeepApproval:

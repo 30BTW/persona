@@ -3524,6 +3524,11 @@ Assistant MCP tools (`assistant/conversations.go`, descriptions `prompts/mcp/ass
     - Any other result keeps its text, with a note that it may be a second copy.
     - When the second send is in doubt too, the result leaves the queue. The log names the message and the reason, and
       the owner is notified to look at the conversation.
+    - While the transcript can't be read, nothing is known, so the result waits and is not sent again. Once three reads in
+      a row failed and ten minutes are over since the first send, the owner is told once that it is not confirmed and still
+      looked for (`approval_unreadable_…`, noted on the queued message as `unreadable_told`). A computer that is offline, a
+      conversation that is not started and a scan that is not finished do not count. When it can be read again, the rules
+      above apply, and the notice of a result that leaves unconfirmed has its own id and key, so it still shows.
     - The owner's own words are only looked for, never sent again ("A try in doubt is never sent again by itself"
       above). A result can't do the same: it has no Retry and Delete, and one that the computer never got would be lost.
 - **The user's own queue** (#4342): a message the user sends while a chat works goes to its headless Claude at once and waits in Claude Code's

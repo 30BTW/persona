@@ -151,8 +151,8 @@ func TestUnconfirmedCardIsNoApprovalResult(t *testing.T) {
 	})
 }
 
-// A failed read keeps an approval pending. Once reads recover, only complete
-// misses can authorize the second send and eventually notify the owner.
+// A failed read keeps an approval pending, and the owner is told once that nobody knows whether it arrived. Once reads
+// recover, only complete misses can authorize the second send and eventually notify the owner that there is no other one.
 func TestNeverConfirmed(t *testing.T) {
 	needsRunner(t)
 	for _, taken := range []bool{true, false} {
@@ -177,17 +177,23 @@ func TestNeverConfirmed(t *testing.T) {
 			if left := len(r.queued("side")); left != 1 || tries.Load() != 1 {
 				t.Fatalf("while unreadable, tried %d times and queued %d", tries.Load(), left)
 			}
+			if unread, over := r.noticed("unreadable"), r.noticed("unconfirmed"); unread != 1 || over != 0 {
+				t.Fatalf("while unreadable, the owner was told %d time(s) that it is looked for and %d that it is over; want 1 and 0", unread, over)
+			}
 			r.node.set(func() { r.node.unread = false })
 			r.recover("side", 10*time.Minute)
 			var pushes int
 			r.node.set(func() { pushes = len(r.node.pushes) })
 			r.judge("approval result never confirmed/"+name, onceOrShown, r.node.arrived("side", mark), fmt.Sprintf("after recovery tried %d times, pushes %d", tries.Load(), pushes))
-			wantTries, wantPushes := int64(2), 1
+			wantTries, wantPushes := int64(2), 2
 			if taken {
-				wantTries, wantPushes = 1, 0
+				wantTries, wantPushes = 1, 1
 			}
 			if left := len(r.queued("side")); left != 0 || tries.Load() != wantTries || pushes != wantPushes {
 				t.Errorf("tried %d times, still queued %d, the owner was told %d time(s)", tries.Load(), left, pushes)
+			}
+			if over := r.noticed("unconfirmed"); over != wantPushes-1 {
+				t.Errorf("the owner was told %d time(s) that it is not sent again, want %d", over, wantPushes-1)
 			}
 		})
 	}

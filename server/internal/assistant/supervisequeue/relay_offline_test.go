@@ -10,6 +10,11 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 func TestIsOfflineRelayError(t *testing.T) {
@@ -158,5 +163,71 @@ func TestChainCtxFunc(t *testing.T) {
 	want := []string{"first", "second", "first", "second"}
 	if !slices.Equal(order, want) {
 		t.Fatalf("order = %v, want %v", order, want)
+	}
+}
+
+func TestReceiverAway(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"offline", apierr.ErrOffline, true},
+		{"offline, by code", &rpc.Error{Code: assistantwire.CodeMachineOffline}, true},
+		{"the connection dropped", rpc.ErrClosed, true},
+		{"it comes back", &rpc.Error{Code: devicewire.CodeNodeReconnecting}, true},
+		{"never sent", rpc.ErrNotSent, true},
+		{"it is not started", &rpc.Error{Code: proto.CodeNotLoaded}, true},
+		{"it could not read", &rpc.Error{Code: "internal", Message: "the transcript is not loaded yet"}, false},
+		{"no transcript", &rpc.Error{Code: "not_found"}, false},
+		{"it took too long", context.DeadlineExceeded, false},
+		{"none", nil, false},
+	} {
+		if got := ReceiverAway(tc.err); got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestNoteUnreadable(t *testing.T) {
+	const most = 10 * time.Minute
+	type message = db.RelayMessage[struct{}, struct{}]
+	now := time.Date(2026, 12, 29, 1, 2, 3, 0, time.UTC)
+	over := now.Add(-most - time.Second)
+	there := proto.Session{Status: proto.StatusIdle}
+	for _, tc := range []struct {
+		name string
+		m    message
+		c    proto.Session
+		want bool
+	}{
+		{"both limits are over", message{From: "approval-1", TriedAt: over, ReadFailures: 3}, there, true},
+		{"sent twice, the first send counts", message{From: "approval-1", DoubtedAt: over, TriedAt: now, ReadFailures: 3}, there, true},
+		{"it was read once since", message{From: "approval-1", TriedAt: over, ReadFailures: 2}, there, false},
+		{"not for long enough", message{From: "approval-1", TriedAt: now.Add(-most), ReadFailures: 3}, there, false},
+		{"never sent", message{From: "approval-1", ReadFailures: 3}, there, false},
+		{"another message", message{From: "conv_main", TriedAt: over, ReadFailures: 3}, there, false},
+		{"offline", message{From: "approval-1", TriedAt: over, ReadFailures: 3}, proto.Session{Status: proto.StatusOffline}, false},
+		{"starting", message{From: "approval-1", TriedAt: over, ReadFailures: 3}, proto.Session{Status: proto.StatusIdle, Starting: true}, false},
+	} {
+		if got := NoteUnreadable(&tc.m, "approval-", tc.c, 3, now, most); got != tc.want || tc.m.UnreadableTold != tc.want {
+			t.Errorf("%s: %v, noted %v, want %v", tc.name, got, tc.m.UnreadableTold, tc.want)
+		}
+		if NoteUnreadable(&tc.m, "approval-", tc.c, 3, now, most) {
+			t.Errorf("%s: told a second time", tc.name)
+		}
+		if ClearRelayAttempt(&tc.m); tc.m.UnreadableTold {
+			t.Errorf("%s: a new delivery still says that it was told", tc.name)
+		}
+	}
+	for from, want := range map[string]int{"approval-1": 1, "conv_main": 3} {
+		m := message{From: from, ReadFailures: 3}
+		if NobodyToRead(&m, "approval-", rpc.ErrClosed); m.ReadFailures != want {
+			t.Errorf("%s: %d failures after the connection dropped, want %d", from, m.ReadFailures, want)
+		}
+		m.ReadFailures = 3
+		if NobodyToRead(&m, "approval-", errors.New("not loaded yet")); m.ReadFailures != 3 {
+			t.Errorf("%s: a read that failed there is not counted", from)
+		}
 	}
 }

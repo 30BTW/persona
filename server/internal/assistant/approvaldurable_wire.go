@@ -1535,14 +1535,17 @@ func (s *Service) tryQueuedApprovalRelay(ctx context.Context, machine, to string
 	return s.tryQueuedRelayText(ctx, machine, to, original, msg)
 }
 
-// approvalUnconfirmed ends the delivery of an approval result that no send could confirm: the owner is told.
-func (s *Service) approvalUnconfirmed(ctx context.Context, machine, to string, msg relayMsg) {
+// approvalUnconfirmed tells the owner that nobody knows whether an approval result arrived. waits: it is still looked for.
+func (s *Service) approvalUnconfirmed(ctx context.Context, machine, to string, msg relayMsg, waits bool) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	lang := s.lang(ctx)
+	notice, lang := approvaldurable.UnconfirmedNotice, s.lang(ctx)
+	if waits {
+		notice = approvaldurable.UnreadableNotice
+	}
 	c, listed := s.session(ctx, machine, to)
 	name := supervisequeue.OwnerConversationName(lang, to, s.settings(ctx).Main, short(to), c, listed)
-	s.push(withCard(ctx, cardRelayRefusal), approvaldurable.UnconfirmedNotice(lang, machine, to, name, strings.TrimPrefix(msg.From, approvalResultFrom)))
+	s.push(withCard(ctx, cardRelayRefusal), notice(lang, machine, to, name, strings.TrimPrefix(msg.From, approvalResultFrom)))
 }
 
 // retireInlineApprovalResult holds the detached grant book lock through both removals. The

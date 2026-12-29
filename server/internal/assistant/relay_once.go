@@ -154,7 +154,9 @@ func (s *Service) releaseStaleQueuedOwnerTurn(machine, to string, tried time.Tim
 func (s *Service) lookForRelay(machine, to string, msg *relayMsg) (bool, time.Duration) {
 	landed, err := scanRelay(s, machine, to, msg)
 	if err != nil {
-		return false, deferRelayScan(s, to, msg, err)
+		wait := deferRelayScan(s, to, msg, err)
+		supervisequeue.NobodyToRead((*relayMessage)(msg), approvalResultFrom, err)
+		return false, wait
 	}
 	msg.ScanFrom, msg.ScanThrough, msg.ReadFailures = 0, 0, 0
 	if landed {
@@ -193,7 +195,7 @@ func (s *Service) confirmSupervisionRelay(ctx context.Context, machine, to strin
 		if s.confirmTodoRelay(ctx, *msg) {
 			s.deferSupervisionHoldLease(to, res.holdLease, true)
 			s.relayDelivered(ctx, to, *msg)
-			s.forgetDoubt(to, *msg)
+			s.delivery().Settled(relayMsgID(to, *msg))
 			return true, 0
 		}
 		msg.DeliveryQueued = true
@@ -226,10 +228,6 @@ func (s *Service) confirmSupervisionRelay(ctx context.Context, machine, to strin
 		return false, deferRelayScan(s, to, msg, err)
 	}
 	return false, s.advanceRelayLookFor(machine, to, msg)
-}
-
-func (s *Service) noteDoubt(to string, msg relayMsg, tried time.Time) {
-	s.delivery().NoteDoubt(relayMsgID(to, msg), tried)
 }
 
 func (s *Service) recordQueuedDoubt(to string, msg *relayMsg) {
@@ -299,7 +297,7 @@ func (s *Service) tryDirectRelayWithHold(ctx context.Context, machine, to string
 		return false, nil
 	}
 	msg.DoubtedAt = tried
-	s.noteDoubt(to, *msg, tried)
+	s.delivery().NoteDoubt(relayMsgID(to, *msg), tried)
 	s.deferSupervisionHoldLease(to, res.holdLease, res.Queued)
 	if res.Queued {
 		s.releaseStaleQueuedOwnerTurn(machine, to, msg.TriedAt)
@@ -377,7 +375,7 @@ func (s *Service) tryQueuedRelayText(ctx context.Context, machine, to string, he
 	if err != nil && !relayInDoubt(err) {
 		if relayFailureOf(err) == relayFailedSetup && sendNotTaken(err) {
 			previous.clearAttemptState()
-			s.forgetDoubt(to, previous)
+			s.delivery().Settled(relayMsgID(to, previous))
 		}
 		// A refusal does not add any doubt. Retain the earlier try's mark, unless setup proved nothing started.
 		return previous, 0, err
@@ -439,10 +437,6 @@ func (s *Service) relayLanded(machine, to string, msg relayMsg) bool {
 	}
 	s.logf("relay to %s: transcript confirmed an earlier try in doubt; queue retirement pending", short(to))
 	s.relayDelivered(context.Background(), to, msg)
-	s.forgetDoubt(to, msg)
-	return true
-}
-
-func (s *Service) forgetDoubt(to string, msg relayMsg) {
 	s.delivery().Settled(relayMsgID(to, msg))
+	return true
 }

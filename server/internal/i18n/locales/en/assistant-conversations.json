@@ -31,6 +31,8 @@
   "pin_save_failed": "The request to make this chat a direction could not be saved.",
   "approval_unconfirmed": "Persona couldn't confirm that “{conversation}” received the result of an approval, and won't send it again. Check whether the conversation acted on it. If it didn't, tell it what to do.",
   "approval_unconfirmed_title": "An approval result may not have arrived",
+  "approval_unreadable": "Persona can't yet confirm that “{conversation}” received the result of an approval, because the conversation's history can't be read. Persona will keep checking. Look at the conversation to see whether it has already acted on it.",
+  "approval_unreadable_title": "An approval result isn't confirmed yet",
   "input_unconfirmed": "A message waiting in “{conversation}” may not have reached it. Look at the conversation: if it isn't there, send it again or delete it from the queue.",
   "input_unconfirmed_title": "A message may not have gone in",
   "main_chat": "Main chat",

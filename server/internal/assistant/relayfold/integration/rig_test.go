@@ -59,7 +59,9 @@ type node struct {
 	repeats  int           // sends answered from a kept receipt
 	lag      time.Duration // how late the transcript shows a line
 	unread   bool          // reading the transcript fails, sending works
+	away     bool          // the computer is offline: nothing is answered
 	reads    int
+	onRead   func() // as a transcript is asked for, before the answer
 	pushes   []assistant.NotifyRequest
 	cards    []proto.Interaction              // as the apps last saw them
 	later    bool                             // a send is answered "queued": the conversation takes it up some time, if at all
@@ -121,6 +123,12 @@ func (n *node) call(method string, params json.RawMessage) (json.RawMessage, err
 		ClientMsgID string `json:"client_msg_id"`
 	}
 	_ = json.Unmarshal(params, &in)
+	n.mu.Lock()
+	away := n.away && in.SessionID != ""
+	n.mu.Unlock()
+	if away && method != assistant.DeviceSessionGet {
+		return nil, &rpc.Error{Code: assistantwire.CodeMachineOffline, Message: "the computer is not connected"}
+	}
 	switch method {
 	case assistant.DeviceDevicesList:
 		return json.Marshal(map[string]any{"devices": []assistant.Device{{ID: "server", Name: "server", Online: true, Reachable: true}}})
@@ -134,6 +142,12 @@ func (n *node) call(method string, params json.RawMessage) (json.RawMessage, err
 		}
 		return json.Marshal(map[string]any{"ok": false})
 	case assistant.DeviceSessionItems:
+		n.mu.Lock()
+		during := n.onRead
+		n.mu.Unlock()
+		if during != nil {
+			during()
+		}
 		n.mu.Lock()
 		defer n.mu.Unlock()
 		n.reads++
