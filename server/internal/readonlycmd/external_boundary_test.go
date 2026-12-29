@@ -238,3 +238,91 @@ func TestExternalPathTildeForms(t *testing.T) {
 		t.Fatal("strict workspace must deny missing leaf under home outside root")
 	}
 }
+
+// TestURLSchemeAndArgumentClassification pins the URL scheme and option
+// assignment rules so Windows drive paths, positional "=" paths, whitespace-
+// padded strings, local file URLs and empty-authority URLs are never classified
+// as network URLs.
+func TestURLSchemeAndArgumentClassification(t *testing.T) {
+	notSchemes := []string{
+		"",
+		"C://Users/Public/notes.txt",
+		"c://Users/Public/notes.txt",
+		"a://foo",
+		"Z://bar",
+		"1a://foo",
+		"+a://foo",
+		" https://example.com/v1",
+		"https://example.com/v1 ",
+		"escape=https://data.txt",
+	}
+	for _, s := range notSchemes {
+		if scheme, ok := urlSchemeOf(s); ok {
+			t.Fatalf("urlSchemeOf(%q) = (%q, true), want false", s, scheme)
+		}
+	}
+
+	notNetworkArgs := []string{
+		"C://Users/Public/notes.txt",
+		"c://Users/Public/notes.txt",
+		"--path=C://Users/Public/notes.txt",
+		"-f=c://Users/Public/notes.txt",
+		"escape=https://data.txt",
+		"url=https://example.com/v1/items",
+		"-a/b=https://example.com/v1/items",
+		"-=https://example.com/v1/items",
+		"--=https://example.com/v1/items",
+		"---url=https://example.com/v1/items",
+		"file://escape/data.txt",
+		"FILE://escape/data.txt",
+		"--file=FILE://escape/data.txt",
+		" https://example.com/v1/items",
+		"https://example.com/v1/items ",
+		"--url= https://example.com/v1/items",
+		"https://",
+		"--url=https://",
+		"https:///etc/passwd",
+		"unix:///var/run/docker.sock",
+	}
+	for _, arg := range notNetworkArgs {
+		if isNetworkURLArgument(arg) {
+			t.Fatalf("isNetworkURLArgument(%q) = true, want false", arg)
+		}
+	}
+
+	notURLArgs := []string{
+		"C://Users/Public/notes.txt",
+		"c://Users/Public/notes.txt",
+		"--path=C://Users/Public/notes.txt",
+		"escape=https://data.txt",
+		"url=https://example.com/v1/items",
+		"-a/b=https://example.com/v1/items",
+		"-=https://example.com/v1/items",
+		"--=https://example.com/v1/items",
+	}
+	for _, arg := range notURLArgs {
+		if scheme, ok := urlArgumentScheme(arg); ok {
+			t.Fatalf("urlArgumentScheme(%q) = (%q, true), want false", arg, scheme)
+		}
+	}
+
+	networkArgs := []string{
+		"https://example.com/v1/items",
+		"http://example.com/v1/items",
+		"ssh://example.com/repo",
+		"git+https://example.com/repo.git",
+		"--url=https://example.com/v1/items",
+		"-u=https://example.com/v1/items",
+		"-url=https://example.com/v1/items",
+		"--api-url=https://example.com/v1/items",
+		"--api.endpoint=https://example.com/v1/items",
+	}
+	for _, arg := range networkArgs {
+		if _, ok := urlArgumentScheme(arg); !ok {
+			t.Fatalf("urlArgumentScheme(%q) = false, want true", arg)
+		}
+		if !isNetworkURLArgument(arg) {
+			t.Fatalf("isNetworkURLArgument(%q) = false, want true", arg)
+		}
+	}
+}

@@ -508,3 +508,314 @@ func TestExternalSelectorsResolveAtEffectiveCWD(t *testing.T) {
 		}
 	}
 }
+
+// TestExternalWindowsDriveDoubleSlashDenied verifies that single-letter Windows
+// drive double-slash paths (such as "C://Users/Public/notes.txt") are never
+// misclassified as network URLs and always undergo full boundary checks.
+func TestExternalWindowsDriveDoubleSlashDenied(t *testing.T) {
+	f := newAllowFixture(t)
+	prefixes := [][]string{{"demo-cli", "show"}}
+	ext := allowClassifier(prefixes)
+	workspaceRun := func(command string) bool {
+		raw, err := json.Marshal(map[string]string{"command": command})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return readonlycmd.WorkspaceReadAt(raw, f.root, f.root, ext)
+	}
+
+	denied := []string{
+		"demo-cli show C://Users/Public/notes.txt",
+		"demo-cli show c://Users/Public/notes.txt",
+		"demo-cli show --path=C://Users/Public/notes.txt",
+		"demo-cli show -f=c://Users/Public/notes.txt",
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.Symlink("../state", filepath.Join(f.root, "C:")); err != nil {
+			t.Fatal(err)
+		}
+		denied = append(denied, "demo-cli show C://data.txt")
+	}
+	for _, command := range denied {
+		t.Run("deny/"+command, func(t *testing.T) {
+			if v := runAllow(t, f, prefixes, command); v.Allowed {
+				t.Fatalf("Windows drive double-slash path was allowed %q: %+v", command, v)
+			}
+			if workspaceRun(command) {
+				t.Fatalf("strict workspace accepted Windows drive double-slash path %q", command)
+			}
+		})
+	}
+
+	allowed := []string{
+		"demo-cli show https://example.com/v1/items",
+		"demo-cli show --url=https://example.com/v1/items",
+		"demo-cli show -u=https://example.com/v1/items",
+	}
+	for _, command := range allowed {
+		t.Run("allow/"+command, func(t *testing.T) {
+			if v := runAllow(t, f, prefixes, command); !v.Allowed {
+				t.Fatalf("ordinary network URL denied %q: %+v", command, v)
+			}
+			if !workspaceRun(command) {
+				t.Fatalf("strict workspace denied ordinary network URL %q", command)
+			}
+		})
+	}
+}
+
+// TestExternalPositionalAssignmentURLBypassDenied verifies that positional
+// arguments containing "=https://..." are never treated as option URL
+// assignments, that local symlink prefixes matching option or bare URL shapes
+// force full physical resolution, and that smuggled double-slash fragments and
+// non-network schemes remain denied.
+func TestExternalPositionalAssignmentURLBypassDenied(t *testing.T) {
+	f := newAllowFixture(t)
+	prefixes := [][]string{{"demo-cli", "show"}}
+
+	// Use an isolated workspace without a separate "escape" symlink so this
+	// subtest exercises whole-word resolution of "escape=https://data.txt"
+	// through the "escape=https:" symlink rather than a fragment hit on "escape".
+	t.Run("deny/positional-escape-equals-symlink", func(t *testing.T) {
+		sf := newAllowFixture(t)
+		if err := os.Remove(filepath.Join(sf.root, "escape")); err != nil {
+			t.Fatal(err)
+		}
+		if runtime.GOOS != "windows" {
+			if err := os.Symlink("../state", filepath.Join(sf.root, "escape=https:")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if v := runAllow(t, sf, prefixes, "demo-cli show escape=https://data.txt"); v.Allowed {
+			t.Fatalf("positional assignment URL symlink escape was allowed: %+v", v)
+		}
+	})
+
+	denied := []string{
+		"demo-cli show path=https://example.com/v1/items",
+		"demo-cli show -a/b=https://example.com/v1/items",
+		"demo-cli show -=https://example.com/v1/items",
+		"demo-cli show --=https://example.com/v1/items",
+		"demo-cli show FILE://escape/data.txt",
+		"demo-cli show --file=FILE://escape/data.txt",
+		"demo-cli show ' https://example.com/v1/items'",
+		"demo-cli show 'https://example.com/v1/items '",
+		"demo-cli show '--url= https://example.com/v1/items'",
+		"demo-cli show https://example.com/v1/items,//server/share",
+		"demo-cli show https://example.com/v1/items,C://Users/Public/notes.txt",
+		"demo-cli show https://example.com/v1/items,file://escape/data.txt",
+		"demo-cli show unix:///var/run/docker.sock",
+		"demo-cli show https:///tmp/escape/data.txt",
+		"demo-cli show https://",
+		"demo-cli show --url=https://",
+	}
+	for _, command := range denied {
+		t.Run("deny/"+command, func(t *testing.T) {
+			if v := runAllow(t, f, prefixes, command); v.Allowed {
+				t.Fatalf("unsafe URL-shaped operand was allowed %q: %+v", command, v)
+			}
+		})
+	}
+
+	if runtime.GOOS != "windows" {
+		for _, tc := range []struct {
+			name    string
+			link    string
+			command string
+		}{
+			{
+				name:    "short-option-symlink-prefix",
+				link:    "-u=https:",
+				command: "demo-cli show -u=https://data.txt",
+			},
+			{
+				name:    "long-option-symlink-prefix",
+				link:    "--url=https:",
+				command: "demo-cli show --url=https://data.txt",
+			},
+			{
+				name:    "bare-url-symlink-prefix",
+				link:    "https:",
+				command: "demo-cli show https://data.txt",
+			},
+			{
+				name:    "option-value-symlink-prefix",
+				link:    "https:",
+				command: "demo-cli show --url=https://data.txt",
+			},
+			{
+				name:    "percent-encoded-colon-symlink-prefix",
+				link:    "https%3A",
+				command: "demo-cli show https%3A//data.txt",
+			},
+			{
+				name:    "percent-encoded-colon-single-slash",
+				link:    "https%3A",
+				command: "demo-cli show https%3A/data.txt",
+			},
+			{
+				name:    "percent-encoded-colon-long-option-single-slash",
+				link:    "https%3A",
+				command: "demo-cli show --url=https%3A/data.txt",
+			},
+			{
+				name:    "percent-encoded-colon-short-option-single-slash",
+				link:    "https%3A",
+				command: "demo-cli show -u=https%3A/data.txt",
+			},
+			{
+				name:    "percent-encoded-colon-field-embedded",
+				link:    "https%3A",
+				command: "demo-cli show a,https%3A/data.txt",
+			},
+			{
+				name:    "percent-encoded-colon-attached-short-option",
+				link:    "https%3A",
+				command: "demo-cli show -fhttps%3A/data.txt",
+			},
+			{
+				name:    "percent-encoded-colon-after-network-url",
+				link:    "https%3A",
+				command: "demo-cli show https://example.com/v1,https%3A/data.txt",
+			},
+		} {
+			t.Run("local-shadow/"+tc.name, func(t *testing.T) {
+				sf := newAllowFixture(t)
+				if err := os.Symlink("../state", filepath.Join(sf.root, tc.link)); err != nil {
+					t.Fatal(err)
+				}
+				if v := runAllow(t, sf, prefixes, tc.command); v.Allowed {
+					t.Fatalf("symlink-shadowed URL operand was allowed %q: %+v", tc.command, v)
+				}
+			})
+		}
+	}
+
+	allowed := []string{
+		"demo-cli show https://example.com/v1/items",
+		"demo-cli show --url=https://example.com/v1/items",
+		"demo-cli show -u=https://example.com/v1/items",
+		"demo-cli show -url=https://example.com/v1/items",
+		"demo-cli show '--api.endpoint=https://example.com/v1/items?page=2&limit=10'",
+		"demo-cli show 'https://example.com/v1/items%20list?q=a%2Fb'",
+		"demo-cli show --url=https://example.com/v1/items%20list",
+	}
+	for _, command := range allowed {
+		t.Run("allow/"+command, func(t *testing.T) {
+			if v := runAllow(t, f, prefixes, command); !v.Allowed {
+				t.Fatalf("ordinary network URL operand denied %q: %+v", command, v)
+			}
+		})
+	}
+}
+
+// TestRapidExternalURLSchemeAndOptionBoundaries tests across randomized inputs
+// that Windows drive double-slash paths, positional assignment URLs, smuggled
+// double-slash fragments and non-network schemes are always denied while valid
+// network URLs and "-" option URL assignments remain allowed.
+func TestRapidExternalURLSchemeAndOptionBoundaries(t *testing.T) {
+	f := newAllowFixture(t)
+	prefixes := [][]string{{"demo-cli", "show"}}
+	positionalFix := newAllowFixture(t)
+	if err := os.Remove(filepath.Join(positionalFix.root, "escape")); err != nil {
+		t.Fatal(err)
+	}
+	shadowNames := []string{"-u=https:", "--url=https:", "https:", "https%3A"}
+	shadowFixtures := make(map[string]allowFixture, len(shadowNames))
+	if runtime.GOOS != "windows" {
+		if err := os.Symlink("../state", filepath.Join(positionalFix.root, "escape=https:")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("../state", filepath.Join(f.root, "C:")); err != nil {
+			t.Fatal(err)
+		}
+		for _, shadow := range shadowNames {
+			sf := newAllowFixture(t)
+			if err := os.Symlink("../state", filepath.Join(sf.root, shadow)); err != nil {
+				t.Fatal(err)
+			}
+			shadowFixtures[shadow] = sf
+		}
+	}
+	ext := allowClassifier(prefixes)
+	workspaceRun := func(command string) bool {
+		raw, err := json.Marshal(map[string]string{"command": command})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return readonlycmd.WorkspaceReadAt(raw, f.root, f.root, ext)
+	}
+
+	rapid.Check(t, func(rt *rapid.T) {
+		switch rapid.IntRange(0, 4).Draw(rt, "case") {
+		case 0:
+			drive := rapid.StringMatching(`[A-Za-z]`).Draw(rt, "drive")
+			optPrefix := rapid.SampledFrom([]string{"", "--path=", "-f="}).Draw(rt, "opt-prefix")
+			tail := rapid.SampledFrom([]string{"Users/Public/notes.txt", "data.txt", "work/file.txt"}).Draw(rt, "tail")
+			command := "demo-cli show " + optPrefix + drive + "://" + tail
+			if v := runAllow(t, f, prefixes, command); v.Allowed {
+				rt.Fatalf("Windows drive double-slash path allowed: %q %+v", command, v)
+			}
+			if workspaceRun(command) {
+				rt.Fatalf("strict workspace accepted Windows drive double-slash path: %q", command)
+			}
+		case 1:
+			lhs := rapid.SampledFrom([]string{"escape", "target", "sub/escape", "-a/b", "-", "--"}).Draw(rt, "lhs")
+			scheme := rapid.SampledFrom([]string{"http", "https", "ssh"}).Draw(rt, "scheme")
+			tail := rapid.SampledFrom([]string{"data.txt", "example.com/v1/items"}).Draw(rt, "tail")
+			command := "demo-cli show " + lhs + "=" + scheme + "://" + tail
+			if v := runAllow(t, positionalFix, prefixes, command); v.Allowed {
+				rt.Fatalf("positional or malformed assignment URL allowed: %q %+v", command, v)
+			}
+		case 2:
+			bad := rapid.SampledFrom([]string{
+				"file://escape/data.txt",
+				"FILE://escape/data.txt",
+				"--file=FILE://escape/data.txt",
+				"https://example.com/v1/items,//server/share",
+				"https://example.com/v1/items,C://Users/Public/notes.txt",
+				"https://example.com/v1/items,file://escape/data.txt",
+				"unix:///var/run/docker.sock",
+				"https:///tmp/escape/data.txt",
+				"' https://example.com/v1/items'",
+				"'https://example.com/v1/items '",
+			}).Draw(rt, "smuggled-url")
+			command := "demo-cli show " + bad
+			if v := runAllow(t, f, prefixes, command); v.Allowed {
+				rt.Fatalf("smuggled or non-network URL allowed: %q %+v", command, v)
+			}
+		case 3:
+			if runtime.GOOS == "windows" {
+				return
+			}
+			shadow := rapid.SampledFrom(shadowNames).Draw(rt, "shadow")
+			sf := shadowFixtures[shadow]
+			var arg string
+			if shadow == "https%3A" {
+				sep := rapid.SampledFrom([]string{"/", "//"}).Draw(rt, "raw-sep")
+				prefix := rapid.SampledFrom([]string{"", "--url=", "-u=", "a,", "-f", "https://example.com/v1,"}).Draw(rt, "raw-prefix")
+				arg = prefix + shadow + sep + "data.txt"
+			} else {
+				arg = shadow + "//data.txt"
+				if shadow == "https:" && rapid.Bool().Draw(rt, "via-opt") {
+					arg = "--url=" + arg
+				}
+			}
+			command := "demo-cli show " + arg
+			if v := runAllow(t, sf, prefixes, command); v.Allowed {
+				rt.Fatalf("symlink-shadowed URL allowed: %q %+v", command, v)
+			}
+		default:
+			scheme := rapid.SampledFrom([]string{"http", "https", "ssh", "s3", "wss"}).Draw(rt, "scheme")
+			optPrefix := rapid.SampledFrom([]string{"", "--url=", "-u=", "--api-endpoint=", "-url="}).Draw(rt, "opt-prefix")
+			segs := rapid.SampledFrom([]string{"v1/items", "v2/data/records", "api/status", "v1/items%20list"}).Draw(rt, "url-path")
+			command := "demo-cli show " + optPrefix + scheme + "://example.com/" + segs
+			if v := runAllow(t, f, prefixes, command); !v.Allowed {
+				rt.Fatalf("ordinary network URL denied: %q %+v", command, v)
+			}
+			if !workspaceRun(command) {
+				rt.Fatalf("strict workspace denied ordinary network URL: %q", command)
+			}
+		}
+	})
+}

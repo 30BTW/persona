@@ -649,12 +649,42 @@ func HasProtectedPathArgument(arg string) bool {
 	return false
 }
 
+func isPathArgumentFieldDelimiter(r rune) bool {
+	return unicode.IsSpace(r) || strings.ContainsRune("=,:@\"'{}[];|&?#", r)
+}
+
+type argFieldSpan struct {
+	text  string
+	start int
+}
+
 // pathArgumentFields splits one argv token on delimiters that commonly embed a
 // path inside an option value, URL or shell-quoted field.
 func pathArgumentFields(arg string) []string {
-	return strings.FieldsFunc(arg, func(r rune) bool {
-		return unicode.IsSpace(r) || strings.ContainsRune("=,:@\"'{}[];|&?#", r)
-	})
+	return strings.FieldsFunc(arg, isPathArgumentFieldDelimiter)
+}
+
+// pathArgumentFieldSpans returns the same fields as pathArgumentFields together
+// with each field's starting byte offset in arg.
+func pathArgumentFieldSpans(arg string) []argFieldSpan {
+	var spans []argFieldSpan
+	start := -1
+	for i, r := range arg {
+		if isPathArgumentFieldDelimiter(r) {
+			if start >= 0 {
+				spans = append(spans, argFieldSpan{text: arg[start:i], start: start})
+				start = -1
+			}
+			continue
+		}
+		if start < 0 {
+			start = i
+		}
+	}
+	if start >= 0 {
+		spans = append(spans, argFieldSpan{text: arg[start:], start: start})
+	}
+	return spans
 }
 
 // fileURLPaths returns the local path of every file: URL embedded in arg. The
@@ -876,18 +906,17 @@ func attachedShortOptionHasProtected(value string) bool {
 	return false
 }
 
-// hasURLScheme reports whether s begins with an ASCII URL scheme followed by
-// "://".
-func hasURLScheme(s string) bool {
-	_, ok := urlSchemeOf(s)
-	return ok
-}
-
-// urlSchemeOf returns the ASCII URL scheme of s when s begins with
-// scheme followed by "://".
+// urlSchemeOf returns the ASCII URL scheme of s when s begins with a valid
+// multi-character RFC 3986 scheme followed by "://". Single-letter prefixes
+// and Windows drive prefixes (such as "C://Users/Public/notes.txt") and
+// whitespace-padded strings are rejected so local paths are never misclassified
+// as URLs.
 func urlSchemeOf(s string) (string, bool) {
+	if s == "" || s != strings.TrimSpace(s) || hasWindowsDrivePrefix(s) {
+		return "", false
+	}
 	i := strings.Index(s, "://")
-	if i <= 0 {
+	if i < 2 {
 		return "", false
 	}
 	for j := 0; j < i; j++ {
@@ -905,32 +934,104 @@ func urlSchemeOf(s string) (string, bool) {
 	return s[:i], true
 }
 
-// urlArgumentScheme returns the URL scheme of an argv word or of the value
-// after "=" in an option assignment.
-func urlArgumentScheme(arg string) (string, bool) {
-	if scheme, ok := urlSchemeOf(arg); ok {
-		return scheme, true
+// isURLOptionName reports whether opt is a CLI option flag name starting with
+// "-" or "--" that may carry a "=URL" value. Positional words and path-like
+// prefixes containing slashes are excluded so local paths such as
+// "escape=https://data.txt" or "-a/b=https://data.txt" always undergo full
+// physical path resolution.
+func isURLOptionName(opt string) bool {
+	if len(opt) < 2 || opt[0] != '-' {
+		return false
 	}
-	if eq := strings.IndexByte(arg, '='); eq >= 0 && eq+1 < len(arg) {
-		return urlSchemeOf(arg[eq+1:])
+	name := opt[1:]
+	if strings.HasPrefix(name, "-") {
+		name = name[1:]
 	}
-	return "", false
+	if name == "" || strings.Contains(name, "..") {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		isAlnum := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
+		if i == 0 {
+			if !isAlnum {
+				return false
+			}
+			continue
+		}
+		if !isAlnum && c != '-' && c != '_' && c != '.' {
+			return false
+		}
+	}
+	return true
 }
 
-// isURLArgument reports whether an argv word is a URL or an option assignment
-// whose value is a URL. Such words are not local filesystem paths.
-func isURLArgument(arg string) bool {
-	_, ok := urlArgumentScheme(arg)
-	return ok
+// urlArgumentSchemeWithOffset returns the URL scheme and the byte offset of
+// the URL start within arg when arg is a URL or a "-" option assignment whose
+// value is a URL.
+func urlArgumentSchemeWithOffset(arg string) (scheme string, urlStart int, ok bool) {
+	if scheme, ok := urlSchemeOf(arg); ok {
+		return scheme, 0, true
+	}
+	if eq := strings.IndexByte(arg, '='); eq > 0 && eq+1 < len(arg) && isURLOptionName(arg[:eq]) {
+		if scheme, ok := urlSchemeOf(arg[eq+1:]); ok {
+			return scheme, eq + 1, true
+		}
+	}
+	return "", 0, false
+}
+
+// urlArgumentScheme returns the URL scheme of an argv word or of the value
+// after "=" in a "-" option assignment.
+func urlArgumentScheme(arg string) (string, bool) {
+	scheme, _, ok := urlArgumentSchemeWithOffset(arg)
+	return scheme, ok
+}
+
+// isNetworkURLWithAuthority reports whether scheme (paired with the URL text
+// starting at urlStart) names a non-local network URL with a non-empty host
+// authority. Local file URLs and empty-authority URLs (such as "https://",
+// "https://?x", or "unix:///...") are excluded.
+func isNetworkURLWithAuthority(arg, scheme string, urlStart int) bool {
+	if strings.EqualFold(scheme, "file") {
+		return false
+	}
+	afterSep := urlStart + len(scheme) + len("://")
+	if afterSep >= len(arg) {
+		return false
+	}
+	c := arg[afterSep]
+	return c != '/' && c != '\\' && c != '?' && c != '#' && !unicode.IsSpace(rune(c))
 }
 
 // isNetworkURLArgument reports whether an argv word is a non-local network URL
-// (such as http, https or ssh) or an option assignment with such a URL value.
-// Local file URLs are excluded so their paths still go through normal physical
-// path and symlink checks.
+// (such as http, https or ssh) or a "-" option assignment with such a URL
+// value. Local file URLs, Windows drive prefixes, positional "=" paths and
+// empty-authority URLs are excluded so they go through normal physical path
+// and symlink checks.
 func isNetworkURLArgument(arg string) bool {
-	scheme, ok := urlArgumentScheme(arg)
-	return ok && !strings.EqualFold(scheme, "file")
+	scheme, urlStart, ok := urlArgumentSchemeWithOffset(arg)
+	return ok && isNetworkURLWithAuthority(arg, scheme, urlStart)
+}
+
+// localURLPrefixExists reports whether the first slash-delimited segment of a
+// URL-shaped argument (for example "https:" or "-u=https:") actually exists as
+// a filesystem entry in cwd. On Unix a workspace can contain a symlink or
+// directory with that exact name, in which case the argument can resolve as a
+// local path and must not skip physical path validation.
+func localURLPrefixExists(arg, cwd string) bool {
+	if cwd == "" {
+		return false
+	}
+	first := normalizeReadonlySlash(arg)
+	if slash := strings.IndexByte(first, '/'); slash >= 0 {
+		first = first[:slash]
+	}
+	if first == "" || first == "." || first == ".." {
+		return false
+	}
+	_, err := os.Lstat(filepath.Join(cwd, first))
+	return err == nil
 }
 
 // externalArgsTouchProtected resolves path operands of an externally classified
@@ -966,12 +1067,13 @@ func (policy scope) externalArgsTouchProtected(segment []string, cwd string) boo
 }
 
 // externalArgTouchProtected screens one operand word of an externally classified
-// command. The intact word (and any value after "=") is resolved physically so a
-// path containing delimiters such as "@" (for example "node_modules/@scope/pkg/data")
-// is not reduced to harmless fragments. Delimiter-separated fragments and bounded
-// attached short-option values still cover embedded values. URL authority
-// fragments never reach local filesystem resolution and UNC candidates are
-// rejected before resolving them.
+// command. Both the percent-decoded form and (when different) the raw argv form
+// are checked so neither percent-encoded bypasses nor literal symlinks whose
+// names contain percent escapes (such as "https%3A/data.txt") can escape
+// physical path resolution. Delimiter-separated fragments and bounded attached
+// short-option values still cover embedded values. URL authority fragments
+// never reach local filesystem resolution and UNC candidates are rejected
+// before resolving them.
 func (policy scope) externalArgTouchProtected(raw, cwd string) bool {
 	arg := raw
 	if decoded, err := url.PathUnescape(arg); err == nil {
@@ -980,30 +1082,56 @@ func (policy scope) externalArgTouchProtected(raw, cwd string) bool {
 	if arg == "" {
 		return false
 	}
-	urlArg := isURLArgument(arg)
-	networkURLArg := isNetworkURLArgument(arg)
-	if !urlArg {
-		if policy.externalPathTouchProtected(arg, cwd) {
+	networkURLArg, authStart, rawAuthStart := false, -1, -1
+	if scheme, urlStart, ok := urlArgumentSchemeWithOffset(arg); ok && isNetworkURLWithAuthority(arg, scheme, urlStart) {
+		// Require the raw argv word to parse with the same network URL scheme
+		// (so percent-encoding ":" or "=" cannot mask a local symlink such as
+		// "https%3A") and ensure no local entry matching the first path segment
+		// exists in cwd (for example a symlink named "https:" or "-u=https:").
+		// Since valid scheme and option-name bytes contain no "%", checking the
+		// prefix on arg covers both arg and raw whenever rawOK holds.
+		if rawScheme, rawStart, rawOK := urlArgumentSchemeWithOffset(raw); rawOK &&
+			isNetworkURLWithAuthority(raw, rawScheme, rawStart) &&
+			strings.EqualFold(rawScheme, scheme) &&
+			!localURLPrefixExists(arg, cwd) &&
+			(urlStart == 0 || !localURLPrefixExists(arg[urlStart:], cwd)) {
+			networkURLArg = true
+			authStart = urlStart + len(scheme) + 1
+			rawAuthStart = rawStart + len(rawScheme) + 1
+		}
+	}
+	if policy.externalArgWordTouchProtected(arg, cwd, networkURLArg, authStart) {
+		return true
+	}
+	if raw != arg && policy.externalArgWordTouchProtected(raw, cwd, networkURLArg, rawAuthStart) {
+		return true
+	}
+	return false
+}
+
+func (policy scope) externalArgWordTouchProtected(word, cwd string, networkURLArg bool, authStart int) bool {
+	if !networkURLArg {
+		if policy.externalPathTouchProtected(word, cwd) {
 			return true
 		}
-		if eq := strings.IndexByte(arg, '='); eq >= 0 && eq+1 < len(arg) {
-			value := arg[eq+1:]
-			if !isURLArgument(value) && policy.externalPathTouchProtected(value, cwd) {
+		if eq := strings.IndexByte(word, '='); eq >= 0 && eq+1 < len(word) {
+			if policy.externalPathTouchProtected(word[eq+1:], cwd) {
 				return true
 			}
 		}
 	}
-	for _, p := range fileURLPaths(arg) {
+	for _, p := range fileURLPaths(word) {
 		if policy.externalPathTouchProtected(p, cwd) {
 			return true
 		}
 	}
-	for _, token := range pathArgumentFields(arg) {
+	for _, span := range pathArgumentFieldSpans(word) {
+		token := span.text
 		if attachedShortOptionHasProtected(token) {
 			return true
 		}
 		if strings.HasPrefix(token, "//") {
-			if networkURLArg {
+			if networkURLArg && span.start == authStart {
 				// Only the authority/path part of a confirmed non-local network URL
 				// (for example "//example.com/v1/items" from
 				// "https://example.com/v1/items") is not a local filesystem path.
@@ -1012,11 +1140,12 @@ func (policy scope) externalArgTouchProtected(raw, cwd string) bool {
 				}
 				continue
 			}
-			// Local file URLs and UNC/SMB candidates are not network URL
-			// authorities: they must be rejected before any filesystem call.
+			// Local file URLs, Windows drive double-slash paths and UNC/SMB
+			// candidates are not network URL authorities: they must be rejected
+			// before any filesystem call.
 			return true
 		}
-		if !(token == arg && !urlArg) && policy.externalPathTouchProtected(token, cwd) {
+		if !(token == word && !networkURLArg) && policy.externalPathTouchProtected(token, cwd) {
 			return true
 		}
 		attachedCandidates, complete := attachedShortOptionPathCandidates(token)
@@ -1026,7 +1155,7 @@ func (policy scope) externalArgTouchProtected(raw, cwd string) bool {
 			return true
 		}
 		for _, attached := range attachedCandidates {
-			if attached == arg {
+			if attached == word {
 				continue
 			}
 			// Attached values that start with "//" are not URL authority
