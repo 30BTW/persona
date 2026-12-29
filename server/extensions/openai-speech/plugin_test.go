@@ -151,6 +151,7 @@ func TestSettingsVoiceAcceptsManifestVoiceIDs(t *testing.T) {
 		strings.Repeat("a", maxVoiceRunes+1),
 		"voice\x00id",
 		"voice\u202Eid",
+		"voice\u200Bid",
 		"voice\nid",
 		"voice\rid",
 		"voice\tid",

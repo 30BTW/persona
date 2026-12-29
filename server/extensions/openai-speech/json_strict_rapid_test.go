@@ -206,6 +206,43 @@ func TestRapidSchemaKeysAcceptCanonicalAndAdditive(t *testing.T) {
 	})
 }
 
+func TestStrictJSONAcceptsValidNumbersOutsideFloatRange(t *testing.T) {
+	for _, raw := range []string{
+		`{"future_option":1e400}`,
+		`{"future_option":-1e400}`,
+		`{"future_option":1e1000}`,
+		`{"advanced":{"future_nested":1e400}}`,
+	} {
+		if err := checkStrictJSONObject([]byte(raw), maxConfigBytes); err != nil {
+			t.Fatalf("checkStrictJSONObject rejected valid JSON %s: %v", raw, err)
+		}
+		var probe map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(raw), &probe); err != nil {
+			t.Fatalf("encoding/json rejected %s: %v", raw, err)
+		}
+		if _, err := decodeForm(json.RawMessage(raw)); err != nil {
+			t.Fatalf("decodeForm rejected unknown additive number %s: %v", raw, err)
+		}
+	}
+	// Known numeric fields still go through the typed decoder and are rejected.
+	for _, raw := range []string{
+		`{"tts_sample_rate":1e400}`,
+		`{"advanced":{"vad_silence_ms":1e400}}`,
+	} {
+		if _, err := decodeForm(json.RawMessage(raw)); err == nil {
+			t.Fatalf("decodeForm accepted out-of-range known number %s", raw)
+		}
+	}
+	// A known additive config next to the huge number still decodes normally.
+	f, err := decodeForm(json.RawMessage(`{"stt_url":"http://192.0.2.1:8000/v1","future_option":1e400}`))
+	if err != nil {
+		t.Fatalf("decodeForm rejected config with huge additive number: %v", err)
+	}
+	if f.STTURL != "http://192.0.2.1:8000/v1" {
+		t.Fatalf("known field lost beside huge additive number: %+v", f)
+	}
+}
+
 // TestStrictJSONConcreteCases pins hand-written failing examples the property
 // tests reduce to, plus one valid nested object.
 func TestStrictJSONConcreteCases(t *testing.T) {

@@ -66,25 +66,23 @@ func fingerprint(key string, f settingsForm) string {
 }
 
 func (b *board) load(dir, print string) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	// A new fingerprint is a new configuration generation: drop in-memory
-	// states from the previous one before consulting the file, so a mismatch or
-	// missing file can never show the old service status under the new settings.
-	b.print = print
-	b.path = ""
-	b.asr = nil
-	b.tts = nil
-	b.last = time.Time{}
+	path, asr, tts := b.prepare(dir, print)
+	b.install(print, path, asr, tts)
+}
+
+// prepare reads the status file for one configuration generation without
+// changing the live board, so initialization can do the file I/O before it
+// atomically installs the new settings and status.
+func (b *board) prepare(dir, print string) (path string, asr, tts *serviceState) {
 	if dir == "" || !safeStatusDir(dir) {
-		return
+		return "", nil, nil
 	}
-	b.path = filepath.Join(dir, statusFile)
-	raw, err := readStatusFile(b.path)
+	path = filepath.Join(dir, statusFile)
+	raw, err := readStatusFile(path)
 	if err != nil {
 		// A missing, symlinked, non-regular or oversized file is treated as no
 		// usable status; the in-memory generation stays empty.
-		return
+		return path, nil, nil
 	}
 	var kept struct {
 		Print string        `json:"print"`
@@ -92,8 +90,20 @@ func (b *board) load(dir, print string) {
 		TTS   *serviceState `json:"tts"`
 	}
 	if json.Unmarshal(raw, &kept) == nil && kept.Print == print {
-		b.asr, b.tts = kept.ASR, kept.TTS
+		return path, kept.ASR, kept.TTS
 	}
+	return path, nil, nil
+}
+
+// install replaces the board with one generation's state.
+func (b *board) install(print, path string, asr, tts *serviceState) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.print = print
+	b.path = path
+	b.asr = asr
+	b.tts = tts
+	b.last = time.Time{}
 }
 
 // readStatusFile reads the status file only after closing the symlink/TOCTOU
@@ -346,9 +356,10 @@ func probe(ctx context.Context, client *http.Client, key string, f settingsForm,
 
 func (pl *Plugin) checkSettings(ctx context.Context, f settingsForm, key string, client *http.Client) wire.SettingsCheckResult {
 	key = strings.TrimSpace(key)
-	// Read the whole generation once so language and current settings cannot be
-	// mixed with a concurrent re-initialization.
-	cfg := pl.snapshot()
+	// Read the configuration and its status board together so language and
+	// current settings cannot be mixed with a concurrent re-initialization.
+	cfg, asr, tts := pl.snapshotBoard()
+	gen := cfg.gen
 	lang := cfg.lang
 	sttEndpoint, sttErr := f.sttEndpoint()
 	ttsEndpoint, ttsExplicit, ttsErr := f.ttsEndpoint()
@@ -371,7 +382,6 @@ func (pl *Plugin) checkSettings(ctx context.Context, f settingsForm, key string,
 
 	curSTT, _ := cfg.form.sttEndpoint()
 	curTTS, _, _ := cfg.form.ttsEndpoint()
-	asr, tts := pl.board.get()
 	sameKey := key == cfg.key
 	sameASR := sameKey && sttEndpoint != "" && sttEndpoint == curSTT && f.sttModel() == cfg.form.sttModel()
 	sameTTS := sameKey && ttsEndpoint != "" && ttsEndpoint == curTTS && f.ttsModel() == cfg.form.ttsModel() && f.ttsVoice() == cfg.form.ttsVoice()
@@ -382,11 +392,18 @@ func (pl *Plugin) checkSettings(ctx context.Context, f settingsForm, key string,
 
 	print := fingerprint(key, f)
 	if !needASR && !needTTS {
-		if sameASR && asr != nil {
-			pl.board.put(print, serviceASR, asr)
-		}
-		if sameTTS && tts != nil {
-			pl.board.put(print, serviceTTS, tts)
+		if ctx.Err() == nil {
+			pl.initMu.Lock()
+			if pl.gen == gen {
+				curASR, curTTS := pl.board.get()
+				if sameASR && curASR != nil {
+					pl.board.put(print, serviceASR, curASR)
+				}
+				if sameTTS && curTTS != nil {
+					pl.board.put(print, serviceTTS, curTTS)
+				}
+			}
+			pl.initMu.Unlock()
 		}
 		return wire.SettingsCheckResult{Ok: true}
 	}
@@ -413,17 +430,28 @@ func (pl *Plugin) checkSettings(ctx context.Context, f settingsForm, key string,
 		why = pl.failureText(lang, r)
 	}
 
-	if !errors.Is(ctx.Err(), context.Canceled) && (why == "" || print == pl.board.currentPrint()) {
-		if r.asrTried {
-			pl.board.record(print, serviceASR, r.asrErr, r.asrLat, sourceTest)
-		} else if sameASR && asr != nil {
-			pl.board.put(print, serviceASR, asr)
+	if ctx.Err() == nil {
+		pl.initMu.Lock()
+		sameGen := pl.gen == gen
+		current := pl.board.currentPrint()
+		// A result for the active generation always applies. A successful check
+		// may stage the proposed generation on disk, but only while no newer
+		// initialization happened during the probe; a failed check for a
+		// proposed (not active) generation is not recorded.
+		if print == current || (sameGen && why == "") {
+			curASR, curTTS := pl.board.get()
+			if r.asrTried {
+				pl.board.record(print, serviceASR, r.asrErr, r.asrLat, sourceTest)
+			} else if sameGen && sameASR && curASR != nil {
+				pl.board.put(print, serviceASR, curASR)
+			}
+			if r.ttsTried {
+				pl.board.record(print, serviceTTS, r.ttsErr, r.ttsLat, sourceTest)
+			} else if sameGen && wantTTS && sameTTS && curTTS != nil {
+				pl.board.put(print, serviceTTS, curTTS)
+			}
 		}
-		if r.ttsTried {
-			pl.board.record(print, serviceTTS, r.ttsErr, r.ttsLat, sourceTest)
-		} else if wantTTS && sameTTS && tts != nil {
-			pl.board.put(print, serviceTTS, tts)
-		}
+		pl.initMu.Unlock()
 	}
 
 	pl.logf("settings check: recognition %s, synthesis %s",
@@ -483,7 +511,9 @@ func whyText(l string, service string, err error, ttsExplicit bool) string {
 }
 
 func (pl *Plugin) renderStatus(_ context.Context, r *ext.UIRequest) (*wire.View, error) {
-	return pl.statusView(pl.uiLang(r)), nil
+	cfg, asr, tts := pl.snapshotBoard()
+	l := language(r.Locale, cfg.lang)
+	return pl.statusViewWith(l, cfg, asr, tts), nil
 }
 
 func (pl *Plugin) uiLang(r *ext.UIRequest) string {
@@ -491,8 +521,12 @@ func (pl *Plugin) uiLang(r *ext.UIRequest) string {
 }
 
 func (pl *Plugin) statusView(l string) *wire.View {
+	cfg, asr, tts := pl.snapshotBoard()
+	return pl.statusViewWith(l, cfg, asr, tts)
+}
+
+func (pl *Plugin) statusViewWith(l string, cfg pluginConfig, asr, tts *serviceState) *wire.View {
 	t := func(key string, args ...arguments) string { return message(l, key, args...) }
-	cfg := pl.snapshot()
 	sttEndpoint, sttErr := cfg.form.sttEndpoint()
 	ttsEndpoint, ttsExplicit, ttsErr := cfg.form.ttsEndpoint()
 
@@ -504,7 +538,6 @@ func (pl *Plugin) statusView(l string) *wire.View {
 		}}}
 		return v
 	}
-	asr, tts := pl.board.get()
 	rows := []wire.Component{
 		pl.stateRow(l, "asr", serviceASR, asr, sttEndpoint != "" || sttErr != nil, true, ttsExplicit),
 		pl.stateRow(l, "tts", serviceTTS, tts, ttsEndpoint != "" || ttsErr != nil, cfg.form.readAnswers(), ttsExplicit),
@@ -539,46 +572,50 @@ func (pl *Plugin) stateRow(l string, key, service string, st *serviceState, conf
 }
 
 func (pl *Plugin) statusAction(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult, error) {
-	l := pl.uiLang(r)
+	pl.initMu.Lock()
 	cfg := pl.snapshot()
+	l := language(r.Locale, cfg.lang)
 	print := fingerprint(cfg.key, cfg.form)
 	sttEndpoint, sttErr := cfg.form.sttEndpoint()
 	ttsEndpoint, _, ttsErr := cfg.form.ttsEndpoint()
 	configured := sttEndpoint != "" || sttErr != nil || ttsEndpoint != "" || ttsErr != nil
 	if r.Action != "test" || !configured {
+		pl.initMu.Unlock()
 		return &wire.ActionResult{View: pl.statusView(l)}, nil
 	}
 	if err := ctx.Err(); err != nil {
+		pl.initMu.Unlock()
 		return nil, err
 	}
 	now := time.Now()
 	pl.board.mu.Lock()
 	recent := now.Sub(pl.board.last) < testInterval
 	prevLast := pl.board.last
-	if !recent {
+	if !recent && pl.board.print == print {
 		pl.board.last = now
 	}
 	pl.board.mu.Unlock()
+	pl.initMu.Unlock()
 	if recent {
 		return &wire.ActionResult{View: pl.statusView(l)}, nil
 	}
 	pctx, cancel := context.WithTimeout(ctx, checkMost)
 	defer cancel()
 	res := probe(pctx, cfg.client, cfg.key, cfg.form, sttEndpoint != "" || sttErr != nil, cfg.form.readAnswers() && (ttsEndpoint != "" || ttsErr != nil))
-	if errors.Is(ctx.Err(), context.Canceled) {
+	if err := ctx.Err(); err != nil {
 		pl.board.mu.Lock()
 		if pl.board.last.Equal(now) {
 			pl.board.last = prevLast
 		}
 		pl.board.mu.Unlock()
-		return nil, ctx.Err()
+		return nil, err
 	}
 	n := pl.tests.Add(1)
 	if res.asrTried {
-		pl.board.recordIfCurrent(print, serviceASR, res.asrErr, res.asrLat, sourceTest)
+		pl.recordIfCurrent(print, serviceASR, res.asrErr, res.asrLat, sourceTest)
 	}
 	if res.ttsTried {
-		pl.board.recordIfCurrent(print, serviceTTS, res.ttsErr, res.ttsLat, sourceTest)
+		pl.recordIfCurrent(print, serviceTTS, res.ttsErr, res.ttsLat, sourceTest)
 	}
 	pl.logf("test %d: recognition %s, synthesis %s", n,
 		map[bool]string{true: outcomeOf(res.asrErr, res.asrLat), false: "not tried"}[res.asrTried],
