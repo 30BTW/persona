@@ -21,12 +21,13 @@ type TakenSends struct {
 type TakenSend struct {
 	owner *TakenSends
 	agent [2]string
+	noted time.Time // when it was noted, before it went: no later than its computer can have taken it
 	at    time.Time
 }
 
-// Out notes that a send to session on machine is about to go.
-func (t *TakenSends) Out(machine, session string) *TakenSend {
-	s := &TakenSend{owner: t, agent: [2]string{machine, session}}
+// Out notes at at that a send to session on machine is about to go.
+func (t *TakenSends) Out(machine, session string, at time.Time) *TakenSend {
+	s := &TakenSend{owner: t, agent: [2]string{machine, session}, noted: at}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.out == nil {
@@ -36,12 +37,18 @@ func (t *TakenSends) Out(machine, session string) *TakenSend {
 	return s
 }
 
-// Took notes that machine answered a send with params (a session send's, which name the session under session_id) at
-// at without an error: every send to that agent that is out and has no such moment yet was taken then. Two sends to
-// one agent that are out together both get the earlier answer's moment, which never makes a cutoff later than it is.
+// Took notes that machine answered a call with params at at without an error, when that call brought an agent a
+// message: a session send, which names the session under session_id, or the start that resumes a stopped agent with
+// the message as its first prompt (ResumeParams: resume_session_id and prompt, #49047). A start without a prompt
+// brought nothing: the message follows in a send of its own, whose answer is the moment. Every send to that agent
+// that is out and has no such moment yet was taken then. Two sends to one agent that are out together both get the
+// earlier answer's moment, which never makes a cutoff later than it is.
 func (t *TakenSends) Took(machine string, params any, at time.Time) {
 	p, _ := params.(map[string]any)
 	session, _ := p["session_id"].(string)
+	if prompt, _ := p["prompt"].(string); session == "" && prompt != "" {
+		session, _ = p["resume_session_id"].(string)
+	}
 	if session == "" {
 		return
 	}
@@ -54,8 +61,10 @@ func (t *TakenSends) Took(machine string, params any, at time.Time) {
 	}
 }
 
-// Done is the end of a noted send: it is out no longer, and the answer is when its computer took it, or now when no
-// answer without an error was heard (it failed, or it went another way than a session send).
+// Done is the end of a noted send: it is out no longer, and the answer is when its computer took it. When no answer
+// without an error was heard (it failed, or its answer was lost and it was found delivered another way), that is
+// when it was noted: its computer cannot have taken it earlier, and a later moment would count what the agent said
+// since as said before the message (#49047). now is the answer for a send that was never noted.
 func (s *TakenSend) Done(now time.Time) time.Time {
 	if s == nil {
 		return now
@@ -68,8 +77,11 @@ func (s *TakenSend) Done(now time.Time) time.Time {
 	} else {
 		t.out[s.agent] = left
 	}
-	if s.at.IsZero() {
-		return now
+	switch {
+	case !s.at.IsZero():
+		return s.at
+	case !s.noted.IsZero():
+		return s.noted
 	}
-	return s.at
+	return now
 }

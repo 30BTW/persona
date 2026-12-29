@@ -143,7 +143,7 @@ func (o *sendsOut) holds(id string, doneAt time.Time) bool {
 // lost with a manager restart while the node holds the text, so the send must not go: the note is taken back as a send
 // that never went out, and the caller returns the error (the note is nil then).
 func (s *Service) noteAgentSend(ctx context.Context, self, mid, sid, task, text string) (*agentSendNote, error) {
-	n := &agentSendNote{s: s, key: [2]string{mid, sid}, from: self, at: time.Now(), exit: exitText(text), taken: s.tasks.sendsTaken.Out(mid, sid)}
+	n := &agentSendNote{s: s, key: [2]string{mid, sid}, from: self, at: time.Now(), exit: exitText(text), taken: s.tasks.sendsTaken.Out(mid, sid, time.Now())}
 	if n.exit {
 		return n, nil
 	}

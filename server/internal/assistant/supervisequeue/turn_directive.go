@@ -220,6 +220,70 @@ func (g TurnScoped) dealt() bool {
 // already: by a directive (Under), or by its sibling of the same turn having been handled (mark).
 func (g TurnScoped) Suppressed(mark TurnHandledMark) bool { return g.dealt() || mark.Suppresses(g) }
 
+// Cutoff is the time up to which the supervisor of g's task dealt with what g's agent said, as the ledger keeps it
+// (Under): the zero time when it never did, or when the ledger was not read.
+func (g TurnScoped) Cutoff() time.Time { return g.cutoff }
+
+// turnSiblingMark opens the deduplication history's key of what was last accepted of a task's turn.
+const turnSiblingMark = "turn-report-idle"
+
+// TurnSiblingKey is the deduplication history's key of what was last accepted of todo's turn for agent: the task's own
+// key for the whole task, which is what a task with one agent uses and what every marker kept before they were kept
+// by agent has (#49047), and a key with the computer and the session for an agent that is known. Nobody has none
+// (""): what nobody can place is no agent's sibling, so nothing is kept of it and nothing holds it back.
+func TurnSiblingKey(todo string, agent TurnAgent) string {
+	parts := []string{turnSiblingMark, todo}
+	switch {
+	case agent.nobody:
+		return ""
+	case agent.Known():
+		parts = append(parts, agent.machine, agent.session)
+	}
+	key, _ := json.Marshal(parts)
+	return string(key)
+}
+
+// SiblingKey is the key under which the acceptance of g is kept (TurnSiblingKey of its agent, Of): "" for a signal
+// that is no turn-scoped report or stop, and for nobody's.
+func (g TurnScoped) SiblingKey() string {
+	if !g.Scoped() {
+		return ""
+	}
+	return TurnSiblingKey(g.todo, g.agent)
+}
+
+// SiblingSaidIn reports whether g, of kind, is the late sibling (SiblingSaid) of what the deduplication history last
+// accepted for the turn of its own agent; said reads a key's kind and time ("": nothing kept). A known agent's signal
+// is also the sibling of what is kept for the whole task: a marker from before they were kept by agent, or from when
+// the task had one agent, is read as it was. What was accepted of another agent says nothing of g, and nobody's signal
+// is never a sibling: it is told once more rather than hide another agent's notice.
+func (g TurnScoped) SiblingSaidIn(kind string, said func(key string) (string, time.Time)) bool {
+	key := g.SiblingKey()
+	if key == "" {
+		return false
+	}
+	if prevKind, prevAt := said(key); g.SiblingSaid(kind, prevKind, prevAt) {
+		return true
+	}
+	if !g.agent.Known() {
+		return false
+	}
+	prevKind, prevAt := said(TurnSiblingKey(g.todo, TurnAgent{}))
+	return g.SiblingSaid(kind, prevKind, prevAt)
+}
+
+// ForgetTurnSiblings takes from history what it keeps of the turns of todo, for the whole task and for each of its
+// agents: a message that told of the task left its queue before anybody got it (StruckRest), so nothing it told has
+// a sibling that was said.
+func ForgetTurnSiblings[F any](history map[string]F, todo string) {
+	for key := range history {
+		var parts []string
+		if json.Unmarshal([]byte(key), &parts) == nil && (len(parts) == 2 || len(parts) == 4) && parts[0] == turnSiblingMark && parts[1] == todo {
+			delete(history, key)
+		}
+	}
+}
+
 // StruckRest is what a queued message tells besides what a retraction strikes from it; struck is asked of each of its
 // signals, once. The message leaves its queue for what was struck, so the rest is gathered again and told in a message
 // of its own: nobody got this one, and what it left in the deduplication history says nothing of the rest

@@ -1101,11 +1101,11 @@ func (s *Service) retractSupervisedTurnSignals(ctx context.Context, todoID strin
 			back = append(back, g)
 		}
 	}
-	if rest = slices.DeleteFunc(rest, func(g superviseSignal) bool { return g.Todo != todoID }); len(back)+len(rest) > 0 {
+	if len(back)+len(rest) > 0 {
 		// Queued where a restart keeps it counted as told: taken out before any send began, nobody got it. Its
 		// reservation in the deduplication history goes first, or the same words would count as said when the
 		// judgment is put back; while that cannot be written the stop stays told, as the ledger has it. So it is
-		// with the rest of a struck message, which is gathered again: what another agent of the task said.
+		// with the rest of a struck message, which is gathered again: what another agent or another task said.
 		if err := s.forgetWithdrawnStops(ctx, back, rest...); err != nil {
 			s.logf("task %s: could not release its queued stop's deduplication entry; it stays told: %v", todoID, err)
 		} else if !s.turnsWithdrawnDurably(ctx, back) {

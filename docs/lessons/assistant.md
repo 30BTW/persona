@@ -2238,6 +2238,12 @@ kept by task alone lets a message to one Agent take away another's question.
   anything.
 - Test with two Agents and every place a signal waits (gathering, queued, stored), across a restart, and with a hook
   that holds the bookkeeping. A property test over both Agents found the second-order cases here.
+- Look for every key that is the task alone (#49047). The cutoff was one; the marker that tells a turn's report and
+  stop once was a second, in another store, and the review found it after the merge. List them before the PR.
+- List every path the words can take to the Agent, not only the send: a resume carries them with the start of the
+  session. A fallback moment must be the earliest one possible, never the clock after the work is done.
+- A property model finds only what its alphabet can say. Every report of the first model was made "now", so none
+  was older than what had been told, and no late sibling could appear.
 
 ## The cards have a lock of their own, before the session list's (#43445)
 

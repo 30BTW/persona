@@ -153,11 +153,6 @@ func digestFingerprint(e prompts.SuperviseEntry, g superviseSignal) (string, str
 
 func keyIsNews(kind string) bool { return supervisequeue.IsKeyNewsKind(kind) }
 
-func turnReportIdleDedupKey(todoID string) string {
-	key, _ := json.Marshal([]string{"turn-report-idle", todoID})
-	return string(key)
-}
-
 func keptUntilChange(g superviseSignal) bool {
 	return supervisequeue.IsKeptUntilChange(g.Kind, g.Report, g.Key)
 }
@@ -256,10 +251,8 @@ func (s *Service) reserveSupervisionDelivery(ctx context.Context, entries []prom
 		} else if owned {
 			continue
 		}
-		if g := signals[i]; g.Rewound.IsZero() && s.turnSignalSuppressed(ctx, g) {
-			continue
-		}
-		if g, prevTurn := signals[i], previous[turnReportIdleDedupKey(signals[i].Todo)]; g.Rewound.IsZero() && turnScoped(g).SiblingSaid(g.Kind, prevTurn.Hash, prevTurn.At) {
+		scoped, handled := s.turnSignalScoped(ctx, signals[i]) // of its agent: what was told of another one is no sibling of it (#49047)
+		if g := signals[i]; g.Rewound.IsZero() && (handled || scoped.SiblingSaidIn(g.Kind, func(key string) (string, time.Time) { return previous[key].Hash, previous[key].At })) {
 			continue
 		}
 		current, undelivered := pending[signals[i].id()]
@@ -276,7 +269,7 @@ func (s *Service) reserveSupervisionDelivery(ctx context.Context, entries []prom
 		key, hash := digestFingerprint(entry, signals[i])
 		seen, ok := next[key]
 		if ok && isTurnScopedReport(signals[i]) {
-			if directiveAt := s.turnDirectiveAt(ctx, signals[i]); !directiveAt.IsZero() && signalTurnTime(signals[i]).After(directiveAt) && !seen.At.After(directiveAt) {
+			if directiveAt := scoped.Cutoff(); !directiveAt.IsZero() && signalTurnTime(signals[i]).After(directiveAt) && !seen.At.After(directiveAt) {
 				ok = false
 			}
 		}
@@ -351,13 +344,11 @@ func (s *Service) reserveSupervisionDelivery(ctx context.Context, entries []prom
 			fingerprint.Todo = g.Todo
 		}
 		next[key] = fingerprint
-		if g, scoped := signals[i], turnScoped(signals[i]); scoped.Scoped() {
-			turnKey := turnReportIdleDedupKey(g.Todo)
+		if g, turnKey := signals[i], scoped.SiblingKey(); turnKey != "" {
 			prevInBatch, exists := batchTurn[turnKey]
 			turnKind, turnAt := scoped.BatchMark(g.Kind, now, prevInBatch.Hash, prevInBatch.At, exists)
 			fp := superviseFingerprint{Hash: turnKind, At: turnAt, Todo: g.Todo}
-			batchTurn[turnKey] = fp
-			next[turnKey] = fp
+			batchTurn[turnKey], next[turnKey] = fp, fp
 		}
 		out, kept, outKeys = append(out, entry), append(kept, signals[i]), append(outKeys, key)
 	}
@@ -520,7 +511,7 @@ func (s *Service) forgetSupervision(ctx context.Context, signals []superviseSign
 // forgetWithdrawnStops releases what the deduplication history keeps of stops whose accepted copies left a queue
 // before any send of them began (retractSupervisedTurnSignals, supervisequeue.ForgetWithdrawnStops): the agent works
 // again by now, and its stop no longer renders, so the slot is found by the signal's parts of digestFingerprint's key.
-// rest is what such a struck message told besides (supervisequeue.StruckRest): its reports and stops are forgotten too.
+// rest is what such a struck message told besides (supervisequeue.StruckRest), of any task: it is forgotten too.
 func (s *Service) forgetWithdrawnStops(ctx context.Context, stops []superviseSignal, rest ...superviseSignal) error {
 	b := &s.supervise
 	history := b.dedup
@@ -532,13 +523,13 @@ func (s *Service) forgetWithdrawnStops(ctx context.Context, stops []superviseSig
 	}
 	var slots []supervisequeue.WithdrawnStop
 	for i, g := range slices.Concat(stops, rest) {
-		if (g.Kind == sigIdle || i >= len(stops) && isTurnScopedReport(g)) && !g.Handoff && !g.supervisorFollowUp() && g.BgJob == nil && g.TaskResultID == "" { // else its fingerprint is not the agent's slot
+		if (g.Kind == sigIdle || i >= len(stops)) && !g.Handoff && !g.supervisorFollowUp() && g.BgJob == nil && g.TaskResultID == "" { // else its fingerprint is not the agent's slot
 			slots = append(slots, supervisequeue.NewWithdrawnStop(g.Todo, g.Machine, g.Session, g.Kind, g.Report, g.To, g.Key))
 		}
 	}
 	next := supervisequeue.ForgetWithdrawnStops(history, slots, func(seen superviseFingerprint) string { return seen.Key })
 	for _, g := range rest {
-		delete(next, turnReportIdleDedupKey(g.Todo)) // the struck message left it: no sibling of the rest was said
+		supervisequeue.ForgetTurnSiblings(next, g.Todo) // the struck message left it: no sibling of the rest was said
 	}
 	if len(next) == len(history) {
 		return nil

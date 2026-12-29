@@ -1079,17 +1079,6 @@ func (s *Service) recordTurnDirective(ctx context.Context, todoID string, agent 
 	}
 }
 
-// turnDirectiveAt is the time up to which g's task's supervisor dealt with what g's agent said (the zero time: never).
-func (s *Service) turnDirectiveAt(ctx context.Context, g superviseSignal) time.Time {
-	b := &s.tasks.turns
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if g.Todo == "" || !s.turnsReadLocked(ctx) {
-		return time.Time{}
-	}
-	return supervisequeue.TurnDirectiveCutoff(b.doc.Directives[g.Todo], b.doc.AgentDirectives[g.Todo], s.signalAgent(g, b.doc.Turns[g.Todo]))
-}
-
 // signalAgent is the agent g is of (supervisequeue.ScopedTurnAgent): the one it names, or, for a signal that carries
 // no session (a task's stop), the one whose turn e, the ledger's turn of g's task, keeps g or began the stretch of
 // work g is keyed by; else nobody.
@@ -1112,16 +1101,25 @@ func (s *Service) turnScopedLocked(g superviseSignal) supervisequeue.TurnScoped 
 // turnSignalSuppressed reports whether a turn-scoped sigReport or sigIdle is already superseded
 // by a supervisor directive or by its sibling signal having already been handled for the same turn.
 func (s *Service) turnSignalSuppressed(ctx context.Context, g superviseSignal) bool {
-	if g.Todo == "" || (!isTurnScopedReport(g) && !isTurnScopedIdle(g)) {
-		return false
+	_, suppressed := s.turnSignalScoped(ctx, g)
+	return suppressed
+}
+
+// turnSignalScoped is g as the ledger reads it (turnScopedLocked: of its agent, under that agent's cutoff), and
+// whether it is superseded (turnSignalSuppressed). While the ledger cannot be read, no turn places g and no cutoff is known.
+func (s *Service) turnSignalScoped(ctx context.Context, g superviseSignal) (supervisequeue.TurnScoped, bool) {
+	scoped := turnScoped(g)
+	if !scoped.Scoped() {
+		return scoped, false
 	}
 	b := &s.tasks.turns
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if !s.turnsReadLocked(ctx) {
-		return false
+		return scoped.Of(s.signalAgent(g, taskTurn{})), false
 	}
-	return s.turnScopedLocked(g).Suppressed(b.doc.TurnHandled[g.Todo])
+	scoped = s.turnScopedLocked(g)
+	return scoped, scoped.Suppressed(b.doc.TurnHandled[g.Todo])
 }
 
 // turnsUntold releases the ledger reservation for a signal whose durable queued copy was removed before delivery.

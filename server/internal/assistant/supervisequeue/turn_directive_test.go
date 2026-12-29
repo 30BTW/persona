@@ -3,6 +3,7 @@ package supervisequeue
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"testing"
 	"time"
 
@@ -394,4 +395,85 @@ func TestADirectiveCoversOnlyItsAgentsSignals(t *testing.T) {
 			rt.Fatalf("%v retires a waiting signal of agent %d about the turn at %d: %v, want %v", last, who, turnAt, got, wantRetired)
 		}
 	})
+}
+
+// What was last accepted of a task's turn is kept by agent: an agent's signal is the late sibling of what was
+// accepted of that agent, and of what is kept for the whole task (a marker from before, or of a task with one
+// agent), never of what was accepted of another agent. Nobody's signal has no key and is nobody's sibling.
+func TestTurnSiblingsAreByAgent(t *testing.T) {
+	day := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	report := func(agent TurnAgent, at time.Time) TurnScoped {
+		return NewTurnScoped("todo_1", "r", true, false, at, at).Of(agent)
+	}
+	stop := func(agent TurnAgent, at time.Time) TurnScoped {
+		return NewTurnScoped("todo_1", "s", false, true, at, at).Of(agent)
+	}
+	type marker struct {
+		kind string
+		at   time.Time
+	}
+	keyA, keyB, keyTask := TurnSiblingKey("todo_1", agentA), TurnSiblingKey("todo_1", agentB), TurnSiblingKey("todo_1", wholeTask)
+	if keyTask != `["turn-report-idle","todo_1"]` {
+		t.Fatalf("the whole task's key is %s, want the one every stored marker has", keyTask)
+	}
+	if keyA == keyB || keyA == keyTask || keyB == keyTask || TurnSiblingKey("todo_1", nobody) != "" {
+		t.Fatalf("keys: A %s, B %s, task %s, nobody %q", keyA, keyB, keyTask, TurnSiblingKey("todo_1", nobody))
+	}
+	if got := NewTurnScoped("todo_1", "k", false, false, day, day).Of(agentA).SiblingKey(); got != "" {
+		t.Fatalf("a signal that is no report and no stop has the key %s", got)
+	}
+	for _, c := range []struct {
+		name    string
+		history map[string]marker
+		g       TurnScoped
+		kind    string
+		want    bool
+	}{
+		{"A's earlier report after A's stop", map[string]marker{keyA: {"idle", day}}, report(agentA, day.Add(-time.Second)), "report", true},
+		{"A's later report after A's stop", map[string]marker{keyA: {"idle", day}}, report(agentA, day.Add(time.Second)), "report", false},
+		{"A's stop again after A's stop", map[string]marker{keyA: {"idle", day}}, stop(agentA, day), "idle", false},
+		{"B's earlier report after A's stop", map[string]marker{keyA: {"idle", day}}, report(agentB, day.Add(-time.Second)), "report", false},
+		{"B's earlier stop after A's report", map[string]marker{keyA: {"report", day}}, stop(agentB, day.Add(-time.Second)), "idle", false},
+		{"B's earlier report after both of A's", map[string]marker{keyA: {"both", day}}, report(agentB, day.Add(-time.Second)), "report", false},
+		{"A's earlier report after a stop kept for the whole task", map[string]marker{keyTask: {"idle", day}}, report(agentA, day.Add(-time.Second)), "report", true},
+		{"the only agent's earlier report after its stop", map[string]marker{keyTask: {"idle", day}}, report(wholeTask, day.Add(-time.Second)), "report", true},
+		{"the only agent's report: an agent's marker is not read", map[string]marker{keyA: {"idle", day}}, report(wholeTask, day.Add(-time.Second)), "report", false},
+		{"nobody's earlier stop after A's report", map[string]marker{keyA: {"report", day}, keyTask: {"report", day}}, stop(nobody, day.Add(-time.Second)), "idle", false},
+		{"nothing kept", nil, report(agentA, day), "report", false},
+	} {
+		said := func(key string) (string, time.Time) { return c.history[key].kind, c.history[key].at }
+		if got := c.g.SiblingSaidIn(c.kind, said); got != c.want {
+			t.Errorf("%s: late sibling %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestForgetTurnSiblings(t *testing.T) {
+	history := map[string]int{
+		TurnSiblingKey("todo_1", wholeTask): 1, TurnSiblingKey("todo_1", agentA): 2, TurnSiblingKey("todo_1", agentB): 3,
+		TurnSiblingKey("todo_2", wholeTask): 4, TurnSiblingKey("todo_2", agentA): 5,
+		`["todo_1","box","","sess-a","","report","blocked"]`: 6, `["turn-report-idle","todo_1","extra"]`: 7, "not a list": 8,
+	}
+	ForgetTurnSiblings(history, "todo_1")
+	want := map[string]int{TurnSiblingKey("todo_2", wholeTask): 4, TurnSiblingKey("todo_2", agentA): 5,
+		`["todo_1","box","","sess-a","","report","blocked"]`: 6, `["turn-report-idle","todo_1","extra"]`: 7, "not a list": 8}
+	if !maps.Equal(history, want) {
+		t.Fatalf("left %v, want %v", history, want)
+	}
+}
+
+// Cutoff is what Under read for the signal's agent.
+func TestTurnScopedCutoff(t *testing.T) {
+	day := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	byAgent, _ := TurnDirectives{}.Noted(agentA, day.Add(time.Minute))
+	g := NewTurnScoped("todo_1", "r", true, false, day, day)
+	if got := g.Of(agentA).Under(day, byAgent).Cutoff(); !got.Equal(day.Add(time.Minute)) {
+		t.Errorf("A's cutoff is %v, want its own", got)
+	}
+	if got := g.Of(agentB).Under(day, byAgent).Cutoff(); !got.Equal(day) {
+		t.Errorf("B's cutoff is %v, want the whole task's", got)
+	}
+	if got := g.Of(agentA).Cutoff(); !got.IsZero() {
+		t.Errorf("a signal not read under the ledger has the cutoff %v", got)
+	}
 }

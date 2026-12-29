@@ -27,11 +27,17 @@ const (
 	scopeOpPass    = 'p' // time passes: what gathers goes out
 	scopeOpRestart = 'x' // the manager ends and another starts
 	scopeOps       = "abABstvpx"
+	// What the review of #49012 added (#49047), in an alphabet of its own so that the examples recorded for the first
+	// one still say what they said.
+	scopeOpLateB    = 'e' // a report the second agent made before everything else is found only now
+	scopeOpLateStop = 'h' // a stop of the task from before everything else is found only now: nobody can place it
+	scopeOpResumeA  = 'R' // the supervisor resumes the first agent, stopped, with a message
+	scopeOpsLate    = scopeOps + "ehR"
 )
 
 // scopeSaid is one thing the model expects the supervisor to hear of: a report, or the task's stop.
 type scopeSaid struct {
-	agent int       // 0: the first agent, 1: the second; the stop is the first's (the ledger's turn is its)
+	agent int       // 0: the first agent, 1: the second; the stop is the first's (the ledger's turn is its), or nobody's (-1)
 	words string    // what only this one says
 	waits bool      // it waits for its message
 	due   time.Time // when that message goes out
@@ -47,6 +53,18 @@ type scopeModel struct {
 	said     []*scopeSaid
 	wrote    [2]bool // the supervisor wrote to the agent
 	verdicts int     // how many times the task was sent back
+	starts   int     // how many turns started
+	lates    int     // how many things from before were found late
+}
+
+// stop is the task's stop, if the model has one.
+func (m *scopeModel) stop() *scopeSaid {
+	for _, r := range m.said {
+		if r.words == stopReason {
+			return r
+		}
+	}
+	return nil
 }
 
 // now brings the model to the present: once the time of anything that waits has come, a message went out, and it
@@ -96,6 +114,7 @@ func (m *scopeModel) dealt(agent int, all bool) {
 // whose stop it is once a turn started is the ledger's to know.
 func (m *scopeModel) started(agent int) {
 	m.now()
+	m.starts++
 	for _, r := range m.said {
 		switch {
 		case r.words == stopReason, r.agent == agent && r.after:
@@ -129,6 +148,17 @@ func playScopes(t *testing.T, stopped bool, ops string) (err error) {
 		if stopped {
 			w = newScopeWorld(t)
 			m.said = append(m.said, &scopeSaid{words: stopReason, waits: true, due: time.Now().Add(stopGather)})
+		}
+		if strings.ContainsRune(ops, scopeOpResumeA) { // a computer that resumes a stopped agent with a message
+			w.with = func(o assistant.Options) assistant.Options {
+				o.Hub = resumeHub{Hub: o.Hub, agent: stopAgent}
+				return o
+			}
+		}
+		// late is a time from before everything else of this world, a moment earlier each time it is asked.
+		late := func() time.Time {
+			m.lates++
+			return w.born.Add(-time.Minute - time.Duration(m.lates)*time.Millisecond)
 		}
 		agents := [2]string{stopAgent, scopeOther}
 		var svc *assistant.Service
@@ -189,6 +219,37 @@ func playScopes(t *testing.T, stopped bool, ops string) (err error) {
 				svc := running(stopStep)
 				m.dealt(0, true)
 				w.verdict(svc)
+			case scopeOpLateB:
+				if m.now(); m.waiting(1) {
+					return // a report of its agent still waits in the slot this one would take
+				}
+				shut()
+				r := w.kept(scopeOther, "blocked", late())
+				w.more(r.copy())
+				// Told, with what else waits, by the manager that finds it: whatever was told of the first agent since,
+				// its stop too, makes this no late sibling. Not when the supervisor wrote to its agent since it was made.
+				m.said = append(m.said, &scopeSaid{agent: 1, words: r.words, waits: !m.wrote[1], due: time.Now()})
+				w.passes(running(stopPass))
+			case scopeOpLateStop:
+				if m.now(); m.stop() != nil || m.starts > 0 || m.waiting(0) || m.waiting(1) {
+					return // one stop a task; with a turn started since, or beside reports, the model does not say
+				}
+				shut()
+				w.work = w.born.Add(-10 * time.Minute)
+				w.more(w.stopCopy(late()))
+				// Nobody's: no message to an agent deals with it, and no report that was told makes it a late sibling.
+				m.said = append(m.said, &scopeSaid{agent: -1, words: stopReason, waits: true, due: time.Now()})
+				w.passes(running(stopPass))
+			case scopeOpResumeA:
+				svc := running(2 * stopStep)
+				w.stopped(stopAgent, true)
+				w.lists(svc, 1) // its computer lists it as stopped, which takes time: what was due in it went out before the message
+				m.dealt(0, false)
+				m.wrote[0] = true
+				if stop := m.stop(); stop != nil { // the model does not say what a resumed turn does to the task's stop
+					stop.waits, stop.free, stop.maybe = false, true, stop.waits || stop.maybe
+				}
+				w.resumes(svc, stopAgent)
 			case scopeOpPass:
 				w.passes(running(stopPass))
 			case scopeOpRestart:
@@ -254,6 +315,53 @@ func TestWhatTwoAgentsSaidIsToldOnceKnownSequences(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Sequences from the review of #49012 (#49047): what was told of one agent is no sibling of what the other said
+// before, and a message that resumes a stopped agent deals with what that agent said, as one sent to it does.
+func TestWhatTwoAgentsSaidIsToldOnceLateAndResumedSequences(t *testing.T) {
+	for _, c := range []struct {
+		ops     string
+		stopped bool
+	}{
+		{"pe", true},      // the first agent's stop was told: the second's earlier report is told
+		{"ape", true},     // its question and its stop were told
+		{"aph", false},    // the first agent's question was told: a stop nobody can place, from before, is told
+		{"bph", false},    // so it is after the second's blocked report
+		{"hpe", false},    // and the second's earlier report after that stop
+		{"Be", false},     // the supervisor wrote to the second since: its earlier report was dealt with
+		{"Ae", false},     // not when it wrote to the first
+		{"aR", false},     // a resume with a message deals with the first agent's question
+		{"abR", false},    // and leaves the second's blocked report
+		{"bR", true},      // also while the first one's stop waits
+		{"Ra", false},     // what the first says after it was resumed is told
+		{"aRxpe", true},   // a restart after the resume, then the second's earlier report
+		{"atthbR", false}, // what was due before the resume went out before it (the model once said otherwise)
+	} {
+		name := strings.ReplaceAll(c.ops, "", " ")
+		if c.stopped {
+			name += "(stopped)"
+		}
+		t.Run(name, func(t *testing.T) {
+			if err := playScopes(t, c.stopped, c.ops); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// The property below with two more things that happen: something an agent said, or the task's stop, is found late,
+// from before everything else, and the supervisor resumes the stopped first agent with a message. The first property
+// could not find what the review of #49012 found: every report of its model is made now, so none is older than what
+// was told already, and every message of its supervisor goes to a running agent, as a send.
+func TestWhatTwoAgentsSaidIsToldOnceWithLateOnesAndResumes(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		stopped := rapid.Bool().Draw(rt, "stopped")
+		ops := rapid.StringOfN(rapid.RuneFrom([]rune(scopeOpsLate)), 1, 10, -1).Draw(rt, "ops")
+		if err := playScopes(t, stopped, ops); err != nil {
+			rt.Fatal(err)
+		}
+	})
 }
 
 // Whatever happens to a task with two agents (either reports, the supervisor writes to either, either starts, a
