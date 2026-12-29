@@ -98,8 +98,8 @@ Current anchors are examples, not a fixed routing table; new packages add their 
 
 - `native/app-core/REVIEW.md` covers the shared Rust core, runtime and FFI; `server/REVIEW.md` covers
   `server/**` (plus package-local guides deeper in the tree).
-- `docs/review/ux-invariants.md` is the single editable cross-client UX source (U1-U6, R4-R5, review
-  boundaries). Its controlled block syncs into every client and server UI-projection `REVIEW.md`
+- `docs/review/ux-invariants.md` alone defines all shared UX invariants, R4-R5 and review boundaries.
+  Its controlled block syncs into every client and server UI-projection `REVIEW.md`
   (`scripts/hooks/sync_review_ux.py --check` / `--write`); the managed surface list lives in that script
   and source doc. Apply it to every web/apple/android/harmony/desktop/browser-extension/site surface and to
   card/projection/placement/navigation under `server/internal`.

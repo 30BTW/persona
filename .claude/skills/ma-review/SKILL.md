@@ -30,8 +30,8 @@ Read `docs/SUPER_RULES.md`, `CLAUDE.md`, `CONTRIBUTING.md`, and the root `REVIEW
 checkout. `REVIEW.md` is the shared open-source PR review standard. Review standards are colocated: apply
 the root guide plus every `REVIEW.md` in the changed path's ancestor chain (root → shallow → deep), and
 apply **every** guide whose scope matches. Current anchors are `native/app-core/REVIEW.md` for
-`native/app-core/**`, `server/REVIEW.md` for `server/**` (plus package-local guides), and the single
-cross-client UX source `docs/review/ux-invariants.md` (U1–U6, R4–R5, boundaries). Its controlled block
+`native/app-core/**`, `server/REVIEW.md` for `server/**` (plus package-local guides), and
+`docs/review/ux-invariants.md` for all shared UX invariants, R4–R5 and review boundaries. Its controlled block
 is synced into `web/REVIEW.md`, `apple/REVIEW.md`, `android/REVIEW.md`, `harmony/REVIEW.md`,
 `desktop/REVIEW.md`, `browser-extension/REVIEW.md`, `site/REVIEW.md` and the server UI-projection guides
 `server/internal/linktray/REVIEW.md`, `server/internal/assistant/uiplacements/REVIEW.md` and
