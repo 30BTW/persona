@@ -5,7 +5,14 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -30,6 +37,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -233,10 +242,16 @@ fun PhoneChatsTabStrip(
     onSelect: (PhoneChatsTabItem) -> Unit,
     modifier: Modifier = Modifier,
     onLongPress: ((PhoneChatsTabItem) -> Unit)? = null,
+    onDragStart: ((PhoneChatsTabItem, Offset) -> Unit)? = null,
+    onDragMove: ((Offset) -> Unit)? = null,
+    onDragEnd: ((cancelled: Boolean) -> Unit)? = null,
 ) {
     val palette = PersonaTheme.palette
     val reduceMotion = PersonaTheme.reduceMotion
     val pillColor = if (PersonaTheme.darkTheme) Tokens.Common.Dark.Fill.well else Tokens.Common.Light.Fill.well
+    val latestOnDragStart = rememberUpdatedState(onDragStart)
+    val latestOnDragMove = rememberUpdatedState(onDragMove)
+    val latestOnDragEnd = rememberUpdatedState(onDragEnd)
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -253,6 +268,7 @@ fun PhoneChatsTabStrip(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             items.forEach { item ->
+                key(item.id) {
                 val isSelected = item.selected && !editing
                 val hiddenByLift = liftedId == item.id
                 val targetAlpha = when {
@@ -270,18 +286,45 @@ fun PhoneChatsTabStrip(
                     editing && item.movable -> palette.ink
                     else -> palette.ink2
                 }
+                var tabRootOrigin by remember(item.id) { mutableStateOf(Offset.Zero) }
+                val latestItem = rememberUpdatedState(item)
+                val dragModifier = if (item.movable && onDragStart != null && onDragMove != null && onDragEnd != null) {
+                    Modifier.pointerInput(item.id) {
+                        var pointerRoot = Offset.Zero
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { localOffset ->
+                                pointerRoot = tabRootOrigin + localOffset
+                                latestOnDragStart.value?.invoke(latestItem.value, pointerRoot)
+                            },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                pointerRoot += dragAmount
+                                latestOnDragMove.value?.invoke(pointerRoot)
+                            },
+                            onDragEnd = { latestOnDragEnd.value?.invoke(false) },
+                            onDragCancel = { latestOnDragEnd.value?.invoke(true) },
+                        )
+                    }
+                } else {
+                    Modifier
+                }
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = Tokens.MinTouch.android)
                         .testTag(item.testTag)
+                        .onGloballyPositioned { coords ->
+                            val bounds = coords.boundsInRoot()
+                            tabRootOrigin = Offset(bounds.left, bounds.top)
+                        }
                         .graphicsLayer { this.alpha = alpha }
                         .clip(CircleShape)
+                        .then(dragModifier)
                         .combinedClickable(
                             enabled = !hiddenByLift && (!editing || item.movable),
                             role = Role.Tab,
                             onClick = { onSelect(item) },
-                            onLongClick = onLongPress?.takeIf { item.movable }?.let { handler -> { handler(item) } },
+                            onLongClick = onLongPress?.takeIf { item.movable && onDragStart == null }?.let { handler -> { handler(item) } },
                         )
                         .semantics(mergeDescendants = true) {
                             contentDescription = item.spokenLabel
@@ -313,6 +356,7 @@ fun PhoneChatsTabStrip(
                                 .padding(end = Tokens.Space.xs),
                         )
                     }
+                }
                 }
             }
         }

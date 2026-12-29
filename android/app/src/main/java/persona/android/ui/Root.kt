@@ -626,7 +626,7 @@ internal fun PersonaShell(session: ShellSession, openNavigation: MutableState<((
     }
     LaunchedEffect(store) {
         snapshotFlow {
-            if (phoneShell.active.value) null
+            if (phoneShell.suppressesShellPositionWrites) null
             else ShellPosition(
                 selected,
                 machine,
@@ -1373,11 +1373,11 @@ internal fun PersonaShell(session: ShellSession, openNavigation: MutableState<((
           PhoneChatsShellHost(phoneShell, session, currentAssistant, hubFeatures, modulePlaces, healthModuleOn,
               homeTerminalEnabled, publishedPagesEnabled, showLarkMessages, todosSupported, badges, agentNeeds,
               inboxUnread, uncompletedTodosCount, othersWaiting, topPages, selected, visible, visibleRoot,
-              personaStack.size, agentsStack.size, assistantStack.size, regular, merged, settingsOpened,
-              shell.automation, { store.load().tab }, { selected = it }, sidebar, ::dismissSidebar,
-              ::showAssistantHome, { navigator.selectTab(AppTab.Agents) }, ::sidebarDestination,
-              { dismissSidebar(); settingsSheetStack.clear(); settingsSheetStack.add(SettingsRoute); settingsOpened = true },
-              sharedSidebar, mergedSidebarKey) {
+              personaStack.size, agentsStack.size, assistantStack.size, regular, merged, settingsOpened, shell.automation,
+              { RegularShellNavigationSnapshot(selected, personaRoot, personaStack.toList(), assistantStack.toList(), agentsStack.toList(), sidebar.active) },
+              { snap -> restoreRegularNavigationState(snap, store.load(), embeddedAssistant, hosts, pageRoots, assistantStack, agentsStack, stacks, ::showHost, { selected = it }) { key -> (key ?: assistant.mainSession)?.let { assistantPending = it } } },
+              { selected = it }, sidebar, ::dismissSidebar, ::showAssistantHome, { navigator.selectTab(AppTab.Agents) }, ::sidebarDestination,
+              { dismissSidebar(); settingsSheetStack.clear(); settingsSheetStack.add(SettingsRoute); settingsOpened = true }, sharedSidebar, mergedSidebarKey) {
             // One background for the window. Pages paint the same light at the same place (PageBackdrop), so in wide
             // windows the rail, the panes and the room between them read as one surface; cards are what separate them.
             // The strips beside a cutout or a side navigation bar show it too.

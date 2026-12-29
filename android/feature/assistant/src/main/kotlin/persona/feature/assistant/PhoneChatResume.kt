@@ -93,6 +93,7 @@ class PhoneChatResumeController(
         private set
 
     private var applying = false
+    private var pendingProgrammaticChoice: PhoneChatChoice? = null
 
     fun bind(next: PhoneChatScope) {
         if (scope == next) return
@@ -101,6 +102,7 @@ class PhoneChatResumeController(
         bar = store.readBar(next)
         restoring = null
         awaitingRow = null
+        pendingProgrammaticChoice = null
     }
 
     /**
@@ -152,6 +154,7 @@ class PhoneChatResumeController(
     ) {
         if (applying) return
         if (scope != expectedScope) bind(expectedScope)
+        pendingProgrammaticChoice = null
         restoring = null
         awaitingRow = null
         if (target == null) {
@@ -171,6 +174,50 @@ class PhoneChatResumeController(
             // Direct open preceded the local list: wait for its row before persisting, never auto-falling back.
             awaitingRow = target
         }
+    }
+
+    /**
+     * Marks a programmatic selection applied by [resume] or fallback so the subsequent composition observer
+     * (`LaunchedEffect(ctx.active, ...)`) does not treat it as an explicit user pick and clear [restoring].
+     */
+    fun markProgrammaticApply(target: PhoneChatChoice) {
+        pendingProgrammaticChoice = target
+    }
+
+    /**
+     * Observes active conversation state changes from Compose effects without clearing [restoring] for the
+     * conversation currently undergoing restoration against a partial or offline snapshot.
+     */
+    fun observeActiveSelection(
+        target: SessionKey?,
+        expectedScope: PhoneChatScope,
+        mainSession: SessionKey?,
+        conversations: List<Session>,
+        defaultAssistant: String = "assistant",
+        backgroundSupervisor: String? = null,
+    ) {
+        if (applying) return
+        val programmatic = pendingProgrammaticChoice
+        if (programmatic != null) {
+            val matches = when (programmatic) {
+                PhoneChatChoice.Main -> target == mainSession
+                PhoneChatChoice.Starter -> target == null
+                is PhoneChatChoice.Conversation -> target == programmatic.key
+            }
+            pendingProgrammaticChoice = null
+            if (matches) return
+        }
+        if (target != null && scope == expectedScope && restoring == target) {
+            return
+        }
+        noteExplicitSelection(
+            target = target,
+            expectedScope = expectedScope,
+            mainSession = mainSession,
+            conversations = conversations,
+            defaultAssistant = defaultAssistant,
+            backgroundSupervisor = backgroundSupervisor,
+        )
     }
 
     /** Reconciles [current] against updated [conversations] / [deletedKeys]. Returns true if caller should fall back to Main Chat. */

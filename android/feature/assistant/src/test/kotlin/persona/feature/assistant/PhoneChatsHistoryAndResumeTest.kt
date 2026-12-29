@@ -136,6 +136,49 @@ class PhoneChatsHistoryAndResumeTest {
     }
 
     @Test
+    fun programmaticRestorationPreservesRestoringAcrossPartialListUntilReconciled() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val store = PhoneChatResumeStore(context)
+        val scope = PhoneChatScope("pair-partial-reconcile", "assistant")
+        val main = SessionKey("box", "main")
+        val savedChat = session("saved-chat")
+        store.writeChoice(scope, PhoneChatChoice.Conversation(savedChat.key))
+
+        val controller = PhoneChatResumeController(store)
+        val resumed = controller.resume(scope, main, emptyList())
+        assertEquals(PhoneChatChoice.Conversation(savedChat.key), resumed)
+        assertEquals(savedChat.key, controller.restoring)
+
+        // Simulate AssistantScreen's LaunchedEffect(ctx.active) firing right after programmatic open.
+        controller.markProgrammaticApply(resumed)
+        controller.observeActiveSelection(savedChat.key, scope, main, emptyList())
+        assertEquals(savedChat.key, controller.restoring)
+
+        // A second observation of the same restoring key while list is still partial also keeps restoring intact.
+        controller.observeActiveSelection(savedChat.key, scope, main, emptyList())
+        assertEquals(savedChat.key, controller.restoring)
+        assertFalse(controller.reconcile(savedChat.key, main, emptyList()))
+
+        // When the row later arrives as archived, reconcile falls back to Main Chat.
+        assertTrue(controller.reconcile(savedChat.key, main, listOf(savedChat.copy(archived = true))))
+        assertNull(controller.restoring)
+        assertEquals(PhoneChatChoice.Main, controller.choice)
+        assertEquals(PhoneChatChoice.Main, store.readChoice(scope))
+
+        // Repeat with an unlisted row and an other-assistant row.
+        for (invalidRow in listOf(savedChat.copy(unlisted = true), savedChat.copy(manager = "second"))) {
+            store.writeChoice(scope, PhoneChatChoice.Conversation(savedChat.key))
+            val c = PhoneChatResumeController(store)
+            val target = c.resume(scope, main, emptyList())
+            c.markProgrammaticApply(target)
+            c.observeActiveSelection(savedChat.key, scope, main, emptyList())
+            assertEquals(savedChat.key, c.restoring)
+            assertTrue(c.reconcile(savedChat.key, main, listOf(invalidRow)))
+            assertEquals(PhoneChatChoice.Main, c.choice)
+        }
+    }
+
+    @Test
     fun historyProjectionKeepsPinnedCustomGroupsAndChatsSeparate() {
         val main = session("main")
         val pinnedChat = session("pin-1")

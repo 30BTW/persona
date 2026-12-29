@@ -91,6 +91,13 @@ import persona.core.navigation.AssistantRoute
 import persona.core.navigation.CoreTasksRoute
 import persona.core.navigation.InboxRoute
 import persona.core.navigation.KnowledgeRoute
+import persona.android.navigation.ShellPosition
+import persona.android.navigation.SidebarPageRoots
+import persona.android.navigation.SidebarRootHosts
+import persona.android.navigation.replaceBackStack
+import persona.core.contracts.SessionKey
+import persona.core.navigation.ChatRoute
+import persona.core.navigation.InteractionRoute
 import persona.core.navigation.LarkMessagesRoute
 import persona.core.navigation.OverviewRoute
 import persona.core.navigation.PersonalTodosRoute
@@ -120,6 +127,95 @@ import persona.feature.assistant.PhoneChatResumeController
 import persona.feature.assistant.PhoneChatResumeStore
 import persona.feature.assistant.PhoneChatsResumeHost
 
+/**
+ * Snapshot of the regular-layout navigation state captured before entering the **Chats first** trial so turning
+ * the trial off restores the user's previous tab, per-tab stacks, Persona root host, and embedded assistant
+ * conversation losslessly before resuming `ShellPosition` persistence (#49172).
+ */
+internal data class RegularShellNavigationSnapshot(
+    val selectedTab: AppTab,
+    val personaRoot: NavKey,
+    val personaStack: List<NavKey>,
+    val assistantStack: List<NavKey>,
+    val agentsStack: List<NavKey>,
+    val activeAssistantSession: SessionKey?,
+)
+
+/**
+ * Pure transition action computed when compact-phone **Chats first** [enabled] changes.
+ * Initial composition ([previousEnabled] == null) never overrides cold-start deep links.
+ */
+internal enum class PhoneChatsModeTransition {
+    None,
+    EnteredTrial,
+    ExitedTrial,
+}
+
+internal fun resolvePhoneChatsModeTransition(
+    previousEnabled: Boolean?,
+    enabled: Boolean,
+): PhoneChatsModeTransition = when {
+    previousEnabled == null -> PhoneChatsModeTransition.None
+    !previousEnabled && enabled -> PhoneChatsModeTransition.EnteredTrial
+    previousEnabled && !enabled -> PhoneChatsModeTransition.ExitedTrial
+    else -> PhoneChatsModeTransition.None
+}
+
+/**
+ * Restores a regular-layout navigation state when exiting the **Chats first** trial:
+ * prefers the in-session [snapshot] captured before entering the trial, and falls back to persisted [savedPosition]
+ * when the app was cold-started inside the trial.
+ */
+internal fun restoreRegularNavigationState(
+    snapshot: RegularShellNavigationSnapshot?,
+    savedPosition: ShellPosition,
+    embeddedAssistant: Boolean,
+    hosts: SidebarRootHosts,
+    pageRoots: SidebarPageRoots,
+    assistantStack: MutableList<NavKey>,
+    agentsStack: MutableList<NavKey>,
+    stacks: MutableMap<AppTab, MutableList<NavKey>>,
+    onShowHost: (NavKey, List<NavKey>) -> Unit,
+    onSelectTab: (AppTab) -> Unit,
+    onRestoreAssistantSession: (SessionKey?) -> Unit,
+) {
+    if (snapshot != null) {
+        val restoredAssistant = snapshot.assistantStack.ifEmpty { listOf(AssistantRoute) }
+        replaceBackStack(assistantStack, restoredAssistant)
+        val restoredAgents = snapshot.agentsStack.ifEmpty { listOf(AgentsRoute) }
+        replaceBackStack(agentsStack, restoredAgents)
+        if (snapshot.personaRoot == AssistantRoute) {
+            hosts.showConversation()
+            stacks[AppTab.Persona] = assistantStack
+            pageRoots.adoptVisible(AssistantRoute)
+        } else {
+            val hostEntries = snapshot.personaStack.ifEmpty { listOf(snapshot.personaRoot) }
+            onShowHost(snapshot.personaRoot, hostEntries)
+            pageRoots.adoptVisible(snapshot.personaRoot)
+        }
+        onRestoreAssistantSession(snapshot.activeAssistantSession)
+        onSelectTab(snapshot.selectedTab)
+        return
+    }
+    // Cold-started in trial and then switched off: reconstruct regular stacks from persisted ShellPosition.
+    val personaRoutes = buildList<NavKey> {
+        add(AssistantRoute)
+        savedPosition.chats[AppTab.Persona]?.takeIf { !embeddedAssistant }?.let(::add)
+    }
+    replaceBackStack(assistantStack, personaRoutes)
+    val agentsRoutes = buildList<NavKey> {
+        add(AgentsRoute)
+        savedPosition.chats[AppTab.Agents]?.let(::add)
+    }
+    replaceBackStack(agentsStack, agentsRoutes)
+    hosts.showConversation()
+    stacks[AppTab.Persona] = assistantStack
+    pageRoots.adoptVisible(AssistantRoute)
+    val savedAssistantKey = savedPosition.chats[AppTab.Persona]?.let { SessionKey(it.machineId, it.sessionId) }
+    onRestoreAssistantSession(savedAssistantKey)
+    onSelectTab(savedPosition.tab)
+}
+
 /** Compact-phone Chats-first shell runtime extracted from PersonaShell to keep Root.kt within the Compose budget. */
 @Stable
 internal class PhoneChatsShellRuntime(
@@ -127,8 +223,11 @@ internal class PhoneChatsShellRuntime(
     val resume: PhoneChatResumeController,
     val editor: PhoneBarEditorState,
     val moreShown: MutableState<Boolean>,
+    val persistencePaused: MutableState<Boolean>,
+    val regularSnapshot: MutableState<RegularShellNavigationSnapshot?>,
 ) {
     val enabled: Boolean get() = active.value
+    val suppressesShellPositionWrites: Boolean get() = active.value || persistencePaused.value
 }
 
 @Composable
@@ -140,8 +239,10 @@ internal fun rememberPhoneChatsShellRuntime(regular: Boolean, agentConsole: Bool
     val resume = remember(store) { PhoneChatResumeController(store) }
     val editor = remember { PhoneBarEditorState() }
     val moreShown = rememberSaveable { mutableStateOf(false) }
-    return remember(active, resume, editor, moreShown) {
-        PhoneChatsShellRuntime(active, resume, editor, moreShown)
+    val persistencePaused = remember { mutableStateOf(false) }
+    val regularSnapshot = remember { mutableStateOf<RegularShellNavigationSnapshot?>(null) }
+    return remember(active, resume, editor, moreShown, persistencePaused, regularSnapshot) {
+        PhoneChatsShellRuntime(active, resume, editor, moreShown, persistencePaused, regularSnapshot)
     }
 }
 
@@ -173,7 +274,8 @@ internal fun PhoneChatsShellHost(
     merged: Boolean,
     settingsOpened: Boolean,
     automation: Boolean,
-    restoreTabOnExit: () -> AppTab,
+    captureRegularNavigation: () -> RegularShellNavigationSnapshot,
+    restoreRegularNavigation: (RegularShellNavigationSnapshot?) -> Unit,
     onSelectTab: (AppTab) -> Unit,
     sidebar: AssistantSidebarHost,
     onDismissSidebar: () -> Unit,
@@ -186,16 +288,35 @@ internal fun PhoneChatsShellHost(
     content: @Composable () -> Unit,
 ) {
     val enabled = runtime.enabled
+    var seenEnabled by remember { mutableStateOf<Boolean?>(null) }
+    // Keep the regular-layout navigation snapshot fresh whenever outside the trial so toggling on captures
+    // the exact pre-trial tab, per-tab stacks, Persona root host, and active embedded assistant chat.
+    if (!enabled && !runtime.persistencePaused.value) {
+        runtime.regularSnapshot.value = captureRegularNavigation()
+    }
     LaunchedEffect(enabled) {
-        if (!enabled) {
-            runtime.moreShown.value = false
-            runtime.editor.cancel()
-            if (sidebar.opened.value) sidebar.opened.value = false
-            if (!automation && session.demo == null) onSelectTab(restoreTabOnExit())
-        } else {
-            runtime.moreShown.value = false
-            if (sidebar.opened.value) sidebar.opened.value = false
-            onSelectTab(AppTab.Persona)
+        val transition = resolvePhoneChatsModeTransition(seenEnabled, enabled)
+        seenEnabled = enabled
+        when (transition) {
+            PhoneChatsModeTransition.None -> Unit
+            PhoneChatsModeTransition.EnteredTrial -> {
+                runtime.moreShown.value = false
+                if (sidebar.opened.value) sidebar.opened.value = false
+                onSelectTab(AppTab.Persona)
+            }
+            PhoneChatsModeTransition.ExitedTrial -> {
+                runtime.persistencePaused.value = true
+                try {
+                    runtime.moreShown.value = false
+                    runtime.editor.cancel()
+                    if (sidebar.opened.value) sidebar.opened.value = false
+                    if (!automation && session.demo == null) {
+                        restoreRegularNavigation(runtime.regularSnapshot.value)
+                    }
+                } finally {
+                    runtime.persistencePaused.value = false
+                }
+            }
         }
     }
     val scope = remember(session.identity, currentAssistant.id) {
@@ -285,31 +406,41 @@ internal fun PhoneChatsShellHost(
         LocalPhoneChatsResumeHost provides resumeHost,
     ) {
         val shellBody: @Composable () -> Unit = {
-            Column(Modifier.fillMaxSize().background(PersonaTheme.palette.background)) {
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .then(if (barVisible) Modifier.consumeWindowInsets(WindowInsets.navigationBars) else Modifier),
-                ) {
-                    content()
-                    if (enabled && moreShown) {
-                        PhoneMoreScreen(
+            Box(Modifier.fillMaxSize().background(PersonaTheme.palette.background)) {
+                Column(Modifier.fillMaxSize()) {
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .then(if (barVisible) Modifier.consumeWindowInsets(WindowInsets.navigationBars) else Modifier),
+                    ) {
+                        content()
+                        if (enabled && moreShown) {
+                            PhoneMoreScreen(
+                                editor = runtime.editor,
+                                controller = runtime.resume,
+                                waitingDot = othersWaiting,
+                                onOpenHistory = { sidebar.opened.value = true },
+                                onOpenSettings = onOpenSettings,
+                                onOpenCard = openCard,
+                            )
+                        }
+                    }
+                    if (barVisible) {
+                        PhoneChatsBottomBar(
                             editor = runtime.editor,
-                            controller = runtime.resume,
-                            waitingDot = othersWaiting,
-                            onOpenHistory = { sidebar.opened.value = true },
-                            onOpenSettings = onOpenSettings,
-                            onOpenCard = openCard,
+                            selectedTabId = selectedTabId,
+                            onSelectCard = openCard,
+                            onEnterMoreForBarEdit = { if (!runtime.moreShown.value) runtime.moreShown.value = true },
                         )
                     }
                 }
-                if (barVisible) {
-                    PhoneChatsBottomBar(
-                        editor = runtime.editor,
-                        selectedTabId = selectedTabId,
-                        onSelectCard = openCard,
-                    )
+                // Floating drag preview when dragging a shortcut from the bottom bar outside the More grid.
+                if (enabled && !moreShown) {
+                    val lifted = runtime.editor.draggingCard
+                    if (lifted != null) {
+                        PhoneBarDraggedOverlay(card = lifted, dragOffset = runtime.editor.dragOffset)
+                    }
                 }
             }
         }
@@ -332,6 +463,46 @@ internal fun PhoneChatsShellHost(
                 content = shellBody,
             )
         }
+    }
+}
+
+@Composable
+private fun PhoneBarDraggedOverlay(
+    card: PhoneMoreCard,
+    dragOffset: Offset,
+) {
+    val palette = PersonaTheme.palette
+    val density = LocalDensity.current
+    val halfWidth = with(density) { (Tokens.Size.box150 / 2).toPx() }
+    val halfHeight = with(density) { (PhoneChatsTokens.cardHeight / 2).toPx() }
+    Box(
+        modifier = Modifier
+            .offset {
+                IntOffset(
+                    (dragOffset.x - halfWidth).roundToInt(),
+                    (dragOffset.y - halfHeight).roundToInt(),
+                )
+            }
+            .size(width = Tokens.Size.box150, height = PhoneChatsTokens.cardHeight)
+            .clip(RoundedCornerShape(PhoneChatsTokens.cardRadius))
+            .background(palette.surface)
+            .border(Tokens.Size.lineMedium, palette.accent, RoundedCornerShape(PhoneChatsTokens.cardRadius))
+            .padding(PhoneChatsTokens.inset),
+    ) {
+        Text(
+            text = card.title,
+            style = PersonaTheme.type.headline,
+            color = palette.ink,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        JIcon(
+            icon = card.icon,
+            contentDescription = null,
+            size = PhoneChatsTokens.cardIconSize,
+            tint = palette.hue(card.hue).dot,
+            modifier = Modifier.align(Alignment.BottomStart),
+        )
     }
 }
 
@@ -458,7 +629,8 @@ internal class PhoneBarEditorState {
 
     var stripBounds: Rect by mutableStateOf(Rect.Zero)
 
-    private var startedEditingFromDrag = false
+    internal var startedEditingFromDrag = false
+        private set
 
     val projection: PhoneBarCatalog.Projection?
         get() = catalog?.project(draft, draggingCard?.id, dragSlot, query)
@@ -818,6 +990,7 @@ internal fun PhoneChatsBottomBar(
     selectedTabId: String,
     onSelectCard: (PhoneMoreCard) -> Unit,
     modifier: Modifier = Modifier,
+    onEnterMoreForBarEdit: () -> Unit = {},
 ) {
     val projection = editor.projection ?: return
     val waitingSpoken = stringResource(R.string.app_phone_chats_waiting_in_more)
@@ -850,6 +1023,13 @@ internal fun PhoneChatsBottomBar(
             testTag = "phone-tab-${card.id}",
         )
     }
+    val density = LocalDensity.current
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val snapDistancePx = with(density) { PhoneChatsTokens.snapDistance.toPx() }
+    val haptics = rememberHaptics()
+    var barDragMoved by remember { mutableStateOf(false) }
+    var barDragOrigin by remember { mutableStateOf(Offset.Zero) }
+    val barDragMoveSlopPx = with(density) { Tokens.Space.s.toPx() }
     PhoneChatsTabStrip(
         items = items,
         editing = editor.editing,
@@ -867,6 +1047,42 @@ internal fun PhoneChatsBottomBar(
             if (!editor.editing && editor.canMove(card)) {
                 editor.quickUnpinning = card
             }
+        },
+        onDragStart = { item, rootOffset ->
+            val card = projection.tabs.firstOrNull { it.id == item.id } ?: return@PhoneChatsTabStrip
+            if (editor.canMove(card)) {
+                barDragMoved = false
+                barDragOrigin = rootOffset
+                haptics(Haptic.Tap)
+                editor.beginDrag(card, fromBar = true, rootPosition = rootOffset)
+            }
+        },
+        onDragMove = { rootOffset ->
+            if (!barDragMoved) {
+                val dx = rootOffset.x - barDragOrigin.x
+                val dy = rootOffset.y - barDragOrigin.y
+                if (kotlin.math.hypot(dx.toDouble(), dy.toDouble()) > barDragMoveSlopPx) {
+                    barDragMoved = true
+                }
+            }
+            editor.updateDrag(rootOffset, snapDistancePx, rtl)
+        },
+        onDragEnd = { cancelled ->
+            val dragged = editor.draggingCard
+            val wasEditingBeforeDrag = !editor.startedEditingFromDrag
+            if (!cancelled && !barDragMoved && !wasEditingBeforeDrag && dragged != null) {
+                // Stationary long-press outside edit mode opens the quick Return to More / Edit sheet.
+                editor.endDrag(cancelled = true)
+                onEnterMoreForBarEdit()
+                editor.quickUnpinning = dragged
+            } else {
+                editor.endDrag(cancelled = cancelled)
+                if (!cancelled && barDragMoved) {
+                    if (editor.editing) onEnterMoreForBarEdit()
+                    haptics(Haptic.Tap)
+                }
+            }
+            barDragMoved = false
         },
         modifier = modifier.onGloballyPositioned { coords ->
             editor.stripBounds = coords.boundsInRoot()
@@ -1203,15 +1419,21 @@ private fun PhoneMoreTileCard(
     } else {
         ""
     }
-    val dragModifier = if (canMove && (!editor.editing || !isFull)) {
-        Modifier.pointerInput(card.id, snapDistancePx, rtl, editor.editing, isFull) {
+    val latestCard = rememberUpdatedState(card)
+    val latestSnap = rememberUpdatedState(snapDistancePx)
+    val latestRtl = rememberUpdatedState(rtl)
+    val dragModifier = if (canMove) {
+        Modifier.pointerInput(card.id) {
+            var pointerRoot = Offset.Zero
             detectDragGesturesAfterLongPress(
                 onDragStart = { localOffset ->
-                    editor.beginDrag(card, fromBar = false, rootPosition = cardRootOrigin + localOffset)
+                    pointerRoot = cardRootOrigin + localOffset
+                    editor.beginDrag(latestCard.value, fromBar = false, rootPosition = pointerRoot)
                 },
-                onDrag = { change, _ ->
+                onDrag = { change, dragAmount ->
                     change.consume()
-                    editor.updateDrag(cardRootOrigin + change.position, snapDistancePx, rtl)
+                    pointerRoot += dragAmount
+                    editor.updateDrag(pointerRoot, latestSnap.value, latestRtl.value)
                 },
                 onDragEnd = { editor.endDrag(cancelled = false) },
                 onDragCancel = { editor.endDrag(cancelled = true) },

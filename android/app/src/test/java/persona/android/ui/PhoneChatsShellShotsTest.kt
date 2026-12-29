@@ -45,6 +45,17 @@ import persona.core.designsystem.PersonaTheme
 import persona.core.designsystem.icons.PersonaIcons
 import persona.core.domain.navigation.PhoneBarOrder
 import persona.core.domain.navigation.PhoneChatScope
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.performTouchInput
+import persona.android.navigation.ShellPosition
+import persona.android.navigation.SidebarPageRoots
+import persona.android.navigation.SidebarRootHosts
+import persona.core.contracts.SessionKey
+import persona.core.navigation.AgentsRoute
+import persona.core.navigation.AppTab
+import persona.core.navigation.AssistantRoute
+import persona.core.navigation.ChatRoute
+import persona.core.navigation.ConversationKind
 import persona.core.navigation.CoreTasksRoute
 import persona.core.navigation.InboxRoute
 import persona.core.navigation.KnowledgeRoute
@@ -132,6 +143,175 @@ class PhoneChatsShellShotsTest {
         editor.update(sampleCatalog(secondScope, null))
         assertFalse(editor.editing)
         assertEquals(listOf("agents"), store.readBar(scope))
+    }
+
+    @Test
+    fun modeTransitionPreservesColdStartDeepLinksAndOnlySwitchesOnFalseToTrue() {
+        // Cold start already in Chats first (null -> true): must NOT override deep-link tab.
+        assertEquals(PhoneChatsModeTransition.None, resolvePhoneChatsModeTransition(null, true))
+        // Cold start outside Chats first (null -> false): no-op.
+        assertEquals(PhoneChatsModeTransition.None, resolvePhoneChatsModeTransition(null, false))
+        // Explicit toggle off -> on enters trial and switches to Persona.
+        assertEquals(PhoneChatsModeTransition.EnteredTrial, resolvePhoneChatsModeTransition(false, true))
+        // Explicit toggle on -> off exits trial and triggers lossless rollback.
+        assertEquals(PhoneChatsModeTransition.ExitedTrial, resolvePhoneChatsModeTransition(true, false))
+        // Repeated recomposition with same value is a no-op.
+        assertEquals(PhoneChatsModeTransition.None, resolvePhoneChatsModeTransition(true, true))
+        assertEquals(PhoneChatsModeTransition.None, resolvePhoneChatsModeTransition(false, false))
+    }
+
+    @Test
+    fun exitTrialRestoresRegularStacksHostTabAndAssistantSessionLosslessly() {
+        val assistantStack = mutableListOf<androidx.navigation3.runtime.NavKey>(AssistantRoute)
+        val agentChat = ChatRoute("box", "agent-1", ConversationKind.Agent)
+        val agentsStack = mutableListOf<androidx.navigation3.runtime.NavKey>(AgentsRoute, agentChat)
+        val hosts = SidebarRootHosts(assistantStack)
+        val pageRoots = SidebarPageRoots()
+        val stacks = mutableMapOf<AppTab, MutableList<androidx.navigation3.runtime.NavKey>>(
+            AppTab.Persona to assistantStack,
+            AppTab.Agents to agentsStack,
+        )
+        val regularSession = SessionKey("box", "regular-chat")
+        val snapshot = RegularShellNavigationSnapshot(
+            selectedTab = AppTab.Agents,
+            personaRoot = InboxRoute,
+            personaStack = listOf(InboxRoute),
+            assistantStack = listOf(AssistantRoute),
+            agentsStack = listOf(AgentsRoute, agentChat),
+            activeAssistantSession = regularSession,
+        )
+
+        // Simulate user navigating around while Chats first was enabled.
+        assistantStack.clear()
+        assistantStack.add(AssistantRoute)
+        agentsStack.clear()
+        agentsStack.add(AgentsRoute)
+        var restoredTab = AppTab.Persona
+        var restoredAssistant: SessionKey? = null
+        restoreRegularNavigationState(
+            snapshot = snapshot,
+            savedPosition = ShellPosition(tab = AppTab.Persona),
+            embeddedAssistant = true,
+            hosts = hosts,
+            pageRoots = pageRoots,
+            assistantStack = assistantStack,
+            agentsStack = agentsStack,
+            stacks = stacks,
+            onShowHost = { root, entries ->
+                hosts.activate(root, entries)
+                stacks[AppTab.Persona] = hosts.current
+            },
+            onSelectTab = { restoredTab = it },
+            onRestoreAssistantSession = { restoredAssistant = it },
+        )
+
+        assertEquals(AppTab.Agents, restoredTab)
+        assertEquals(listOf(AgentsRoute, agentChat), agentsStack)
+        assertEquals(listOf(InboxRoute), hosts.current)
+        assertEquals(regularSession, restoredAssistant)
+
+        // Cold-started in trial (snapshot == null) falls back to persisted ShellPosition stacks & tab.
+        val savedAgent = ChatRoute("box", "saved-agent", ConversationKind.Agent)
+        val savedAssistant = ChatRoute("box", "saved-assistant", ConversationKind.Assistant)
+        agentsStack.clear()
+        agentsStack.add(AgentsRoute)
+        var coldRestoredTab = AppTab.Persona
+        var coldRestoredAssistant: SessionKey? = null
+        restoreRegularNavigationState(
+            snapshot = null,
+            savedPosition = ShellPosition(
+                tab = AppTab.Agents,
+                chats = mapOf(AppTab.Agents to savedAgent, AppTab.Persona to savedAssistant),
+            ),
+            embeddedAssistant = true,
+            hosts = hosts,
+            pageRoots = pageRoots,
+            assistantStack = assistantStack,
+            agentsStack = agentsStack,
+            stacks = stacks,
+            onShowHost = { root, entries ->
+                hosts.activate(root, entries)
+                stacks[AppTab.Persona] = hosts.current
+            },
+            onSelectTab = { coldRestoredTab = it },
+            onRestoreAssistantSession = { coldRestoredAssistant = it },
+        )
+        assertEquals(AppTab.Agents, coldRestoredTab)
+        assertEquals(listOf(AgentsRoute, savedAgent), agentsStack)
+        assertEquals(SessionKey("box", "saved-assistant"), coldRestoredAssistant)
+    }
+
+    @Test
+    fun bottomBarLongPressDragReordersAndPullUpReturnsShortcutToMore() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        Shadows.shadowOf(app.packageManager).addActivityIfNotPresent(ComponentName(app, ComponentActivity::class.java))
+        val store = PhoneChatResumeStore(app)
+        val controller = PhoneChatResumeController(store)
+        val scope = PhoneChatScope("pair-bar-drag", "assistant")
+        controller.bind(scope)
+        controller.saveBar(listOf("inbox", "tasks"), scope)
+        val editor = PhoneBarEditorState()
+        editor.update(sampleCatalog(scope, controller.bar))
+
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    PersonaTheme(darkTheme = false, reduceMotion = true, style = AppStyle.Glass) {
+                        Column(
+                            Modifier
+                                .width(400.dp)
+                                .height(800.dp)
+                                .background(PersonaTheme.palette.background),
+                        ) {
+                            Box(Modifier.weight(1f)) {
+                                PhoneMoreScreen(
+                                    editor = editor,
+                                    controller = controller,
+                                    waitingDot = false,
+                                    onOpenHistory = {},
+                                    onOpenSettings = {},
+                                    onOpenCard = {},
+                                )
+                            }
+                            PhoneChatsBottomBar(
+                                editor = editor,
+                                selectedTabId = PhoneBarOrder.MORE_ID,
+                                onSelectCard = {},
+                            )
+                        }
+                    }
+                }
+            }
+            rule.waitForIdle()
+            assertEquals(listOf("assistant", "inbox", "tasks", "more"), editor.projection!!.tabs.map { it.id })
+
+            // 1. Long-press drag `inbox` right across the strip to swap past `tasks`.
+            rule.onNodeWithTag("phone-tab-inbox").performTouchInput {
+                down(center)
+                advanceEventTime(650L)
+                moveBy(Offset(x = width * 1.4f, y = 0f))
+                up()
+            }
+            rule.waitForIdle()
+            assertTrue("bar drag should enter edit mode with draft", editor.editing)
+            assertEquals(listOf("assistant", "tasks", "inbox", "more"), editor.projection!!.tabs.map { it.id })
+
+            // 2. Drag `inbox` upward well above the strip to return it to More.
+            rule.onNodeWithTag("phone-tab-inbox").performTouchInput {
+                down(center)
+                advanceEventTime(650L)
+                moveBy(Offset(x = 0f, y = -350f))
+                up()
+            }
+            rule.waitForIdle()
+            assertEquals(listOf("assistant", "tasks", "more"), editor.projection!!.tabs.map { it.id })
+            assertTrue(editor.projection!!.main.any { it.id == "inbox" })
+
+            // 3. Before Done, stored order is unchanged; Cancel discards; Done commits.
+            assertEquals(listOf("inbox", "tasks"), controller.bar)
+            assertTrue(editor.confirm(controller))
+            assertEquals(listOf("tasks"), controller.bar)
+        }
     }
 
     @Test

@@ -21,14 +21,14 @@ items:
         status: experiment
         note: "Opt-in iPhone trial behind Settings › About & Labs › Labs › This Device › Chats first (#42803, #43491): resumes conversations over a stationary chat with full-width history, editable up-to-four-shortcut More strip and reversible rollback."
       android:
-        status: gap
-        note: "Not yet implemented; follow the iOS Chats first contract (#42803, #43491) in `docs/design/DESIGN_SYSTEM.md`."
+        status: experiment
+        note: "Opt-in Android compact-phone trial behind Settings › Labs › This device › Chats first (#49077, #49136, #49172, following iOS #42803/#43491): live light/dark/reduced-motion preview, pairing/assistant-scoped chat/draft/reading resume, full-screen stationary-chat history with custom groups and pinned Unpin-only swipe guard, editable up-to-four-shortcut More strip (drag and tap), direct Labs/About access in Settings, and lossless rollback."
       harmony:
         status: experiment
         note: "Opt-in HarmonyOS compact-phone trial behind Settings › Labs › This Device › Chats first (#49078, following iOS #42803/#43491): scoped chat/draft/reading resume, full-screen stationary-chat history with pinned Unpin-only swipe guard, editable up-to-four-shortcut More strip and lossless rollback. Host/domain tests pass; DevEco API 26 HAP build and device light/dark verification remain pending SDK/device access."
     exit_bar: Android and HarmonyOS ship the opt-in device-local Chats first trial matching the iOS reference contract (history layer, stationary chat, four-shortcut More bar, reversible rollback) with light/dark verification.
     evidence:
-      issues: [42803, 43491, 48955, 49078]
+      issues: [42803, 43491, 48955, 49077, 49078, 49136, 49172]
       paths:
         - docs/design/DESIGN_SYSTEM.md
         - apple/Persona/App/PhoneChatResume.swift
@@ -38,6 +38,13 @@ items:
         - apple/Persona/Views/Shell/MoreTab.swift
         - apple/Persona/Views/Shell/PhoneBarEditor.swift
         - apple/Persona/Views/Shell/PhoneChatTabs.swift
+        - android/core/domain/src/main/kotlin/persona/core/domain/navigation/PhoneChatNavigation.kt
+        - android/core/designsystem/src/main/kotlin/persona/core/designsystem/PhoneChatsComponents.kt
+        - android/feature/assistant/src/main/kotlin/persona/feature/assistant/PhoneChatResume.kt
+        - android/feature/assistant/src/main/kotlin/persona/feature/assistant/PhoneChatsHistory.kt
+        - android/feature/settings/src/main/kotlin/persona/feature/settings/LabsScreen.kt
+        - android/app/src/main/java/persona/android/ui/PhoneChatsShell.kt
+        - android/app/src/main/java/persona/android/ui/Root.kt
         - harmony/entry/src/main/ets/core/PhoneChats.ts
         - harmony/entry/src/main/ets/models/PhoneChatsController.ets
         - harmony/entry/src/main/ets/components/settings/PhoneFirstTrialViews.ets

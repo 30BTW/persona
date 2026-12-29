@@ -1231,10 +1231,27 @@ private fun AssistantNavigationEffects(ctx: AssistantPageContext) {
     val snapshot = ctx.snapshot
     val pageManagement = ctx.pageManagement
     val sharedSidebar = ctx.sharedSidebar
+    val phoneChatsHost = LocalPhoneChatsResumeHost.current
+    val currentPhoneChatsHost = rememberUpdatedState(phoneChatsHost)
+    val defaultAssistantId = LocalManagerRoster.current?.defaultId ?: persona.core.contracts.api.ManagerRoster.ASSISTANT_MANAGER
     LaunchedEffect(inputs.requestedSession) {
-        inputs.requestedSession?.let {
+        inputs.requestedSession?.let { requested ->
             view.openedMain.value = true; view.proactiveOpen.value = false; view.settingsOpen.value = false
-            ctx.openConversation(it)
+            ctx.openConversation(requested)
+            // An explicit direct open (deep link, notification, or sidebar pick) supersedes any pending restoration,
+            // even when it targets the same conversation key.
+            currentPhoneChatsHost.value?.let { host ->
+                if (!inputs.demo) {
+                    host.controller.noteExplicitSelection(
+                        target = requested,
+                        expectedScope = host.scope,
+                        mainSession = snapshot.mainSession,
+                        conversations = snapshot.conversations,
+                        defaultAssistant = defaultAssistantId,
+                        backgroundSupervisor = snapshot.backgroundSupervisor,
+                    )
+                }
+            }
         }
     }
     LaunchedEffect(sharedSidebar?.action, ctx.healthEntry.mode) {
@@ -1269,9 +1286,6 @@ private fun AssistantNavigationEffects(ctx: AssistantPageContext) {
             ctx.openMain()
         }
     }
-    val phoneChatsHost = LocalPhoneChatsResumeHost.current
-    val currentPhoneChatsHost = rememberUpdatedState(phoneChatsHost)
-    val defaultAssistantId = LocalManagerRoster.current?.defaultId ?: persona.core.contracts.api.ManagerRoster.ASSISTANT_MANAGER
     // Restore the saved Chats-first choice (conversation, starter, or main) whenever the trial scope binds or changes.
     LaunchedEffect(phoneChatsHost?.scope, inputs.demo) {
         val host = phoneChatsHost ?: return@LaunchedEffect
@@ -1284,6 +1298,7 @@ private fun AssistantNavigationEffects(ctx: AssistantPageContext) {
             defaultAssistant = defaultAssistantId,
             backgroundSupervisor = snapshot.backgroundSupervisor,
         )
+        host.controller.markProgrammaticApply(target)
         host.controller.runApplying {
             when (target) {
                 persona.core.domain.navigation.PhoneChatChoice.Main -> {
@@ -1298,7 +1313,8 @@ private fun AssistantNavigationEffects(ctx: AssistantPageContext) {
             }
         }
     }
-    // Persist explicit conversation / starter changes under the active Chats-first scope without touching regular prefs.
+    // Persist explicit conversation / starter changes under the active Chats-first scope without clearing pending
+    // restoration while a restored conversation is waiting to reconcile against a partial/offline list.
     LaunchedEffect(ctx.active, view.newChat.value, phoneChatsHost?.scope) {
         val host = currentPhoneChatsHost.value ?: return@LaunchedEffect
         if (inputs.demo || ctx.healthPage || ctx.spacePage) return@LaunchedEffect
@@ -1308,7 +1324,7 @@ private fun AssistantNavigationEffects(ctx: AssistantPageContext) {
             view.newChat.value != null -> null
             else -> return@LaunchedEffect
         }
-        host.controller.noteExplicitSelection(
+        host.controller.observeActiveSelection(
             target = target,
             expectedScope = host.scope,
             mainSession = snapshot.mainSession,
@@ -1330,6 +1346,7 @@ private fun AssistantNavigationEffects(ctx: AssistantPageContext) {
             backgroundSupervisor = snapshot.backgroundSupervisor,
         )
         if (shouldFallback) {
+            host.controller.markProgrammaticApply(persona.core.domain.navigation.PhoneChatChoice.Main)
             host.controller.runApplying { ctx.openMain() }
         }
     }
