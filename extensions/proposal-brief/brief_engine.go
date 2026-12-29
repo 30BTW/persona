@@ -839,7 +839,7 @@ func hasInventedURL(candidate, allowedContext string) bool {
 				allowed[norm] = struct{}{}
 			}
 		}
-		for _, dest := range extractCandidateLinkDestinations(text) {
+		for _, dest := range extractSourceLinkDestinations(text) {
 			if norm, ok := groundedLinkDestinationURL(dest); ok {
 				allowed[norm] = struct{}{}
 			}
@@ -1133,17 +1133,25 @@ func isMIMETokenChar(c byte) bool {
 		c == '!' || c == '#' || c == '$' || c == '&' || c == '^' || c == '_' || c == '.' || c == '+' || c == '-'
 }
 
+func extractSourceLinkDestinations(text string) []string {
+	return extractLinkDestinations(text, false)
+}
+
 func extractCandidateLinkDestinations(text string) []string {
+	return extractLinkDestinations(text, true)
+}
+
+func extractLinkDestinations(text string, includeUnclosedInline bool) []string {
 	norm := normalizeLF(text)
 	var out []string
-	out = append(out, extractMarkdownInlineLinkDests(norm)...)
+	out = append(out, extractMarkdownInlineLinkDests(norm, includeUnclosedInline)...)
 	out = append(out, extractMarkdownRefLinkDests(norm)...)
 	out = append(out, extractHTMLAttrLinkDests(norm)...)
 	out = append(out, extractAngleAutolinkDests(norm)...)
 	return out
 }
 
-func extractMarkdownInlineLinkDests(norm string) []string {
+func extractMarkdownInlineLinkDests(norm string, includeUnclosed bool) []string {
 	if !strings.Contains(norm, "](") {
 		return nil
 	}
@@ -1187,15 +1195,30 @@ func extractMarkdownInlineLinkDests(norm string) []string {
 			}
 			continue
 		}
-		// An unclosed inline link such as [Go](https://host/Go_(lang) has one
-		// trailing ')' that may close the destination's own '(' rather than
-		// the link. Inspect the destination without that trailing ')' so a
-		// truncated URL cannot borrow the grounded paired URL's key.
-		rest := norm[openParen+1:]
-		if nl := strings.IndexByte(rest, '\n'); nl >= 0 {
-			rest = rest[:nl]
+		if !includeUnclosed {
+			continue
 		}
-		if dest := parseMarkdownLinkDest(rest); dest != "" {
+		// Candidate-only fallback: an unclosed inline link such as
+		// [Go](https://host/Go_(lang) has one trailing ')' that may close the
+		// destination's own '(' rather than the link. Bound the scan at the
+		// first whitespace/newline or before the next "](" so pairwise
+		// disjoint intervals keep the full pass strictly O(N).
+		start := openParen + 1
+		for start < n && (norm[start] == ' ' || norm[start] == '\t') {
+			start++
+		}
+		end := start
+		for end < n {
+			c := norm[end]
+			if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+				break
+			}
+			if c == ']' && end+1 < n && norm[end+1] == '(' {
+				break
+			}
+			end++
+		}
+		if dest := parseMarkdownLinkDest(norm[start:end]); dest != "" {
 			if strings.HasSuffix(dest, ")") {
 				dest = strings.TrimSuffix(dest, ")")
 			}

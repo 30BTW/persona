@@ -1003,6 +1003,79 @@ func TestCandidateGuardRejectsUnbalancedParenthesizedURL(t *testing.T) {
 	}
 }
 
+// TestCandidateGuardUnclosedSourceLinkDoesNotPolluteAllowlist verifies that an
+// unclosed inline Markdown link in source text never inserts a synthetic
+// trailing-paren-stripped URL into the allowlist while still allowing the full
+// balanced URL.
+func TestCandidateGuardUnclosedSourceLinkDoesNotPolluteAllowlist(t *testing.T) {
+	body := "Proposal citing [Go](https://docs.example.org/Go_(programming_language) in the source."
+	for _, tc := range []struct {
+		name string
+		text string
+	}{
+		{"bare URL missing closing paren", "See https://docs.example.org/Go_(programming_language in the appendix."},
+		{"unclosed markdown link missing closing paren", "See [Go](https://docs.example.org/Go_(programming_language) in the appendix."},
+		{"unclosed markdown link with leading spaces", "See [Go](   https://docs.example.org/Go_(programming_language) in the appendix."},
+	} {
+		t.Run("reject_"+tc.name, func(t *testing.T) {
+			cand := replaceBriefAppendix(tc.text)
+			if codes := validateBriefCandidate(body, "", "", cand, DocPrecheckReport{}); !containsCode(codes, "invented_url") {
+				t.Fatalf("expected invented_url for %q, got %v", tc.text, codes)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name string
+		text string
+	}{
+		{"grounded full bare URL", "See https://docs.example.org/Go_(programming_language) in the appendix."},
+		{"grounded closed markdown link", "See [Go](https://docs.example.org/Go_(programming_language)) in the appendix."},
+	} {
+		t.Run("allow_"+tc.name, func(t *testing.T) {
+			cand := replaceBriefAppendix(tc.text)
+			if codes := validateBriefCandidate(body, "", "", cand, DocPrecheckReport{}); len(codes) != 0 {
+				t.Fatalf("grounded full URL must pass, got %v", codes)
+			}
+		})
+	}
+}
+
+// TestHasInventedURLUnclosedLinkScanBounds verifies that candidate unclosed
+// inline link scanning stops before the next "](" delimiter, keeps total
+// extracted bytes bounded by len(input), and still catches ungrounded trailing
+// unclosed links after repeated unclosed prefixes.
+func TestHasInventedURLUnclosedLinkScanBounds(t *testing.T) {
+	body := "Proposal citing https://docs.example.org/Go_(programming_language) in the source."
+	adjacent := "[Go](https://docs.example.org/Go_(programming_language)[Next](https://docs.example.org/Go_(programming_language))"
+	if !hasInventedURL(adjacent, body) {
+		t.Fatalf("adjacent unclosed link %q must be rejected", adjacent)
+	}
+	directAdjacent := "[Go](https://docs.example.org/Go_(programming_language)](https://docs.example.org/Go_(programming_language))"
+	if !hasInventedURL(directAdjacent, body) {
+		t.Fatalf("directly adjacent unclosed link %q must be rejected", directAdjacent)
+	}
+	prefixed := strings.Repeat("[a](", 2000) + "[Go](https://docs.example.org/Go_(programming_language)"
+	if !hasInventedURL(prefixed, body) {
+		t.Fatalf("trailing unclosed link after repeated prefixes must be rejected")
+	}
+	repeated := strings.Repeat("[a](", 2000)
+	if hasInventedURL(repeated, body) {
+		t.Fatalf("benign repeated unclosed prefixes must not be rejected")
+	}
+	if srcDests := extractSourceLinkDestinations(repeated); len(srcDests) != 0 {
+		t.Fatalf("source link extraction must ignore unclosed inline links, got %d", len(srcDests))
+	}
+	candDests := extractCandidateLinkDestinations(repeated)
+	totalBytes := 0
+	for _, d := range candDests {
+		totalBytes += len(d)
+	}
+	if totalBytes > len(repeated) {
+		t.Fatalf("unclosed fallback extracted %d bytes > input length %d (quadratic risk)", totalBytes, len(repeated))
+	}
+}
+
 // TestTrimTrailingURLPunctuationKeepsPairedClose covers the shared trailing
 // punctuation trimming boundaries.
 func TestTrimTrailingURLPunctuationKeepsPairedClose(t *testing.T) {

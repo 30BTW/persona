@@ -45,14 +45,15 @@ func TestRapidURLGroundingEntityAndDangerousSchemes(t *testing.T) {
 	}
 
 	var (
-		groundedAllowed    int
-		entityAllowed      int
-		ungroundedReject   int
-		forgedRejected     int
-		pairedAllowed      int
-		missingParenReject int
-		dangerousRejected  int
-		benignAllowed      int
+		groundedAllowed         int
+		entityAllowed           int
+		ungroundedReject        int
+		forgedRejected          int
+		pairedAllowed           int
+		missingParenReject      int
+		unclosedSourceNoPollute int
+		dangerousRejected       int
+		benignAllowed           int
 	)
 
 	rapid.Check(t, func(rt *rapid.T) {
@@ -142,6 +143,25 @@ func TestRapidURLGroundingEntityAndDangerousSchemes(t *testing.T) {
 			missingParenReject++
 		}
 
+		unclosedSourceBody := "Proposal citing [Go](" + parenURL + " in the source."
+		for _, cand := range []string{
+			"See " + missingParen + " in the appendix.",
+			"See [Go](" + missingParen + ") in the appendix.",
+		} {
+			if !hasInventedURL(cand, unclosedSourceBody) {
+				rt.Fatalf("unclosed source link polluted allowlist for candidate %q", cand)
+			}
+		}
+		for _, cand := range []string{
+			"See " + parenURL + " in the appendix.",
+			"See [Go](" + parenURL + ") in the appendix.",
+		} {
+			if hasInventedURL(cand, unclosedSourceBody) {
+				rt.Fatalf("grounded paired-paren URL %q rejected for unclosed source body", cand)
+			}
+		}
+		unclosedSourceNoPollute++
+
 		schemeCases := []struct {
 			name    string
 			payload string
@@ -184,6 +204,7 @@ func TestRapidURLGroundingEntityAndDangerousSchemes(t *testing.T) {
 		{"forgedRejected", forgedRejected},
 		{"pairedAllowed", pairedAllowed},
 		{"missingParenReject", missingParenReject},
+		{"unclosedSourceNoPollute", unclosedSourceNoPollute},
 		{"dangerousRejected", dangerousRejected},
 		{"benignAllowed", benignAllowed},
 	} {

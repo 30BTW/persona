@@ -7,6 +7,7 @@ import (
 )
 
 var (
+	benchSinkBool   bool
 	benchSinkString string
 	benchSinkIDs    []string
 	benchSinkReport DocPrecheckReport
@@ -37,6 +38,15 @@ func BenchmarkStripMarkdownLinksPathological(b *testing.B) {
 				benchSinkString = stripMarkdownLinks(tc.input)
 			}
 		})
+	}
+}
+
+func BenchmarkHasInventedURLUnclosedLinksPathological(b *testing.B) {
+	input := strings.Repeat("[a](", 24000)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		benchSinkBool = hasInventedURL(input, "")
 	}
 }
 
