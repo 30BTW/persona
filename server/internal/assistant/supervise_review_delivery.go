@@ -33,6 +33,7 @@ func (s *Service) deliveryGateForMode(ctx context.Context, mode assistantwire.Co
 type reviewDelivery struct {
 	Gate             string                              `json:"gate,omitempty"`
 	ExternalDeploy   bool                                `json:"external_deploy,omitempty"`
+	DeliveryPRWaived bool                                `json:"delivery_pr_waived,omitempty"`
 	RepoRevision     *int64                              `json:"repo_revision,omitempty"`
 	Stage            *db.TodoReviewStage                 `json:"stage,omitempty"`
 	CompletionMode   assistantwire.CompletionMode        `json:"completion_mode,omitempty"`
@@ -67,6 +68,9 @@ func (p *reviewDelivery) checkCompletion(row db.TaskBriefRow, raw json.RawMessag
 	if p.Gate == deliveryGateLive && p.ExternalDeploy != deployverify.Enabled(settings.ExternalDeployVerifiers) {
 		return db.ErrTodoDeliveryChanged
 	}
+	if p.DeliveryPRWaived && settings.PRValidation.RequireDeliveryPR() {
+		return db.ErrTodoDeliveryChanged
+	}
 	return nil
 }
 
@@ -78,6 +82,7 @@ func (s *Service) deliveryProof(ctx context.Context, t Todo, mode assistantwire.
 	return &reviewDelivery{
 		Gate:             taskapp.EffectiveDeliveryGate(deliveryGateOf(profile.Value()), mode),
 		ExternalDeploy:   deployverify.Enabled(profile.Value().ExternalDeployVerifiers),
+		DeliveryPRWaived: !profile.Value().PRValidation.RequireDeliveryPR(),
 		CompletionMode:   mode,
 		RepoRevision:     revision,
 		Stage:            &db.TodoReviewStage{PR: t.PRURL, PRs: slices.Clone(t.PRs)},
@@ -95,7 +100,7 @@ func (s *Service) qualifyDelivery(ctx context.Context, t Todo) (*reviewDelivery,
 	if err != nil {
 		return nil, err
 	}
-	prs := deliveryPRURLs(t, links, excluded)
+	prs := deliveryPRURLs(t, links, excluded, s.settings(ctx).PRValidation)
 	waiverID, waiver := taskapp.OwnerDeliveryWaiver(ctx, s.todoDB(), t.ID, t.CreatedAt, t.ReopenedAt)
 	proof, err := s.deliveryProof(ctx, t, mode, revision, prs, issues)
 	if err != nil {
@@ -103,7 +108,8 @@ func (s *Service) qualifyDelivery(ctx context.Context, t Todo) (*reviewDelivery,
 	}
 	proof.OwnerAttestation = taskapp.DecisionWaiverAttestation(waiverID)
 	gate := proof.Gate
-	if gate == deliveryGateOff && !taskapp.RequiresDeliveryPR(mode) {
+	requireDeliveryPR := taskapp.RequiresDeliveryPR(mode) && !proof.DeliveryPRWaived
+	if gate == deliveryGateOff && !requireDeliveryPR {
 		return proof, nil
 	}
 	readonly, err := s.readonlyStage(ctx, t.ID)
@@ -133,7 +139,7 @@ func (s *Service) qualifyDelivery(ctx context.Context, t Todo) (*reviewDelivery,
 			return s.qualifyDelivery(ctx, current)
 		}
 	}
-	if taskapp.RequiresDeliveryPR(mode) && len(prs) == 0 {
+	if requireDeliveryPR && len(prs) == 0 {
 		if att, ok := taskapp.ResolveMissingPRAttestation(mode, s.liftingAttestation(t, proof), waiverID, waiver); ok {
 			proof.OwnerAttestation = att
 		} else if s.codeDelivery(ctx, t) {

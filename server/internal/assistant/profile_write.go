@@ -527,7 +527,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, http.StatusBadRequest, errors.New("main_compact_window must be 0 or 100000–10000000"))
 		return
 	}
-	if err := cmp.Or(in.Closing.CheckClose(), in.DirectionIdle.Check(), in.Archiving.Check()); err != nil {
+	if err := cmp.Or(in.Closing.CheckClose(), in.DirectionIdle.Check(), in.Archiving.Check(), in.PRValidation.Check()); err != nil {
 		apierr.Write(w, http.StatusBadRequest, err)
 		return
 	}
@@ -869,6 +869,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 			v.ReviewSamplePercent = in.ReviewSamplePercent
 		}
 		v.Process.Apply(in.Process)
+		v.PRValidation.Apply(in.PRValidation)
 		v.Following.Apply(in.Following)
 		v.OwnerReplyApproval = cmp.Or(in.OwnerReplyApproval, v.OwnerReplyApproval)
 		v.PersistentOwnerActionCards = cmp.Or(in.PersistentOwnerActionCards, v.PersistentOwnerActionCards)

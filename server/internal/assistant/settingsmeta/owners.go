@@ -10,6 +10,7 @@ import (
 	_ "github.com/nwverse/persona/server/internal/assistant/segmentrotate"
 	_ "github.com/nwverse/persona/server/internal/assistant/settings/idlecompact"
 	_ "github.com/nwverse/persona/server/internal/assistant/settings/processpolicy"
+	_ "github.com/nwverse/persona/server/internal/assistant/settings/prvalidation"
 	_ "github.com/nwverse/persona/server/internal/assistant/toolscope"
 	_ "github.com/nwverse/persona/server/internal/assistant/watchstall"
 )

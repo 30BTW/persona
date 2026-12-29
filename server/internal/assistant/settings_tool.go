@@ -34,6 +34,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/settings/doneclose"
 	"github.com/nwverse/persona/server/internal/assistant/settings/idlecompact"
 	"github.com/nwverse/persona/server/internal/assistant/settings/processpolicy"
+	"github.com/nwverse/persona/server/internal/assistant/settings/prvalidation"
 	"github.com/nwverse/persona/server/internal/assistant/spacereview"
 	"github.com/nwverse/persona/server/internal/assistant/tonecards"
 	"github.com/nwverse/persona/server/internal/assistant/toolscope"
@@ -591,6 +592,16 @@ func (s *Service) allOwnSettings(ctx context.Context) []ownSetting {
 		{Setting: settings.ManagerEntry("assistant.tui_submit_confirm", getSet), get: func(ctx context.Context) (string, error) {
 			return fmt.Sprint(s.settings(ctx).Process.On(processpolicy.SubmitConfirmKey)), nil
 		}, set: s.setProcessSwitch(processpolicy.SubmitConfirmKey, "assistant."+processpolicy.SubmitConfirmKey+" is %v from the next interactive message.")},
+		{Setting: settings.ManagerEntry(prvalidation.CatalogRequireDeliveryPRKey, getSet), get: func(ctx context.Context) (string, error) {
+			return fmt.Sprint(s.settings(ctx).PRValidation.RequireDeliveryPR()), nil
+		}, set: func(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
+			return adaptSettingsChange(prvalidation.SetRequireDeliveryPR(ctx, raw, s.prValidationHost()))
+		}},
+		{Setting: settings.ManagerEntry(prvalidation.CatalogPRURLPrefixesKey, getSet), get: func(ctx context.Context) (string, error) {
+			return prvalidation.FormatPrefixes(s.settings(ctx).PRValidation.Prefixes()), nil
+		}, set: func(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
+			return adaptSettingsChange(prvalidation.SetPRURLPrefixes(ctx, raw, s.prValidationHost()))
+		}},
 		{Setting: settings.ManagerEntry("assistant.follow_defaults_across_agents", getSet),
 			get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.followAcrossAgents(ctx)), nil },
 			set: s.setFollowAcrossAgents},
@@ -2144,6 +2155,22 @@ func (s *Service) setProcessSwitch(key, applied string) func(context.Context, js
 		return s.setBoolSettingWith(ctx, raw, func(ctx context.Context) bool { return s.settings(ctx).Process.On(key) }, "assistant."+key+" is unchanged", settings.BoolChangeCard("change_"+key),
 			func(v Settings) any { return v.Process.Image(key) }, func(v *Settings, on bool) { v.Process.Turn(key, on) }, applied)
 	}
+}
+
+func (s *Service) prValidationHost() prvalidation.SettingsHost {
+	return prvalidation.NewFuncHost(
+		func(ctx context.Context) prvalidation.Settings { return s.settings(ctx).PRValidation },
+		func(ctx context.Context, fn func(*prvalidation.Settings) error) error {
+			if s.store() == nil {
+				return errors.New("no database on this hub")
+			}
+			_, err := s.updateSettings(ctx, func(v *Settings) error { return fn(&v.PRValidation) })
+			if err == nil {
+				s.settingsChanged(ctx)
+			}
+			return err
+		},
+	)
 }
 
 func (s *Service) setFollowAcrossAgents(ctx context.Context, v json.RawMessage) (*ownChange, error) {

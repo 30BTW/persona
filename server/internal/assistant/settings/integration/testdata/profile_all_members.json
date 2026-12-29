@@ -294,6 +294,9 @@
   "pinned_skill_summary_bytes": 7,
   "pinned_skill_summary_item_bytes": 7,
   "pr_events_route_to_agent": true,
+  "pr_url_prefixes": [
+    "https://code.example.com/"
+  ],
   "prioritize_owner_requests": true,
   "progress_away_hours": true,
   "promise_check": true,
@@ -311,6 +314,7 @@
   "relay_max_hops": 7,
   "relay_no_interrupt_owner_turn": true,
   "relay_queue_alert_minutes": 7,
+  "require_delivery_pr": true,
   "require_owner_acceptance": true,
   "restart_auto_resume": true,
   "review_report": true,

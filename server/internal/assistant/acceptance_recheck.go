@@ -100,7 +100,7 @@ func (s *Service) currentRecheckDelivery(ctx context.Context, t Todo) (*reviewDe
 	if err != nil {
 		return nil, err
 	}
-	prs := deliveryPRURLs(t, links, excluded)
+	prs := deliveryPRURLs(t, links, excluded, s.settings(ctx).PRValidation)
 	return s.deliveryProof(ctx, t, brief.CompletionModeNow, revision, prs, issues)
 }
 

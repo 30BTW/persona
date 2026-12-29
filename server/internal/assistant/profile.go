@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/segmentrotate"
 	"github.com/nwverse/persona/server/internal/assistant/settings/cachekeepalive"
 	"github.com/nwverse/persona/server/internal/assistant/settings/processpolicy"
+	"github.com/nwverse/persona/server/internal/assistant/settings/prvalidation"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/recordingwire"
 	"net/http"
@@ -191,6 +192,7 @@ type Settings struct {
 	DirectionIdle       directionwake.Settings    `json:"-"`
 	FreshSegment        segmentrotate.Settings    `json:"-"`
 	Process             processpolicy.Settings    `json:"-"`
+	PRValidation        prvalidation.Settings     `json:"-"`
 	Following           convswitch.FollowSettings `json:"-"`
 	// StartRequestedTasks: a task_plan task the user asked for in so many words starts without the card's "Start"
 	// (#2559). nil is on (the default).
@@ -611,7 +613,7 @@ type settingsFields Settings
 
 // SettingSegments lists the parts of the profile their own packages keep (settingshape.Segment).
 func (v *Settings) SettingSegments() []settingshape.Segment {
-	return []settingshape.Segment{&v.Tools, &v.WatchStall, &v.IdleCompact, &v.MainCompact, &v.Rotation, &v.Keepalive, &v.Closing, &v.Archiving, &v.DirectionIdle, &v.FreshSegment, &v.Process, &v.Following}
+	return []settingshape.Segment{&v.Tools, &v.WatchStall, &v.IdleCompact, &v.MainCompact, &v.Rotation, &v.Keepalive, &v.Closing, &v.Archiving, &v.DirectionIdle, &v.FreshSegment, &v.Process, &v.PRValidation, &v.Following}
 }
 
 func (v Settings) MarshalJSON() ([]byte, error) {
@@ -1417,6 +1419,8 @@ type assistantView struct {
 	RecordingTextDays  int                             `json:"recording_text_days"`
 	DeliveryGate       string                          `json:"delivery_gate"`
 	DoneNeedsDelivery  bool                            `json:"done_needs_delivery"`
+	RequireDeliveryPR  bool                            `json:"require_delivery_pr"`
+	PRURLPrefixes      []string                        `json:"pr_url_prefixes"`
 	GitHubAuthStatus   *assistantwire.GitHubAuthStatus `json:"github_auth_status,omitempty"`
 	// MinutesDays is in effect: 0 means forever (the default); otherwise never fewer than RecordingTextDays.
 	MinutesDays int `json:"minutes_days"`
@@ -1720,67 +1724,70 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		LabsSeen:                        append([]string{}, v.LabsSeen...),
 		RecentTaskChats:                 v.RecentTaskChats != nil && *v.RecentTaskChats,
 		DeliveryGate:                    deliveryGateOf(v),
-		DoneNeedsDelivery:               deliveryGateOf(v) == deliveryGateLive, IdleCloseHours: int(v.Closing.IdleAfter() / time.Hour),
-		DoneCloseMinutes:               int(v.Closing.DoneAfter() / time.Minute),
-		ArchiveClosedDays:              int(v.Archiving.ClosedAfter() / (24 * time.Hour)),
-		KeepOpenPRSessions:             v.Archiving.KeepsOpenPRs(),
-		ArchiveMergedPRHours:           int(v.Archiving.MergedAfter() / time.Hour),
-		ReviewSamplePercent:            s.reviewSamplePercent(ctx),
-		InterjectBackground:            v.Process.On(processpolicy.InterjectKey),
-		ClaudeInteractive:              v.Process.On(processpolicy.InteractiveKey),
-		FollowDefaultsAcrossAgents:     v.Following.AcrossAgents(),
-		OwnerReplyApproval:             ownerReplyApprovalOn(v),
-		PersistentOwnerActionCards:     persistentOwnerActionCardsOn(v),
-		OwnerApprovalPhrases:           settings.OwnerApprovalPhrasesForView(v.OwnerApprovalPhrases, defaultOwnerApprovalPhrases),
-		AgentTasks:                     v.AgentTasks != nil && *v.AgentTasks,
-		TaskLessons:                    v.TaskLessons != nil && *v.TaskLessons,
-		WaitUntil:                      v.WaitUntil != nil && *v.WaitUntil,
-		AcceptGoalLandingCheck:         v.AcceptGoalLandingCheck != nil && *v.AcceptGoalLandingCheck,
-		AcceptUnlandedFollowupRequired: v.AcceptUnlandedFollowupRequired != nil && *v.AcceptUnlandedFollowupRequired,
-		HandoffRequiresStructure:       v.HandoffRequiresStructure != nil && *v.HandoffRequiresStructure,
-		MemoryDreaming:                 s.memoryDreamingOn(ctx, v),
-		MemoryTurnDisplay:              settings.BoolOn(v.MemoryTurnDisplay),
-		OutboundVoiceGate:              outboundvoice.ResolveGateMode(v.OutboundVoiceGate, s.hello(ctx).Assistant.OutboundVoiceGate),
-		OutboundComposeMode:            outboundcompose.ResolveMode(v.OutboundComposeMode, s.hello(ctx).Assistant.OutboundComposeMode).String(),
-		OutboundDocBriefMode:           outboundcompose.ResolveMode(v.OutboundDocBriefMode, s.hello(ctx).Assistant.OutboundDocBriefMode).String(),
-		CloseEndedTerminals:            v.Closing.ClosesEnded(),
-		AgentCardsToOwner:              agentCardsToOwnerOf(v),
-		AgentCardSupervision:           agentCardSupervisionOf(v),
-		AgentAutoNaming:                quietOn(v.AgentAutoNaming),
-		AgentAutoNamingMax:             agentnaming.Limit(v.AgentAutoNamingMax),
-		AgentAutoNamingIntervalHours:   agentnaming.Interval(v.AgentAutoNamingIntervalHours),
-		InboxTriageEnabled:             inboxTriageEnabledOf(v),
-		InboxTranslateEnabled:          inboxTranslateEnabledOf(v),
-		SchedulesPaused:                schedulesPausedOf(v),
-		RuleSuggestionsEnabled:         quietOn(v.RuleSuggestionsEnabled),
-		InboxSignals:                   v.InboxSignals != nil && *v.InboxSignals,
-		InboxTodoForward:               v.InboxTodoForward != nil && *v.InboxTodoForward,
-		PREventsRouteToAgent:           autonomy.BoolSetting(v.OrchestrationPolicy, "assistant.pr_events_route_to_agent", v.PREventsRouteToAgent),
-		MainSupervisesOwnTasks:         !s.independentSupervision(v),
-		SupervisionBatchMinutes:        supervisionBatchViewMinutes(v, policy),
-		SupervisionDigestEnabled:       supervisionDigestSwitchOn(v),
-		SupervisionTodoIntervalMinutes: supervisionTodoIntervalMinutesOf(v),
-		SupervisionDedupWindowMinutes:  supervisionDedupWindowMinutesOf(v),
-		SupervisionDirectionDenoise:    settings.BoolOn(v.SupervisionDirectionDenoise),
-		StaleTodoEnabled:               staleTodoEnabled(v),
-		StaleTodoAfterMinutes:          int(staleThresholds.Supervisor / time.Minute),
-		StaleTodoUnstartedAfterMinutes: int(radar.EarlyThreshold(v.StaleTodoUnstartedAfterMinutes) / time.Minute),
-		StaleTodoBriefAfterMinutes:     int(staleThresholds.Brief / time.Minute),
-		StaleTodoOwnerAfterMinutes:     int(staleThresholds.Owner / time.Minute),
-		QuestionTimeoutMinutes:         questionTimeoutMinutesOf(v),
-		ParkWatchAutoApprove:           parkWatchAutoApproveOn(v),
-		View:                           watchstall.Projection(v.WatchStall),
-		UrgentRelay:                    v.UrgentRelay,
-		RelayMaxHops:                   v.relayHopLimit(),
-		RelayQueueAlertMinutes:         relaypriority.AlertMinutesOf(v.RelayQueueAlertMinutes),
-		RelayNoInterruptOwnerTurn:      relaypriority.BoolPtrOn(v.RelayNoInterruptOwnerTurn),
-		AutoSupervisionMessages:        autoSupervisionOf(v),
-		AutoSupervisionMode:            supervisionModeOf(v),
-		SupervisionTriage:              v.supervisionTriageOn(),
-		PromptContextDedup:             v.promptContextDedupOn(),
-		ScheduleConclusionRelay:        autonomy.ScheduleConclusionRelaySetting(v.OrchestrationPolicy, v.ScheduleConclusionRelay),
-		ScheduleLauncherFallback:       autonomy.ScheduleLauncherFallbackSetting(v.OrchestrationPolicy, v.ScheduleLauncherFallback),
-		NextSuggestions:                v.NextSuggestions != nil && *v.NextSuggestions}
+		DoneNeedsDelivery:               deliveryGateOf(v) == deliveryGateLive,
+		RequireDeliveryPR:               v.PRValidation.RequireDeliveryPR(),
+		PRURLPrefixes:                   v.PRValidation.Prefixes(),
+		IdleCloseHours:                  int(v.Closing.IdleAfter() / time.Hour),
+		DoneCloseMinutes:                int(v.Closing.DoneAfter() / time.Minute),
+		ArchiveClosedDays:               int(v.Archiving.ClosedAfter() / (24 * time.Hour)),
+		KeepOpenPRSessions:              v.Archiving.KeepsOpenPRs(),
+		ArchiveMergedPRHours:            int(v.Archiving.MergedAfter() / time.Hour),
+		ReviewSamplePercent:             s.reviewSamplePercent(ctx),
+		InterjectBackground:             v.Process.On(processpolicy.InterjectKey),
+		ClaudeInteractive:               v.Process.On(processpolicy.InteractiveKey),
+		FollowDefaultsAcrossAgents:      v.Following.AcrossAgents(),
+		OwnerReplyApproval:              ownerReplyApprovalOn(v),
+		PersistentOwnerActionCards:      persistentOwnerActionCardsOn(v),
+		OwnerApprovalPhrases:            settings.OwnerApprovalPhrasesForView(v.OwnerApprovalPhrases, defaultOwnerApprovalPhrases),
+		AgentTasks:                      v.AgentTasks != nil && *v.AgentTasks,
+		TaskLessons:                     v.TaskLessons != nil && *v.TaskLessons,
+		WaitUntil:                       v.WaitUntil != nil && *v.WaitUntil,
+		AcceptGoalLandingCheck:          v.AcceptGoalLandingCheck != nil && *v.AcceptGoalLandingCheck,
+		AcceptUnlandedFollowupRequired:  v.AcceptUnlandedFollowupRequired != nil && *v.AcceptUnlandedFollowupRequired,
+		HandoffRequiresStructure:        v.HandoffRequiresStructure != nil && *v.HandoffRequiresStructure,
+		MemoryDreaming:                  s.memoryDreamingOn(ctx, v),
+		MemoryTurnDisplay:               settings.BoolOn(v.MemoryTurnDisplay),
+		OutboundVoiceGate:               outboundvoice.ResolveGateMode(v.OutboundVoiceGate, s.hello(ctx).Assistant.OutboundVoiceGate),
+		OutboundComposeMode:             outboundcompose.ResolveMode(v.OutboundComposeMode, s.hello(ctx).Assistant.OutboundComposeMode).String(),
+		OutboundDocBriefMode:            outboundcompose.ResolveMode(v.OutboundDocBriefMode, s.hello(ctx).Assistant.OutboundDocBriefMode).String(),
+		CloseEndedTerminals:             v.Closing.ClosesEnded(),
+		AgentCardsToOwner:               agentCardsToOwnerOf(v),
+		AgentCardSupervision:            agentCardSupervisionOf(v),
+		AgentAutoNaming:                 quietOn(v.AgentAutoNaming),
+		AgentAutoNamingMax:              agentnaming.Limit(v.AgentAutoNamingMax),
+		AgentAutoNamingIntervalHours:    agentnaming.Interval(v.AgentAutoNamingIntervalHours),
+		InboxTriageEnabled:              inboxTriageEnabledOf(v),
+		InboxTranslateEnabled:           inboxTranslateEnabledOf(v),
+		SchedulesPaused:                 schedulesPausedOf(v),
+		RuleSuggestionsEnabled:          quietOn(v.RuleSuggestionsEnabled),
+		InboxSignals:                    v.InboxSignals != nil && *v.InboxSignals,
+		InboxTodoForward:                v.InboxTodoForward != nil && *v.InboxTodoForward,
+		PREventsRouteToAgent:            autonomy.BoolSetting(v.OrchestrationPolicy, "assistant.pr_events_route_to_agent", v.PREventsRouteToAgent),
+		MainSupervisesOwnTasks:          !s.independentSupervision(v),
+		SupervisionBatchMinutes:         supervisionBatchViewMinutes(v, policy),
+		SupervisionDigestEnabled:        supervisionDigestSwitchOn(v),
+		SupervisionTodoIntervalMinutes:  supervisionTodoIntervalMinutesOf(v),
+		SupervisionDedupWindowMinutes:   supervisionDedupWindowMinutesOf(v),
+		SupervisionDirectionDenoise:     settings.BoolOn(v.SupervisionDirectionDenoise),
+		StaleTodoEnabled:                staleTodoEnabled(v),
+		StaleTodoAfterMinutes:           int(staleThresholds.Supervisor / time.Minute),
+		StaleTodoUnstartedAfterMinutes:  int(radar.EarlyThreshold(v.StaleTodoUnstartedAfterMinutes) / time.Minute),
+		StaleTodoBriefAfterMinutes:      int(staleThresholds.Brief / time.Minute),
+		StaleTodoOwnerAfterMinutes:      int(staleThresholds.Owner / time.Minute),
+		QuestionTimeoutMinutes:          questionTimeoutMinutesOf(v),
+		ParkWatchAutoApprove:            parkWatchAutoApproveOn(v),
+		View:                            watchstall.Projection(v.WatchStall),
+		UrgentRelay:                     v.UrgentRelay,
+		RelayMaxHops:                    v.relayHopLimit(),
+		RelayQueueAlertMinutes:          relaypriority.AlertMinutesOf(v.RelayQueueAlertMinutes),
+		RelayNoInterruptOwnerTurn:       relaypriority.BoolPtrOn(v.RelayNoInterruptOwnerTurn),
+		AutoSupervisionMessages:         autoSupervisionOf(v),
+		AutoSupervisionMode:             supervisionModeOf(v),
+		SupervisionTriage:               v.supervisionTriageOn(),
+		PromptContextDedup:              v.promptContextDedupOn(),
+		ScheduleConclusionRelay:         autonomy.ScheduleConclusionRelaySetting(v.OrchestrationPolicy, v.ScheduleConclusionRelay),
+		ScheduleLauncherFallback:        autonomy.ScheduleLauncherFallbackSetting(v.OrchestrationPolicy, v.ScheduleLauncherFallback),
+		NextSuggestions:                 v.NextSuggestions != nil && *v.NextSuggestions}
 	if out.ConversationGroupsConditional && out.ConversationGroups == nil {
 		// An empty writable snapshot is [] on the wire. Leave the unset list in the stored profile alone.
 		out.ConversationGroups = []assistantwire.ConversationGroup{}

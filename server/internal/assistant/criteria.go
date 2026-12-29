@@ -34,7 +34,7 @@ func (s *Service) recordCriterionReports(ctx context.Context, t Todo, machine, s
 	}
 	for i := range reports {
 		var err error
-		reports[i].Artifacts, err = cleanCriterionArtifactsForSession(t, machine, session, reports[i].Artifacts)
+		reports[i].Artifacts, err = cleanCriterionArtifactsForSession(t, machine, session, reports[i].Artifacts, s.settings(ctx).PRValidation)
 		if err != nil {
 			return fmt.Errorf("criteria[%d].%w", reports[i].Number, err)
 		}

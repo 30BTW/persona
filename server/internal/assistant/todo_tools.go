@@ -913,7 +913,7 @@ func (s *Service) toolTodoDone(ctx context.Context, machine, self, name string, 
 			if err != nil {
 				return "", err
 			}
-			if taskapp.RequiresDeliveryPR(brief.CompletionModeNow) || len(issues) > 0 || len(deliveryPRURLs(t, links, excluded)) > 0 {
+			if taskapp.RequiresDeliveryPR(brief.CompletionModeNow) || len(issues) > 0 || len(deliveryPRURLs(t, links, excluded, s.settings(ctx).PRValidation)) > 0 {
 				return "", fmt.Errorf("task %s has a supervised delivery; use task_review to verify it before closing", t.ID)
 			}
 		}
