@@ -38,8 +38,28 @@ func (a *app) snapshot() (*client, hubNotifier, *writeStore) {
 }
 
 func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]any, error) {
+	c, store, err := initState(in)
+	var notifier hubNotifier
+	if err == nil && hub != nil {
+		notifier = hub
+	}
+
+	// Publish one snapshot even on failure, so a rejected configuration
+	// cannot leave the previous account active.
+	a.mu.Lock()
+	old := a.client
+	a.client, a.hub, a.receipts = c, notifier, store
+	a.lastOK, a.lastErr = time.Time{}, nil
+	a.mu.Unlock()
+	if old != nil && old.http != nil {
+		old.http.CloseIdleConnections()
+	}
+	return nil, err
+}
+
+func initState(in *ext.Init) (*client, *writeStore, error) {
 	if in == nil {
-		return nil, errors.New("missing Outline initialization parameters")
+		return nil, nil, errors.New("missing Outline initialization parameters")
 	}
 	var cfg struct {
 		InstanceURL string `json:"instance_url"`
@@ -51,36 +71,24 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 		allowNullAsEmpty: true,
 		allowUnknown:     true,
 	}); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	token, err := parseToken(in.Secrets["api_token"])
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if strings.TrimSpace(cfg.InstanceURL) == "" && token == "" {
-		store, err := openWriteStore(in.Info().DataDir)
+	var base string
+	if strings.TrimSpace(cfg.InstanceURL) != "" || token != "" {
+		base, err = instanceURL(cfg.InstanceURL)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		a.mu.Lock()
-		a.client, a.hub, a.receipts = newClient("", ""), hub, store
-		a.lastOK, a.lastErr = time.Time{}, nil
-		a.mu.Unlock()
-		return nil, nil
-	}
-	base, err := instanceURL(cfg.InstanceURL)
-	if err != nil {
-		return nil, err
 	}
 	store, err := openWriteStore(in.Info().DataDir)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	a.mu.Lock()
-	a.client, a.hub, a.receipts = newClient(base, token), hub, store
-	a.lastOK, a.lastErr = time.Time{}, nil
-	a.mu.Unlock()
-	return nil, nil
+	return newClient(base, token), store, nil
 }
 
 func instanceURL(raw string) (string, error) {
@@ -124,7 +132,7 @@ func (a *app) record(c *client, err error) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if c != nil && a.client != c {
+	if a.client != c {
 		return
 	}
 	if err == nil {
