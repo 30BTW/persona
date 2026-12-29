@@ -771,3 +771,52 @@ describe("background supervisor interactions in main chat", () => {
     expect(card(bgBash.id)).toBeNull();
   });
 });
+
+describe("a card passed up from another conversation in main chat", () => {
+  const passedUp = {
+    id: "ix_passed_up",
+    machine_id: "hub",
+    session_id: "lead1",
+    session_title: "Garden",
+    kind: "question",
+    tool_name: "ask_user",
+    questions: [{ question: "Which budget?", options: [{ label: "Small" }, { label: "Large" }] }],
+    delegate: { reason: "Only you know the budget.", recommend: "Small" },
+    created_at: "2020-01-01T00:00:00Z",
+  } as unknown as Interaction;
+  const lead = { machine_id: "hub", session_id: "lead1", title: "Garden", status: "blocked", state: "needs_you", assistant: true, agent: "claude" } as Session;
+  const show = async (sid: string, interactions: Interaction[]) => {
+    upsertSession({ machine_id: "hub", session_id: "c1", title: "Persona", status: "idle", state: "idle", assistant: true, agent: "claude" } as Session);
+    upsertSession({ machine_id: "hub", session_id: "other", title: "Other", status: "idle", state: "idle", assistant: true, agent: "claude" } as Session);
+    upsertSession(lead);
+    Object.assign(getState(), { assistant: { machine_id: "hub", main: "c1", leaders: ["lead1"], conversations: [lead] }, interactions, answered: {} });
+    act(() => root.render(<ChatView mid="hub" sid={sid} assistant onToggleSidebar={() => {}} />));
+    await flush();
+  };
+
+  it("shows a direction's passed-up question above the composer, counts it, and answers it there", async () => {
+    await show("c1", [passedUp]);
+    const docked = card(passedUp.id);
+    expect(docked).not.toBeNull();
+    expect(docked!.textContent).toContain(t("lib-elicitation.from_conversation", { agent: "Garden" }));
+    expect(docked!.textContent).not.toContain(t("lib-elicitation.from_subagent", { agent: "Garden" }));
+    expect(docked!.textContent).toContain("Which budget?");
+    expect(tray()!.querySelector('[data-tray-entry="needs"] [data-tray-entry-count]')?.textContent).toBe("1");
+    const option = [...docked!.querySelectorAll<HTMLElement>("button, [role=radio], label")].find((el) => el.textContent?.includes("Small"))!;
+    act(() => option.click());
+    await flush();
+    if (!resolves(passedUp.id).length) {
+      act(() => [...card(passedUp.id)!.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === t("chat-interactions.submit"))!.click());
+      await flush();
+    }
+    expect(JSON.parse(String((resolves(passedUp.id)[0][1] as RequestInit).body))).toMatchObject({ answers: { "Which budget?": "Small" } });
+  });
+
+  it("leaves out a held question, one asked of the user there, and every other conversation", async () => {
+    await show("c1", [{ ...passedUp, id: "ix_direct", delegate: undefined }, { ...passedUp, id: "ix_held", kind: "permission", tool_name: "Bash", delegating: true }]);
+    expect(card("ix_direct")).toBeNull();
+    expect(card("ix_held")).toBeNull();
+    await show("other", [passedUp]);
+    expect(card(passedUp.id)).toBeNull();
+  });
+});

@@ -2260,3 +2260,14 @@ kept by task alone lets a message to one Agent take away another's question.
   compiled, and one of the four had no test. Delete the old value in the same change.
 - **A node's answer gets the card as the node listed it.** What was decided about the card since (its decision class) is
   part of the burst pattern: read from the live card, a hand-back reset another pattern and the next ask was not pushed.
+
+## Handing a card to the owner does not move it to where the owner looks
+
+`ask_escalate` cleared `delegating` and told the main chat "The user is asked now", but the card kept the session that
+asked it. Each tray filed cards by session, so a direction lead's card with no to-do reached no tray but the lead's own.
+Earlier fixes each admitted one kind of asker: a task's Agent, the background supervisor, a card with no session.
+
+- Decide where a card is listed by whose turn it is, not by who asked. When a new kind of asker or a new hand-over is
+  added, check every Needs you surface, on every client, for at least one place that lists it.
+- Compare a tray with the hub's count for the same thing. `persona_cards` already counted this card, so Android drew a
+  number on the tab over an empty tray.

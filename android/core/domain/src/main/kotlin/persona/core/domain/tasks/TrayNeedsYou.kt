@@ -47,6 +47,9 @@ fun conversationTaskKeys(todos: List<Todo>, conversation: SessionKey): Set<Sessi
  * `personad ask` outside a terminal) to the main Persona conversation, matching the server `persona_cards` tally
  * (D18): only owner-held, non-mirror cards count. The Agents tab keeps its own `card:<id>` row independently, so the
  * card appears on both surfaces with one count per surface. Only the main conversation passes true.
+ *
+ * [passedUpFrom]: the Persona conversations whose cards, once passed up to the owner, [conversation] shows too
+ * ([isPassedUpFrom]). Only the main conversation has any.
  */
 fun trayRequests(
     conversation: SessionKey,
@@ -56,6 +59,7 @@ fun trayRequests(
     owner: String,
     defaultManager: String,
     includeSessionlessOwnerCards: Boolean = false,
+    passedUpFrom: Set<String> = emptySet(),
 ): List<Interaction> {
     val namespace = GroupKeys.namespaceOf(conversation.machineId)
     val ownedAgents = sessions.asSequence()
@@ -69,9 +73,28 @@ fun trayRequests(
             request.sessionKey == conversation ||
                 request.sessionKey in taskKeys ||
                 GroupKeys.rawKey(request.sessionKey) in ownedAgents ||
-                (includeSessionlessOwnerCards && ownsCard && request.isSessionlessOwnerDecision)
+                (includeSessionlessOwnerCards && ownsCard && request.isSessionlessOwnerDecision) ||
+                (ownsCard && request.isPassedUpFrom(passedUpFrom))
         )
     }
+}
+
+/** [owner]'s Persona conversations among [sessions] other than [main] (one with no manager is [defaultManager]'s). */
+fun otherConversations(sessions: List<Session>, main: String, owner: String?, defaultManager: String?): Set<String> =
+    sessions.asSequence().filter { it.assistant && it.sessionId != main && (it.manager ?: defaultManager) == (owner ?: defaultManager) }
+        .map { it.sessionId }.toHashSet()
+
+/**
+ * Whether this card was explicitly passed up to the owner (`ask_escalate`: no longer [Interaction.delegating], with the
+ * words of its [Interaction.delegate]) from one of [conversations], or from an Agent folded under one. It keeps the
+ * session that asked it, so the main conversation, which was told the owner is asked now, must look for it here. A
+ * question asked of the owner in that conversation has no such words and stays there. Pinned with the web by
+ * `spec/fixtures/passed-up-cards`.
+ */
+fun Interaction.isPassedUpFrom(conversations: Set<String>): Boolean {
+    val words = delegate ?: return false
+    if (delegating || isDisplayMirror || homeKey.sessionId !in conversations) return false
+    return listOf(words.what, words.whyNow, words.recommend, words.cost, words.reason, words.deadline).any { !it.isNullOrBlank() }
 }
 
 /**
@@ -153,7 +176,8 @@ data class TrayNeedsYou(
 /**
  * [conversation]'s Needs you out of its [entries] ([assistantEntries]), the cards it may show ([requests], see
  * [trayRequests]) and the Inbox's drafts for its manager ([inbox]). [groupByOrigin]: the main conversation's "Fold
- * background rounds" (#4314), which groups the rows by supervising conversation.
+ * background rounds" (#4314), which groups the rows by supervising conversation. [passedUpFrom] is as [trayRequests]
+ * takes it: those cards are listed with the conversation's own.
  */
 fun trayNeedsYou(
     conversation: String,
@@ -162,10 +186,13 @@ fun trayNeedsYou(
     inbox: List<AssistantInboxDraft>,
     groupByOrigin: Boolean,
     includeSessionlessOwnerCards: Boolean = false,
+    passedUpFrom: Set<String> = emptySet(),
 ): TrayNeedsYou {
     val needs = entries.needsYou
     val asking = needs.filter { (it as? NeedsYouEntry.Task)?.asks?.isNotEmpty() == true || (it as? NeedsYouEntry.Agent)?.asks?.isNotEmpty() == true }
     val askingKeys = asking.mapTo(HashSet()) { it.key }
+    // a passed-up card a task's or an Agent's row already asks is not listed again
+    val inRows = asking.flatMap { (it as? NeedsYouEntry.Task)?.asks ?: (it as? NeedsYouEntry.Agent)?.asks.orEmpty() }.mapTo(HashSet()) { it.id }
     return TrayNeedsYou(
         conversation = conversation,
         asking = asking,
@@ -173,7 +200,8 @@ fun trayNeedsYou(
         // sessionless owner decisions (D20), already restricted by trayRequests.
         own = requests.filter {
             (!it.isDisplayMirror && !it.isSupervisorHeld) &&
-                (it.sessionId == conversation || (includeSessionlessOwnerCards && it.isSessionlessOwnerDecision))
+                (it.sessionId == conversation || (includeSessionlessOwnerCards && it.isSessionlessOwnerDecision) ||
+                    (it.isPassedUpFrom(passedUpFrom) && it.id !in inRows))
         },
         plans = needs.filterIsInstance<NeedsYouEntry.Plan>(),
         deciding = needs.filterIsInstance<NeedsYouEntry.Task>().filter { it.key !in askingKeys },

@@ -7,6 +7,7 @@ import { useConversationProjectBinding } from "../../lib/conversation-project";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { assistantInfoText, conversationKey, effectiveLauncher, shortModel, usePickedLauncher } from "../../lib/assistant-chat";
 import { isBackgroundSupervisor, isBackgroundSupervisorInteraction } from "../../lib/background-supervisor";
+import { passedUpCards } from "../../lib/main-chat-cards";
 import { canStartFreshSession, COMPACT_FEATURE, COMPACT_REQUESTED_EVENT, DONE_RECENT_MS, FAILED_RECENT_MS, NEW_MAIN_FEATURE } from "../../lib/compaction";
 import { runtimeFallbackText } from "../../lib/runtime-fallback";
 import { personaState } from "../../lib/persona";
@@ -42,7 +43,7 @@ export function AssistantFace({ session, last }: { session?: Session; last?: Pic
     return s.interactions.filter((i) =>
       (i.machine_id === session.machine_id && i.session_id === session.session_id) ||
       (isMainSession && isBackgroundSupervisorInteraction(s.assistant, i, session.manager)),
-    ).length;
+    ).length + (isMainSession ? passedUpCards(s.assistant, s.interactions, session.manager).length : 0);
   });
   if (!persona.info && !persona.mochi) return null;
   const state = personaState({ online: conn === "online", machineOnline, state: session?.state, interactions: waiting, last });

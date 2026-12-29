@@ -162,12 +162,22 @@ rule below. Native clients keep their existing two-entry presentation until they
   for a decision that is the owner's (an `ask` on an open task; `needs_user` on an open task; on Apple also a
   `pending_review` that is overdue, next bullet), one whose turn broke off on a model error (`interrupted`) or whose start failed while it is
   still the user's to retry; in the main chat, an Agent opened by hand (no task) that asks something; a plan waiting
-  for Start (one row per plan); a message card waiting for Send; the conversation's own cards. A finished task is never
+  for Start (one row per plan); a message card waiting for Send; the conversation's own cards; in the main chat, a card
+  passed up to the owner from another Persona conversation (next bullet). A finished task is never
   here, whatever `ask` it still carries (a supervisor's accepting review can leave its "please verify" behind): the
   To-dos page files it with the finished ones and the tray has nothing to answer, so until #12974 such rows kept the
   badge up for good while the list the owner opened showed none of them. On the web, a task review's current owner
   decision is answerable in the supervising conversation's tray and in the main tray, where a direction's decision is
   grouped under its supervisor. A quiet task's decision can appear there while the global To-dos badge still skips it.
+- **A card passed up from another conversation is in the main chat too (web, Android).** A card a direction's lead or
+  another Persona conversation raised, or an Agent folded under one, keeps that session when its reviewer passes it up
+  with `ask_escalate`. By its session alone it would be listed only there, while the main chat was told "The user is
+  asked now". So the main chat lists it with its own cards, counts it and answers it in place. The rule is the
+  hand-over: the card is no longer `delegating` and carries the `delegate` words. One still held by its reviewer is
+  nobody's row, and a question asked of the owner directly in that conversation stays there. The asking conversation
+  keeps the card, and the Agents tab never lists it. On the web the sidebar counts it on the asking conversation's row
+  while that row is shown, else on the main chat's. `spec/fixtures/passed-up-cards` pins it. iOS and HarmonyOS do not
+  follow it yet.
 - **A supervisor's review is not the owner's.** A supervised task judged finished waits in `pending_review` for its
   supervisor (the background supervisor, a leader, or the conversation that handed it out; "Supervision" and
   "Background supervisor" below), who closes it with `task_review`. That review is Persona's to do, so the Needs you

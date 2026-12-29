@@ -6,6 +6,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import persona.core.contracts.Delegate
 import persona.core.contracts.FeedItem
 import persona.core.contracts.InboxSuggestion
 import persona.core.contracts.Interaction
@@ -131,6 +132,22 @@ class TrayNeedsYouTest {
         assertEquals(emptyList<String>(), withoutFlag.own.map { it.id })
         val withFlag = trayNeedsYou("main", entries, cards, emptyList(), groupByOrigin = true, includeSessionlessOwnerCards = true)
         assertEquals(listOf("sessionless-approval", "sessionless-ask"), withFlag.own.map { it.id })
+    }
+
+    @Test fun aPassedUpCardATasksRowAsksIsListedOnce() {
+        val lead = Session(machineId = "box", sessionId = "lead", title = "Garden", cwd = "/", state = "idle", status = "idle", assistant = true)
+        val up = Delegate(reason = "Only the owner knows.")
+        // The task's Agent is folded under the direction that runs it; both of its rows would claim the card.
+        val inTask = Interaction("in-task", "box", "worker-live", kind = "question", foldedUnder = "lead", delegate = up, createdAt = at)
+        val leads = Interaction("leads-own", "box", "lead", kind = "question", delegate = up, createdAt = at)
+        val cards = listOf(inTask, leads)
+        val from = otherConversations(listOf(lead, idle), "main", "assistant", "assistant")
+        assertEquals(setOf("lead"), from)
+        val task = NeedsYouEntry.Task(goLive, TriageStatus.NeedsYou, listOf(inTask))
+        val entries = assistantEntries("main", "main", emptyList(), listOf(idle), cards, emptyList(), emptyList(), now).copy(needsYou = listOf(task))
+        val got = trayNeedsYou("main", entries, cards, emptyList(), groupByOrigin = false, passedUpFrom = from)
+        assertEquals(listOf("leads-own"), got.own.map { it.id })
+        assertEquals(2, got.count)
     }
 
     @Test fun draftsMoveHereUnchanged() {

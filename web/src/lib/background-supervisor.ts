@@ -37,20 +37,27 @@ export function isBackgroundSupervisorInteraction(
 
 const mainCopies = new WeakMap<Interaction, { mainSid: string; mainMid?: string; copy: Interaction }>();
 
-/** Wraps a background supervisor's own card so Main chat shows it cleanly above the composer with localized
- *  attribution; child cards already folded under another parent keep their own child attribution unchanged. */
-export function asBackgroundSupervisorCard(ix: Interaction, mainSid: string, mainMid?: string): Interaction {
+/** Wraps another Persona conversation's own card so Main chat shows it above the composer, attributed to the
+ *  conversation called `title`; child cards already folded under another parent keep their own child attribution. */
+export function asOtherConversationCard(ix: Interaction, title: string, mainSid: string, mainMid?: string, mark?: Pick<Interaction, "from_conversation">): Interaction {
   if (ix.folded_under) return ix;
   const cached = mainCopies.get(ix);
-  if (cached && cached.mainSid === mainSid && cached.mainMid === mainMid) return cached.copy;
+  if (cached && cached.mainSid === mainSid && cached.mainMid === mainMid && cached.copy.session_title === title) return cached.copy;
   const copy: Interaction = {
     ...ix,
+    ...mark,
     folded_under: mainSid,
     folded_under_machine_id: mainMid && ix.machine_id !== mainMid ? mainMid : undefined,
-    session_title: backgroundSupervisorTitle({ title: ix.session_title ?? "" }),
+    session_title: title,
   };
   mainCopies.set(ix, { mainSid, mainMid, copy });
   return copy;
+}
+
+/** Wraps a background supervisor's own card so Main chat shows it cleanly above the composer with localized
+ *  attribution. */
+export function asBackgroundSupervisorCard(ix: Interaction, mainSid: string, mainMid?: string): Interaction {
+  return asOtherConversationCard(ix, backgroundSupervisorTitle({ title: ix.session_title ?? "" }), mainSid, mainMid);
 }
 
 /** What it is called: the hub's title (it names it in the owner's language), else this page's own name for it. */

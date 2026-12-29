@@ -12,6 +12,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import persona.core.contracts.Delegate
 import persona.core.contracts.FeedItem
 import persona.core.contracts.InboxSuggestion
 import persona.core.contracts.Interaction
@@ -121,6 +122,18 @@ class MainChatWidgetTrayTest {
         assertEquals("own-1", snapshot.pending?.id)
         // a card put off for later leaves the count, as in the tray
         assertEquals(4, build(tray.copy(later = setOf("feed-1")), interactions = listOf(own)).pendingCount)
+    }
+
+    @Test fun aCardPassedUpFromADirectionIsOnTheWidgetAsInTheApp() {
+        val lead = Session(machineId = "hub", sessionId = "garden", title = "Garden", cwd = "/", state = "needs_you", status = "blocked",
+            assistant = true, manager = main.manager)
+        val up = Interaction("budget", "hub", "garden", kind = "question", delegate = Delegate(reason = "Only the owner knows."),
+            manager = main.manager, createdAt = at)
+        fun shown(card: Interaction) = MainChatWidgetState.mainTrayNeedsYou(mainKey, main, listOf(main, lead), listOf(card), MainChatTray(), now, manager)
+        assertEquals(listOf("budget"), shown(up).own.map { it.id })
+        assertEquals(1, shown(up).count)
+        assertEquals(0, shown(up.copy(delegating = true)).count)
+        assertEquals(0, shown(up.copy(delegate = null)).count)
     }
 
     @Test fun eachRowOpensItsOwnPlace() {

@@ -5,5 +5,6 @@
   "from_server": "MCPサーバー{server}から",
   "from_server_source": "MCPサーバー{server}から（設定元：{source}）",
   "from_worker": "Worker・{agent}から",
-  "from_side": "子セッション・{agent}から"
+  "from_side": "子セッション・{agent}から",
+  "from_conversation": "{agent}から"
 }

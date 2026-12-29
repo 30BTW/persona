@@ -2221,10 +2221,11 @@ private fun ChatPageActiveFooter(
         val taskKeys = ctx.pageRequests.taskKeys
         val mainConversation by host.tasks.mainConversation.collectAsStateWithLifecycle()
         val isMainConversation = mainConversation != null && mainConversation == ctx.key.sessionId
-        val trayRequests = remember(allRequests, taps, ctx.key, taskKeys, host.sessions, owner, managerChoice.defaultId, isMainConversation) {
+        val passedUpFrom = ctx.pageRequests.passedUpFrom
+        val trayRequests = remember(allRequests, taps, ctx.key, taskKeys, host.sessions, owner, managerChoice.defaultId, isMainConversation, passedUpFrom) {
             persona.core.domain.tasks.trayRequests(
                 ctx.key, taps.shown(allRequests), host.sessions, taskKeys, owner, managerChoice.defaultId,
-                includeSessionlessOwnerCards = isMainConversation,
+                includeSessionlessOwnerCards = isMainConversation, passedUpFrom = passedUpFrom,
             )
         }
         val inboxDrafts = pageTrays.inboxDrafts.value
@@ -2233,6 +2234,7 @@ private fun ChatPageActiveFooter(
         }
         AssistantTrays(
             host, assistantTrays, trayRequests, trayInboxDrafts,
+            passedUpFrom = passedUpFrom,
             maximumHeight = footerMeasure.trayMax,
             busy = pageTrays.trayApproving.value || pageTrays.traySending.value || taps.busy,
             enabled = ctx.canSend,

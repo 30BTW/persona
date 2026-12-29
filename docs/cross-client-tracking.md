@@ -100,6 +100,7 @@
 | [decision-reply-images](#decision-reply-images) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `gap` | `gap` |
 | [partial-plan-dismissal](#partial-plan-dismissal) | `P2` | `sync-fix` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
 | [assistant-computer-migration](#assistant-computer-migration) | `P1` | `feature` | `experiment` | `experiment` | `experiment` | `gap` | `gap` |
+| [passed-up-conversation-cards](#passed-up-conversation-cards) | `P1` | `sync-fix` | `shipped` | `shipped` | `gap` | `shipped` | `gap` |
 
 ## Item profiles
 
@@ -1771,3 +1772,23 @@
 6. **Evidence**:
    - Issues: [#48620](https://github.com/nwverse/persona/issues/48620)
    - Paths: `apple/Persona/Views/Settings/AssistantMigrationSheet.swift`, `apple/Persona/Views/Settings/AssistantMigrationModel.swift`, `apple/PersonaTests/AssistantMigrationTests.swift`, `server/internal/assistant/settings/migrate/state.go`, `server/internal/assistant/settings/migrate/migrate_rapid_test.go`, `server/internal/assistantwire/migration.go`, `web/src/views/settings-v2/AssistantPage.tsx`, `web/src/views/settings-v2/AssistantMigrationWizard.tsx`, `spec/cross-client-tracking.yaml`
+
+### passed-up-conversation-cards
+
+**Title:** Show cards passed up from another conversation in the main chat · **Priority:** `P1` · **Kind:** `sync-fix`
+
+1. **Client changes** (`sync-fix`):
+   - List a card passed up to the owner (no longer `delegating`, with `delegate` words) from another Persona conversation in the main chat's Needs you, count it once and answer it in place.
+   - Keep a card its reviewer still holds, and a question asked of the owner in that conversation, out of the main chat.
+2. **Impact**: A direction's question no longer waits unseen after the main chat was told that the user is asked.
+3. **Rollout**: The rule reads existing wire fields, so no hub change is needed and older clients keep today's behavior.
+4. **Client status**:
+   - **Server** (`shipped`): The hand-over fields and the `persona_cards` count already cover these cards.
+   - **Web** (`shipped`): Main chat docks, lists, counts and answers the card under the asking conversation's name.
+   - **iOS** (`gap`): The main conversation's tray reads only its own session's cards.
+   - **Android** (`shipped`): The main chat tray, its card pager and the home-screen widget share the rule.
+   - **Harmony** (`gap`): The tray skips every Assistant session but the open conversation.
+5. **Exit bar**: Every client replays spec/fixtures/passed-up-cards and lists the card in the main chat exactly once.
+6. **Evidence**:
+   - Issues: [#49160](https://github.com/nwverse/persona/issues/49160)
+   - Paths: `spec/fixtures/passed-up-cards/cases.json`, `web/src/lib/main-chat-cards.ts`, `android/core/domain/src/main/kotlin/persona/core/domain/tasks/TrayNeedsYou.kt`

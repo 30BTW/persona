@@ -223,7 +223,7 @@ export function decisionLaterKey(todo: Todo): string {
 
 /** A supervisor (`ask_escalate`) or the assistant (`agents.delegate`) explicitly passed this card to the owner with
  *  context (`server/internal/assistant/ask_route.go` `ringAsks`). */
-function hasEscalationContext(ix: Interaction): boolean {
+export function hasEscalationContext(ix: Pick<Interaction, "delegate">): boolean {
   return Boolean(ix.delegate && Object.values(ix.delegate).some((v) => typeof v === "string" && v.trim()));
 }
 

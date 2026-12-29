@@ -302,6 +302,8 @@ internal fun AssistantTrays(host: AssistantTaskHost, state: AssistantTrayState,
     modifier: Modifier = Modifier,
     backgroundRecords: Boolean = false, onBackground: (() -> Unit)? = null,
     onPlan: (TaskPlan) -> Unit = {},
+    /** The other Persona conversations whose cards, once passed up to the owner, are listed with this one's own. */
+    passedUpFrom: Set<String> = emptySet(),
     /** The main conversation folds background rounds (#4314): Needs you groups its rows by supervising conversation. */
     groupByOrigin: Boolean = false,
     /** To Decide shares the footer bar but keeps its card count separate from the tray's rows. */
@@ -515,10 +517,10 @@ internal fun AssistantTrays(host: AssistantTaskHost, state: AssistantTrayState,
     )
     // "Later" is only a local, card-scoped choice; it never hides a newer draft for the same source item.
     // The rows, their order and their count come from the shared projection the home-screen widget reads too (#23995).
-    val needs = remember(entries, requests, inbox, host.conversation, groupByOrigin, main) {
+    val needs = remember(entries, requests, inbox, host.conversation, groupByOrigin, main, passedUpFrom) {
         trayNeedsYou(
             host.conversation, entries, requests, inbox, groupByOrigin,
-            includeSessionlessOwnerCards = main == host.conversation,
+            includeSessionlessOwnerCards = main == host.conversation, passedUpFrom = passedUpFrom,
         )
     }
     val own = needs.own

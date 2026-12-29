@@ -5,5 +5,6 @@
   "from_server": "来自 MCP 服务器 {server}",
   "from_server_source": "来自 MCP 服务器 {server}（配置来源：{source}）",
   "from_worker": "来自子 Agent · {agent}",
-  "from_side": "来自分支会话 · {agent}"
+  "from_side": "来自分支会话 · {agent}",
+  "from_conversation": "来自 {agent}"
 }

@@ -3491,3 +3491,35 @@ items:
         - web/src/views/settings-v2/AssistantPage.tsx
         - web/src/views/settings-v2/AssistantMigrationWizard.tsx
         - spec/cross-client-tracking.yaml
+  - id: passed-up-conversation-cards
+    title: Show cards passed up from another conversation in the main chat
+    priority: P1
+    kind: sync-fix
+    client_changes:
+      - List a card passed up to the owner (no longer `delegating`, with `delegate` words) from another Persona conversation in the main chat's Needs you, count it once and answer it in place.
+      - Keep a card its reviewer still holds, and a question asked of the owner in that conversation, out of the main chat.
+    impact: A direction's question no longer waits unseen after the main chat was told that the user is asked.
+    rollout: The rule reads existing wire fields, so no hub change is needed and older clients keep today's behavior.
+    clients:
+      server:
+        status: shipped
+        note: The hand-over fields and the `persona_cards` count already cover these cards.
+      web:
+        status: shipped
+        note: Main chat docks, lists, counts and answers the card under the asking conversation's name.
+      ios:
+        status: gap
+        note: The main conversation's tray reads only its own session's cards.
+      android:
+        status: shipped
+        note: The main chat tray, its card pager and the home-screen widget share the rule.
+      harmony:
+        status: gap
+        note: The tray skips every Assistant session but the open conversation.
+    exit_bar: Every client replays spec/fixtures/passed-up-cards and lists the card in the main chat exactly once.
+    evidence:
+      issues: [49160]
+      paths:
+        - spec/fixtures/passed-up-cards/cases.json
+        - web/src/lib/main-chat-cards.ts
+        - android/core/domain/src/main/kotlin/persona/core/domain/tasks/TrayNeedsYou.kt

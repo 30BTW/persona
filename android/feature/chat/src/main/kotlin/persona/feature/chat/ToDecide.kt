@@ -22,6 +22,7 @@ import persona.core.contracts.SessionKey
 import persona.core.contracts.api.ChatRepository
 import persona.core.contracts.api.ChatSnapshot
 import persona.core.contracts.parseTime
+import persona.core.domain.tasks.isPassedUpFrom
 import persona.core.navigation.DecisionSource
 import persona.core.navigation.MessageJumps
 import java.time.Instant
@@ -32,12 +33,18 @@ internal data class ToDecideCard(val request: Interaction, val task: Boolean, va
 
 private val TaskDecisionKinds = setOf("question", "plan", "permission", "screen", "elicitation")
 
-/** Preserve the conversation's own order and use stable oldest-first order for its tasks. */
+/**
+ * Preserve the conversation's own order and use stable oldest-first order for its tasks. The cards passed up to the owner
+ * from the conversations of [passedUpFrom] ([isPassedUpFrom]) come with the tasks': another session asks them too. One
+ * with a display copy among [own] is shown once, as the original, which is the card the tray lists.
+ */
 internal fun toDecideCards(
-    own: List<Interaction>, requests: List<Interaction>, taskKeys: Set<SessionKey>, taskTitle: (Interaction) -> String?,
-): List<ToDecideCard> = (
-    own.filterNot { it.isSupervisorHeld }.map { ToDecideCard(it, task = false) } + requests.asSequence()
-        .filter { !it.isSupervisorHeld && it.sessionKey in taskKeys && it.kind in TaskDecisionKinds }
+    own: List<Interaction>, requests: List<Interaction>, taskKeys: Set<SessionKey>, passedUpFrom: Set<String> = emptySet(),
+    taskTitle: (Interaction) -> String?,
+): List<ToDecideCard> {
+    val passedUp = requests.filter { it.isPassedUpFrom(passedUpFrom) }.mapTo(HashSet()) { it.id }
+    return (own.filterNot { it.isSupervisorHeld || it.mirrorOf in passedUp }.map { ToDecideCard(it, task = false) } + requests.asSequence()
+        .filter { !it.isSupervisorHeld && (it.sessionKey in taskKeys && it.kind in TaskDecisionKinds || it.id in passedUp) }
         // Coarse or unparsed timestamps tie often; stable session then id keys keep oldest-first deterministic.
         .sortedWith(
             compareBy<Interaction> { parseTime(it.createdAt) ?: Instant.MIN }
@@ -47,7 +54,8 @@ internal fun toDecideCards(
         )
         .map { ToDecideCard(it, task = true, title = taskTitle(it)) }
         .toList()
-    ).distinctBy(ToDecideCard::id)
+        ).distinctBy(ToDecideCard::id)
+}
 
 @Stable
 internal class ToDecideState(

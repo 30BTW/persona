@@ -8,6 +8,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import persona.core.contracts.Delegate
 import persona.core.contracts.DialogOption
 import persona.core.contracts.Elicitation
 import persona.core.contracts.Interaction
@@ -34,6 +35,21 @@ class ToDecideTest {
         assertEquals(listOf("own", "other", "old", "plan", "tool"), cards.map { it.id })
         assertFalse(cards.first().task)
         assertEquals("Example task", cards.last().title)
+    }
+
+    @Test fun aCardPassedUpFromAnotherConversationIsAnsweredHereOnce() {
+        val up = Delegate(reason = "Only the owner knows.")
+        val budget = card("budget", "lead", "question", 2).copy(delegate = up)
+        val write = card("write", "lead", "permission", 4).copy(delegate = up)
+        val copy = card("write-copy", "main", "permission", 4).copy(delegate = up, mirrorOf = "write")
+        val held = card("held", "lead", "permission", 1).copy(delegating = true)
+        val direct = card("direct", "lead", "question", 1)
+        val requests = listOf(write, copy, budget, held, direct)
+        val cards = toDecideCards(listOf(copy), requests, emptySet(), passedUpFrom = setOf("lead")) { "Garden" }
+        assertEquals(listOf("budget", "write"), cards.map { it.id })
+        // Another session asks it, so its own chat says whether it can be answered and where it came from.
+        assertTrue(cards.all { it.task && it.title == "Garden" })
+        assertEquals(listOf("write-copy"), toDecideCards(listOf(copy), requests, emptySet()) { "Garden" }.map { it.id })
     }
 
     @Test fun arrivalsKeepTheShownCardAndAnswersAdvanceInPlace() {

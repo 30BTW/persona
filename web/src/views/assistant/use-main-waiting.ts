@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { assistantEntries, decisionLaterKey, hasOwnWait, taskAwaitsDecision, type AssistantEntries } from "../../lib/assistant-entries";
 import { isBackgroundSupervisorInteraction } from "../../lib/background-supervisor";
-import { sessionKey as pairKey } from "../../lib/child-sessions";
+import { requestHome, sessionKey as pairKey } from "../../lib/child-sessions";
 import { isSuppressedOwnerRequest, suppressedStepRollups, treeDeliveryChecks, treeTaskAgentRequest } from "../../lib/conversation-subtask-status";
 import { directUserInteraction, directUserWaiting, directWaitingCount, projectDirectWaiting, waitingAsks } from "../../lib/direct-waiting";
 import { directionCounts, type LeaderCounts } from "../../lib/direction-names";
 import { leaderDirections, taskAgents, type Direction, type DirectionAgent, type DirectionTask, type DirectionTree } from "../../lib/direction-tree";
 import { loadFeed, retainFeedConversation, useFeed, type FeedItem } from "../../lib/feed";
+import { passedUpCards } from "../../lib/main-chat-cards";
 import { sameManager, useShownManager } from "../../lib/manager-choice";
 import { assistantSessionRows, taskSessionLookup, useStore } from "../../lib/store";
 import { useStoreRows } from "../../lib/store-rows";
@@ -74,7 +75,8 @@ export function useMainWaiting(main?: Session) {
       ((ix.folded_under_machine_id || ix.machine_id) === main.machine_id && ix.folded_under === main.session_id) ||
       isBackgroundSupervisorInteraction(assistantInfo, ix, manager));
   }, [main, interactions, assistantInfo, manager]);
-  const ownAsks = useMemo(() => ownInteractions.filter(directUserInteraction), [ownInteractions]);
+  const directAsks = useMemo(() => ownInteractions.filter(directUserInteraction), [ownInteractions]);
+  const ownAsks = useMemo(() => main ? [...directAsks, ...passedUpCards(assistantInfo, interactions, manager)] : EMPTY_ASKS, [main, directAsks, assistantInfo, interactions, manager]);
   const projectedCount = directWaitingCount(waiting, ownAsks);
   // Older hubs and the first snapshot may expose only a scalar. Once cards are
   // available, never let that scalar override the direct-user projection.
@@ -330,7 +332,9 @@ export function mainScopeCounts(node: Direction | undefined, { waiting, ownAsks,
     // One tree rollup can overlap several visible steps, but contributes just one to the count.
     if (stepRollupSuppressed?.(parent, (step) => steps.has(step.id) || requestHidden(step), parentRow)) sharedRollups++;
   }
-  const unmatchedDirectAsks = directAsks.filter((ask) => !agentIds.has(pairKey(ask.machine_id, ask.session_id))).length;
+  // A card passed up from a conversation the sidebar lists is that row's count here; the in-chat tray still lists it.
+  const onOwnRow = (ask: Interaction) => requestHome(ask) !== node?.id && homeIds.has(requestHome(ask));
+  const unmatchedDirectAsks = directAsks.filter((ask) => !agentIds.has(pairKey(ask.machine_id, ask.session_id)) && !onOwnRow(ask)).length;
   const remaining = outsideTree.length + unmatchedDirectAsks;
   // A top-level unlisted task or Agent request the tray already explains may also sit in the tree's anonymous
   // remainder; subtract it there so the same request is not counted on both surfaces. Carried child steps stay with

@@ -57,6 +57,16 @@ it("counts a child request and its main chat mirror once, including in a visible
   expect(mainDirectionCounts(secretary, { waiting, ownAsks, count: 1 }).needs_you).toBe(2);
 });
 
+it("counts a card passed up from another conversation on Main only while the sidebar does not list that conversation", () => {
+  const passedUp: Interaction = { id: "budget", machine_id: "hub", session_id: "garden", kind: "question", delegate: { reason: "Only you know." } };
+  const child: Interaction = { ...passedUp, id: "child", session_id: "helper", folded_under: "garden" };
+  const node: Direction = { id: "main", name: "", secretary: true, running: false, counts: { working: 0, needs_you: 0, stuck: 0, review: 0 }, tasks: [] };
+  const garden: Direction = { ...node, id: "garden", name: "Garden", secretary: undefined };
+  const input = { waiting: [], ownAsks: [passedUp, child, { ...approval, machine_id: "hub", session_id: "main" }], count: 3 };
+  expect(mainScopeCounts(node, input, [garden])).toMatchObject({ tray: 1, badge: 0, total: 1 });
+  expect(mainScopeCounts(node, input)).toMatchObject({ tray: 3, badge: 0, total: 3 });
+});
+
 it("uses the older main session's scalar when individual waiting cards are unavailable", () => {
   const waiting = { waiting: [], ownAsks: [], count: 3 };
   expect(mainDirectionCounts(undefined, waiting)).toEqual({ needs_you: 3, running: false });
