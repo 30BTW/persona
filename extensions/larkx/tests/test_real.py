@@ -3,7 +3,9 @@ decoders, and credentials restored from the hub's store. It needs what the progr
 data directory of an installed extension or a run of its own:
   LARKX_UPSTREAM=<its larkagentx-… directory> LARKX_DEPS=<its deps-… directory> python3 tests/test_real.py"""
 import asyncio
+import contextlib
 import gzip
+import io
 import json
 import os
 import sys
@@ -295,6 +297,7 @@ class _WsClient:
     def __init__(self, responses=None, thread_chats=None, order=None):
         self.acks = []
         self.calls = []
+        self.thread_queries = []
         self.responses = dict(responses or {})
         self.thread_chats = dict(thread_chats or {})
         self.order = order if order is not None else []
@@ -311,6 +314,7 @@ class _WsClient:
         return result
 
     def is_thread_chat(self, chat):
+        self.thread_queries.append(str(chat))
         return bool(self.thread_chats.get(chat, False))
 
 
@@ -1779,6 +1783,91 @@ class RealTest(unittest.TestCase):
         client = _WsClient()
         self.assertEqual(self.ws_handle(backend, json_frame.SerializeToString(), client), [])
         self.assertEqual(client.acks, [])
+
+        for payload_type, payload_encoding in (("json", "utf8"), ("json", ""), (" JSON ", "br"), ("json", None)):
+            with self.subTest(payload_type=payload_type, payload_encoding=payload_encoding):
+                typed = self.P.Frame()
+                typed.payloadType = payload_type
+                if payload_encoding is not None:
+                    typed.payloadEncoding = payload_encoding
+                typed.payload = b'{"type": "pong", "sid": "no-ack"}'
+                client = _WsClient()
+                stderr = io.StringIO()
+                with contextlib.redirect_stderr(stderr):
+                    handled = self.ws_handle(backend, typed.SerializeToString(), client)
+                self.assertEqual(handled, [])
+                self.assertEqual(client.acks, [])
+                self.assertEqual(stderr.getvalue(), "")
+                good = self.ws_frame(packet, "gzip")
+                self.assertEqual([m["id"] for m in self.ws_handle(backend, good, client)], ["m-enc"])
+                self.assertEqual(stderr.getvalue(), "")
+
+    def test_ws_topic_group_zero_root_id_wire_format(self):
+        backend = self.ws_backend()
+        live_push = self.P.PushMessagesRequest()
+        root = live_push.messages["k1"]
+        root.id, root.fromId, root.chatId = "m_root", "7002", "6002"
+        root.type, root.chatType, root.position = 4, 2, 1
+        root.createTime, root.content = 1793000000, self.text("topic root")
+        root.rootId = "0"
+        client = _WsClient(thread_chats={"6002": True})
+        delivered = self.ws_handle(backend, self.ws_frame(self.ws_packet(6, live_push.SerializeToString())), client)
+        self.assertEqual(client.thread_queries, ["6002"])
+        self.assertEqual(len(delivered), 1)
+        self.assertTrue(delivered[0]["in_topic"])
+        self.assertEqual((delivered[0]["root"], delivered[0]["topic_id"]), ("m_root", "m_root"))
+
+        plain_push = self.P.PushMessagesRequest()
+        plain = plain_push.messages["k2"]
+        plain.id, plain.fromId, plain.chatId = "m_plain", "7002", "6002"
+        plain.type, plain.chatType, plain.position = 4, 2, 1
+        plain.createTime, plain.content = 1793000000, self.text("plain group")
+        plain.rootId = "0"
+        plain_client = _WsClient(thread_chats={"6002": False})
+        plain_delivered = self.ws_handle(
+            backend, self.ws_frame(self.ws_packet(6, plain_push.SerializeToString())), plain_client)
+        self.assertEqual(plain_client.thread_queries, ["6002"])
+        self.assertFalse(plain_delivered[0]["in_topic"])
+        self.assertEqual(plain_delivered[0]["root"], "")
+
+        real_root_push = self.P.PushMessagesRequest()
+        reply = real_root_push.messages["k3"]
+        reply.id, reply.fromId, reply.chatId = "m_reply", "7002", "6002"
+        reply.type, reply.chatType, reply.position = 4, 2, -1
+        reply.createTime, reply.content = 1793000000, self.text("reply")
+        reply.rootId, reply.threadId = "r_real", "0"
+        root_client = _WsClient(thread_chats={"6002": True})
+        root_delivered = self.ws_handle(
+            backend, self.ws_frame(self.ws_packet(6, real_root_push.SerializeToString())), root_client)
+        self.assertEqual(root_client.thread_queries, [])
+        self.assertEqual((root_delivered[0]["root"], root_delivered[0]["topic_id"]), ("r_real", "r_real"))
+
+    def test_ws_cmd134_batch_copy_zero_root_id_wire_format(self):
+        from protobuf_to_dict import protobuf_to_dict
+        backend = self.ws_backend()
+        batch = self.full_lark.messages.PushBatchCopyMessages()
+        batch.messageIds.extend([101, 102])
+        last = batch.lastMessage
+        last.id, last.fromId, last.chatId = "102", "7002", "6002"
+        last.type, last.chatType, last.position = 4, 2, 30
+        last.createTime, last.content = 1793000010, self.text("last root")
+        last.rootId = "0"
+        response = self.full_lark.messages.PullMessagesByIdsResponse()
+        first = response.messages["101"]
+        first.id, first.fromId, first.chatId = "101", "7002", "6002"
+        first.type, first.chatType, first.position, first.createTime = 4, 2, 10, 1793000001
+        first.content = self.text("pulled root")
+        first.rootId = "0"
+        client = _WsClient(
+            {"messages.PullMessagesByIdsRequest": protobuf_to_dict(response)},
+            thread_chats={"6002": True},
+        )
+        delivered = self.ws_handle(backend, self.ws_frame(self.ws_packet(134, batch.SerializeToString())), client)
+        self.assertEqual(client.thread_queries, ["6002", "6002"])
+        self.assertEqual([m["id"] for m in delivered], ["101", "102"])
+        for message in delivered:
+            self.assertTrue(message["in_topic"])
+            self.assertEqual((message["root"], message["topic_id"]), (message["id"], message["id"]))
 
     def test_ws_cmd6000_pull_packets_by_sids_wire_format(self):
         from protobuf_to_dict import protobuf_to_dict

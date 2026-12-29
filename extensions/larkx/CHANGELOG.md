@@ -1,5 +1,11 @@
 # larkx changelog
 
+## 0.13.3 - 2026-12-29
+
+- Treat the `"0"` root sentinel as no root when routing live topic-group messages, so topic-group roots still query `is_thread_chat` and keep their topic scope; clean `rootId`, `parentId` and `threadId` sentinels in decoded messages.
+- Recognize JSON control frames by `Frame.payloadType` (`"json"`) as well as `payloadEncoding`, skipping them without an ACK or a bad-frame warning.
+- Propagate heartbeat failures and `AuthExpired` from the WebSocket heartbeat task, cancel both receive and heartbeat tasks on every exit path, and add a deterministic seeded state-machine model test for the long-connection lifecycle.
+
 ## 0.13.2 - 2026-12-28
 
 - Declare `image` and `file` in `local_file_args` so a sandboxed hub relays one approved host file into the extension data directory; the card still shows the original host path. Requires the hub build that supports `local_file_args`.

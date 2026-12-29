@@ -798,12 +798,14 @@ def _inflate_bounded(data, wbits, most=WS_FRAME_MOST):
     return out + rest
 
 
-def _decode_frame_payload(payload, encoding, *, most=None):
+def _decode_frame_payload(payload, encoding, *, payload_type="", most=None):
     """The Frame.payload bytes to parse, or None when the frame is JSON and must be skipped. Never returns the input
     for an unknown encoding: raising lets the caller count one bad frame without printing its bytes."""
     if most is None:
         most = WS_FRAME_MOST
     payload = bytes(payload or b"")
+    if str(payload_type or "").strip().lower() == "json":
+        return None
     enc = str(encoding or "").strip().lower()
     if enc == "json":
         return None
@@ -1111,19 +1113,37 @@ class RealBackend:
         url = client.build_ws_url()
         async with websockets.connect(url) as ws:
             heartbeat = asyncio.create_task(client.heartbeat_loop(ws))
+            receive = asyncio.create_task(self._receive_frames(ws, client, received, P, L, stop))
             try:
-                async for raw in ws:
-                    if stop.is_set():
-                        break
-                    await self._handle_ws_raw(raw, ws, client, received, P, L)
+                done, _ = await asyncio.wait({receive, heartbeat}, return_when=asyncio.FIRST_COMPLETED)
+                error = None
+                for task in (receive, heartbeat):
+                    if task in done and not task.cancelled():
+                        found = task.exception()
+                        if found is not None and (error is None or self._auth_expired(found)):
+                            error = found
+                if error is not None:
+                    raise error
+                # A heartbeat that ends on its own (normally or by error) must not leave a silent connection open.
+                if heartbeat in done:
+                    raise ConnectionError("ws heartbeat stopped")
             finally:
-                heartbeat.cancel()
-                try:
-                    await heartbeat
-                except asyncio.CancelledError:
-                    pass
-                except Exception:
-                    pass
+                for task in (receive, heartbeat):
+                    if not task.done():
+                        task.cancel()
+                for task in (receive, heartbeat):
+                    try:
+                        await task
+                    except asyncio.CancelledError:
+                        pass
+                    except Exception:
+                        pass
+
+    async def _receive_frames(self, ws, client, received, P, L, stop):
+        async for raw in ws:
+            if stop.is_set():
+                return
+            await self._handle_ws_raw(raw, ws, client, received, P, L)
 
     def _auth_expired(self, error):
         cls = getattr(self._lark, "AuthExpired", None)
@@ -1155,6 +1175,7 @@ class RealBackend:
             frame = P.Frame()
             frame.ParseFromString(raw)
             encoding = getattr(frame, "payloadEncoding", "") or ""
+            payload_type = getattr(frame, "payloadType", "") or ""
             payload = getattr(frame, "payload", b"") or b""
         except Exception as error:
             if self._auth_expired(error):
@@ -1162,7 +1183,7 @@ class RealBackend:
             self._warn_ws("frame", error)
             return
         try:
-            decoded = _decode_frame_payload(payload, encoding)
+            decoded = _decode_frame_payload(payload, encoding, payload_type=payload_type)
         except Exception as error:
             if self._auth_expired(error):
                 raise
@@ -1325,7 +1346,7 @@ class RealBackend:
                 return False
             chat_type = int(chat_type) if isinstance(chat_type, (int, float)) or str(chat_type).isdigit() else 0
             msg_type = int(msg_type) if isinstance(msg_type, (int, float)) or str(msg_type).isdigit() else 0
-            if chat_type != 2 or msg_type == 6 or v.get("rootId"):
+            if chat_type != 2 or msg_type == 6 or _clean_id(v.get("rootId")):
                 return False
             chat = str(v.get("chatId") or v.get("channelId") or "")
             if not chat or not hasattr(client, "is_thread_chat"):
@@ -1626,8 +1647,9 @@ class RealBackend:
         message_type = decoders.enum_to_int(v.get("type", 0))
         chat_type = decoders.enum_to_int(v.get("chatType", 0))
         summary, data = decoders.decode_message_content(message_type, v.get("content", b""))
-        root_id = v.get("rootId") or ""
-        scope, anchor = decoders.resolve_scope(v.get("id"), message_type, chat_type, root_id, v.get("threadId") or "",
+        root_id = _clean_id(v.get("rootId"))
+        thread_id = _clean_id(v.get("threadId"))
+        scope, anchor = decoders.resolve_scope(v.get("id"), message_type, chat_type, root_id, thread_id,
                                                thread_chat)
         me = str((self._auth and self._auth.user_id) or "")
         at_ids = set()
@@ -1649,7 +1671,7 @@ class RealBackend:
             "chat_type": chat_type, "scope": scope, "anchor": anchor,
             "at_me": at_me_flag, "at_all": at_all, "is_removed": bool(v.get("isRemoved")),
             "is_deleted": bool(v.get("isDeleted") or v.get("isNoTraceRemoved")),
-            "root_id": root_id, "parent_id": v.get("parentId") or "",
+            "root_id": root_id, "parent_id": _clean_id(v.get("parentId")),
             "position": v.get("position") or pos_fallback,
             "create_time": created, "content": summary, "content_data": data,
         }, self._extract_key)
