@@ -432,7 +432,6 @@ test('Wave 77 evidence-path audit covers all 79 spec/cross-client-tracking.yaml 
   // the cross-client matrix and must not be disguised with implementation paths.
   assert.deepEqual(knownGaps.sort(), [
     'decision-reply-images',
-    'inbox-twin-computer-and-retry',
     'machine-op-guard-switch',
     'orca-bot-rows',
     'rewind-any-point',

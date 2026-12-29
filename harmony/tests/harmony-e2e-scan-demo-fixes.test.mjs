@@ -195,7 +195,8 @@ test('Demo exit, tlsPort/viaPins persistence, scanner lifecycle, and refresh saf
   assert.match(storeSrc, /const minIntervalMs = this\.backgroundBurstCount >= 6 \? 5000 : this\.backgroundBurstCount >= 3 \? 2500 : 800;/);
   assert.ok(storeSrc.includes('shouldRefreshTodo'));
   assert.ok(storeSrc.includes('allowSnapshotWrite'));
-  assert.ok(storeSrc.includes('if (shouldFetchRoster) this.rosterRefreshDirty = false;'));
+  assert.ok(storeSrc.includes('const dirtyEpochAtStart = this.rosterRefreshDirtyEpoch;'));
+  assert.match(storeSrc, /if \(shouldFetchRoster\) \{\s*if \(this\.rosterRefreshDirtyEpoch === dirtyEpochAtStart\) \{\s*this\.rosterRefreshDirty = false;\s*\}/);
   assert.ok(storeSrc.includes('lastArchiveIndexAt'));
 
   const feedSrc = readFileSync(new URL('../entry/src/main/ets/models/AssistantFeed.ets', import.meta.url), 'utf8');

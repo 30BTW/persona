@@ -51,8 +51,9 @@ function fixture(data = new Map()) {
   const owner = Object.assign(new Owner(), {
     profile, local, features: ['client_ops'], connected: true, selected: { id: 'elsewhere' }, views: new Map(), sessions: [], machines: [], conversations: [],
     scope, generation: 1, selectionGeneration: 0, chatVisibilityRevision: 0, echoedMessages: new Set(),
-    cancelDraftTimer() {}, async persistDraft() {}, closeTranscript() {}, releaseTerminal() {}, clearPendingDecisions() {},
+    cancelDraftTimer() {}, async persistDraft() {}, closeTranscript() {}, releaseTerminal() {}, clearPendingDecisions() {}, clearLocalMessages() {},
     feedbackChanged() {}, async restoreOutbox() {}, async loadOfflineQueueForCurrentChat() {}, messaging: { flushDeferredWithdrawnRestore() {} },
+    sessionStore: { selectionFence: () => () => true }, connection: { beforeOpeningChat: (_target, writing) => writing },
     async restoreCachedTranscript() {}, applyPendingShareDraft() {}, isChat: () => true, connectionGeneration: () => 1, pairingRevision: () => 0, owns: (g, s) => g === 1 && s === scope(),
     target(selected = this.selected) { return selected.id === row.id ? target : 'elsewhere'; }, imageLimits: () => ({ requestBytes: 4000000 }), draftTimer: -1,
     draft: '', sourceContext: '', draftRevision: '', repo() { return this.repository; }

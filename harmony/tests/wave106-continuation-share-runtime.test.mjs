@@ -387,8 +387,10 @@ test('failed target preparation and failed persistence both permit retry; only a
   };
   const model = Object.assign(new Client(), {
     profile: { id: 'hub-a', manager: 'mgr-1' }, mainId: 'main', selected: { id: 'main', kind: 'conversation' },
-    messaging: { flushDeferredWithdrawnRestore() {} }, draftRevision: 'original', pairingRevision: () => 0,
+    messaging: { flushDeferredWithdrawnRestore() {} }, draftRevision: 'original', draftLoading: false, selectionGeneration: 0, pairingRevision: () => 0,
     pendingShareHandoffRevision: 0, draft: 'Earlier', section: 0, scope: () => JSON.stringify(['hub-a', 'mgr-1']), connectionGeneration: () => 1,
+    isForegroundChat: () => true,
+    composerPlacementTarget: () => JSON.stringify([model.scope(), model.connectionGeneration(), model.selectionGeneration, model.target()]),
     prepareShareHandoffTarget: async () => { throw new Error('temporarily offline'); },
     local: localStore, target: () => 'main'
   });

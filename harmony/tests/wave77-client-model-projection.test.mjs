@@ -29,8 +29,11 @@ registerHooks({
       const target = specifier.endsWith('.ts') ? specifier : specifier + '.ts';
       return { url: new URL(target, context.parentURL).href, shortCircuit: true };
     }
+    if (context.parentURL?.endsWith('/ClientConnectionObserver.ets') && specifier === './ClientBootstrap') {
+      return { url: new URL('./ClientBootstrap.ets', context.parentURL).href, shortCircuit: true };
+    }
     if (context.parentURL?.endsWith('/ClientModel.ets')) {
-      if (['./Wire', './ClientBootstrap', './AssistantView', './DemoRepository', './NavigationContext',
+      if (['./Wire', './ClientBootstrap', './ClientConnectionObserver', './AssistantView', './DemoRepository', './NavigationContext',
         './ChatDraftStore', './HubRepository', './MutationStore', './TaskRouteCompat', './Compatibility', './InteractionDecision',
         '../core/RequestSource', '../core/ClientLocale', '../core/Domain', '../core/AgentEvents',
         '../core/ConversationPlan', '../core/ScopePolicy', '../core/StorageOwnership', '../core/MessageContent',

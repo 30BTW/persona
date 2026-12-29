@@ -34,7 +34,7 @@ registerHooks({
     if (specifier === '@kit.MediaLibraryKit') return { url: 'persona-test:media', shortCircuit: true };
     if (specifier.endsWith('/platform/LocalStore')) return { url: 'persona-test:local', shortCircuit: true };
     if (context.parentURL?.endsWith('.ets') && specifier.startsWith('.') && !specifier.endsWith('.ts'))
-      return { url: new URL(specifier + '.ets', context.parentURL).href, shortCircuit: true };
+      return resolveArkTSImport(specifier, context.parentURL);
     return next(specifier, context);
   },
   load(url, context, next) {

@@ -162,6 +162,7 @@ test('renderBytes() releases PixelMap if GIF Base64 encode throws and load() nev
   failEncode = false;
   const p = viewer.load();
   assert.equal(viewer.loading, true);
+  await tick();
   viewer.active = false;
   loads[1].deferred.resolve({ data: new Uint8Array([137, 80, 78, 71]).buffer, mime: 'image/png' });
   await p;
@@ -172,6 +173,7 @@ test('renderBytes() releases PixelMap if GIF Base64 encode throws and load() nev
   viewer.active = true;
   void viewer.load();
   assert.equal(viewer.loading, true);
+  await tick();
   viewer.aboutToDisappear();
   assert.equal(viewer.loading, false, 'aboutToDisappear must clear loading=false');
   loads[2].deferred.reject(new Error('aborted'));

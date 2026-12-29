@@ -68,8 +68,10 @@ test('Index is below 4,000 lines and delegates each V2 surface once with a singl
 });
 
 test('Wave 97 action bindings, placement sources and all 118 hook expressions retain their owners', () => {
-  // Sorted multisets anchored against origin/main (updated after #46775 projection scoping and PR-K1
-  // pairing unification + locked worktree IDs + accessible shell.split.detail_empty). No history required in a shallow checkout.
+  // Sorted multisets anchored against origin/main (updated after #46775 projection scoping, PR-K1
+  // pairing unification + locked worktree IDs + accessible shell.split.detail_empty, #48434 gap
+  // placement catalog registration, and #48534 / bbc44b490a complementary page-guard consolidation).
+  // No history required in a shallow checkout.
   const snapshot = JSON.parse(execFileSync('python3', ['-IB', '-c', `
 import hashlib, json, sys
 sys.path.insert(0, '.')
@@ -90,7 +92,7 @@ def stamp(entries):
 print(json.dumps([stamp(actions.elements()), stamp(placements), stamp(hooks)]))
 `], { cwd: new URL('../scripts/', import.meta.url), encoding: 'utf8' }));
   assert.deepEqual(snapshot, [
-    [151, '40149fddc65162acfdef5ec15ad61aebf7e52dc67eb8d0026f00754c73af8976'],
+    [151, '6e37210936899b2f9445917e6f8ea053df9652ad66d4a478c6f5851d86ef2bad'],
     [19, '79d26e126b314bb4513f3bc86342a4bfac82fc2cc31d66947fef3c7b454ba2b0'],
     [118, 'a93c2089ab5b55da9305d1c8950d8223f00ce91928ab53b8e6f101445b176868']
   ]);

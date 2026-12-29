@@ -328,6 +328,7 @@ const moduleMap = new Map([
     }
   `],
   ['w76:wire', `
+    export class Decision {}
     export class ResourceRow { data() { return {}; } }
     export const Wire = {
       text: (o, k) => (o && typeof o[k] === 'string' ? o[k] : ''),

@@ -484,7 +484,17 @@ test('8. Harmony UI wiring, Conversation.ets line budget <7050, Design System & 
   assert.match(footerSrc, /responseRegion\(ButtonStyles\.barTouchRegion\(Tokens\.controlBar\)\)/);
   assert.match(messages, /cardReplyAttachedKey/);
   assert.match(messages, /cardReplyReceiptKey/);
-  assert.match(convSrc, /private jumpToCardLine\([^}]*this\.reading\.atEnd\s*=\s*false;\s*try\s*\{\s*this\.reading\.scroller\.scrollToIndex\(/);
+  assert.match(convSrc, /private jumpToCardLine\([^{]*\{[^{]*this\.reading\.requestLineJump\(idx,\s*lineId,\s*current,\s*\(\):\s*void\s*=>\s*\{\},\s*ScrollAlign\.CENTER,\s*false\);/);
+  const readingSrc = readEts('models/ConversationTranscriptReading.ets');
+  const reqJumpStart = readingSrc.indexOf('  requestLineJump(');
+  const acceptJumpStart = readingSrc.indexOf('  acceptLineJump(', reqJumpStart);
+  const jumpLatestStart = readingSrc.indexOf('  jumpToLatest(', acceptJumpStart);
+  assert.ok(reqJumpStart >= 0 && acceptJumpStart > reqJumpStart && jumpLatestStart > acceptJumpStart);
+  const reqJumpSrc = readingSrc.slice(reqJumpStart, acceptJumpStart);
+  const acceptJumpSrc = readingSrc.slice(acceptJumpStart, jumpLatestStart);
+  assert.match(reqJumpSrc, /try\s*\{\s*this\.scroller\.scrollToIndex\(/);
+  assert.match(reqJumpSrc, /this\.acceptLineJump\(line,\s*landedY\);/);
+  assert.match(acceptJumpSrc, /this\.atEnd\s*=\s*false;/);
   assert.match(messages, /if\s*\(this\.model\.selected\.kind === 'session'\)[\s\S]*?candidates\[i\]\.refusalFallback = meta/);
   // Check each render path separately: duplicate calls in one cannot cover another.
   const transcriptSrc = readEts('components/ConversationTranscriptList.ets');

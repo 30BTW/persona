@@ -157,10 +157,21 @@ function host() {
   const messages=[message('u'),message('answer',{role:'assistant'}),message('work',{role:'work',itemId:'',work:{inspectionSteps:steps}}),
     message('b',{ownerTarget:'another'}),message('c',{text:'hidden-marker'}),message('d')];
   c.model={selected,connected:true,transcriptVersion:1,revisionSessionRow:()=>selected,transcriptItems:()=>{reads++;return data;},
+    transcriptHistory:()=>false,owns:(g,s)=>g===c.model.generation&&s===c.model.scope(),
     messages,target:()=> 'thread',repo:()=>{throw new Error('No transport allowed')}};
+  c.revisions={selectedBranchId:''};
   c.lines=messages.map(m=>({id:'row-'+m.id,message:m}));
-  c.messages={lineIndexCache:{get:(lines,v,mode,id)=>lines.findIndex(l=>l.id===id)},hiddenProcessAnchors:new Map()};
-  c.reading={scroller:{scrollToIndex:(...args)=>scrolls.push(args)},readingPrefix:()=>2};
+  c.messages={lineIndexCache:{get:(lines,v,mode,id)=>lines.findIndex(l=>l.id===id)},hiddenProcessAnchors:new Map(),revisionVisibilityRevision:0};
+  c.reading={atEnd:true,scroller:{scrollToIndex:(...args)=>scrolls.push(args)},readingPrefix:()=>2,readingEpoch:0,readingMotion:0,
+    lastHighlight:undefined,
+    requestLineJump(hint,_id,current,landed,align,highlight){
+      if(!current())return;
+      const smooth=!c.environment.reduceMotion;
+      this.lastHighlight=highlight;
+      this.scroller.scrollToIndex(hint+this.readingPrefix(),smooth,align);
+      landed();
+      this.atEnd=false;
+    }};
   c.mounted=true;c.active=true;c.model.manager='owner';c.model.generation=1;
   c.model.scope=()=>c.model.manager;c.model.connectionGeneration=()=>c.model.generation;
   c.environment={reduceMotion:true};
@@ -176,6 +187,8 @@ test('open is explicit, scoped and single-shot; jumps use the current message in
   c.lines.unshift({id:'inserted'});
   c.jumpToContextSource(v.top[0]);
   assert.deepEqual(scrolls,[[5,false,'center']]);
+  assert.equal(c.reading.atEnd,false);
+  assert.equal(c.reading.lastHighlight,false);
   assert.equal(c.contextOpen,false);assert.equal(c.contextView.top.length,0);
   c.jumpToContextSource(v.top[0]);assert.equal(scrolls.length,1);
 });
