@@ -24,8 +24,8 @@ from .guest_rules import GuestRules
 from .hooks import delivery_id
 from .perspective import PerspectiveConfig, append_perspective_to_prompt, build_perspective_section
 from .real import (
-    TYPING_REACTION, HistoryUnreadableError, RateLimitedError, SendPreparationError, SendRejectedError,
-    UploadError, _post_blocks, owner_reaction_keys, parse_markdown_rich_text,
+    PinPreparationError, TYPING_REACTION, HistoryUnreadableError, RateLimitedError, SendPreparationError,
+    SendRejectedError, UploadError, _post_blocks, owner_reaction_keys, parse_markdown_rich_text,
 )
 from .render import HookConfigChanged
 from .routes import DIRECT_KINDS, Route, load_route_config, route_file_signature, routes_path
@@ -190,6 +190,16 @@ ACTIONS = [
          "text": {"type": "string", "description": "The updated message text (plain text or Markdown)."},
          "mentions": SEND_SCHEMA["properties"]["mentions"]},
          "required": ["chat", "message_id", "text"]}},
+    {"name": "larkx_pin", "description": "Pin a known message in a Feishu chat after phone confirmation. System, recalled and deleted messages cannot be pinned.",
+     "input_schema": {"type": "object", "properties": {
+         "chat": {"type": "string", "description": "The chat id."},
+         "message_id": {"type": "string", "description": "The id of the known message to pin."}},
+         "required": ["chat", "message_id"]}},
+    {"name": "larkx_unpin", "description": "Unpin a pinned message in a Feishu chat after phone confirmation.",
+     "input_schema": {"type": "object", "properties": {
+         "chat": {"type": "string", "description": "The chat id."},
+         "message_id": {"type": "string", "description": "The id of the known message to unpin."}},
+         "required": ["chat", "message_id"]}},
 ]
 TOOLS = [
     {"name": "larkx_status", "description": "Say whether the user's Feishu account is signed in and its messages are being received.",
@@ -203,6 +213,11 @@ TOOLS = [
      "input_schema": {"type": "object", "properties": {
          "chat": {"type": "string"},
          "limit": {"type": "integer", "minimum": 1, "maximum": 50}}, "required": ["chat"]}},
+    {"name": "larkx_pinned", "description": "List a Feishu chat's pinned messages, newest first, with each message's id, sender, time and text.",
+     "input_schema": {"type": "object", "properties": {
+         "chat": {"type": "string", "description": "The chat id."},
+         "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "Maximum number of pins to return (default 20)."}},
+         "required": ["chat"]}},
     {"name": "larkx_history", "description": "Read up to 50 older timeline positions in a known chat, oldest first. Pass the returned before cursor to continue.",
      "input_schema": {"type": "object", "properties": {
          "chat": {"type": "string"}, "before": {"type": "integer", "minimum": 1},
@@ -2669,6 +2684,8 @@ class Connector:
                 return {"text": "这个会话还没有消息。"}
             reactions = self._owner_reactions_for_messages(rows)
             return {"text": "\n".join(_message_line(m, reactions.get(m["id"], ())) for m in rows)}
+        if name == "larkx_pinned":
+            return {"text": self._tool_pinned(args)}
         if name == "larkx_history":
             with self._history_lock:
                 self._need_signed_in()
@@ -3107,6 +3124,45 @@ class Connector:
             "unread_users": unread_users,
         }, ensure_ascii=False)
 
+    def _tool_pinned(self, args):
+        self._need_signed_in()
+        chat = _required(args, "chat")
+        limit = self._bounded_int(args.get("limit"), 20, 1, 100)
+        fn = getattr(self.backend, "pins", None)
+        if not fn:
+            raise RpcError("当前飞书连接不支持查看置顶消息。")
+        try:
+            pins = fn(chat, limit) or []
+        except RateLimitedError as e:
+            raise RpcError("飞书置顶消息接口限流中，请稍后重试。", "rate_limited") from e
+        except Exception as e:
+            self._log("fetching pinned messages failed: %s" % type(e).__name__)
+            raise RpcError("读取置顶消息失败，请稍后重试。") from e
+        ordered = sorted(
+            (pin for pin in pins if isinstance(pin, dict)),
+            key=lambda pin: self._bounded_int(pin.get("create_time"), 0, 0, 10 ** 15),
+            reverse=True,
+        )
+        lines = []
+        for pin in ordered[:limit]:
+            mid = str(pin.get("message_id") or "").strip()
+            if not mid:
+                continue
+            row = self._same_chat_message(chat, mid)
+            sender = str(pin.get("sender") or pin.get("sender_id") or (row["sender"] if row else "") or "").strip()
+            mine = bool(pin.get("mine")) or bool(row and row["mine"]) or bool(
+                sender and self._account_id and sender == self._account_id)
+            name = "我" if mine else (
+                pin.get("sender_name") or (row["sender_name"] if row else "")
+                or self.store.name(sender) or UNKNOWN_SENDER)
+            text = str(pin.get("text") or (row["text"] if row else "") or "[消息]")
+            at = self._bounded_int(pin.get("create_time"), 0, 0, 10 ** 15)
+            if not at and row:
+                at = self._bounded_int(row.get("at"), 0, 0, 10 ** 15)
+            when = local_time(at) if at else ""
+            lines.append("[id=%s] %s（%s）：%s" % (mid, _plain_name(str(name)) or UNKNOWN_SENDER, when, text))
+        return "\n".join(lines) or "这个会话还没有置顶消息。"
+
     # actions: only actions.do writes, and only after the hub's gate
 
     def actions_list(self, _):
@@ -3136,6 +3192,16 @@ class Connector:
         if not row or not row["mine"] or row["type"] == "SYSTEM" or row.get("recalled"):
             raise RpcError("只能编辑本人发出且未撤回的已知消息。", "invalid_params")
         return row, text, mentions
+
+    def _pin_target(self, args):
+        self._need_signed_in()
+        chat, mid = _required(args, "chat"), _required(args, "message_id")
+        row = self._same_chat_message(chat, mid)
+        if not row or row["id"] != mid:
+            raise RpcError("这个会话里没有这条已知消息，无法置顶或取消置顶。", "invalid_params")
+        if row["type"] == "SYSTEM" or row.get("recalled") or row.get("deleted"):
+            raise RpcError("系统消息、已撤回或已删除的消息不能置顶或取消置顶。", "invalid_params")
+        return row
 
     def _preview_common(
         self,
@@ -3263,6 +3329,13 @@ class Connector:
             title = _title(self.store.chat(row["chat"]))
             summary = "以你本人的身份在『%s』%s表情回应 %s\n消息：%s 的「%s」" % (
                 title, "添加" if active else "取消", kind, row["sender_name"], row["text"][:200])
+            return {"action": {"name": name, "visible": title}, "summary": summary}
+        if name in ("larkx_pin", "larkx_unpin"):
+            row = self._pin_target(args)
+            title = _title(self.store.chat(row["chat"]))
+            verb = "置顶" if name == "larkx_pin" else "取消置顶"
+            summary = "以你本人的身份在『%s』%s消息。\n消息：%s（%s）：%s" % (
+                title, verb, row["sender_name"] or UNKNOWN_SENDER, local_time(row["at"]), (row["text"] or "")[:200])
             return {"action": {"name": name, "visible": title}, "summary": summary}
         text, specs = _content(args)
         quoted = ""
@@ -3418,6 +3491,40 @@ class Connector:
                     raise RpcError("Reaction change not confirmed.")
                 self.store.set_owner_reactions(mid, current, time.time())
                 result = "Reaction added" if active else "Reaction removed"
+                self.store.finish_send(key, result)
+                return {"text": result}
+        if name in ("larkx_pin", "larkx_unpin"):
+            with self._session_lock:
+                row = self._pin_target(args)
+                done = self._claim(key)
+                if done:
+                    return {"text": done}
+                adding = name == "larkx_pin"
+                verb = "置顶" if adding else "取消置顶"
+                fn = getattr(self.backend, "pin_add" if adding else "pin_remove", None)
+                if not fn:
+                    self.store.release_send(key)
+                    raise RpcError("当前飞书连接不支持置顶或取消置顶消息。")
+                try:
+                    ok = fn(row["chat"], row["id"])
+                except SendRejectedError as e:
+                    self.store.release_send(key)
+                    raise RpcError("飞书拒绝了这次%s（%s）。" % (verb, e)) from e
+                except SendPreparationError as e:
+                    self.store.release_send(key)
+                    raise RpcError("无法%s这条消息（%s）。" % (verb, e), "invalid_params") from e
+                except RateLimitedError as e:
+                    self.store.release_send(key)
+                    raise RpcError("飞书置顶消息接口限流中，请稍后重试。", "rate_limited") from e
+                except PinPreparationError as e:
+                    self.store.release_send(key)
+                    raise RpcError("无法%s这条消息（读取置顶信息失败，尚未修改）。" % verb) from e
+                except Exception as e:
+                    self._log("pin action failed: %s" % type(e).__name__)
+                    ok = False
+                if ok is False:
+                    raise RpcError("%s结果不确定，请先去飞书确认，不要重复操作。" % verb)
+                result = "已%s（%s）。" % (verb, row["id"])
                 self.store.finish_send(key, result)
                 return {"text": result}
         if name == "larkx_send":

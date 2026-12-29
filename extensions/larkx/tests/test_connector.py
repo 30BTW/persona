@@ -70,6 +70,9 @@ class Backend:
         self.members = {}
         self.chat_members_calls = []
         self.chat_info_calls = []
+        self.pinned = []
+        self.pin_calls = []
+        self.pin_error = None
         self.older = {}
         self.restored = []
         self.restore_error = None
@@ -157,6 +160,24 @@ class Backend:
     def chat_members(self, chat, limit=100):
         self.chat_members_calls.append((chat, limit))
         return list(self.members.get(chat, []))[:limit]
+
+    def pins(self, chat, limit):
+        self.pin_calls.append(("pins", chat, limit))
+        if self.pin_error:
+            raise self.pin_error
+        return list(self.pinned)
+
+    def pin_add(self, chat, message_id):
+        self.pin_calls.append(("pin", chat, message_id))
+        if self.pin_error:
+            raise self.pin_error
+        return True
+
+    def pin_remove(self, chat, message_id):
+        self.pin_calls.append(("unpin", chat, message_id))
+        if self.pin_error:
+            raise self.pin_error
+        return True
 
     def download(self, msg_id, chat, key, most):
         return "image/png", b"png"
@@ -379,6 +400,140 @@ class ConnectorTest(unittest.TestCase):
         self.assertEqual(self.backend.reactions, [("+", "m1", "OK"), ("-", "m1", "OK")])
         with self.assertRaises(RpcError):
             self.c.actions_do(dict(p, request_id="r3"))
+
+    def test_pinned_tool_lists_newest_first_with_local_fallbacks_and_limit(self):
+        tools = {t["name"]: t for t in self.c.tools_list({})["tools"]}
+        schema = tools["larkx_pinned"]["input_schema"]
+        self.assertEqual(schema["required"], ["chat"])
+        self.assertEqual((schema["properties"]["limit"]["minimum"], schema["properties"]["limit"]["maximum"]), (1, 100))
+        with self.assertRaises(RpcError):
+            self.c.tools_call({"name": "larkx_pinned", "args": {"chat": "c1"}})
+        self.sign_in()
+        self.c.on_message(message("m1", "c1", 1, sender="u_a", text="旧消息", at=1700000150))
+        self.backend.pinned = [
+            {"pin_id": "1", "message_id": "m1", "sender": "u_a", "sender_name": "", "text": "", "create_time": 1700000150},
+            {"pin_id": "2", "message_id": "m2", "sender": ME, "sender_name": "我", "text": "最新置顶", "create_time": 1700000100, "mine": True},
+            {"pin_id": "3", "message_id": "m3", "sender": "u_b", "sender_name": "", "text": "没有本地记录", "create_time": 1700000050},
+            {"pin_id": "4", "message_id": "m4", "sender": "u_other", "sender_name": "小红", "text": "其他会话", "create_time": 1700000200},
+        ]
+        text = self.c.tools_call({"name": "larkx_pinned", "args": {"chat": "c1"}})["text"]
+        lines = text.splitlines()
+        self.assertEqual(len(lines), 4)
+        self.assertEqual([line.split("]")[0] for line in lines], ["[id=m4", "[id=m1", "[id=m2", "[id=m3"])
+        self.assertEqual(lines[0], "[id=m4] 小红（%s）：其他会话" % connector_mod.local_time(1700000200))
+        self.assertEqual(lines[1], "[id=m1] 小明（%s）：旧消息" % connector_mod.local_time(1700000150))
+        self.assertEqual(lines[2], "[id=m2] 我（%s）：最新置顶" % connector_mod.local_time(1700000100))
+        self.assertEqual(lines[3], "[id=m3] 飞书用户（%s）：没有本地记录" % connector_mod.local_time(1700000050))
+        self.assertEqual(self.backend.pin_calls[-1], ("pins", "c1", 20))
+
+        limited = self.c.tools_call({"name": "larkx_pinned", "args": {"chat": "c1", "limit": 2}})["text"].splitlines()
+        self.assertEqual([line.split("]")[0] for line in limited], ["[id=m4", "[id=m1"])
+        self.c.tools_call({"name": "larkx_pinned", "args": {"chat": "c1", "limit": 500}})
+        self.assertEqual(self.backend.pin_calls[-1], ("pins", "c1", 100))
+
+        self.backend.pinned = []
+        self.assertEqual(self.c.tools_call({"name": "larkx_pinned", "args": {"chat": "c1"}})["text"], "这个会话还没有置顶消息。")
+        self.backend.pin_error = RuntimeError("upstream failed")
+        with self.assertRaises(RpcError):
+            self.c.tools_call({"name": "larkx_pinned", "args": {"chat": "c1"}})
+
+    def test_pin_and_unpin_actions_validate_describe_and_are_idempotent(self):
+        args = {"chat": "c1", "message_id": "m1"}
+        pin = {"name": "larkx_pin", "args": args, "request_id": "pin1"}
+        with self.assertRaises(RpcError):
+            self.c.actions_do(pin)
+        self.sign_in()
+        self.c.on_message(message("m1", "c1", 1, sender="u_a", text="周五开会吗", kind="group"))
+        self.c.on_message(message("m2", "c2", 1, sender="u_a", text="别的会话"))
+        self.c.on_message(message("m_sys", "c1", 2, msg_type="SYSTEM", text="加入了会话", kind="group"))
+        recalled = message("m_rec", "c1", 3, text="已撤回", kind="group")
+        recalled["recalled"] = True
+        self.c.on_message(recalled)
+        deleted = message("m_del", "c1", 4, text="已删除", kind="group")
+        deleted["deleted"] = True
+        self.c.on_message(deleted)
+        self.c.store.name_chat("c1", "项目群")
+
+        actions = {a["name"]: a for a in self.c.actions_list({})["tools"]}
+        for name in ("larkx_pin", "larkx_unpin"):
+            self.assertEqual(actions[name]["input_schema"]["required"], ["chat", "message_id"])
+
+        card = self.c.actions_describe(pin)
+        self.assertEqual(card["action"], {"name": "larkx_pin", "visible": "项目群"})
+        self.assertIn("项目群", card["summary"])
+        self.assertIn("周五开会吗", card["summary"])
+        self.assertIn("置顶", card["summary"])
+        unpin = {"name": "larkx_unpin", "args": args, "request_id": "unpin1"}
+        unpin_card = self.c.actions_describe(unpin)
+        self.assertEqual(unpin_card["action"], {"name": "larkx_unpin", "visible": "项目群"})
+        self.assertIn("取消置顶", unpin_card["summary"])
+        self.assertEqual(self.backend.pin_calls, [])
+
+        for bad in ({"chat": "c2"}, {"message_id": "missing"}, {"chat": "c2", "message_id": "m1"},
+                    {"message_id": "m_sys"}, {"message_id": "m_rec"}, {"message_id": "m_del"}):
+            with self.subTest(bad=bad):
+                with self.assertRaises(RpcError):
+                    self.c.actions_describe(dict(pin, args=dict(args, **bad)))
+                with self.assertRaises(RpcError):
+                    self.c.actions_do(dict(pin, args=dict(args, **bad)))
+        with self.assertRaises(RpcError):
+            self.c.actions_do(dict(pin, request_id=""))
+        self.assertEqual(self.backend.pin_calls, [])
+
+        res = self.c.actions_do(pin)
+        self.assertEqual(res, {"text": "已置顶（m1）。"})
+        self.assertEqual(self.backend.pin_calls, [("pin", "c1", "m1")])
+        self.assertEqual(self.c.actions_do(pin), res)
+        self.assertEqual(self.backend.pin_calls, [("pin", "c1", "m1")])
+
+        res = self.c.actions_do(unpin)
+        self.assertEqual(res, {"text": "已取消置顶（m1）。"})
+        self.assertEqual(self.backend.pin_calls, [("pin", "c1", "m1"), ("unpin", "c1", "m1")])
+        self.assertEqual(self.c.actions_do(unpin), res)
+        self.assertEqual(len(self.backend.pin_calls), 2)
+
+    def test_pin_releases_claim_on_refusal_and_keeps_it_when_uncertain(self):
+        self.sign_in()
+        self.c.on_message(message("m1", "c1", 1, sender="u_a", text="周五开会吗"))
+        pin = {"name": "larkx_pin", "args": {"chat": "c1", "message_id": "m1"}, "request_id": "pin_retry"}
+        self.backend.pin_error = SendRejectedError(status=400)
+        with self.assertRaises(RpcError):
+            self.c.actions_do(pin)
+        self.backend.pin_error = None
+        self.assertEqual(self.c.actions_do(pin), {"text": "已置顶（m1）。"})
+        self.assertEqual(self.backend.pin_calls, [("pin", "c1", "m1"), ("pin", "c1", "m1")])
+
+        uncertain = dict(pin, request_id="pin_uncertain")
+        self.backend.pin_error = RuntimeError("request outcome unknown")
+        with self.assertRaises(RpcError):
+            self.c.actions_do(uncertain)
+        self.backend.pin_error = None
+        with self.assertRaises(RpcError):
+            self.c.actions_do(uncertain)
+        self.assertEqual(len(self.backend.pin_calls), 3)
+
+    def test_pin_rate_limit_and_lookup_failure_release_the_claim(self):
+        from larkx_persona.real import PinPreparationError, RateLimitedError
+
+        self.sign_in()
+        self.c.on_message(message("m1", "c1", 1, sender="u_a", text="周五开会吗"))
+        pin = {"name": "larkx_pin", "args": {"chat": "c1", "message_id": "m1"}, "request_id": "pin_limited"}
+        self.backend.pin_error = RateLimitedError("rate limited", 2000)
+        with self.assertRaises(RpcError) as raised:
+            self.c.actions_do(pin)
+        self.assertEqual(raised.exception.code, "rate_limited")
+        self.backend.pin_error = None
+        self.assertEqual(self.c.actions_do(pin), {"text": "已置顶（m1）。"})
+
+        unpin = {"name": "larkx_unpin", "args": {"chat": "c1", "message_id": "m1"}, "request_id": "unpin_lookup"}
+        self.backend.pin_error = PinPreparationError("could not read the message's pin")
+        with self.assertRaises(RpcError) as raised:
+            self.c.actions_do(unpin)
+        self.assertNotIn("不确定", raised.exception.message)
+        self.backend.pin_error = None
+        self.assertEqual(self.c.actions_do(unpin), {"text": "已取消置顶（m1）。"})
+        self.assertEqual(self.backend.pin_calls,
+                         [("pin", "c1", "m1"), ("pin", "c1", "m1"), ("unpin", "c1", "m1"), ("unpin", "c1", "m1")])
 
     def test_my_reaction_on_the_last_message_is_reported_as_evidence(self):
         self.sign_in()

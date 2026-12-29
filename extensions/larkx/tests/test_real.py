@@ -10,6 +10,7 @@ import json
 import os
 import sys
 import tempfile
+import types
 import unittest
 import zlib
 from unittest import mock
@@ -20,7 +21,8 @@ sys.path.insert(0, os.path.join(ROOT, "src"))
 UPSTREAM = os.environ.get("LARKX_UPSTREAM", "")
 DEPS = os.environ.get("LARKX_DEPS", "")
 
-from larkx_persona.real import RealBackend, SendPreparationError, SendRejectedError, mute_state, parse_markdown_rich_text
+from larkx_persona.real import (PinPreparationError, RateLimitedError, RealBackend, SendPreparationError,
+                               SendRejectedError, mute_state, parse_markdown_rich_text)
 
 
 class OutboundMarkdownTest(unittest.TestCase):
@@ -303,6 +305,193 @@ class OwnerReactionsTest(unittest.TestCase):
         norm2 = normalize({"msg_id": "9002", "chat_id": "6001", "chat_type": 2, "is_no_trace_removed": True},
                           lambda *_: "")
         self.assertTrue(norm2["deleted"])
+
+
+class _PinClient:
+    """The client surface pin reads and writes use, with scripted responses and names."""
+
+    def __init__(self):
+        self.calls = []
+        self.pins_response = {}
+        self.pins_by_message = {}
+        self.names = {}
+        self.errors = {}
+
+    def api(self, name, params):
+        self.calls.append((name, params))
+        if name in self.errors:
+            raise self.errors[name]
+        if name == "pin.PullChatPinsRequest":
+            return self.pins_response
+        if name == "pin.PullPinsByMessageIDsRequest":
+            return {"pins": self.pins_by_message}
+        if name in ("pin.PutPinRequest", "pin.DeletePinRequest"):
+            return {}
+        raise AssertionError(name)
+
+    def get_user_name(self, user, chat):
+        return self.names.get(user)
+
+
+def _pin_modules():
+    decoders = types.ModuleType("larkx.proto.decoders")
+    decoders.MSG_TYPE_NAMES = {4: "TEXT"}
+    decoders.enum_to_int = lambda value: value if isinstance(value, int) else {"TEXT": 4}.get(value, 0)
+    decoders.decode_message_content = lambda kind, content: (
+        content.decode("utf-8") if isinstance(content, bytes) else str(content or ""), {})
+    proto = types.ModuleType("larkx.proto")
+    proto.decoders = decoders
+    larkx = types.ModuleType("larkx")
+    larkx.proto = proto
+    return {"larkx": larkx, "larkx.proto": proto, "larkx.proto.decoders": decoders}
+
+
+class PinsTest(unittest.TestCase):
+    def backend(self, client, user="7001"):
+        backend = RealBackend(ROOT, "", "test")
+        backend._client = client
+        backend._auth = mock.Mock(user_id=user)
+        return backend
+
+    def test_pins_payload_and_newest_first_decoded_entries(self):
+        client = _PinClient()
+        client.names = {"u1": "Ada", "7001": "Me"}
+        client.pins_response = {
+            "pins": [
+                {"id": 1, "chatId": 22, "messageId": 100, "createTime": 1700000000000},
+                {"id": 2, "chatId": 22, "messageId": 101, "createTime": 1700000300000},
+                {"id": 3, "chatId": 22, "messageId": 102, "createTime": 1700000400000, "deletedTime": 1},
+            ],
+            "pinedMessages": {
+                "100": {"id": 100, "fromId": "u1", "type": 4, "content": b"hello",
+                        "createTime": 1700000000000},
+                "101": {"id": 101, "fromId": "7001", "type": 4, "content": b"mine",
+                        "createTime": 1700000300000},
+                "102": {"id": 102, "fromId": "u1", "type": 4, "content": b"gone"},
+            },
+        }
+        backend = self.backend(client)
+        with mock.patch.dict(sys.modules, _pin_modules()):
+            out = backend.pins("22", 20)
+        self.assertEqual(client.calls, [("pin.PullChatPinsRequest", {
+            "chatId": 22, "count": 20, "isPullUserAllPin": True, "withMessages": True})])
+        self.assertEqual([p["message_id"] for p in out], ["101", "100"])
+        self.assertEqual((out[0]["sender"], out[0]["sender_name"], out[0]["text"],
+                          out[0]["create_time"], out[0]["mine"]),
+                         ("7001", "Me", "mine", 1700000300, True))
+        self.assertEqual((out[1]["pin_id"], out[1]["sender"], out[1]["sender_name"], out[1]["text"],
+                          out[1]["create_time"], out[1]["mine"]),
+                         ("1", "u1", "Ada", "hello", 1700000000, False))
+
+        client.calls.clear()
+        client.pins_response = {}
+        with mock.patch.dict(sys.modules, _pin_modules()):
+            self.assertEqual(backend.pins("22", 500), [])
+        self.assertEqual(client.calls[-1][1]["count"], 100)
+
+    def test_pin_ids_must_be_numeric_int64(self):
+        client = _PinClient()
+        backend = self.backend(client)
+        self.assertTrue(backend.pin_add("22", "100"))
+        self.assertEqual(client.calls, [("pin.PutPinRequest", {"chatId": 22, "messageId": 100})])
+        self.assertTrue(backend.pin_add(22, 100))
+        self.assertEqual(client.calls[-1], ("pin.PutPinRequest", {"chatId": 22, "messageId": 100}))
+        client.calls.clear()
+        for bad_chat in ("", "0", "abc", "9223372036854775808", True, None):
+            with self.subTest(bad_chat=bad_chat):
+                with self.assertRaises(SendPreparationError):
+                    backend.pins(bad_chat, 20)
+                with self.assertRaises(SendPreparationError):
+                    backend.pin_add(bad_chat, "100")
+                with self.assertRaises(SendPreparationError):
+                    backend.pin_remove(bad_chat, "100")
+        for bad_mid in ("", "0", "abc", "0123", "-1", "1.0", "9223372036854775808", True, None):
+            with self.subTest(bad_mid=bad_mid):
+                with self.assertRaises(SendPreparationError):
+                    backend.pin_add("22", bad_mid)
+                with self.assertRaises(SendPreparationError):
+                    backend.pin_remove("22", bad_mid)
+        self.assertEqual(client.calls, [])
+
+    def test_pin_remove_looks_up_pin_id_and_deletes_by_int_ids(self):
+        client = _PinClient()
+        client.pins_by_message = {"100": {"id": "77", "chatId": "22", "deletedTime": 0}}
+        backend = self.backend(client)
+        self.assertTrue(backend.pin_remove("22", "100"))
+        self.assertEqual(client.calls, [
+            ("pin.PullPinsByMessageIDsRequest", {"messageIds": [100]}),
+            ("pin.DeletePinRequest", {"id": 77, "chatId": 22}),
+        ])
+
+        client.calls.clear()
+        client.pins_by_message = {"100": {"id": "77"}}
+        self.assertTrue(backend.pin_remove("22", "100"))
+        self.assertEqual(client.calls, [
+            ("pin.PullPinsByMessageIDsRequest", {"messageIds": [100]}),
+            ("pin.DeletePinRequest", {"id": 77, "chatId": 22}),
+        ])
+
+        for missing in ({}, {"100": {"id": 77, "deletedTime": 1}}):
+            client.calls.clear()
+            client.pins_by_message = missing
+            with self.subTest(missing=missing), self.assertRaises(SendPreparationError):
+                backend.pin_remove("22", "100")
+            self.assertEqual(client.calls, [
+                ("pin.PullPinsByMessageIDsRequest", {"messageIds": [100]}),
+            ])
+
+    def test_pin_writes_map_4xx_to_refusal_and_leave_other_failures_unknown(self):
+        from larkx_persona.real import RateLimitedError
+
+        class Response:
+            def __init__(self, status_code):
+                self.status_code = status_code
+
+        def failure(status):
+            error = RuntimeError("failed")
+            error.response = Response(status)
+            return error
+
+        client = _PinClient()
+        backend = self.backend(client)
+        client.errors["pin.PutPinRequest"] = failure(403)
+        with self.assertRaises(SendRejectedError) as raised:
+            backend.pin_add("22", "100")
+        self.assertEqual(raised.exception.status, 403)
+        client.errors["pin.PutPinRequest"] = failure(429)
+        with self.assertRaises(RateLimitedError):
+            backend.pin_add("22", "100")
+        client.errors["pin.PutPinRequest"] = failure(500)
+        with self.assertRaises(RuntimeError) as raised:
+            backend.pin_add("22", "100")
+        self.assertNotIsInstance(raised.exception, SendRejectedError)
+
+    def test_pin_remove_lookup_failure_is_a_preparation_error_not_a_write(self):
+        class Response:
+            status_code = 429
+
+        client = _PinClient()
+        backend = self.backend(client)
+        client.errors["pin.PullPinsByMessageIDsRequest"] = RuntimeError("network failed")
+        with self.assertRaises(PinPreparationError):
+            backend.pin_remove("22", "100")
+        self.assertEqual(client.calls, [("pin.PullPinsByMessageIDsRequest", {"messageIds": [100]})])
+
+        limited = RuntimeError("too many requests")
+        limited.response = Response()
+        client.calls.clear()
+        client.errors["pin.PullPinsByMessageIDsRequest"] = limited
+        with self.assertRaises(RateLimitedError):
+            backend.pin_remove("22", "100")
+        self.assertEqual(client.calls, [("pin.PullPinsByMessageIDsRequest", {"messageIds": [100]})])
+
+        client.calls.clear()
+        client.errors.clear()
+        client.pins_by_message = {"100": {"id": 77, "chatId": 22}}
+        client.errors["pin.DeletePinRequest"] = RuntimeError("result unknown")
+        with self.assertRaises(RuntimeError) as raised:
+            backend.pin_remove("22", "100")
+        self.assertNotIsInstance(raised.exception, PinPreparationError)
 
 
 class _WsClient:
