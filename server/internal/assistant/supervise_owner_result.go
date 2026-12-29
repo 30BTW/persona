@@ -518,7 +518,7 @@ func (s *Service) ownerResultDurableTargetReady(ctx context.Context, target owne
 	if target.retired {
 		return h.History == target.history && logread.Covers(h.Coverage, 0, *target.frozenEnd)
 	}
-	if s.historyMachineOffline(ctx, target.machine) {
+	if s.durableHistory().MachineOffline(ctx, target.machine) {
 		return false
 	}
 	if target.history != "" && h.History != target.history {

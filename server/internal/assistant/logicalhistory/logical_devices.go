@@ -254,6 +254,13 @@ func (c *Component) ReconnectGrace(machine string) bool {
 	return false
 }
 
+// Connected says whether machine's own node is connected to this process now and has listed its sessions on that
+// connection: neither a reconnect grace nor another computer a conversation moved to counts.
+func (c *Component) Connected(machine string) bool {
+	d := c.PhysicalDevices()
+	return d != nil && machine != "" && fleetinventory.CurrentConnectionFresh(d, machine)
+}
+
 // RootMachine is the id c is registered under when machine names the same computer (conversationhistory.RootMachine).
 func (c *Component) RootMachine(root *db.LogicalConversation, machine, session string) string {
 	return conversationhistory.RootMachine(c.PhysicalDevices(), root, machine, session)

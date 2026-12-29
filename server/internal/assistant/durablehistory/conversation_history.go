@@ -777,8 +777,12 @@ func partialHistoryPage(page Page) Page {
 	return page
 }
 
-// MachineOffline says whether machine is neither online nor reachable; false for a machine the hub does not list.
+// MachineOffline says whether machine is neither online nor reachable; false for a machine the hub does not list. A
+// connected machine needs no question to the hub: every durable read of its conversations asks this.
 func (c *Component) MachineOffline(ctx context.Context, machine string) bool {
+	if c.connected != nil && c.connected(machine) {
+		return false
+	}
 	for _, d := range c.host.DeviceList(ctx) {
 		if d.ID == machine {
 			return !d.Online && !d.Reachable && !d.StatusTimedOut

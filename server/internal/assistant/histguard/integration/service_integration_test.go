@@ -328,9 +328,10 @@ func (s *memHistoryLogicalStore) ConversationHistoryStats(context.Context) (db.C
 
 // stubDevices implements assistant.Devices for in-memory BusHub integration tests.
 type stubDevices struct {
-	mu       sync.Mutex
-	sessions map[string][]proto.Session
-	onCall   func(machine, method string, params json.RawMessage) (json.RawMessage, error)
+	mu        sync.Mutex
+	sessions  map[string][]proto.Session
+	onCall    func(machine, method string, params json.RawMessage) (json.RawMessage, error)
+	computers []devices.Summary // nil: the one connected computer
 }
 
 var _ assistant.Devices = (*stubDevices)(nil)
@@ -370,7 +371,7 @@ func (d *stubDevices) Event(string, json.RawMessage) bool { return false }
 func (d *stubDevices) Handler(next http.Handler) http.Handler {
 	return next
 }
-func (d *stubDevices) Has(id string) bool           { return d.Canonical(id) == "server" }
+func (d *stubDevices) Has(id string) bool           { _, ok := d.Summary(id); return ok }
 func (d *stubDevices) ConnectedNodeIDs() []string   { return []string{"server"} }
 func (d *stubDevices) ConnectedAt(string) time.Time { return time.Time{} }
 func (d *stubDevices) Watched(string, string) bool  { return false }
@@ -402,13 +403,20 @@ func (d *stubDevices) Shown(string) (devices.Shown, bool) {
 	return devices.Shown{}, false
 }
 func (d *stubDevices) List() []devices.Summary {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.computers != nil {
+		return slices.Clone(d.computers)
+	}
 	return []devices.Summary{{ID: "server", Name: "Server", Home: "/home/u", Online: true, Reachable: true}}
 }
 func (d *stubDevices) Summary(id string) (devices.Summary, bool) {
-	if d.Canonical(id) != "server" {
+	list := d.List()
+	i := slices.IndexFunc(list, func(m devices.Summary) bool { return m.ID == d.Canonical(id) })
+	if i < 0 {
 		return devices.Summary{}, false
 	}
-	return devices.Summary{ID: "server", Name: "Server", Home: "/home/u", Online: true, Reachable: true}, true
+	return list[i], true
 }
 func (d *stubDevices) Sessions(id string) ([]proto.Session, bool) {
 	d.mu.Lock()
@@ -465,6 +473,8 @@ type historyTestHarness struct {
 	devs  *stubDevices
 	logMu sync.Mutex
 	logs  []string
+
+	listed atomic.Pointer[[]assistantwire.Device] // the hub's devices.list; nil: the one connected computer
 }
 
 func newHistoryTestHarness(t *testing.T, onCall func(machine, method string, params json.RawMessage) (json.RawMessage, error)) *historyTestHarness {
@@ -502,17 +512,23 @@ func newHistoryTestHarnessOn(t *testing.T, store assistant.Store, onCall func(ma
 				defer ws.CloseNow()
 				conn := bus.NewConn(ctx, ws)
 				peer := rpc.New("hub", conn)
-				peer.OnRequest = func(_ context.Context, method string, _ json.RawMessage) (any, error) {
+				peer.OnRequest = func(_ context.Context, method string, params json.RawMessage) (any, error) {
 					switch method {
 					case assistantwire.MethodHello:
 						return assistant.Hello{
 							Owner:     "owner",
 							Assistant: assistantwire.Placement{MachineID: "server"},
 						}, nil
-					case assistant.DeviceDevicesList:
-						return map[string]any{
-							"devices": []assistantwire.Device{{ID: "server", Name: "Server", Online: true, Reachable: true}},
-						}, nil
+					case assistantwire.MethodDevice:
+						var call assistant.DeviceCall
+						if json.Unmarshal(params, &call) != nil || call.Method != assistant.DeviceDevicesList {
+							return map[string]any{"ok": true}, nil
+						}
+						list := []assistantwire.Device{{ID: "server", Name: "Server", Online: true, Reachable: true}}
+						if p := h.listed.Load(); p != nil {
+							list = *p
+						}
+						return map[string]any{"devices": list}, nil
 					default:
 						return map[string]any{"ok": true}, nil
 					}

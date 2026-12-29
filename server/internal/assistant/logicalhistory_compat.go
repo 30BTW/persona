@@ -110,7 +110,7 @@ func (s *Service) durableHistory() *durablehistory.Component {
 		AfterHistorySync: func(ctx context.Context, st durablehistory.PageStore, machine string, c proto.Session) {
 			s.adoptSyncedSpaceConversation(ctx, st, machine, c)
 		},
-	}, durablehistory.WithPendingInteractions(s.pendingInteractionsForSession), durablehistory.WithOpenPlanIDs(s.openPlanIDsForSession), durablehistory.WithReconnectGrace(s.logicalHistory().ReconnectGrace)))
+	}, durablehistory.WithPendingInteractions(s.pendingInteractionsForSession), durablehistory.WithOpenPlanIDs(s.openPlanIDsForSession), durablehistory.WithReconnectGrace(s.logicalHistory().ReconnectGrace), durablehistory.WithConnected(s.logicalHistory().Connected)))
 	return s.history.Load()
 }
 
@@ -137,10 +137,6 @@ func (s *Service) historyDirty(k searchKey) bool {
 
 func (s *Service) historyDurableRead(ctx context.Context) (context.Context, context.CancelFunc) {
 	return s.durableHistory().DurableRead(ctx)
-}
-
-func (s *Service) historyMachineOffline(ctx context.Context, machine string) bool {
-	return s.durableHistory().MachineOffline(ctx, machine)
 }
 
 const (
