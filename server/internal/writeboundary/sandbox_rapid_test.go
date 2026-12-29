@@ -88,68 +88,79 @@ func rapidDecodeSeatbeltString(literal string) (string, bool) {
 	return b.String(), true
 }
 
-func rapidParseSeatbeltProfile(profile string) ([]string, bool) {
+func rapidParseSeatbeltProfile(profile string) ([]string, []string, bool) {
 	const header = "(version 1)\n(allow default)\n(deny file-write*)\n" +
 		"(allow file-write-data (literal \"/dev/null\" \"/dev/tty\" \"/dev/ptmx\"))\n" +
 		"(allow file-write-data (require-all (regex #\"^/dev/ttys[0-9]+$\") (extension \"com.apple.sandbox.pty\")))\n"
 	if !strings.HasPrefix(profile, header) {
-		return nil, false
+		return nil, nil, false
 	}
 	body := profile[len(header):]
 	if body == "" {
-		return []string{}, true
+		return []string{}, nil, true
 	}
 	if !strings.HasSuffix(body, "\n") {
-		return nil, false
+		return nil, nil, false
 	}
-	const rulePrefix = "(allow file-write* (subpath "
+	const rootRulePrefix = "(allow file-write* (subpath "
+	const fileRulePrefix = "(allow file-write-data (literal "
 	lines := strings.Split(strings.TrimSuffix(body, "\n"), "\n")
 	rules := make([]string, 0, len(lines))
+	var writeDataFiles []string
 	for _, line := range lines {
-		if !strings.HasPrefix(line, rulePrefix) || !strings.HasSuffix(line, "))") {
-			return nil, false
+		switch {
+		case strings.HasPrefix(line, rootRulePrefix) && strings.HasSuffix(line, "))"):
+			decoded, ok := rapidDecodeSeatbeltString(line[len(rootRulePrefix) : len(line)-2])
+			if !ok {
+				return nil, nil, false
+			}
+			rules = append(rules, decoded)
+		case strings.HasPrefix(line, fileRulePrefix) && strings.HasSuffix(line, "))"):
+			decoded, ok := rapidDecodeSeatbeltString(line[len(fileRulePrefix) : len(line)-2])
+			if !ok {
+				return nil, nil, false
+			}
+			writeDataFiles = append(writeDataFiles, decoded)
+		default:
+			return nil, nil, false
 		}
-		decoded, ok := rapidDecodeSeatbeltString(line[len(rulePrefix) : len(line)-2])
-		if !ok {
-			return nil, false
-		}
-		rules = append(rules, decoded)
 	}
-	return rules, true
+	return rules, writeDataFiles, true
 }
 
 // rapidExtractSandboxPrefix parses the shared /usr/bin/env TMPDIR=... wrapper produced by
-// BuildSandboxPrefix and AgyReadonlySandboxPrefix and returns its writable roots and TMPDIR.
-func rapidExtractSandboxPrefix(prefix []string) (roots []string, tmpdir string, err error) {
+// BuildSandboxPrefix and AgyReadonlySandboxPrefix and returns its writable roots, literal
+// file-write-data files, and TMPDIR.
+func rapidExtractSandboxPrefix(prefix []string) (roots []string, writeDataFiles []string, tmpdir string, err error) {
 	if len(prefix) < 4 || prefix[0] != "/usr/bin/env" {
-		return nil, "", fmt.Errorf("unexpected sandbox wrapper prefix: %q", prefix)
+		return nil, nil, "", fmt.Errorf("unexpected sandbox wrapper prefix: %q", prefix)
 	}
 	tmpdir, ok := strings.CutPrefix(prefix[1], "TMPDIR=")
 	if !ok {
-		return nil, "", fmt.Errorf("sandbox wrapper missing TMPDIR argument: %q", prefix)
+		return nil, nil, "", fmt.Errorf("sandbox wrapper missing TMPDIR argument: %q", prefix)
 	}
 	rest := prefix[2:]
 	switch runtime.GOOS {
 	case "darwin":
 		if len(rest) != 3 || rest[0] != "/usr/bin/sandbox-exec" || rest[1] != "-p" {
-			return nil, "", fmt.Errorf("unexpected darwin sandbox prefix: %q", prefix)
+			return nil, nil, "", fmt.Errorf("unexpected darwin sandbox prefix: %q", prefix)
 		}
-		rules, ok := rapidParseSeatbeltProfile(rest[2])
+		rules, files, ok := rapidParseSeatbeltProfile(rest[2])
 		if !ok {
-			return nil, "", fmt.Errorf("malformed seatbelt profile: %q", rest[2])
+			return nil, nil, "", fmt.Errorf("malformed seatbelt profile: %q", rest[2])
 		}
-		return rules, tmpdir, nil
+		return rules, files, tmpdir, nil
 	case "linux":
 		if len(rest) != 4 || !filepath.IsAbs(rest[0]) || rest[1] != ossandbox.Command || rest[3] != "--" {
-			return nil, "", fmt.Errorf("unexpected linux sandbox prefix: %q", prefix)
+			return nil, nil, "", fmt.Errorf("unexpected linux sandbox prefix: %q", prefix)
 		}
 		var parsed []string
 		if err := json.Unmarshal([]byte(rest[2]), &parsed); err != nil {
-			return nil, "", fmt.Errorf("linux sandbox roots not JSON: %w", err)
+			return nil, nil, "", fmt.Errorf("linux sandbox roots not JSON: %w", err)
 		}
-		return parsed, tmpdir, nil
+		return parsed, nil, tmpdir, nil
 	default:
-		return nil, "", fmt.Errorf("unsupported platform %s", runtime.GOOS)
+		return nil, nil, "", fmt.Errorf("unsupported platform %s", runtime.GOOS)
 	}
 }
 
@@ -201,9 +212,12 @@ func TestRapidBuildSandboxPrefixRootAndQuotingFidelity(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s: BuildSandboxPrefix: %v", label, err)
 			}
-			roots, tmpOut, err := rapidExtractSandboxPrefix(prefix)
+			roots, writeDataFiles, tmpOut, err := rapidExtractSandboxPrefix(prefix)
 			if err != nil {
 				t.Fatalf("%s: %v", label, err)
+			}
+			if len(writeDataFiles) != 0 {
+				t.Fatalf("%s: generic BuildSandboxPrefix unexpectedly emitted write-data files: %v", label, writeDataFiles)
 			}
 			if tmpOut != tmpDir {
 				t.Fatalf("%s: TMPDIR = %q, want raw %q", label, tmpOut, tmpDir)
@@ -362,15 +376,22 @@ func TestRapidAgyReadonlySandboxPrefixFidelity(t *testing.T) {
 				{name: "home", dir: "", home: homeDir},
 				{name: "random", dir: "", home: ""},
 			}
+			var wantWriteDataFiles []string
+			if lockFile := darwinAgyMDSLockFile(); lockFile != "" {
+				wantWriteDataFiles = []string{lockFile}
+			}
 			for _, tk := range tmpKinds {
 				hits["tmp:"+tk.name]++
 				prefix, err := AgyReadonlySandboxPrefix(bin, tk.dir, tk.home, []string{agyDir1, agyDir2}, extras)
 				if err != nil {
 					t.Fatalf("%s: AgyReadonlySandboxPrefix: %v", tk.name, err)
 				}
-				roots, tmpOut, err := rapidExtractSandboxPrefix(prefix)
+				roots, writeDataFiles, tmpOut, err := rapidExtractSandboxPrefix(prefix)
 				if err != nil {
 					t.Fatalf("%s: %v", tk.name, err)
+				}
+				if !slices.Equal(writeDataFiles, wantWriteDataFiles) {
+					t.Fatalf("%s: writeDataFiles = %v, want %v", tk.name, writeDataFiles, wantWriteDataFiles)
 				}
 				rawTmp := tmpOut
 				switch {
@@ -426,7 +447,7 @@ func TestRapidAgyReadonlySandboxPrefixFidelity(t *testing.T) {
 				if err != nil {
 					t.Fatalf("random second call: %v", err)
 				}
-				_, tmpOut2, err := rapidExtractSandboxPrefix(prefix2)
+				_, _, tmpOut2, err := rapidExtractSandboxPrefix(prefix2)
 				if err != nil {
 					t.Fatalf("random second call prefix: %v", err)
 				}
@@ -441,9 +462,12 @@ func TestRapidAgyReadonlySandboxPrefixFidelity(t *testing.T) {
 			if err != nil {
 				t.Fatalf("alias dedupe call: %v", err)
 			}
-			aliasRoots, _, err := rapidExtractSandboxPrefix(aliasPrefix)
+			aliasRoots, aliasWriteDataFiles, _, err := rapidExtractSandboxPrefix(aliasPrefix)
 			if err != nil {
 				t.Fatalf("alias dedupe prefix: %v", err)
+			}
+			if !slices.Equal(aliasWriteDataFiles, wantWriteDataFiles) {
+				t.Fatalf("alias writeDataFiles = %v, want %v", aliasWriteDataFiles, wantWriteDataFiles)
 			}
 			aliasWant := rapidOracleCanonicalRoots(homeDir, []string{agyDir1, aliasAgy, filepath.Join(nodeDir, "agy-readonly-tmp"), validExtra, validExtra})
 			if !slices.Equal(aliasRoots, aliasWant) {
@@ -517,6 +541,144 @@ func TestRapidAgyReadonlySandboxSupportedOverride(t *testing.T) {
 					hits["entries-stable-false"]++
 				}
 			})
+		}
+	})
+	rapidRequireBranchHits(t, hits, required)
+}
+
+// TestRapidResolveDarwinMDSLockPath checks the DARWIN_USER_CACHE_DIR -> mds/mds.lock resolver
+// over arbitrary path spellings and filesystem layouts: ancestor symlinks (like /var -> /private/var)
+// and trailing slashes resolve cleanly only when the cache leaf, mds directory, and single-link
+// regular mds.lock file are not symlinks or hardlinks; every unsafe spelling or link is refused.
+func TestRapidResolveDarwinMDSLockPath(t *testing.T) {
+	base := rapidCanonicalTempDir(t)
+	hits := map[string]int{}
+	required := []string{
+		"accept-direct",
+		"accept-ancestor-symlink",
+		"accept-trailing-slash",
+		"reject-empty",
+		"reject-relative",
+		"reject-root",
+		"reject-dot-segment",
+		"reject-dotdot-segment",
+		"reject-control-byte",
+		"reject-invalid-utf8",
+		"reject-missing-cache",
+		"reject-file-cache",
+		"reject-leaf-symlink-cache",
+		"reject-missing-mds",
+		"reject-file-mds",
+		"reject-symlink-mds",
+		"reject-missing-lock",
+		"reject-dir-lock",
+		"reject-symlink-lock",
+		"reject-dangling-lock",
+		"reject-hardlink-lock",
+	}
+	controlBytes := []byte{0x00, 0x09, 0x0a, 0x0d, 0x1b, 0x7f}
+
+	iter := 0
+	rapid.Check(t, func(t *rapid.T) {
+		iter++
+		sub := filepath.Join(base, fmt.Sprintf("mds-%d", iter))
+		folderName := rapidDangerName(t, "fld", iter)
+		cacheLeaf := rapidDangerName(t, "C", iter)
+		realAncestor := filepath.Join(sub, "private-var", folderName)
+		realCache := filepath.Join(realAncestor, cacheLeaf)
+		realMDS := filepath.Join(realCache, "mds")
+		rapidPropMkdir(t, realMDS)
+		realLock := filepath.Join(realMDS, "mds.lock")
+		rapidPropWrite(t, realLock, "lock")
+
+		linkedVar := filepath.Join(sub, "var")
+		rapidPropSymlink(t, filepath.Join(sub, "private-var"), linkedVar)
+		linkedCache := filepath.Join(linkedVar, folderName, cacheLeaf)
+
+		trailing := rapid.Bool().Draw(t, "trailing_slash")
+		suffix := ""
+		if trailing {
+			suffix = string(filepath.Separator)
+			hits["accept-trailing-slash"]++
+		}
+		if got, ok := resolveDarwinMDSLockPath(realCache + suffix); !ok || got != realLock {
+			t.Fatalf("resolveDarwinMDSLockPath(direct %q) = (%q, %v), want (%q, true)", realCache+suffix, got, ok, realLock)
+		}
+		hits["accept-direct"]++
+		if got, ok := resolveDarwinMDSLockPath(linkedCache + suffix); !ok || got != realLock {
+			t.Fatalf("resolveDarwinMDSLockPath(ancestor-link %q) = (%q, %v), want (%q, true)", linkedCache+suffix, got, ok, realLock)
+		}
+		hits["accept-ancestor-symlink"]++
+
+		ws := filepath.Join(sub, "workspace")
+		rapidPropMkdir(t, ws)
+		wsFile := filepath.Join(ws, "secret.txt")
+		rapidPropWrite(t, wsFile, "secret")
+		rapidPropWrite(t, filepath.Join(ws, "mds.lock"), "decoy")
+
+		leafSymCache := filepath.Join(sub, "leaf-sym-cache")
+		rapidPropSymlink(t, realCache, leafSymCache)
+
+		noMDSCache := filepath.Join(sub, "no-mds")
+		rapidPropMkdir(t, noMDSCache)
+
+		fileMDSCache := filepath.Join(sub, "file-mds")
+		rapidPropMkdir(t, fileMDSCache)
+		rapidPropWrite(t, filepath.Join(fileMDSCache, "mds"), "file")
+
+		symMDSCache := filepath.Join(sub, "sym-mds")
+		rapidPropMkdir(t, symMDSCache)
+		rapidPropSymlink(t, ws, filepath.Join(symMDSCache, "mds"))
+
+		missingLockCache := filepath.Join(sub, "missing-lock")
+		rapidPropMkdir(t, filepath.Join(missingLockCache, "mds"))
+
+		dirLockCache := filepath.Join(sub, "dir-lock")
+		rapidPropMkdir(t, filepath.Join(dirLockCache, "mds", "mds.lock"))
+
+		symLockCache := filepath.Join(sub, "sym-lock")
+		rapidPropMkdir(t, filepath.Join(symLockCache, "mds"))
+		rapidPropSymlink(t, wsFile, filepath.Join(symLockCache, "mds", "mds.lock"))
+
+		danglingLockCache := filepath.Join(sub, "dangling-lock")
+		rapidPropMkdir(t, filepath.Join(danglingLockCache, "mds"))
+		rapidPropSymlink(t, filepath.Join(ws, "absent.txt"), filepath.Join(danglingLockCache, "mds", "mds.lock"))
+
+		hardlinkLockCache := filepath.Join(sub, "hardlink-lock")
+		rapidPropMkdir(t, filepath.Join(hardlinkLockCache, "mds"))
+		if err := os.Link(wsFile, filepath.Join(hardlinkLockCache, "mds", "mds.lock")); err != nil {
+			t.Fatalf("hardlink mds.lock: %v", err)
+		}
+
+		ctrl := rapid.SampledFrom(controlBytes).Draw(t, "mds_ctrl")
+		rejected := []struct {
+			kind string
+			dir  string
+		}{
+			{"reject-empty", ""},
+			{"reject-relative", filepath.Join("var", folderName, cacheLeaf)},
+			{"reject-root", "/"},
+			{"reject-dot-segment", realAncestor + "/./" + cacheLeaf},
+			{"reject-dotdot-segment", realCache + "/../" + cacheLeaf},
+			{"reject-control-byte", realCache + string([]byte{ctrl})},
+			{"reject-invalid-utf8", realCache + "\xff"},
+			{"reject-missing-cache", filepath.Join(sub, "missing-cache")},
+			{"reject-file-cache", wsFile},
+			{"reject-leaf-symlink-cache", leafSymCache + suffix},
+			{"reject-missing-mds", noMDSCache},
+			{"reject-file-mds", fileMDSCache},
+			{"reject-symlink-mds", symMDSCache},
+			{"reject-missing-lock", missingLockCache},
+			{"reject-dir-lock", dirLockCache},
+			{"reject-symlink-lock", symLockCache},
+			{"reject-dangling-lock", danglingLockCache},
+			{"reject-hardlink-lock", hardlinkLockCache},
+		}
+		for _, tc := range rejected {
+			hits[tc.kind]++
+			if got, ok := resolveDarwinMDSLockPath(tc.dir); ok || got != "" {
+				t.Fatalf("%s: resolveDarwinMDSLockPath(%q) = (%q, %v), want (\"\", false)", tc.kind, tc.dir, got, ok)
+			}
 		}
 	})
 	rapidRequireBranchHits(t, hits, required)

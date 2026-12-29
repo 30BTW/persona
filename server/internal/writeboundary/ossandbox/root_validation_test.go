@@ -54,7 +54,7 @@ func TestPrefixAndRunRejectRootEscapePaths(t *testing.T) {
 
 func TestSeatbeltProfileNeverEmitsFilesystemRootRule(t *testing.T) {
 	dir := t.TempDir()
-	profile := seatbeltProfile([]string{dir})
+	profile := seatbeltProfile([]string{dir}, nil)
 	if strings.Contains(profile, `(subpath "/")`) || strings.Contains(profile, `(subpath "//")`) {
 		t.Fatalf("seatbeltProfile emitted root subpath allowance:\n%s", profile)
 	}

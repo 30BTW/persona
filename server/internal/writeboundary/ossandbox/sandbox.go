@@ -15,6 +15,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"unicode"
+	"unicode/utf8"
 )
 
 const Command = "assistant-write-sandbox"
@@ -97,15 +99,70 @@ func validateSandboxRoots(roots []string) ([]string, error) {
 	return normalized, nil
 }
 
+func hasControlRune(s string) bool {
+	for _, r := range s {
+		if unicode.IsControl(r) {
+			return true
+		}
+	}
+	return false
+}
+
+func validateWriteDataFiles(files []string) ([]string, error) {
+	if len(files) == 0 {
+		return nil, nil
+	}
+	normalized := make([]string, 0, len(files))
+	for _, file := range files {
+		if !filepath.IsAbs(file) || !utf8.ValidString(file) || hasControlRune(file) || hasDotSegment(file) {
+			return nil, errors.New("invalid assistant write sandbox data file")
+		}
+		if strings.HasSuffix(file, "/") || strings.HasSuffix(file, string(filepath.Separator)) {
+			return nil, errors.New("invalid assistant write sandbox data file")
+		}
+		cleaned := filepath.Clean(file)
+		if isVolumeRoot(cleaned) {
+			return nil, errors.New("invalid assistant write sandbox data file")
+		}
+		info, err := os.Lstat(cleaned)
+		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || !singleFileLink(info) {
+			return nil, errors.New("invalid assistant write sandbox data file")
+		}
+		real, err := filepath.EvalSymlinks(cleaned)
+		if err != nil || real != cleaned || !utf8.ValidString(real) || hasControlRune(real) || isVolumeRoot(filepath.Clean(real)) {
+			return nil, errors.New("invalid assistant write sandbox data file")
+		}
+		normalized = append(normalized, cleaned)
+	}
+	return normalized, nil
+}
+
 // Prefix returns the argv used before a native engine's executable.
 func Prefix(bin string, roots []string) ([]string, error) {
+	return prefixWithOptions(bin, roots, nil)
+}
+
+// PrefixWithDarwinWriteDataFiles returns the argv used before a native engine's executable,
+// additionally granting macOS Seatbelt file-write-data (not creation, unlink, or metadata
+// writes) to each validated existing regular file path in writeDataFiles. Each path must
+// already be canonical (no symlink components). On Linux, writeDataFiles are validated but
+// not added to the Landlock ruleset.
+func PrefixWithDarwinWriteDataFiles(bin string, roots, writeDataFiles []string) ([]string, error) {
+	return prefixWithOptions(bin, roots, writeDataFiles)
+}
+
+func prefixWithOptions(bin string, roots, writeDataFiles []string) ([]string, error) {
 	normalized, err := validateSandboxRoots(roots)
+	if err != nil {
+		return nil, err
+	}
+	validatedFiles, err := validateWriteDataFiles(writeDataFiles)
 	if err != nil {
 		return nil, err
 	}
 	switch runtime.GOOS {
 	case "darwin":
-		return []string{"/usr/bin/sandbox-exec", "-p", seatbeltProfile(normalized)}, nil
+		return []string{"/usr/bin/sandbox-exec", "-p", seatbeltProfile(normalized, validatedFiles)}, nil
 	case "linux":
 		if !filepath.IsAbs(bin) {
 			return nil, errors.New("assistant write sandbox requires an absolute node binary")
@@ -135,8 +192,9 @@ func Run(args []string) error {
 	return replaceWithRestrictedProcess(normalized, args[2:])
 }
 
-// seatbeltProfile is the macOS write-deny profile allowing writes only beneath roots.
-func seatbeltProfile(roots []string) string {
+// seatbeltProfile is the macOS write-deny profile allowing writes only beneath roots
+// and data-only writes to exact literal writeDataFiles.
+func seatbeltProfile(roots, writeDataFiles []string) string {
 	var profile strings.Builder
 	// Allow data writes to standard terminal devices and kernel-scoped PTY slaves;
 	// com.apple.sandbox.pty restricts slave writes to PTYs allocated by this process tree.
@@ -152,6 +210,17 @@ func seatbeltProfile(roots []string) string {
 			seen[spelling] = struct{}{}
 			profile.WriteString("(allow file-write* (subpath " + seatbeltString(spelling) + "))\n")
 		}
+	}
+	seenFiles := make(map[string]struct{}, len(writeDataFiles))
+	for _, file := range writeDataFiles {
+		if file == "" {
+			continue
+		}
+		if _, ok := seenFiles[file]; ok {
+			continue
+		}
+		seenFiles[file] = struct{}{}
+		profile.WriteString("(allow file-write-data (literal " + seatbeltString(file) + "))\n")
 	}
 	return profile.String()
 }

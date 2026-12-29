@@ -1,8 +1,11 @@
 package ossandbox
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -12,7 +15,7 @@ import (
 // into \x or \u escapes.
 func TestSeatbeltProfileKeepsOrdinaryRunes(t *testing.T) {
 	roots := []string{"/Users/u/中文目录", "/tmp/emoji-😀-❤️-👨‍💻", `/tmp/a"b`, `/tmp/a\b`}
-	profile := seatbeltProfile(roots)
+	profile := seatbeltProfile(roots, nil)
 	for _, root := range roots {
 		want := "(allow file-write* (subpath " + seatbeltString(root) + "))"
 		if !strings.Contains(profile, want) {
@@ -88,7 +91,7 @@ func TestSeatbeltProfileSpellsRootThroughAncestorLink(t *testing.T) {
 		t.Skipf("cannot create a symbolic link: %v", err)
 	}
 	given := filepath.Join(link, "root")
-	profile := seatbeltProfile([]string{given})
+	profile := seatbeltProfile([]string{given}, nil)
 	for _, spelling := range []string{given, root} {
 		if want := "(allow file-write* (subpath " + seatbeltString(spelling) + "))"; !strings.Contains(profile, want) {
 			t.Errorf("profile does not allow %q: want %q\n%s", spelling, want, profile)
@@ -98,7 +101,7 @@ func TestSeatbeltProfileSpellsRootThroughAncestorLink(t *testing.T) {
 		t.Errorf("profile has %d writable root rules, want 2\n%s", got, profile)
 	}
 	// Passing both the linked and resolved spellings must not emit duplicate rules.
-	if dedup := seatbeltProfile([]string{given, root}); strings.Count(dedup, "(allow file-write*") != 2 {
+	if dedup := seatbeltProfile([]string{given, root}, nil); strings.Count(dedup, "(allow file-write*") != 2 {
 		t.Errorf("profile with duplicate spellings has %d rules, want 2\n%s", strings.Count(dedup, "(allow file-write*"), dedup)
 	}
 }
@@ -125,7 +128,7 @@ func TestSeatbeltProfileDoesNotWidenLinkOrMissingRoot(t *testing.T) {
 		"/tmp/..",
 		filepath.Join(base, "missing", "root"),
 	} {
-		profile := seatbeltProfile([]string{root})
+		profile := seatbeltProfile([]string{root}, nil)
 		if got := strings.Count(profile, "(allow file-write*"); got != 1 {
 			t.Errorf("root %q produced %d writable root rules, want 1\n%s", root, got, profile)
 		}
@@ -139,7 +142,7 @@ func TestSeatbeltProfileDoesNotWidenLinkOrMissingRoot(t *testing.T) {
 }
 
 func TestSeatbeltProfileAllowsScopedPTY(t *testing.T) {
-	profile := seatbeltProfile([]string{"/tmp/allowed"})
+	profile := seatbeltProfile([]string{"/tmp/allowed"}, nil)
 	for _, want := range []string{
 		`(allow file-write-data (literal "/dev/null" "/dev/tty" "/dev/ptmx"))`,
 		`(allow file-write-data (require-all (regex #"^/dev/ttys[0-9]+$") (extension "com.apple.sandbox.pty")))`,
@@ -151,6 +154,7 @@ func TestSeatbeltProfileAllowsScopedPTY(t *testing.T) {
 	for _, forbidden := range []string{
 		`(allow file-write-data (regex #"^/dev/ttys[0-9]+$"))`,
 		`(subpath "/dev")`,
+		`mds/mds.lock`,
 	} {
 		if strings.Contains(profile, forbidden) {
 			t.Errorf("profile contains overly broad rule %s:\n%s", forbidden, profile)
@@ -161,5 +165,155 @@ func TestSeatbeltProfileAllowsScopedPTY(t *testing.T) {
 	}
 	if got := strings.Count(profile, "(allow file-write*"); got != 1 {
 		t.Errorf("profile has %d writable root rules, want 1\n%s", got, profile)
+	}
+}
+
+func TestSeatbeltProfileWriteDataFiles(t *testing.T) {
+	mdsLock := "/private/var/folders/ab/cd/C/mds/mds.lock"
+	tricky := `/private/var/folders/ab/a"b\c)d;e 中文/mds/mds.lock`
+	profile := seatbeltProfile([]string{"/tmp/allowed"}, []string{mdsLock, mdsLock, tricky, ""})
+
+	for _, file := range []string{mdsLock, tricky} {
+		want := "(allow file-write-data (literal " + seatbeltString(file) + "))"
+		if got := strings.Count(profile, want); got != 1 {
+			t.Errorf("profile has %d occurrences of %s, want 1\n%s", got, want, profile)
+		}
+	}
+	for _, forbidden := range []string{
+		`(subpath "/private/var/folders/ab/cd/C/mds")`,
+		`(subpath "/private/var/folders/ab/cd/C")`,
+		`(subpath "/private/var/folders/ab/cd/C/mds/mds.lock")`,
+		`(allow file-write* (literal`,
+		`file-write-create`,
+		`file-write-unlink`,
+	} {
+		if strings.Contains(profile, forbidden) {
+			t.Errorf("profile contains forbidden broad rule %s:\n%s", forbidden, profile)
+		}
+	}
+	if got := strings.Count(profile, "(allow file-write*"); got != 1 {
+		t.Errorf("profile has %d file-write* rules, want 1\n%s", got, profile)
+	}
+	if got := balancedParens(profile); got != 0 {
+		t.Errorf("profile parentheses are unbalanced: %d\n%s", got, profile)
+	}
+}
+
+func TestPrefixDoesNotIncludeMDSLock(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("requires darwin or linux")
+	}
+	allowed, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix, err := Prefix("/bin/true", []string{allowed})
+	if err != nil {
+		t.Fatalf("Prefix: %v", err)
+	}
+	joined := strings.Join(prefix, " ")
+	if strings.Contains(joined, "mds.lock") {
+		t.Fatalf("generic Prefix unexpectedly referenced mds.lock: %v", prefix)
+	}
+	if runtime.GOOS == "darwin" {
+		profile := prefix[2]
+		if got := strings.Count(profile, "(allow file-write-data (literal "); got != 1 {
+			t.Fatalf("generic Prefix emitted %d literal file-write-data rules, want 1 (devices only):\n%s", got, profile)
+		}
+	}
+}
+
+func TestPrefixWithDarwinWriteDataFilesValidation(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("requires darwin or linux")
+	}
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	allowed := filepath.Join(base, "allowed")
+	mdsDir := filepath.Join(base, "cache", "mds")
+	workspace := filepath.Join(base, "workspace")
+	for _, dir := range []string{allowed, mdsDir, workspace} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lockFile := filepath.Join(mdsDir, "mds.lock")
+	if err := os.WriteFile(lockFile, []byte("lock"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	secretFile := filepath.Join(workspace, "secret.txt")
+	if err := os.WriteFile(secretFile, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	symlinkFile := filepath.Join(mdsDir, "symlink.lock")
+	if err := os.Symlink(secretFile, symlinkFile); err != nil {
+		t.Fatal(err)
+	}
+	danglingLink := filepath.Join(mdsDir, "dangling.lock")
+	if err := os.Symlink(filepath.Join(workspace, "missing.txt"), danglingLink); err != nil {
+		t.Fatal(err)
+	}
+	hardlinkFile := filepath.Join(mdsDir, "hardlink.lock")
+	if err := os.Link(secretFile, hardlinkFile); err != nil {
+		t.Fatal(err)
+	}
+	linkedCache := filepath.Join(base, "linked-cache")
+	if err := os.Symlink(filepath.Join(base, "cache"), linkedCache); err != nil {
+		t.Fatal(err)
+	}
+
+	prefix, err := PrefixWithDarwinWriteDataFiles("/bin/true", []string{allowed}, []string{lockFile})
+	if err != nil {
+		t.Fatalf("PrefixWithDarwinWriteDataFiles(valid): %v", err)
+	}
+	switch runtime.GOOS {
+	case "darwin":
+		want := "(allow file-write-data (literal " + seatbeltString(lockFile) + "))"
+		if !strings.Contains(prefix[2], want) {
+			t.Fatalf("darwin profile missing %s:\n%s", want, prefix[2])
+		}
+		if strings.Contains(prefix[2], "(subpath "+seatbeltString(mdsDir)+")") {
+			t.Fatalf("darwin profile widened parent dir %s:\n%s", mdsDir, prefix[2])
+		}
+	case "linux":
+		var roots []string
+		if err := json.Unmarshal([]byte(prefix[2]), &roots); err != nil {
+			t.Fatalf("unmarshal linux roots: %v", err)
+		}
+		if !slices.Equal(roots, []string{allowed}) {
+			t.Fatalf("linux roots = %v, want [%s] (writeDataFiles must not widen Linux sandbox)", roots, allowed)
+		}
+	}
+
+	invalid := []struct {
+		name string
+		path string
+	}{
+		{"empty", ""},
+		{"relative", "mds/mds.lock"},
+		{"volume-root", "/"},
+		{"missing", filepath.Join(mdsDir, "missing.lock")},
+		{"directory", mdsDir},
+		{"trailing-slash", lockFile + "/"},
+		{"dot-segment", mdsDir + "/./mds.lock"},
+		{"dotdot-segment", mdsDir + "/../mds/mds.lock"},
+		{"nul", lockFile + "\x00"},
+		{"lf", lockFile + "\n"},
+		{"cr", lockFile + "\r"},
+		{"tab", lockFile + "\t"},
+		{"esc", lockFile + "\x1b"},
+		{"del", lockFile + "\x7f"},
+		{"invalid-utf8", lockFile + "\xff"},
+		{"symlink-file", symlinkFile},
+		{"dangling-symlink", danglingLink},
+		{"ancestor-symlink", filepath.Join(linkedCache, "mds", "mds.lock")},
+		{"hardlink-file", hardlinkFile},
+	}
+	for _, tc := range invalid {
+		if got, err := PrefixWithDarwinWriteDataFiles("/bin/true", []string{allowed}, []string{tc.path}); err == nil {
+			t.Errorf("%s: PrefixWithDarwinWriteDataFiles(%q) unexpectedly succeeded: %v", tc.name, tc.path, got)
+		}
 	}
 }

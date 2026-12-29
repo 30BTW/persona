@@ -145,6 +145,285 @@ func TestAgyReadonlySandboxUnsupportedOS(t *testing.T) {
 	}
 }
 
+func TestResolveDarwinMDSLockPath(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspace := filepath.Join(base, "workspace")
+	if err := os.MkdirAll(workspace, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	wsFile := filepath.Join(workspace, "secret.txt")
+	if err := os.WriteFile(wsFile, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wsFakeLock := filepath.Join(workspace, "mds.lock")
+	if err := os.WriteFile(wsFakeLock, []byte("secret-lock"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Valid cache dir reached through an ancestor symlink (like macOS /var -> /private/var)
+	// with a trailing slash (like `getconf DARWIN_USER_CACHE_DIR`).
+	realFolders := filepath.Join(base, "private-var", "folders", "ab", "cd")
+	realCache := filepath.Join(realFolders, "C")
+	mdsDir := filepath.Join(realCache, "mds")
+	if err := os.MkdirAll(mdsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	realLock := filepath.Join(mdsDir, "mds.lock")
+	if err := os.WriteFile(realLock, []byte("lock"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	linkedVar := filepath.Join(base, "var")
+	if err := os.Symlink(filepath.Join(base, "private-var"), linkedVar); err != nil {
+		t.Fatal(err)
+	}
+	linkedCache := filepath.Join(linkedVar, "folders", "ab", "cd", "C")
+	got, ok := resolveDarwinMDSLockPath(linkedCache + string(filepath.Separator))
+	if !ok || got != realLock {
+		t.Fatalf("resolveDarwinMDSLockPath(linked+slash) = (%q, %v), want (%q, true)", got, ok, realLock)
+	}
+
+	// Special characters (spaces, quotes, backslashes, Unicode) are accepted safely.
+	trickyCache := filepath.Join(base, `cache "a\b" 中文`)
+	if err := os.MkdirAll(filepath.Join(trickyCache, "mds"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	trickyLock := filepath.Join(trickyCache, "mds", "mds.lock")
+	if err := os.WriteFile(trickyLock, []byte("lock"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := resolveDarwinMDSLockPath(trickyCache); !ok || got != trickyLock {
+		t.Fatalf("resolveDarwinMDSLockPath(tricky) = (%q, %v), want (%q, true)", got, ok, trickyLock)
+	}
+
+	// Unsafe leaf symlink on cacheDir itself (with or without trailing slash).
+	leafSymlinkCache := filepath.Join(base, "leaf-link-cache")
+	if err := os.Symlink(realCache, leafSymlinkCache); err != nil {
+		t.Fatal(err)
+	}
+
+	// Missing mds dir.
+	noMdsCache := filepath.Join(base, "no-mds-cache")
+	if err := os.MkdirAll(noMdsCache, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	// mds is a regular file instead of directory.
+	fileMdsCache := filepath.Join(base, "file-mds-cache")
+	if err := os.MkdirAll(fileMdsCache, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fileMdsCache, "mds"), []byte("nope"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// mds is a symlink pointing into workspace (which even has a decoy mds.lock).
+	symlinkMdsCache := filepath.Join(base, "symlink-mds-cache")
+	if err := os.MkdirAll(symlinkMdsCache, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(workspace, filepath.Join(symlinkMdsCache, "mds")); err != nil {
+		t.Fatal(err)
+	}
+
+	// mds/mds.lock missing.
+	missingLockCache := filepath.Join(base, "missing-lock-cache")
+	if err := os.MkdirAll(filepath.Join(missingLockCache, "mds"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	// mds/mds.lock is a directory.
+	dirLockCache := filepath.Join(base, "dir-lock-cache")
+	if err := os.MkdirAll(filepath.Join(dirLockCache, "mds", "mds.lock"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	// mds/mds.lock is a symlink to a workspace file.
+	symlinkLockCache := filepath.Join(base, "symlink-lock-cache")
+	if err := os.MkdirAll(filepath.Join(symlinkLockCache, "mds"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(wsFile, filepath.Join(symlinkLockCache, "mds", "mds.lock")); err != nil {
+		t.Fatal(err)
+	}
+
+	// mds/mds.lock is a dangling symlink.
+	danglingLockCache := filepath.Join(base, "dangling-lock-cache")
+	if err := os.MkdirAll(filepath.Join(danglingLockCache, "mds"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(workspace, "nonexistent.txt"), filepath.Join(danglingLockCache, "mds", "mds.lock")); err != nil {
+		t.Fatal(err)
+	}
+
+	// mds/mds.lock is a hardlink to a workspace file.
+	hardlinkLockCache := filepath.Join(base, "hardlink-lock-cache")
+	if err := os.MkdirAll(filepath.Join(hardlinkLockCache, "mds"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(wsFile, filepath.Join(hardlinkLockCache, "mds", "mds.lock")); err != nil {
+		t.Fatal(err)
+	}
+
+	rejected := []struct {
+		name string
+		dir  string
+	}{
+		{"empty", ""},
+		{"relative", "var/folders/ab/cd/C"},
+		{"volume-root", "/"},
+		{"dot-segment", realFolders + "/./C"},
+		{"dotdot-segment", realFolders + "/C/../C"},
+		{"nul", realCache + "\x00"},
+		{"lf", realCache + "\n"},
+		{"cr", realCache + "\r"},
+		{"tab", realCache + "\t"},
+		{"esc", realCache + "\x1b"},
+		{"del", realCache + "\x7f"},
+		{"invalid-utf8", realCache + "\xff"},
+		{"missing-cache-dir", filepath.Join(base, "does-not-exist")},
+		{"file-as-cache-dir", wsFile},
+		{"leaf-symlink", leafSymlinkCache},
+		{"leaf-symlink-trailing-slash", leafSymlinkCache + string(filepath.Separator)},
+		{"missing-mds-dir", noMdsCache},
+		{"file-mds", fileMdsCache},
+		{"symlink-mds-to-workspace", symlinkMdsCache},
+		{"missing-lock-file", missingLockCache},
+		{"dir-lock-file", dirLockCache},
+		{"symlink-lock-to-workspace", symlinkLockCache},
+		{"dangling-symlink-lock", danglingLockCache},
+		{"hardlink-lock-to-workspace", hardlinkLockCache},
+	}
+	for _, tc := range rejected {
+		if got, ok := resolveDarwinMDSLockPath(tc.dir); ok || got != "" {
+			t.Errorf("%s: resolveDarwinMDSLockPath(%q) = (%q, %v), want (\"\", false)", tc.name, tc.dir, got, ok)
+		}
+	}
+}
+
+func TestAgyReadonlySandboxMDSLockScoping(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("OS write sandbox requires darwin or linux")
+	}
+	if runtime.GOOS == "darwin" {
+		if !ossandbox.Supported() {
+			t.Skip("OS write sandbox unavailable on darwin")
+		}
+	} else if !ossandbox.Supported() {
+		restore := ossandbox.SetSupportedForTest(func() bool { return true })
+		defer restore()
+	}
+
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(base, "home")
+	nodeDir := filepath.Join(base, "node")
+	agyCfg := filepath.Join(home, ".gemini", "antigravity-cli")
+	realVar := filepath.Join(base, "private-var")
+	realCache := filepath.Join(realVar, "folders", "ab", "cd", "C")
+	mdsDir := filepath.Join(realCache, "mds")
+	workspace := filepath.Join(base, "workspace")
+	for _, dir := range []string{agyCfg, nodeDir, mdsDir, workspace} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lockFile := filepath.Join(mdsDir, "mds.lock")
+	if err := os.WriteFile(lockFile, []byte("init"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	siblingDB := filepath.Join(mdsDir, "mdsDirectory.db")
+	if err := os.WriteFile(siblingDB, []byte("orig-db"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wsFile := filepath.Join(workspace, "file.txt")
+	if err := os.WriteFile(wsFile, []byte("orig-ws"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	linkedVar := filepath.Join(base, "var")
+	if err := os.Symlink(realVar, linkedVar); err != nil {
+		t.Fatal(err)
+	}
+	linkedCache := filepath.Join(linkedVar, "folders", "ab", "cd", "C")
+
+	prev := darwinUserCacheDir
+	darwinUserCacheDir = func() string { return linkedCache + "/" }
+	t.Cleanup(func() { darwinUserCacheDir = prev })
+
+	// Generic BuildSandboxPrefix must never include mds/mds.lock.
+	genericPrefix, err := BuildSandboxPrefix("/bin/true", home, filepath.Join(base, "generic-tmp"), []string{filepath.Join(base, "generic-allowed")}, nil)
+	if err != nil {
+		t.Fatalf("BuildSandboxPrefix: %v", err)
+	}
+	if strings.Contains(strings.Join(genericPrefix, " "), "mds.lock") {
+		t.Fatalf("generic BuildSandboxPrefix unexpectedly allowed mds.lock: %v", genericPrefix)
+	}
+
+	prefix, err := AgyReadonlySandboxPrefix("/bin/true", nodeDir, home, KnownAgyDirs(agyCfg, home), nil)
+	if err != nil {
+		t.Fatalf("AgyReadonlySandboxPrefix: %v", err)
+	}
+	if runtime.GOOS != "darwin" {
+		if got := darwinAgyMDSLockFile(); got != "" {
+			t.Fatalf("darwinAgyMDSLockFile() on %s = %q, want empty", runtime.GOOS, got)
+		}
+		if strings.Contains(strings.Join(prefix, " "), "mds.lock") {
+			t.Fatalf("non-darwin AgyReadonlySandboxPrefix unexpectedly referenced mds.lock: %v", prefix)
+		}
+		return
+	}
+
+	profile := prefix[4]
+	wantRule := `(allow file-write-data (literal "` + lockFile + `"))`
+	if !strings.Contains(profile, wantRule) {
+		t.Fatalf("darwin AgyReadonlySandboxPrefix profile missing %s:\n%s", wantRule, profile)
+	}
+	if strings.Contains(profile, `(subpath "`+mdsDir+`")`) || strings.Contains(profile, `(subpath "`+realCache+`")`) {
+		t.Fatalf("darwin AgyReadonlySandboxPrefix widened cache/mds dir:\n%s", profile)
+	}
+
+	// Real macOS Seatbelt enforcement: writing data to mds.lock succeeds while unlinking it,
+	// writing siblings in mds/, and writing workspace files remain denied.
+	cmdWriteLock := WrapSandboxCmd(prefix, exec.Command("/bin/sh", "-c", `printf 'ok' 1<>"$1"`, "test", lockFile))
+	if out, runErr := cmdWriteLock.CombinedOutput(); runErr != nil {
+		t.Fatalf("sandbox-exec blocked file-write-data on mds.lock: %v (%s)", runErr, out)
+	}
+	cmdRemoveLock := WrapSandboxCmd(prefix, exec.Command("/bin/sh", "-c", `rm -f "$1"`, "test", lockFile))
+	if out, runErr := cmdRemoveLock.CombinedOutput(); runErr == nil {
+		t.Fatalf("sandbox-exec allowed removing mds.lock: %s", out)
+	}
+	cmdSibling := WrapSandboxCmd(prefix, exec.Command("/bin/sh", "-c", `printf 'bad' 1<>"$1"`, "test", siblingDB))
+	if out, runErr := cmdSibling.CombinedOutput(); runErr == nil {
+		t.Fatalf("sandbox-exec allowed writing sibling %s: %s", siblingDB, out)
+	}
+	cmdWorkspace := WrapSandboxCmd(prefix, exec.Command("/bin/sh", "-c", `printf 'bad' 1<>"$1"`, "test", wsFile))
+	if out, runErr := cmdWorkspace.CombinedOutput(); runErr == nil {
+		t.Fatalf("sandbox-exec allowed writing workspace %s: %s", wsFile, out)
+	}
+
+	// Missing or symlinked mds.lock must not fail sandbox creation and must not emit any rule.
+	if err := os.Remove(lockFile); err != nil {
+		t.Fatal(err)
+	}
+	if missingPrefix, err := AgyReadonlySandboxPrefix("/bin/true", nodeDir, home, KnownAgyDirs(agyCfg, home), nil); err != nil {
+		t.Fatalf("AgyReadonlySandboxPrefix(missing mds.lock): %v", err)
+	} else if strings.Contains(missingPrefix[4], "mds.lock") {
+		t.Fatalf("missing mds.lock unexpectedly emitted rule:\n%s", missingPrefix[4])
+	}
+	if err := os.Symlink(wsFile, lockFile); err != nil {
+		t.Fatal(err)
+	}
+	if linkPrefix, err := AgyReadonlySandboxPrefix("/bin/true", nodeDir, home, KnownAgyDirs(agyCfg, home), nil); err != nil {
+		t.Fatalf("AgyReadonlySandboxPrefix(symlink mds.lock): %v", err)
+	} else if strings.Contains(linkPrefix[4], "mds.lock") || strings.Contains(linkPrefix[4], wsFile) {
+		t.Fatalf("symlink mds.lock unexpectedly emitted rule:\n%s", linkPrefix[4])
+	}
+}
+
 func TestCodexGuardConfigHelpers(t *testing.T) {
 	home := t.TempDir()
 	proj := filepath.Join(home, "repo", "sub")

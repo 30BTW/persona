@@ -306,8 +306,8 @@ func TestRapidSeatbeltProfileSpellingsAndDeterminism(t *testing.T) {
 	}
 
 	checkOne := func(t *rapid.T, label, root string) []string {
-		profile := seatbeltProfile([]string{root})
-		if again := seatbeltProfile([]string{root}); profile != again {
+		profile := seatbeltProfile([]string{root}, nil)
+		if again := seatbeltProfile([]string{root}, nil); profile != again {
 			t.Fatalf("%s: profile not deterministic:\n%s\nvs\n%s", label, profile, again)
 		}
 		if bal := balancedParens(profile); bal != 0 {
@@ -396,8 +396,8 @@ func TestRapidSeatbeltProfileSpellingsAndDeterminism(t *testing.T) {
 				wantRules = append(wantRules, spelling)
 			}
 		}
-		profile := seatbeltProfile(roots)
-		if again := seatbeltProfile(roots); profile != again {
+		profile := seatbeltProfile(roots, nil)
+		if again := seatbeltProfile(roots, nil); profile != again {
 			t.Fatalf("combo profile not deterministic for roots %q", roots)
 		}
 		if bal := balancedParens(profile); bal != 0 {
@@ -669,5 +669,168 @@ func TestRapidRunValidationAndSupportedOverride(t *testing.T) {
 		t.Fatalf("Supported() = %v after test, want %v", Supported(), realSupported)
 	}
 	hits["final-restore"]++
+	rapidOssRequireBranchHits(t, hits, required)
+}
+
+// TestRapidValidateWriteDataFiles verifies the write-data literal-file gate over arbitrary
+// path spellings (danger tokens, Unicode, control bytes, invalid UTF-8, dot segments,
+// trailing slashes) and filesystem entry kinds (canonical single-link regular files vs
+// missing paths, directories, leaf/ancestor/dangling symlinks, and multi-link hardlinks).
+func TestRapidValidateWriteDataFiles(t *testing.T) {
+	base := rapidOssCanonicalTempDir(t)
+	allowed := filepath.Join(base, "allowed")
+	rapidOssMkdir(t, allowed)
+	hits := map[string]int{}
+	required := []string{
+		"accept-empty-slice",
+		"accept-canonical-regular",
+		"accept-profile-literal-only",
+		"reject-empty",
+		"reject-relative",
+		"reject-root",
+		"reject-trailing-slash",
+		"reject-dot-segment",
+		"reject-dotdot-segment",
+		"reject-control-byte",
+		"reject-invalid-utf8",
+		"reject-missing",
+		"reject-dir",
+		"reject-leaf-symlink",
+		"reject-dangling-symlink",
+		"reject-ancestor-symlink",
+		"reject-hardlink",
+		"reject-mixed-slice",
+	}
+	controlBytes := []byte{0x00, 0x01, 0x09, 0x0a, 0x0d, 0x1b, 0x1f, 0x7f}
+
+	iter := 0
+	rapid.Check(t, func(rt *rapid.T) {
+		iter++
+		sub := filepath.Join(base, fmt.Sprintf("wd-%d", iter))
+		tokDir := rapid.SampledFrom(rapidOssDangerTokens).Draw(rt, "dir_tok")
+		tokFile := rapid.SampledFrom(rapidOssDangerTokens).Draw(rt, "file_tok")
+		realDir := filepath.Join(sub, "real", tokDir)
+		rapidOssMkdir(t, realDir)
+
+		fileCount := rapid.IntRange(1, 3).Draw(rt, "file_count")
+		validFiles := make([]string, 0, fileCount)
+		for i := 0; i < fileCount; i++ {
+			name := fmt.Sprintf("%s-%d.lock", tokFile, i)
+			p := filepath.Join(realDir, name)
+			if err := os.WriteFile(p, []byte("lock"), 0o600); err != nil {
+				t.Fatalf("write %s: %v", p, err)
+			}
+			validFiles = append(validFiles, p)
+		}
+
+		if got, err := validateWriteDataFiles(nil); err != nil || len(got) != 0 {
+			t.Fatalf("validateWriteDataFiles(nil) = (%v, %v), want (nil, nil)", got, err)
+		}
+		hits["accept-empty-slice"]++
+
+		gotValid, err := validateWriteDataFiles(validFiles)
+		if err != nil {
+			t.Fatalf("validateWriteDataFiles(%q) unexpectedly failed: %v", validFiles, err)
+		}
+		if !slices.Equal(gotValid, validFiles) {
+			t.Fatalf("validateWriteDataFiles(%q) = %q, want exact match", validFiles, gotValid)
+		}
+		hits["accept-canonical-regular"]++
+
+		// Seatbelt profile emits deduplicated literal file-write-data rules only (never subpath/file-write*).
+		withDup := append(slices.Clone(validFiles), validFiles[0])
+		profile := seatbeltProfile([]string{allowed}, withDup)
+		if bal := balancedParens(profile); bal != 0 {
+			t.Fatalf("unbalanced seatbelt profile (%d):\n%s", bal, profile)
+		}
+		if strings.Contains(profile, "(subpath "+seatbeltString(realDir)+")") {
+			t.Fatalf("profile widened parent dir %q:\n%s", realDir, profile)
+		}
+		for _, vf := range validFiles {
+			want := "(allow file-write-data (literal " + seatbeltString(vf) + "))"
+			if c := strings.Count(profile, want); c != 1 {
+				t.Fatalf("profile has %d occurrences of %s, want 1:\n%s", c, want, profile)
+			}
+			if strings.Contains(profile, "(subpath "+seatbeltString(vf)+")") {
+				t.Fatalf("profile emitted subpath for literal file %q:\n%s", vf, profile)
+			}
+		}
+		hits["accept-profile-literal-only"]++
+
+		if runtime.GOOS == "darwin" || runtime.GOOS == "linux" {
+			prefix, perr := PrefixWithDarwinWriteDataFiles("/bin/true", []string{allowed}, validFiles)
+			if perr != nil {
+				t.Fatalf("PrefixWithDarwinWriteDataFiles(valid) failed: %v", perr)
+			}
+			if runtime.GOOS == "linux" {
+				var roots []string
+				if err := json.Unmarshal([]byte(prefix[2]), &roots); err != nil {
+					t.Fatalf("unmarshal linux roots: %v", err)
+				}
+				if !slices.Equal(roots, []string{allowed}) {
+					t.Fatalf("linux roots = %v, want [%s]", roots, allowed)
+				}
+			}
+		}
+
+		// Build invalid filesystem fixtures for this iteration.
+		primary := validFiles[0]
+		leafSym := filepath.Join(realDir, "leaf-sym.lock")
+		rapidOssSymlink(t, primary, leafSym)
+		danglingSym := filepath.Join(realDir, "dangling-sym.lock")
+		rapidOssSymlink(t, filepath.Join(realDir, "no-such-target.lock"), danglingSym)
+		ancestorLink := filepath.Join(sub, "linked-real")
+		rapidOssSymlink(t, filepath.Join(sub, "real"), ancestorLink)
+		ancestorPath := filepath.Join(ancestorLink, tokDir, filepath.Base(primary))
+
+		hlTarget := filepath.Join(realDir, "hl-target.lock")
+		if err := os.WriteFile(hlTarget, []byte("hl"), 0o600); err != nil {
+			t.Fatalf("write hardlink target: %v", err)
+		}
+		hlPeer := filepath.Join(realDir, "hl-peer.lock")
+		if err := os.Link(hlTarget, hlPeer); err != nil {
+			t.Fatalf("link %s -> %s: %v", hlTarget, hlPeer, err)
+		}
+
+		ctrl := rapid.SampledFrom(controlBytes).Draw(rt, "ctrl_byte")
+		invalidCases := []struct {
+			kind string
+			path string
+		}{
+			{"reject-empty", ""},
+			{"reject-relative", filepath.Join(tokDir, filepath.Base(primary))},
+			{"reject-root", "/"},
+			{"reject-trailing-slash", primary + "/"},
+			{"reject-dot-segment", realDir + "/./" + filepath.Base(primary)},
+			{"reject-dotdot-segment", realDir + "/../" + tokDir + "/" + filepath.Base(primary)},
+			{"reject-control-byte", primary + string([]byte{ctrl})},
+			{"reject-invalid-utf8", primary + "\xff"},
+			{"reject-missing", filepath.Join(realDir, "missing.lock")},
+			{"reject-dir", realDir},
+			{"reject-leaf-symlink", leafSym},
+			{"reject-dangling-symlink", danglingSym},
+			{"reject-ancestor-symlink", ancestorPath},
+			{"reject-hardlink", hlPeer},
+		}
+		for _, tc := range invalidCases {
+			hits[tc.kind]++
+			if got, err := validateWriteDataFiles([]string{tc.path}); err == nil {
+				t.Fatalf("%s: validateWriteDataFiles(%q) unexpectedly accepted: %q", tc.kind, tc.path, got)
+			}
+			if runtime.GOOS == "darwin" || runtime.GOOS == "linux" {
+				if got, err := PrefixWithDarwinWriteDataFiles("/bin/true", []string{allowed}, []string{tc.path}); err == nil {
+					t.Fatalf("%s: PrefixWithDarwinWriteDataFiles(%q) unexpectedly succeeded: %v", tc.kind, tc.path, got)
+				}
+			}
+		}
+
+		// Any invalid element in a mixed slice must fail closed for the whole slice.
+		badIdx := rapid.IntRange(0, len(invalidCases)-1).Draw(rt, "mixed_bad")
+		mixed := append(slices.Clone(validFiles), invalidCases[badIdx].path)
+		if got, err := validateWriteDataFiles(mixed); err == nil {
+			t.Fatalf("mixed slice with %s unexpectedly accepted: %q", invalidCases[badIdx].kind, got)
+		}
+		hits["reject-mixed-slice"]++
+	})
 	rapidOssRequireBranchHits(t, hits, required)
 }
