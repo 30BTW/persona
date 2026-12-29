@@ -2296,13 +2296,15 @@ extension AssistantSidebar {
         )
         let nav = SidebarNavigationController.shared
         let enabled = nav.effectiveSidebarEnabled(features: model.hubFeatures)
+        let legacySidebar = nav.usesLegacySidebarVisibility(features: model.hubFeatures)
         let visible = SidebarNavigationCatalog.visiblePages(
             available,
             using: nav.confirmedArrangement,
             sidebarOmitted: nav.snapshot.sidebarOmitted,
             sidebarEnabled: enabled,
             hiddenFallback: model.hiddenNavigationPages,
-            isLoaded: nav.isLoaded
+            isLoaded: nav.isLoaded,
+            legacySidebar: legacySidebar
         )
         let visibleIDs = Set(visible.map(\.id))
         let hidden = available.filter { !visibleIDs.contains($0.id) }
@@ -2429,7 +2431,8 @@ extension AssistantSidebar {
             omitting: nav.snapshot.sidebarOmitted,
             enabling: nav.effectiveSidebarEnabled(features: model.hubFeatures),
             healthExtensionBacked: SidebarNavigationCatalog.hasHealthExtensionHomeSlot(in: sidebarExtensionPlaces),
-            arrangement: nav.confirmedArrangement
+            arrangement: nav.confirmedArrangement,
+            legacySidebar: nav.usesLegacySidebarVisibility(features: model.hubFeatures)
         )
         #else
         true

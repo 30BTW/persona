@@ -17,13 +17,16 @@ export function sidebarPageEnabled({ k, modulePage }: { k: string; modulePage?: 
 }
 
 /** Whether a catalog page is visible in the sidebar / More list given `sidebar_enabled` (explicitly opted-in pages)
- *  and `sidebar_omitted` (v1/explicitly omitted pages). All sidebar pages (built-in and extension) stay hidden by
- *  default on both fresh and upgraded accounts unless explicitly listed in `enabled` (and not omitted). */
+ *  and `sidebar_omitted` (v1/explicitly omitted pages). Under `navigation_sidebar_visibility_v2` (`legacySidebar = false`),
+ *  all sidebar pages (built-in and extension) stay hidden by default unless explicitly listed in `enabled` (and not omitted).
+ *  On pre-v2 hubs (`legacySidebar = true`), extension (`p:*`) pages remain visible unless omitted. */
 export function isSidebarPageVisible(
   k: string,
   enabled?: ReadonlySet<string>,
   omitted?: ReadonlySet<string>,
+  legacySidebar = false,
 ): boolean {
   if (omitted?.has(k)) return false;
+  if (legacySidebar && !isBuiltInSidebarPage(k)) return true;
   return Boolean(enabled?.has(k));
 }

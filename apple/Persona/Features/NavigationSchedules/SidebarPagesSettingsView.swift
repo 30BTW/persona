@@ -16,6 +16,7 @@ struct SidebarPagesSettingsView: View {
             || controller.canToggleLocalSidebarVisibility(features: model.hubFeatures)
     }
     private var effectiveEnabled: Set<NavigationPageID> { controller.effectiveSidebarEnabled(features: model.hubFeatures) }
+    private var legacySidebar: Bool { controller.usesLegacySidebarVisibility(features: model.hubFeatures) }
     private var hasVisibilityOverrides: Bool { !effectiveEnabled.isEmpty || !snapshot.sidebarOmitted.isEmpty }
     private var busy: Bool { snapshot.isSaving || controller.updatingEntry != nil }
 
@@ -27,6 +28,7 @@ struct SidebarPagesSettingsView: View {
         let omitted: Set<NavigationPageID>
         let enabled: Set<NavigationPageID>
         let places: SidebarPlaceAvailability
+        let legacySidebar: Bool
     }
 
     private var availablePages: [SidebarNavigationCatalog.PageItem] {
@@ -58,9 +60,10 @@ struct SidebarPagesSettingsView: View {
             fixedDestinationsSection
         }
         .onChange(of: EditorInput(available: availablePages, arrangement: snapshot.arrangement,
-                                  omitted: snapshot.sidebarOmitted, enabled: effectiveEnabled, places: .current), initial: true) { _, input in
+                                  omitted: snapshot.sidebarOmitted, enabled: effectiveEnabled, places: .current,
+                                  legacySidebar: legacySidebar), initial: true) { _, input in
             sections = .init(input.available, arrangement: input.arrangement, omitted: input.omitted,
-                             enabled: input.enabled, places: input.places)
+                             enabled: input.enabled, places: input.places, legacySidebar: input.legacySidebar)
         }
         .themedGroupedPage()
         .environment(\.editMode, .constant(canEdit ? .active : .inactive))

@@ -58,7 +58,9 @@ export function SidebarNavVisibilityGroup() {
     rawEnabledPages,
     syncedVisibility,
     syncedVisibilityV2,
+    legacySidebar: legacySidebarState,
   } = useNavPages();
+  const legacySidebar = legacySidebarState ?? (syncedVisibility && !syncedVisibilityV2);
   const storedHidden = rawHiddenNavPages ?? rawHidden;
   const storedEnabled = rawEnabledPages ?? enabledBuiltIns;
   const scope = feedCacheScope();
@@ -136,14 +138,14 @@ export function SidebarNavVisibilityGroup() {
 
   const renderPage = (page: NavPage) => {
     const eligible = sidebarPageEnabled(page, prefs);
-    const shown = eligible && isSidebarPageVisible(page.k, enabledBuiltIns, rawHidden);
+    const shown = eligible && isSidebarPageVisible(page.k, enabledBuiltIns, rawHidden, legacySidebar);
     const toggle = async () => {
       if (!mountedRef.current || busyRef.current) return;
       const targetScope = feedCacheScope();
       const epoch = scopeEpochRef.current;
       const isLive = () => mountedRef.current && scopeEpochRef.current === epoch && feedCacheScope() === targetScope;
       const nextShown = !shown;
-      const needsEnable = nextShown && !enabledBuiltIns.has(page.k);
+      const needsEnable = nextShown && !enabledBuiltIns.has(page.k) && !(legacySidebar && !isBuiltInSidebarPage(page.k));
       const needsDisable = !nextShown;
       const needsUnomit = nextShown && rawHidden.has(page.k);
       const needsMirrorOmit = needsDisable && syncedVisibility && !isBuiltInSidebarPage(page.k) && !storedHidden.has(page.k);
@@ -173,8 +175,12 @@ export function SidebarNavVisibilityGroup() {
             }
           } else if (needsV1Omit) {
             if (!await saveOmitKeys([page.k], true, targetScope, isLive) || feedCacheScope() !== targetScope) return;
+          } else if (needsDisable && legacySidebar && !isBuiltInSidebarPage(page.k)) {
+            toggleNavPageHidden(page.k, false);
           }
-          setLocalEnabledNavPage(page.k, nextShown);
+          if (!legacySidebar || isBuiltInSidebarPage(page.k)) {
+            setLocalEnabledNavPage(page.k, nextShown);
+          }
         }
         // When explicitly enabling a page that has no placement choice yet, show it directly in the sidebar list.
         if (

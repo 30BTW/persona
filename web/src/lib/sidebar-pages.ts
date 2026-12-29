@@ -18,7 +18,7 @@
 // back a reset) and inList are in lib/sidebar-page-more.ts, which loads with them.
 import { useSyncExternalStore } from "react";
 import { feedCacheScope, scopedKey } from "./feed-cache";
-import { isExtensionPage, sidebarPageEnabled } from "./sidebar-eligibility";
+import { isBuiltInSidebarPage, isExtensionPage, sidebarPageEnabled } from "./sidebar-eligibility";
 export { isBuiltInSidebarPage, isExtensionPage, isSidebarPageVisible, sidebarPageEnabled } from "./sidebar-eligibility";
 import { isProtectedNavPage } from "./sidebar-display";
 
@@ -207,12 +207,14 @@ export function pageGroups(pages: readonly { group?: { id: string; title: string
 
 /** The pages split into their groups, in order, and what waits under More (drawn at the end of Pages).
  *  When `rawEnabled` is provided, all sidebar pages (built-in and extension) are visible only when present in
- *  `rawEnabled` (and not in `rawOmitted`), implementing default-hidden sidebar pages (#44362). */
+ *  `rawEnabled` (and not in `rawOmitted`), implementing default-hidden sidebar pages (#44362). When `legacySidebar`
+ *  is true (v1-only hubs without `navigation_sidebar_visibility_v2`), extension (`p:*`) pages remain visible unless omitted. */
 export function arrangeSections<T extends { k: string; group?: { id: string; title: string } }>(
   pages: readonly T[],
   rawPrefs: SidebarPrefs,
   rawOmitted?: ReadonlySet<string>,
   rawEnabled?: ReadonlySet<string>,
+  legacySidebar = false,
 ): { sections: PageSection<T>[]; more: T[]; keys: string[] } {
   const pageKeys = pages.map((p) => p.k);
   const prefs = projectLegacyHealthPrefs(pageKeys, rawPrefs);
@@ -228,7 +230,7 @@ export function arrangeSections<T extends { k: string; group?: { id: string; tit
   const filterVisibility = Boolean(omitted?.size) || enabled !== undefined;
   const visible = (key: string) => {
     if (omitted?.has(key) && !isProtectedNavPage(key)) return false;
-    if (enabled !== undefined && !enabled.has(key)) return false;
+    if (enabled !== undefined && !(legacySidebar && !isBuiltInSidebarPage(key)) && !enabled.has(key)) return false;
     return true;
   };
   const listed = filterVisibility ? shown.filter((page) => visible(page.k)) : shown;

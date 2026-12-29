@@ -333,6 +333,79 @@ import Testing
         #expect(controller.confirmedArrangement.hidden == [SidebarNavigationCatalog.todos])
     }
 
+    @Test func v1OnlyHubKeepsExtensionAndMergedHealthEntriesVisibleUnlessOmitted() throws {
+        let extPage = NavigationPageID(rawValue: "p:markets/watchlist")
+        let omittedExtPage = NavigationPageID(rawValue: "p:notes/index")
+        let healthPlace = try Self.healthPlace()
+        let extPlace = try JSONDecoder().decode(
+            ExtensionUIPlace.self,
+            from: Data(#"{"extension":"markets","id":"watchlist","title":"Watchlist","icon":"chart.line.uptrend.xyaxis"}"#.utf8)
+        )
+        let omittedExtPlace = try JSONDecoder().decode(
+            ExtensionUIPlace.self,
+            from: Data(#"{"extension":"notes","id":"index","title":"Notes","icon":"note.text"}"#.utf8)
+        )
+        let available = SidebarNavigationCatalog.availablePages(
+            hasMessages: false, hasStarred: false, hasTodos: false, todosSplit: false,
+            hasPersonalTodos: false, hasHealth: true,
+            extensionPages: [healthPlace, extPlace, omittedExtPlace]
+        )
+
+        // v1-only hub (`legacySidebar: true`): empty local enabled set keeps unomitted extension & merged Health visible,
+        // while built-in entries stay hidden until opted in and omitted extension entries stay hidden.
+        #expect(SidebarNavigationCatalog.showsEntry(extPage.rawValue, omitting: [omittedExtPage], enabling: [], legacySidebar: true))
+        #expect(!SidebarNavigationCatalog.showsEntry(omittedExtPage.rawValue, omitting: [omittedExtPage], enabling: [], legacySidebar: true))
+        #expect(!SidebarNavigationCatalog.showsEntry("inbox", omitting: [omittedExtPage], enabling: [], legacySidebar: true))
+        #expect(SidebarNavigationCatalog.showsEntry(
+            "health", omitting: [omittedExtPage], enabling: [], healthExtensionBacked: true, legacySidebar: true
+        ))
+        #expect(!SidebarNavigationCatalog.showsEntry(
+            "health", omitting: [SidebarNavigationCatalog.healthExtensionHome], enabling: [], healthExtensionBacked: true, legacySidebar: true
+        ))
+
+        let visible = SidebarNavigationCatalog.visiblePages(
+            available, using: NavigationArrangement(),
+            sidebarOmitted: [omittedExtPage], sidebarEnabled: [],
+            legacySidebar: true
+        )
+        #expect(visible.map(\.id) == [SidebarNavigationCatalog.health, extPage])
+
+        let editor = SidebarNavigationCatalog.EditorPages(
+            available, arrangement: NavigationArrangement(),
+            omitted: [omittedExtPage], enabled: [],
+            legacySidebar: true
+        )
+        #expect(editor.pages.map(\.id) == [SidebarNavigationCatalog.health, extPage])
+        #expect(editor.hidden.map(\.id).contains(omittedExtPage))
+        #expect(editor.hidden.map(\.id).contains(SidebarNavigationCatalog.inbox))
+
+        // Under v2 (`legacySidebar: false`), the same empty enabled set keeps extension and merged Health entries hidden.
+        let v2Visible = SidebarNavigationCatalog.visiblePages(
+            available, using: NavigationArrangement(),
+            sidebarOmitted: [omittedExtPage], sidebarEnabled: [],
+            legacySidebar: false
+        )
+        #expect(v2Visible.isEmpty)
+
+        // Controller tracks v1-only vs v2 hub capability cleanly (including reconnects and v1 -> v2 upgrade).
+        let group = "v1-compat-\(UUID().uuidString)"
+        defer {
+            StateCache.remove(SidebarNavigationController.syncedCacheKey(group: group))
+            StateCache.remove(SidebarNavigationController.localEnabledCacheKey(group: group))
+        }
+        let hub = FakeHub()
+        let controller = SidebarNavigationController()
+        controller.bind(group: group, linkID: nil, api: hub.client, hasFullAccess: true)
+        let v1: Set<String> = [NavigationSidebarVisibility.v1Feature]
+        let v2: Set<String> = [NavigationSidebarVisibility.v1Feature, NavigationSidebarVisibility.v2Feature]
+        controller.noteHubFeatures(v1, authoritative: true)
+        #expect(controller.usesLegacySidebarVisibility(features: v1))
+        #expect(controller.usesLegacySidebarVisibility(features: []))
+        controller.noteHubFeatures(v2, authoritative: true)
+        #expect(!controller.usesLegacySidebarVisibility(features: v2))
+        #expect(!controller.usesLegacySidebarVisibility(features: []))
+    }
+
     @Test func extensionPagesFollowV2EnableDisableAndPreserveV1Compatibility() async throws {
         let v1: Set<String> = [NavigationSidebarVisibility.v1Feature]
         let v2: Set<String> = [NavigationSidebarVisibility.v1Feature, NavigationSidebarVisibility.v2Feature]

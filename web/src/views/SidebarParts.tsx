@@ -13,7 +13,7 @@ import { enabledNavItems, moduleOn, useModuleStates } from "../core/module-host"
 import { NAV_PAGES, extensionNavKey, sidebarActiveKey, sidebarRoute } from "../lib/persona-nav";
 import { handoffFrom, sidebarPageOf } from "../lib/handoff";
 import { arrangeSections, projectLegacyHealthEnabled, projectLegacyHealthOmitted, readSidebarEnabled, readSidebarOmitted, useSidebarEnabled, useSidebarOmitted, useSidebarPrefs } from "../lib/sidebar-pages";
-import { useHiddenNavPages, useLocalEnabledNavPages, useNegotiatedSidebarVisibilityV2, useSyncedSidebarVisibility, useSyncedSidebarVisibilityV2 } from "../lib/sidebar-display";
+import { useHiddenNavPages, useLegacySidebarVisibility, useLocalEnabledNavPages, useNegotiatedSidebarVisibilityV2, useSyncedSidebarVisibility, useSyncedSidebarVisibilityV2 } from "../lib/sidebar-display";
 import { useStartPageCheck } from "../lib/start-page";
 import { useExtensionSlot } from "../lib/extension-slots";
 import type { UIPlace } from "../lib/extension-ui-slots";
@@ -271,20 +271,21 @@ export function useNavPages(readInboxBadge = true) {
   const sharedEnabled = useSidebarEnabled();
   const syncedVisibilityV2 = useSyncedSidebarVisibilityV2();
   const negotiatedVisibilityV2 = useNegotiatedSidebarVisibilityV2();
+  const legacySidebar = useLegacySidebarVisibility();
   const rawHiddenNavPages = syncedVisibility ? omitted : readSidebarOmitted([...local]);
   const rawEnabledPages = negotiatedVisibilityV2 ? sharedEnabled : readSidebarEnabled([...localEnabled]);
   const prefs = useSidebarPrefs();
   const pageKeys = all.map((p) => p.k);
   const hiddenNavPages = projectLegacyHealthOmitted(pageKeys, prefs, rawHiddenNavPages) ?? rawHiddenNavPages;
   const enabledBuiltInPages = projectLegacyHealthEnabled(pageKeys, rawEnabledPages) ?? rawEnabledPages;
-  const { sections, more, keys: order } = arrangeSections(all, prefs, hiddenNavPages, enabledBuiltInPages);
+  const { sections, more, keys: order } = arrangeSections(all, prefs, hiddenNavPages, enabledBuiltInPages, legacySidebar);
   const pages = sections.flatMap((s) => s.pages);
   // the start page this load opened on, if it is not there after all, gives way to the main chat (lib/start-page.ts);
   // To-dos split opens Tasks (lib/todos-split.ts)
   const starredKnown = stars !== undefined;
   useStartPageCheck((k) => all.some((p) => p.k === k) || (k === "health" && all.some((p) => p.k === "p:health/home")) || (split && k === "todos"), board !== null, starredKnown, slotManager, artifactsEnabled !== null);
 
-  return { phase, online, total, main, pages, sections, more, order, all, prefs, starredKnown, hiddenNavPages, enabledBuiltInPages, rawHiddenNavPages, rawEnabledPages, syncedVisibility, syncedVisibilityV2, sidePanels };
+  return { phase, online, total, main, pages, sections, more, order, all, prefs, starredKnown, hiddenNavPages, enabledBuiltInPages, rawHiddenNavPages, rawEnabledPages, syncedVisibility, syncedVisibilityV2, legacySidebar, sidePanels };
 }
 
 /** The pages under "More" as menu rows (the phone's grid, the rail): a choice opens the page, then `onNavigate`

@@ -17,6 +17,7 @@ import {
   useSidebarRowDisplay,
 } from "../../../../lib/sidebar-display";
 import {
+  isSidebarPageVisible,
   pageKey as canonicalPageKey,
   projectLegacyHealthEnabled,
   projectLegacyHealthOmitted,
@@ -162,6 +163,7 @@ export function PreviewSidebar({
   const sidebarVisibilitySupported = useStore((s) => s.conn === "online" && hasSidebarVisibility(s.features));
   const sidebarVisibilityV2Supported = useStore((s) => s.conn === "online" && hasSidebarVisibilityV2(s.features));
   const negotiatedVisibilityV2 = useStore((s) => hasSidebarVisibilityV2(s.features));
+  const legacySidebar = useStore((s) => hasSidebarVisibility(s.features) && !hasSidebarVisibilityV2(s.features));
   const pageKeys = useMemo(() => allSidebarPages.map((page) => page.k), [allSidebarPages]);
   const effectiveEnabledPages = useMemo(() => {
     const raw = negotiatedVisibilityV2 ? sharedEnabledPages : readSidebarEnabled([...localEnabledPages]);
@@ -183,7 +185,7 @@ export function PreviewSidebar({
     const seen = new Set<string>();
     for (const page of allSidebarPages) {
       if (isProtectedNavPage(page.k)) continue;
-      const defaultHidden = !effectiveEnabledPages.has(page.k);
+      const defaultHidden = !isSidebarPageVisible(page.k, effectiveEnabledPages, undefined, legacySidebar);
       if (defaultHidden || projectedShared.has(page.k) || canonicalLocal.has(page.k)) {
         orderedKeys.push(page.k);
         seen.add(page.k);
@@ -196,7 +198,7 @@ export function PreviewSidebar({
       }
     }
     return orderedKeys.map((key) => {
-      const defaultHidden = !effectiveEnabledPages.has(key);
+      const defaultHidden = !isSidebarPageVisible(key, effectiveEnabledPages, undefined, legacySidebar);
       const inShared = projectedShared.has(key) || (defaultHidden && negotiatedVisibilityV2);
       const inLocal = canonicalLocal.has(key) || (!projectedShared.has(key) && defaultHidden && !negotiatedVisibilityV2);
       const source: SidebarMaskSource = inShared && inLocal ? "both" : inShared ? "shared" : "local";
@@ -205,7 +207,7 @@ export function PreviewSidebar({
         source,
       };
     });
-  }, [allSidebarPages, pageKeys, sidebarPrefs, localHiddenPages, projectedSharedOmitted, effectiveEnabledPages, negotiatedVisibilityV2]);
+  }, [allSidebarPages, pageKeys, sidebarPrefs, localHiddenPages, projectedSharedOmitted, effectiveEnabledPages, negotiatedVisibilityV2, legacySidebar]);
 
   const setRestorePending = (key: string, pending: boolean) => {
     setPendingRestoreKeys((prev) => {

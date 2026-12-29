@@ -178,7 +178,8 @@ struct PhoneBarCatalog: Equatable {
         let cards = MorePage.visibleCards(
             main: source.main, away: source.away, omitting: omitted, enabling: enabled,
             healthExtensionBacked: SidebarNavigationCatalog.hasHealthExtensionHomeSlot(in: ExtensionSlots.shared.pages),
-            arrangement: nav.confirmedArrangement
+            arrangement: nav.confirmedArrangement,
+            legacySidebar: nav.usesLegacySidebarVisibility(features: model.hubFeatures)
         )
         var pages: [Card] = []
         if SidebarNavigationCatalog.showsEntry("agents", omitting: omitted, enabling: enabled) {

@@ -329,6 +329,17 @@ describe("default-hidden extension sidebar pages under visibility v2", () => {
     expect(optedIn.sections.flatMap((s) => s.pages).map((p) => p.k)).toEqual([]);
     expect(optedIn.more.map((p) => p.k)).toEqual(["p:markets/watchlist"]);
     expect(optedIn.keys).toEqual(["p:markets/watchlist"]);
+
+    // On v1-only hubs (legacySidebar = true), extension entries stay visible unless omitted,
+    // while built-in pages still follow explicit opt-in.
+    expect(isSidebarPageVisible("home", new Set(), new Set(), true)).toBe(false);
+    expect(isSidebarPageVisible("p:markets/watchlist", new Set(), new Set(), true)).toBe(true);
+    expect(isSidebarPageVisible("p:markets/watchlist", new Set(), new Set(["p:markets/watchlist"]), true)).toBe(false);
+
+    const legacyV1 = arrangeSections(catalog, NONE, new Set(["p:notes/index"]), new Set(), true);
+    expect(legacyV1.sections.flatMap((s) => s.pages)).toEqual([]);
+    expect(legacyV1.more.map((p) => p.k)).toEqual(["p:markets/watchlist", "p:weekly-review/reviews"]);
+    expect(legacyV1.keys).toEqual(["p:markets/watchlist", "p:weekly-review/reviews"]);
   });
 
   it("enables extension pages and clears local omission via showTurnedOnPage", () => {

@@ -232,14 +232,16 @@ enum SidebarNavigationCatalog {
         /// shown again from here while the hub cannot serve it (its omission stays saved as it is).
         init(_ available: [PageItem], arrangement: NavigationArrangement, omitted: Set<NavigationPageID>,
              enabled: Set<NavigationPageID> = [],
-             places: SidebarPlaceAvailability = .allOffered) {
+             places: SidebarPlaceAvailability = .allOffered,
+             legacySidebar: Bool = false) {
             var seen = Set<NavigationPageID>()
             let healthExtensionBacked = SidebarNavigationCatalog.hasHealthExtensionBackedPage(in: available)
             for page in SidebarNavigationCatalog.orderedCatalog(available, using: arrangement) {
                 seen.insert(page.id)
                 let shown = SidebarNavigationCatalog.showsEntry(
                     page.id.rawValue, omitting: omitted, enabling: enabled,
-                    healthExtensionBacked: healthExtensionBacked, arrangement: arrangement
+                    healthExtensionBacked: healthExtensionBacked, arrangement: arrangement,
+                    legacySidebar: legacySidebar
                 )
                 if shown { pages.append(page) } else { hidden.append(page) }
             }
@@ -312,29 +314,33 @@ enum SidebarNavigationCatalog {
 
     /// Evaluates sidebar / More visibility for a page key under the v2 default-hidden contract:
     /// - Primary shell destinations (`assistant`/`persona`, `agents`) remain shown unless explicitly omitted.
-    /// - The merged `health` entry requires `p:health/home ∈ enabled` (and not omitted) when the official Health
-    ///   extension is installed.
-    /// - All other sidebar pages — built-in (including `settings`, `home`, `inbox`, `todos`, etc.) and extension (`p:`) —
-    ///   are shown only when `key ∈ enabled` AND `key ∉ omitted` (accepting local route aliases such as
-    ///   `published-pages` <-> `published`).
+    /// - On pre-v2 hubs (`legacySidebar == true`), extension (`p:`) entries and the merged extension-backed `health`
+    ///   entry remain visible unless omitted, preserving rolling-hub compatibility.
+    /// - Under v2 (`legacySidebar == false`), the merged `health` entry requires `p:health/home ∈ enabled` (or legacy
+    ///   `health ∈ enabled`) and not omitted when the official Health extension is installed, and all other sidebar
+    ///   pages — built-in (including `settings`, `home`, `inbox`, `todos`, etc.) and extension (`p:`) — are shown only
+    ///   when `key ∈ enabled` AND `key ∉ omitted` (accepting local route aliases such as `published-pages` <-> `published`).
     nonisolated static func showsEntry(
         _ key: String,
         omitting omitted: Set<NavigationPageID>,
         enabling enabled: Set<NavigationPageID>,
         healthExtensionBacked: Bool = false,
         arrangement: NavigationArrangement? = nil,
-        placementRule: HealthExtensionPlacementRule = .production
+        placementRule: HealthExtensionPlacementRule = .production,
+        legacySidebar: Bool = false
     ) -> Bool {
         guard let canonical = NavigationSidebarVisibility.canonicalPageID(key) else { return false }
         if canonical == health && healthExtensionBacked {
             guard !isHealthExtensionOmitted(
                 omitted, arrangement: arrangement, placementRule: placementRule
             ) else { return false }
+            if legacySidebar { return true }
             return isHealthExtensionEnabled(enabled)
         }
         let aliases = pageAliases(for: canonical)
         if aliases.contains(where: { omittedContains(omitted, $0) }) { return false }
         if primaryEntries.contains(canonical.rawValue) { return true }
+        if legacySidebar && NavigationSidebarVisibility.isExtensionPage(canonical) { return true }
         return aliases.contains(where: { enabledContains(enabled, $0) })
     }
 
@@ -354,12 +360,16 @@ enum SidebarNavigationCatalog {
         _ available: [PageItem],
         using arrangement: NavigationArrangement,
         sidebarOmitted rawSidebarOmitted: Set<NavigationPageID> = [],
-        sidebarEnabled rawSidebarEnabled: Set<NavigationPageID> = [],
+        sidebarEnabled inputSidebarEnabled: Set<NavigationPageID> = [],
         hiddenFallback: Set<HubNavigationPage> = [],
         isLoaded: Bool = true,
-        placementRule: HealthExtensionPlacementRule = .production
+        placementRule: HealthExtensionPlacementRule = .production,
+        legacySidebar: Bool = false
     ) -> [PageItem] {
         let healthExtensionBacked = hasHealthExtensionBackedPage(in: available)
+        let rawSidebarEnabled: Set<NavigationPageID> = legacySidebar
+            ? inputSidebarEnabled.union(available.filter(\.isExtension).map(arrangementKey(for:)))
+            : inputSidebarEnabled
         var sidebarOmitted = rawSidebarOmitted
         if healthExtensionBacked {
             if isHealthExtensionOmitted(
@@ -672,6 +682,9 @@ nonisolated struct SidebarPlaceAvailability: Equatable, Sendable {
     /// binding, so cold offline launches and reconnects keep showing the hub's cached `sidebar_enabled` until a live
     /// `hello` proves the hub lacks v2.
     private(set) var negotiatedV2 = false
+    /// Latched once `navigation_sidebar_visibility_v1` (without v2) is observed or restored from cache for this hub
+    /// binding, so cold offline launches and reconnects against v1-only hubs keep extension entries visible unless omitted.
+    private(set) var negotiatedV1 = false
 
     @ObservationIgnored private var store: NavigationStore?
     @ObservationIgnored private var binding: BindingKey?
@@ -700,6 +713,14 @@ nonisolated struct SidebarPlaceAvailability: Equatable, Sendable {
         return negotiatedV2
     }
 
+    /// True when bound to a v1-only hub (`navigation_sidebar_visibility_v1` without `v2`), where extension (`p:`)
+    /// entries remain visible unless omitted rather than requiring v2 opt-in.
+    func usesLegacySidebarVisibility(features: Set<String>) -> Bool {
+        if isDemoMode { return false }
+        if usesSyncedSidebarEnabled(features: features) { return false }
+        return features.contains(NavigationSidebarVisibility.v1Feature) || negotiatedV1
+    }
+
     /// Effective `sidebar_enabled` set for rendering the sidebar / More and Settings editor:
     /// hub-synced when `navigation_sidebar_visibility_v2` is advertised (or cached/negotiated on this binding),
     /// otherwise device-local fallback cached in `StateCache` (including Demo Mode).
@@ -720,12 +741,35 @@ nonisolated struct SidebarPlaceAvailability: Equatable, Sendable {
         if features.contains(NavigationSidebarVisibility.v2Feature) {
             receivedLiveHello = true
             negotiatedV2 = true
+            negotiatedV1 = false
             if let group = binding?.group {
-                persistSyncedCache(group: group, enabled: snapshot.sidebarEnabled, omitted: snapshot.sidebarOmitted, negotiatedV2: true)
+                persistSyncedCache(
+                    group: group, enabled: snapshot.sidebarEnabled, omitted: snapshot.sidebarOmitted,
+                    negotiatedV2: true, negotiatedV1: false
+                )
+            }
+        } else if features.contains(NavigationSidebarVisibility.v1Feature) {
+            if authoritative {
+                receivedLiveHello = true
+                negotiatedV2 = false
+            }
+            negotiatedV1 = !negotiatedV2
+            if let group = binding?.group {
+                persistSyncedCache(
+                    group: group, enabled: snapshot.sidebarEnabled, omitted: snapshot.sidebarOmitted,
+                    negotiatedV2: negotiatedV2, negotiatedV1: negotiatedV1
+                )
             }
         } else if authoritative {
             receivedLiveHello = true
             negotiatedV2 = false
+            negotiatedV1 = false
+            if let group = binding?.group {
+                persistSyncedCache(
+                    group: group, enabled: snapshot.sidebarEnabled, omitted: snapshot.sidebarOmitted,
+                    negotiatedV2: false, negotiatedV1: false
+                )
+            }
         }
     }
 
@@ -741,11 +785,18 @@ nonisolated struct SidebarPlaceAvailability: Equatable, Sendable {
         let sidebarEnabled: [String]
         let sidebarOmitted: [String]
         let negotiatedV2: Bool?
+        let negotiatedV1: Bool?
 
-        init(sidebarEnabled: [String], sidebarOmitted: [String], negotiatedV2: Bool = false) {
+        init(
+            sidebarEnabled: [String],
+            sidebarOmitted: [String],
+            negotiatedV2: Bool = false,
+            negotiatedV1: Bool = false
+        ) {
             self.sidebarEnabled = sidebarEnabled
             self.sidebarOmitted = sidebarOmitted
             self.negotiatedV2 = negotiatedV2
+            self.negotiatedV1 = negotiatedV1
         }
     }
 
@@ -753,12 +804,14 @@ nonisolated struct SidebarPlaceAvailability: Equatable, Sendable {
         group: String,
         enabled: Set<NavigationPageID>,
         omitted: Set<NavigationPageID>,
-        negotiatedV2: Bool
+        negotiatedV2: Bool,
+        negotiatedV1: Bool
     ) {
         let cached = CachedSidebarVisibility(
             sidebarEnabled: enabled.map(\.rawValue).sorted(),
             sidebarOmitted: omitted.map(\.rawValue).sorted(),
-            negotiatedV2: negotiatedV2
+            negotiatedV2: negotiatedV2,
+            negotiatedV1: negotiatedV1
         )
         StateCache.saveIfChanged(Self.syncedCacheKey(group: group), cached)
     }
@@ -814,6 +867,7 @@ nonisolated struct SidebarPlaceAvailability: Equatable, Sendable {
         isDemoMode = false
         self.hasFullAccess = hasFullAccess
         negotiatedV2 = false
+        negotiatedV1 = false
         receivedLiveHello = false
         let client = Self.makeClient(api: api)
         store = NavigationStore(client: client)
@@ -832,13 +886,19 @@ nonisolated struct SidebarPlaceAvailability: Equatable, Sendable {
             let cachedEnabled = cached.map { Set(NavigationSidebarVisibility.normalizeKeys($0.sidebarEnabled)) }
             let cachedOmitted = cached.map { Set(NavigationSidebarVisibility.normalizeKeys($0.sidebarOmitted)) }
             let cachedWasV2 = cached.map { $0.negotiatedV2 == true || !$0.sidebarEnabled.isEmpty } ?? false
+            let cachedWasV1 = cached.map { !cachedWasV2 && $0.negotiatedV1 == true } ?? false
             await MainActor.run { [weak self] in
                 guard let self, self.generation == gen else { return }
                 if self.localEnabledPages.isEmpty && !localSet.isEmpty {
                     self.localEnabledPages = localSet
                 }
-                if !self.receivedLiveHello && cachedWasV2 {
-                    self.negotiatedV2 = true
+                if !self.receivedLiveHello {
+                    if cachedWasV2 {
+                        self.negotiatedV2 = true
+                        self.negotiatedV1 = false
+                    } else if cachedWasV1 {
+                        self.negotiatedV1 = true
+                    }
                 }
                 if self.snapshot.access == .unloaded {
                     if let cachedEnabled, !cachedEnabled.isEmpty, self.snapshot.sidebarEnabled.isEmpty {
@@ -878,6 +938,7 @@ nonisolated struct SidebarPlaceAvailability: Equatable, Sendable {
         isDemoMode = true
         hasFullAccess = false
         negotiatedV2 = false
+        negotiatedV1 = false
         receivedLiveHello = false
         updatingEntry = nil
         sidebarFailure = nil
@@ -899,6 +960,7 @@ nonisolated struct SidebarPlaceAvailability: Equatable, Sendable {
         isDemoMode = false
         hasFullAccess = false
         negotiatedV2 = false
+        negotiatedV1 = false
         receivedLiveHello = false
         updatingEntry = nil
         sidebarFailure = nil
@@ -1349,7 +1411,8 @@ nonisolated struct SidebarPlaceAvailability: Equatable, Sendable {
                 group: binding.group,
                 enabled: latest.sidebarEnabled,
                 omitted: latest.sidebarOmitted,
-                negotiatedV2: negotiatedV2
+                negotiatedV2: negotiatedV2,
+                negotiatedV1: negotiatedV1
             )
         }
         if latest.confirmedArrangement != previousConfirmed {

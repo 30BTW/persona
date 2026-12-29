@@ -17,6 +17,7 @@ import {
   setNavPageHidden,
   setSidebarRowDisplayOption,
   useHiddenNavPages,
+  useLegacySidebarVisibility,
   useLocalEnabledNavPages,
   useNegotiatedSidebarVisibilityV2,
   useSidebarRowDisplay,
@@ -136,12 +137,19 @@ export function useWorkbenchSidebar(sidebarPrefs: SidebarPrefs, applyLocalEdit: 
   const sidebarVisibilitySupported = useSyncedSidebarVisibility();
   const sidebarVisibilityV2Supported = useSyncedSidebarVisibilityV2();
   const negotiatedVisibilityV2 = useNegotiatedSidebarVisibilityV2();
+  const legacySidebar = useLegacySidebarVisibility();
   const purePageKeys = useMemo(() => purePages.map((p) => p.k), [purePages]);
 
   const effectiveEnabledPages = useMemo(() => {
     const raw = negotiatedVisibilityV2 ? sharedEnabledPages : readSidebarEnabled([...localEnabledPages]);
-    return projectLegacyHealthEnabled(purePageKeys, raw) ?? raw;
-  }, [negotiatedVisibilityV2, sharedEnabledPages, localEnabledPages, purePageKeys]);
+    const projected = projectLegacyHealthEnabled(purePageKeys, raw) ?? raw;
+    if (!legacySidebar) return projected;
+    const withLegacyExtensions = new Set(projected);
+    for (const key of purePageKeys) {
+      if (!isBuiltInSidebarPage(key)) withLegacyExtensions.add(key);
+    }
+    return withLegacyExtensions;
+  }, [negotiatedVisibilityV2, legacySidebar, sharedEnabledPages, localEnabledPages, purePageKeys]);
 
   const canonicalLocalHidden = useMemo(() => {
     const raw = localHiddenPages.size ? readSidebarOmitted([...localHiddenPages]) : localHiddenPages;
@@ -175,9 +183,9 @@ export function useWorkbenchSidebar(sidebarPrefs: SidebarPrefs, applyLocalEdit: 
   }, [purePages, sidebarPrefs]);
 
   const navArrangement = useMemo(() => {
-    const { sections, more, keys } = arrangeSections(purePages, sidebarPrefs, combinedHiddenPages, effectiveEnabledPages);
+    const { sections, more, keys } = arrangeSections(purePages, sidebarPrefs, combinedHiddenPages, effectiveEnabledPages, legacySidebar);
     return arrangePageList(sections, more, keys);
-  }, [purePages, sidebarPrefs, combinedHiddenPages, effectiveEnabledPages]);
+  }, [purePages, sidebarPrefs, combinedHiddenPages, effectiveEnabledPages, legacySidebar]);
 
   const pagesByKey = useMemo(() => new Map(purePages.map((p) => [p.k, p])), [purePages]);
 
@@ -403,12 +411,13 @@ export function useWorkbenchSidebar(sidebarPrefs: SidebarPrefs, applyLocalEdit: 
           setKeyPending(canonical, false);
         }
       }
+      if (legacySidebar && !isBuiltInSidebarPage(canonical)) setNavPageHidden(canonical, true);
       setLocalEnabledNavPage(canonical, false);
       const label = pagesByKey.get(canonical)?.label ?? canonical;
       toast(t("settings-ui-layout.nav_omitted_done", { name: label }), "ok");
       return true;
     },
-    [pagesByKey, setKeyPending, sharedOmittedPages, sidebarVisibilitySupported, sidebarVisibilityV2Supported],
+    [legacySidebar, pagesByKey, setKeyPending, sharedOmittedPages, sidebarVisibilitySupported, sidebarVisibilityV2Supported],
   );
 
   const handleRestoreOmittedNavPage = useCallback(

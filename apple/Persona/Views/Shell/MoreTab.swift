@@ -101,7 +101,8 @@ struct MorePage: View {
             omitting: nav.snapshot.sidebarOmitted,
             enabling: nav.effectiveSidebarEnabled(features: model.hubFeatures),
             healthExtensionBacked: SidebarNavigationCatalog.hasHealthExtensionHomeSlot(in: ExtensionSlots.shared.pages),
-            arrangement: nav.confirmedArrangement
+            arrangement: nav.confirmedArrangement,
+            legacySidebar: nav.usesLegacySidebarVisibility(features: model.hubFeatures)
         )
         #else
         let cards = (main: pages, away: catalog.away)
@@ -372,13 +373,14 @@ struct MorePage: View {
         enabling enabled: Set<NavigationPageID> = [],
         healthExtensionBacked: Bool = false,
         arrangement: NavigationArrangement? = nil,
-        placementRule: HealthExtensionPlacementRule = .production
+        placementRule: HealthExtensionPlacementRule = .production,
+        legacySidebar: Bool = false
     ) -> (main: [Card], away: [Card]) {
         func included(_ card: Card) -> Bool {
             SidebarNavigationCatalog.showsEntry(
                 card.id, omitting: omitted, enabling: enabled,
                 healthExtensionBacked: healthExtensionBacked, arrangement: arrangement,
-                placementRule: placementRule
+                placementRule: placementRule, legacySidebar: legacySidebar
             )
         }
         return (main.filter(included), away.filter(included))

@@ -524,6 +524,35 @@ describe("AppearancePagesCard (unified SidebarPagesGroup, #44725)", () => {
     expect(row("inbox").dataset.pageState).toBe("hidden");
   });
 
+  it("keeps extension pages visible unless omitted on an online v1-only hub", async () => {
+    const hub = await connectHub({
+      features: ["navigation_sidebar_visibility_v1"],
+      initialOmitted: ["p:demo-ext/board"],
+    });
+    await renderCard();
+
+    // Unomitted extension page stays visible without being listed in localEnabledNavPages;
+    // omitted extension page stays hidden; built-in pages still stay hidden until opted in.
+    expect(row("p:work-ext/wiki").dataset.pageState).toBe("sidebar");
+    expect(row("p:demo-ext/board").dataset.pageState).toBe("hidden");
+    expect(row("inbox").dataset.pageState).toBe("hidden");
+
+    // Hiding an extension page on a v1-only hub writes omit_page.
+    await act(async () => option("p:work-ext/wiki", "hidden").click());
+    await flush();
+    expect(hub.patchCalls).toEqual([{ op: "omit_page", page: "p:work-ext/wiki" }]);
+    expect(row("p:work-ext/wiki").dataset.pageState).toBe("hidden");
+
+    // Showing an omitted extension page on a v1-only hub writes restore_page.
+    await act(async () => option("p:demo-ext/board", "sidebar").click());
+    await flush();
+    expect(hub.patchCalls).toEqual([
+      { op: "omit_page", page: "p:work-ext/wiki" },
+      { op: "restore_page", page: "p:demo-ext/board" },
+    ]);
+    expect(row("p:demo-ext/board").dataset.pageState).toBe("sidebar");
+  });
+
   it("supports drag-and-drop across groups and group rename/remove with Undo", async () => {
     await renderCard();
     await act(async () => option("inbox", "sidebar").click());

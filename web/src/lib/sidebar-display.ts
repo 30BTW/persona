@@ -249,6 +249,9 @@ export const useSyncedSidebarVisibility = () => useStore((state) => state.conn =
 export const useSyncedSidebarVisibilityV2 = () => useStore((state) => state.conn === "online" && hasSidebarVisibilityV2(state.features));
 /** True once the current Hub hello has negotiated v2 visibility, including while reconnecting/offline so cached shared opt-ins stay rendered. */
 export const useNegotiatedSidebarVisibilityV2 = () => useStore((state) => hasSidebarVisibilityV2(state.features));
+/** True when the connected Hub advertises v1 sidebar visibility without v2, so extension (`p:*`) pages remain visible unless omitted. */
+export const useLegacySidebarVisibility = () =>
+  useStore((state) => hasSidebarVisibility(state.features) && !hasSidebarVisibilityV2(state.features));
 
 export function useHiddenNavPages(): ReadonlySet<string> {
   const local = useSyncExternalStore(subscribeNav, getHiddenNavPages, () => EMPTY_HIDDEN);
