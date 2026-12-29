@@ -26,7 +26,7 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-// Allowlisted one-click installation for supported Agent CLIs (`claude`, `codex`).
+// Allowlisted one-click installation for supported Agent CLIs (`claude`, `codex`, `opencode`, `pi`).
 // Never accepts arbitrary shell input or client-supplied commands: each supported ID
 // runs a fixed, sudo-free installer strategy with per-CLI single-flight serialization,
 // bounded timeout, process-group cleanup, proxy preservation, and immediate cache refresh.
@@ -40,22 +40,25 @@ const (
 
 var (
 	// agentCLISupportedOrder is the canonical allowlist returned by machine.agent_cli.status.
-	agentCLISupportedOrder = []string{"claude", "codex"}
+	agentCLISupportedOrder = []string{"claude", "codex", "opencode", "pi"}
 
 	// Test seams.
-	agentCLIInstallTimeout  = 10 * time.Minute
-	agentCLIScriptFetchTime = 60 * time.Second
-	agentCLIClaudeScriptURL = "https://claude.ai/install.sh"
-	agentCLIClaudeWinURL    = "https://claude.ai/install.ps1"
-	agentCLICodexNPMPackage = "@openai/codex"
-	agentCLIInstallOS       = func() string { return runtime.GOOS }
-	agentCLISystemDirs      = []string{"/opt/homebrew/bin", "/usr/local/bin"}
-	agentCLIDistroNodeDir   = "/usr/bin"
-	agentCLIRunInstaller    = defaultRunAgentCLIInstall
-	agentCLIProbeVersion    = defaultProbeAgentCLIVersion
-	agentCLIFindExecutable  = defaultFindAgentCLIExecutable
-	agentCLIDottedVersionRe = lazyre.New(`v?(\d+\.\d+\.\d+[0-9A-Za-z.+-]*)`)
-	agentCLISecretRedactRe  = lazyre.New(`(?i)(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{8,}|bearer\s+[A-Za-z0-9._~+/=-]{8,}|[a-z][a-z0-9+.-]*://[^\s:@/]+:[^\s@/]+@)`)
+	agentCLIInstallTimeout     = 10 * time.Minute
+	agentCLIScriptFetchTime    = 60 * time.Second
+	agentCLIClaudeScriptURL    = "https://claude.ai/install.sh"
+	agentCLIClaudeWinURL       = "https://claude.ai/install.ps1"
+	agentCLICodexNPMPackage    = "@openai/codex"
+	agentCLIOpencodeScriptURL  = "https://opencode.ai/install"
+	agentCLIOpencodeNPMPackage = "opencode-ai"
+	agentCLIPiNPMPackage       = "@earendil-works/pi-coding-agent"
+	agentCLIInstallOS          = func() string { return runtime.GOOS }
+	agentCLISystemDirs         = []string{"/opt/homebrew/bin", "/usr/local/bin"}
+	agentCLIDistroNodeDir      = "/usr/bin"
+	agentCLIRunInstaller       = defaultRunAgentCLIInstall
+	agentCLIProbeVersion       = defaultProbeAgentCLIVersion
+	agentCLIFindExecutable     = defaultFindAgentCLIExecutable
+	agentCLIDottedVersionRe    = lazyre.New(`v?(\d+\.\d+\.\d+[0-9A-Za-z.+-]*)`)
+	agentCLISecretRedactRe     = lazyre.New(`(?i)(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{8,}|bearer\s+[A-Za-z0-9._~+/=-]{8,}|[a-z][a-z0-9+.-]*://[^\s:@/]+:[^\s@/]+@)`)
 )
 
 // AgentCLIInstaller owns per-CLI single-flight background installs for one node connection.
@@ -317,6 +320,7 @@ func ensureLocalBinOnProcessPATH(home string) {
 	}
 	dirs := []string{
 		filepath.Join(home, ".local", "bin"),
+		filepath.Join(home, ".opencode", "bin"),
 		filepath.Join(home, ".local", "share", "pnpm"),
 		filepath.Join(home, ".npm-global", "bin"),
 	}
@@ -354,6 +358,10 @@ func defaultRunAgentCLIInstall(ctx context.Context, home, cli string, step func(
 		return installClaudeCLI(ctx, home, step)
 	case "codex":
 		return installCodexCLI(ctx, home, step)
+	case "opencode":
+		return installOpencodeCLI(ctx, home, step)
+	case "pi":
+		return installPiCLI(ctx, home, step)
 	default:
 		return agentCLIInstallResult{}, fmt.Errorf("unsupported agent CLI %q", cli)
 	}
@@ -457,10 +465,10 @@ func installClaudeCLIWindows(ctx context.Context, home string, step func(step, m
 func installCodexCLI(ctx context.Context, home string, step func(step, method string)) (agentCLIInstallResult, error) {
 	goos := agentCLIInstallOS()
 	if npmBin := findPackageManager("npm", home); npmBin != "" {
-		return installCodexWithNPM(ctx, home, npmBin, step)
+		return installNPMCLI(ctx, home, "codex", agentCLICodexNPMPackage, npmBin, step)
 	}
 	if pnpmBin := findPackageManager("pnpm", home); pnpmBin != "" {
-		return installCodexWithPNPM(ctx, home, pnpmBin, step)
+		return installPNPMCLI(ctx, home, "codex", agentCLICodexNPMPackage, pnpmBin, step)
 	}
 	if goos == "darwin" {
 		if brewBin := findPackageManager("brew", home); brewBin != "" {
@@ -471,13 +479,96 @@ func installCodexCLI(ctx context.Context, home string, step func(step, method st
 	return agentCLIInstallResult{}, errors.New("Node.js (npm) or pnpm is required to install Codex CLI. Install Node.js 22+ first, then retry")
 }
 
-func installCodexWithNPM(ctx context.Context, home, npmBin string, step func(step, method string)) (agentCLIInstallResult, error) {
-	step("installing codex via npm", "npm")
+func installOpencodeCLI(ctx context.Context, home string, step func(step, method string)) (agentCLIInstallResult, error) {
+	goos := agentCLIInstallOS()
+	if goos == "linux" || goos == "darwin" {
+		res, err := installOpencodeWithScript(ctx, home, step)
+		if err == nil {
+			return res, nil
+		}
+		if ctx.Err() != nil {
+			return res, err
+		}
+		if npmBin := findPackageManager("npm", home); npmBin != "" {
+			return installNPMCLI(ctx, home, "opencode", agentCLIOpencodeNPMPackage, npmBin, step)
+		}
+		if pnpmBin := findPackageManager("pnpm", home); pnpmBin != "" {
+			return installPNPMCLI(ctx, home, "opencode", agentCLIOpencodeNPMPackage, pnpmBin, step)
+		}
+		return res, err
+	}
+	if npmBin := findPackageManager("npm", home); npmBin != "" {
+		return installNPMCLI(ctx, home, "opencode", agentCLIOpencodeNPMPackage, npmBin, step)
+	}
+	if pnpmBin := findPackageManager("pnpm", home); pnpmBin != "" {
+		return installPNPMCLI(ctx, home, "opencode", agentCLIOpencodeNPMPackage, pnpmBin, step)
+	}
+	return agentCLIInstallResult{}, errors.New("Node.js (npm) or pnpm is required to install OpenCode on this platform. Install Node.js 22+ first, then retry")
+}
+
+func installOpencodeWithScript(ctx context.Context, home string, step func(step, method string)) (agentCLIInstallResult, error) {
+	step("downloading installer", "official_script")
+	script, err := fetchInstallerScript(ctx, agentCLIOpencodeScriptURL)
+	if err != nil {
+		return agentCLIInstallResult{Method: "official_script"}, fmt.Errorf("failed to download OpenCode installer: %w", err)
+	}
+	if err := validateShellInstallerScript(script); err != nil {
+		return agentCLIInstallResult{Method: "official_script"}, fmt.Errorf("unexpected OpenCode installer payload: %w", err)
+	}
+
+	dir, err := os.MkdirTemp("", "persona-opencode-install-")
+	if err != nil {
+		return agentCLIInstallResult{Method: "official_script"}, err
+	}
+	defer os.RemoveAll(dir)
+	scriptPath := filepath.Join(dir, "install.sh")
+	if err := os.WriteFile(scriptPath, script, 0o700); err != nil {
+		return agentCLIInstallResult{Method: "official_script"}, err
+	}
+
+	bashPath, err := exec.LookPath("bash")
+	if err != nil {
+		bashPath = "/bin/bash"
+	}
+	step("installing opencode", "official_script")
+	cmd := exec.CommandContext(ctx, bashPath, scriptPath, "--no-modify-path")
+	cmd.Dir = dir
+	cmd.Env = agentCLIInstallEnv(home, "")
+	osproc.KillGroupOnCancel(cmd)
+	var out osproc.TailBuffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return agentCLIInstallResult{Method: "official_script", Output: out.String()}, ctx.Err()
+		}
+		return agentCLIInstallResult{Method: "official_script", Output: out.String()},
+			fmt.Errorf("OpenCode installer exited with error (%v): %s", err, tailOneLine(out.String(), 4))
+	}
+	ensureLocalBinOnProcessPATH(home)
+	return agentCLIInstallResult{
+		Path:   agentCLIFindExecutable("opencode", home),
+		Method: "official_script",
+		Output: out.String(),
+	}, nil
+}
+
+func installPiCLI(ctx context.Context, home string, step func(step, method string)) (agentCLIInstallResult, error) {
+	if npmBin := findPackageManager("npm", home); npmBin != "" {
+		return installNPMCLI(ctx, home, "pi", agentCLIPiNPMPackage, npmBin, step)
+	}
+	if pnpmBin := findPackageManager("pnpm", home); pnpmBin != "" {
+		return installPNPMCLI(ctx, home, "pi", agentCLIPiNPMPackage, pnpmBin, step)
+	}
+	return agentCLIInstallResult{}, errors.New("Node.js (npm) or pnpm is required to install pi CLI. Install Node.js 22+ first, then retry")
+}
+
+func installNPMCLI(ctx context.Context, home, cli, pkg, npmBin string, step func(step, method string)) (agentCLIInstallResult, error) {
+	step("installing "+cli+" via npm", "npm")
 	prefix := filepath.Join(home, ".local")
 	if err := os.MkdirAll(filepath.Join(prefix, "bin"), 0o755); err != nil {
 		return agentCLIInstallResult{Method: "npm"}, fmt.Errorf("cannot prepare user install prefix %s: %w", prefix, err)
 	}
-	cmd := exec.CommandContext(ctx, npmBin, "install", "-g", "--prefix", prefix, "--no-audit", "--no-fund", agentCLICodexNPMPackage)
+	cmd := exec.CommandContext(ctx, npmBin, "install", "-g", "--prefix", prefix, "--no-audit", "--no-fund", pkg)
 	cmd.Env = agentCLIInstallEnv(home, filepath.Dir(npmBin))
 	osproc.KillGroupOnCancel(cmd)
 	var out osproc.TailBuffer
@@ -487,17 +578,17 @@ func installCodexWithNPM(ctx context.Context, home, npmBin string, step func(ste
 			return agentCLIInstallResult{Method: "npm", Output: out.String()}, ctx.Err()
 		}
 		return agentCLIInstallResult{Method: "npm", Output: out.String()},
-			fmt.Errorf("npm install %s failed (%v): %s", agentCLICodexNPMPackage, err, tailOneLine(out.String(), 4))
+			fmt.Errorf("npm install %s failed (%v): %s", pkg, err, tailOneLine(out.String(), 4))
 	}
 	ensureLocalBinOnProcessPATH(home)
-	bin := filepath.Join(prefix, "bin", "codex")
+	bin := filepath.Join(prefix, "bin", cli)
 	if runtime.GOOS == "windows" {
 		if _, err := os.Stat(bin + ".cmd"); err == nil {
 			bin = bin + ".cmd"
 		}
 	}
 	if st, err := os.Stat(bin); err != nil || st.IsDir() {
-		bin = agentCLIFindExecutable("codex", home)
+		bin = agentCLIFindExecutable(cli, home)
 	}
 	return agentCLIInstallResult{
 		Path:   bin,
@@ -506,13 +597,13 @@ func installCodexWithNPM(ctx context.Context, home, npmBin string, step func(ste
 	}, nil
 }
 
-func installCodexWithPNPM(ctx context.Context, home, pnpmBin string, step func(step, method string)) (agentCLIInstallResult, error) {
-	step("installing codex via pnpm", "pnpm")
+func installPNPMCLI(ctx context.Context, home, cli, pkg, pnpmBin string, step func(step, method string)) (agentCLIInstallResult, error) {
+	step("installing "+cli+" via pnpm", "pnpm")
 	binDir := filepath.Join(home, ".local", "bin")
 	if err := os.MkdirAll(binDir, 0o755); err != nil {
 		return agentCLIInstallResult{Method: "pnpm"}, fmt.Errorf("cannot prepare user bin directory %s: %w", binDir, err)
 	}
-	cmd := exec.CommandContext(ctx, pnpmBin, "add", "-g", agentCLICodexNPMPackage)
+	cmd := exec.CommandContext(ctx, pnpmBin, "add", "-g", pkg)
 	env := agentCLIInstallEnv(home, filepath.Dir(pnpmBin))
 	if os.Getenv("PNPM_HOME") == "" {
 		env = append(env, "PNPM_HOME="+binDir)
@@ -526,11 +617,11 @@ func installCodexWithPNPM(ctx context.Context, home, pnpmBin string, step func(s
 			return agentCLIInstallResult{Method: "pnpm", Output: out.String()}, ctx.Err()
 		}
 		return agentCLIInstallResult{Method: "pnpm", Output: out.String()},
-			fmt.Errorf("pnpm add -g %s failed (%v): %s", agentCLICodexNPMPackage, err, tailOneLine(out.String(), 4))
+			fmt.Errorf("pnpm add -g %s failed (%v): %s", pkg, err, tailOneLine(out.String(), 4))
 	}
 	ensureLocalBinOnProcessPATH(home)
 	return agentCLIInstallResult{
-		Path:   agentCLIFindExecutable("codex", home),
+		Path:   agentCLIFindExecutable(cli, home),
 		Method: "pnpm",
 		Output: out.String(),
 	}, nil
@@ -574,6 +665,7 @@ func defaultFindAgentCLIExecutable(bin, home string) string {
 			candidates = append(candidates, filepath.Join(home, ".local", "bin", bin+".exe"), filepath.Join(home, ".local", "bin", bin+".cmd"))
 		}
 		candidates = append(candidates,
+			filepath.Join(home, ".opencode", "bin", bin),
 			filepath.Join(home, ".claude", "local", bin),
 			filepath.Join(home, ".volta", "bin", bin),
 			filepath.Join(home, ".local", "share", "pnpm", bin),
@@ -623,7 +715,7 @@ func agentCLIInstallEnv(home, extraBinDir string) []string {
 		prepend = append(prepend, extraBinDir)
 	}
 	if home != "" {
-		prepend = append(prepend, filepath.Join(home, ".local", "bin"))
+		prepend = append(prepend, filepath.Join(home, ".local", "bin"), filepath.Join(home, ".opencode", "bin"))
 	}
 	curPath := os.Getenv("PATH")
 	parts := filepath.SplitList(curPath)

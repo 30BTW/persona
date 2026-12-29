@@ -165,7 +165,7 @@ describe("the main conversation's readiness", () => {
     expect(host.textContent).not.toContain("整理今天的会议");
   });
 
-  it("opens the Add Provider wizard instead of ?launcher=claude when clicking connect_model on claude_missing (#48913)", async () => {
+  it("does not offer Connect a model or Use an API key on claude_missing (#49154)", async () => {
     history.replaceState(null, "", "/");
     readiness = {
       ...setup,
@@ -175,7 +175,7 @@ describe("the main conversation's readiness", () => {
         { id: "computer", state: "ok", machine: "m1" },
         {
           id: "claude", state: "problem", code: "claude_missing", machine: "m1", launcher: "claude",
-          title: "还没装 Claude Code", detail: "先安装 Claude Code，或改用 API Key。",
+          title: "还没装 Claude Code", detail: "小林的 MacBook 上还没装 Agent CLI，请先安装 Claude Code、Codex 等支持的命令行工具。",
           action: { id: "install_claude" }, alt_actions: [{ id: "connect_model" }],
         },
         { id: "model", state: "unknown", launcher: "claude" },
@@ -185,19 +185,16 @@ describe("the main conversation's readiness", () => {
     try {
       await render();
       await until(() => host.querySelector('[data-testid="readiness-card"]'));
-      // 1. Clicking "Connect a model" directly on the readiness card opens ?add=1.
-      const connectBtn = [...host.querySelectorAll("button")].find((b) => b.textContent === actionLabel("connect_model"))!;
-      expect(connectBtn).toBeTruthy();
-      act(() => connectBtn.click());
-      expect(location.pathname + location.search).toBe("/settings?tab=models&add=1");
+      // 1. Even if an older hub sends connect_model as an alt_action on claude_missing, the card hides it.
+      const connectBtn = [...host.querySelectorAll("button")].find((b) => b.textContent === actionLabel("connect_model"));
+      expect(connectBtn).toBeUndefined();
 
-      // 2. Clicking "Use an API key instead" inside the install_claude help dialog also opens ?add=1.
-      history.replaceState(null, "", "/");
+      // 2. Opening the install_claude help dialog does not offer "Use an API key" either.
       const installBtn = [...host.querySelectorAll("button")].find((b) => b.textContent === actionLabel("install_claude"))!;
+      expect(installBtn).toBeTruthy();
       act(() => installBtn.click());
-      const useKeyBtn = await until(() => [...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((b) => b.textContent?.includes("API Key")));
-      act(() => useKeyBtn.click());
-      expect(location.pathname + location.search).toBe("/settings?tab=models&add=1");
+      const dialog = await until(() => document.body.querySelector<HTMLElement>('[role="dialog"]'));
+      expect(dialog.textContent).not.toContain("API Key");
     } finally {
       history.replaceState(null, "", "/");
     }

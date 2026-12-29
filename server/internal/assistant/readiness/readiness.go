@@ -738,9 +738,6 @@ func (c *Component) readinessClaude(ctx, rpcCtx context.Context, lang i18n.Lang,
 	problem := func(code, action string) ReadinessStep {
 		st := c.readinessStep(lang, StepClaude, StepProblem, code, d.Name, launcher, action)
 		st.Machine = d.ID
-		if code == proto.CodeClaudeMissing {
-			st.AltActions = []ReadinessAction{{ID: "connect_model"}}
-		}
 		return st
 	}
 	reconnecting := func() ReadinessStep {
@@ -824,7 +821,11 @@ func (c *Component) readinessClaude(ctx, rpcCtx context.Context, lang i18n.Lang,
 		// shows as soon as a start is refused (rec.Start above).
 		return ReadinessStep{ID: StepClaude, State: StepUnknown}
 	case seen.known && plain:
-		return problem(proto.CodeClaudeMissing, "install_claude")
+		st := problem(proto.CodeClaudeMissing, "install_claude")
+		if others, _ := c.signedOutOptions(rpcCtx, d.ID, "claude"); others > 0 {
+			st.AltActions = []ReadinessAction{{ID: "main_chat_model"}}
+		}
+		return st
 	}
 	// An old node with no self-check, or a launcher of its own that may find claude where the login shell does not.
 	return ReadinessStep{ID: StepClaude, State: StepUnknown}

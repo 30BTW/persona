@@ -78,6 +78,8 @@ var coreToolchainSpecs = []toolchainSpec{
 var agentToolchainSpecs = []toolchainSpec{
 	{id: "claude", category: "agent", cmds: []string{"claude"}, args: []string{"--version"}},
 	{id: "codex", category: "agent", cmds: []string{"codex"}, args: []string{"--version"}},
+	{id: "opencode", category: "agent", cmds: []string{"opencode"}, args: []string{"--version"}},
+	{id: "pi", category: "agent", cmds: []string{"pi"}, args: []string{"--version"}},
 	{id: "agy", category: "agent", cmds: []string{"agy"}, args: []string{"--version"}},
 	{id: "omp", category: "agent", cmds: []string{"omp"}, args: []string{"--version"}},
 }
@@ -1091,6 +1093,7 @@ func buildToolchainSearchDirs(deps toolchainDeps) (dirs []string, managers []str
 		// Common user-local and language tool directories.
 		for _, d := range []string{
 			filepath.Join(home, ".local", "bin"),
+			filepath.Join(home, ".opencode", "bin"),
 			filepath.Join(home, "bin"),
 			filepath.Join(home, "go", "bin"),
 			filepath.Join(home, ".cargo", "bin"),

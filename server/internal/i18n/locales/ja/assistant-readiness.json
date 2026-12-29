@@ -11,7 +11,7 @@
   "node_outdated_title": "{machine} の Persona が古すぎます",
   "node_outdated_detail": "{machine} の Persona Link を更新すると、メインの会話をそこで実行できます。",
   "claude_missing_title": "Claude Code がインストールされていません",
-  "claude_missing_detail": "{machine} にはまだ Claude Code がインストールされていません。インストールするか、API キーを使ってください。",
+  "claude_missing_detail": "{machine} にはまだ Agent CLI がインストールされていません。まず Claude Code や Codex など対応する CLI をこのコンピューターにインストールしてください。",
   "launcher_missing_title": "モデルの入口が見つかりません",
   "launcher_missing_detail": "{machine} でモデルの入口「{launcher}」が見つかりません。削除された可能性があります。",
   "not_logged_in_title": "Claude Code CLI にログインしていません",

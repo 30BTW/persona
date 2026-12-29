@@ -129,3 +129,107 @@ func TestAgentCLIInstallCodexMissingPrereqsGivesActionableError(t *testing.T) {
 		t.Fatalf("codex failed state = %+v, want actionable npm prerequisite error", got)
 	}
 }
+
+func TestAgentCLIInstallOpencodeOfficialScript(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", "/usr/bin:/bin")
+
+	var gotArgs string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`#!/bin/sh
+set -eu
+mkdir -p "$HOME/.opencode/bin"
+printf '%s' "$*" > "$HOME/.opencode/install-args.txt"
+cat > "$HOME/.opencode/bin/opencode" <<'EOF'
+#!/bin/sh
+echo "opencode v2.5.1"
+EOF
+chmod +x "$HOME/.opencode/bin/opencode"
+echo "opencode installed ok"
+`))
+	}))
+	defer srv.Close()
+
+	origURL := agentCLIOpencodeScriptURL
+	origFind := agentCLIFindExecutable
+	origSystem := agentCLISystemDirs
+	origDistro := agentCLIDistroNodeDir
+	origOS := agentCLIInstallOS
+	t.Cleanup(func() {
+		agentCLIOpencodeScriptURL = origURL
+		agentCLIFindExecutable = origFind
+		agentCLISystemDirs = origSystem
+		agentCLIDistroNodeDir = origDistro
+		agentCLIInstallOS = origOS
+	})
+	agentCLISystemDirs = []string{t.TempDir()}
+	agentCLIDistroNodeDir = t.TempDir()
+	agentCLIInstallOS = func() string { return "linux" }
+	agentCLIOpencodeScriptURL = srv.URL + "/install"
+	agentCLIFindExecutable = func(bin, h string) string {
+		p := filepath.Join(h, ".opencode", "bin", bin)
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			return p
+		}
+		return ""
+	}
+
+	inst := NewAgentCLIInstaller(home, nil)
+	if _, err := inst.Install(context.Background(), proto.AgentCLIInstallParams{CLI: "opencode"}); err != nil {
+		t.Fatalf("Install opencode: %v", err)
+	}
+	inst.WaitBackground()
+
+	rep, err := inst.Status(context.Background(), proto.AgentCLIStatusParams{CLI: "opencode"})
+	if err != nil {
+		t.Fatalf("Status opencode: %v", err)
+	}
+	got := rep.CLIs[0]
+	if got.State != proto.AgentCLIStateInstalled || got.Version != "2.5.1" || got.Method != "official_script" {
+		t.Fatalf("opencode installed state = %+v", got)
+	}
+	rawArgs, err := os.ReadFile(filepath.Join(home, ".opencode", "install-args.txt"))
+	if err != nil {
+		t.Fatalf("read install args: %v", err)
+	}
+	gotArgs = strings.TrimSpace(string(rawArgs))
+	if gotArgs != "--no-modify-path" {
+		t.Fatalf("opencode installer args = %q, want --no-modify-path", gotArgs)
+	}
+}
+
+func TestAgentCLIInstallPiMissingPrereqsGivesActionableError(t *testing.T) {
+	home := t.TempDir()
+	empty := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", empty)
+
+	origSystem := agentCLISystemDirs
+	origDistro := agentCLIDistroNodeDir
+	origFind := agentCLIFindExecutable
+	t.Cleanup(func() {
+		agentCLISystemDirs = origSystem
+		agentCLIDistroNodeDir = origDistro
+		agentCLIFindExecutable = origFind
+	})
+	agentCLISystemDirs = []string{empty}
+	agentCLIDistroNodeDir = empty
+	agentCLIFindExecutable = func(string, string) string { return "" }
+
+	inst := NewAgentCLIInstaller(home, nil)
+	if _, err := inst.Install(context.Background(), proto.AgentCLIInstallParams{CLI: "pi"}); err != nil {
+		t.Fatalf("Install pi: %v", err)
+	}
+	inst.WaitBackground()
+
+	rep, err := inst.Status(context.Background(), proto.AgentCLIStatusParams{CLI: "pi"})
+	if err != nil {
+		t.Fatalf("Status pi: %v", err)
+	}
+	got := rep.CLIs[0]
+	if got.State != proto.AgentCLIStateFailed || !strings.Contains(got.Error, "Node.js (npm)") {
+		t.Fatalf("pi failed state = %+v, want actionable npm prerequisite error", got)
+	}
+}

@@ -189,7 +189,6 @@ def readiness(sc, machine, lang, launcher="claude", dismissed=False, probe=None)
         version = machine.get("claude_version") or ""
         if claude == "missing" and not model_ok:
             st = with_machine(step(lang, "claude", "problem", "claude_missing", name, launcher, "install_claude"), mid)
-            st["alt_actions"] = [{"id": "connect_model"}]
         elif claude == "launcher_missing" and not model_ok:
             st = with_machine(step(lang, "claude", "problem", "launcher_missing", name, launcher, "connect_model"), mid)
         elif version or model_ok:
@@ -275,6 +274,8 @@ def refusal(code, lang, machine_name="", launcher="claude"):
         cmd = "claude" if code == "claude_missing" else launcher
         detail = "%s 没有启动起来（1.2s 后退出），消息没有送达：zsh:1: command not found: %s" % (launcher, cmd)
         body["launcher"] = launcher
+        if code == "claude_missing":
+            body["retryable"] = False
     else:
         detail = START_DETAILS[code]
     if machine_name and code != "no_machine":

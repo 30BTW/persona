@@ -25,13 +25,60 @@ export interface AgentCLIStatusReport {
 
 export type AgentCLIInstallUnavailable = "old_node" | "old_hub" | "forbidden";
 
-export const INSTALLABLE_AGENT_CLIS = new Set(["claude", "codex"]);
+export type InstallableAgentCLIId = "claude" | "codex" | "opencode" | "pi";
+
+export interface AgentCLICatalogItem {
+  id: InstallableAgentCLIId;
+  name: string;
+  manualCommand: string;
+  /** Whether installing this CLI can host Persona's main conversation directly (switching away from claude_missing). */
+  hostsMainChat: boolean;
+  recommended?: boolean;
+}
+
+export const AGENT_CLI_CATALOG: readonly AgentCLICatalogItem[] = [
+  {
+    id: "claude",
+    name: "Claude Code",
+    manualCommand: "curl -fsSL https://claude.ai/install.sh | bash",
+    hostsMainChat: true,
+    recommended: true,
+  },
+  {
+    id: "codex",
+    name: "Codex",
+    manualCommand: "npm install -g @openai/codex",
+    hostsMainChat: true,
+  },
+  {
+    id: "opencode",
+    name: "OpenCode",
+    manualCommand: "curl -fsSL https://opencode.ai/install | bash",
+    hostsMainChat: true,
+  },
+  {
+    id: "pi",
+    name: "pi",
+    manualCommand: "npm install -g @earendil-works/pi-coding-agent",
+    hostsMainChat: false,
+  },
+];
+
+export const INSTALLABLE_AGENT_CLIS = new Set<string>(AGENT_CLI_CATALOG.map((item) => item.id));
 
 const AGENT_CLI_TIMEOUT_MS = 20_000;
 const UNKNOWN_METHOD_RE = /\bunknown method(?::\s*|\s+)machine\.agent_cli\./i;
 
 export function isInstallableAgentCLI(cli: string): boolean {
   return INSTALLABLE_AGENT_CLIS.has(cli);
+}
+
+export function agentCLICatalogItem(cli: string): AgentCLICatalogItem {
+  return AGENT_CLI_CATALOG.find((item) => item.id === cli) ?? AGENT_CLI_CATALOG[0]!;
+}
+
+export function agentCLIDisplayName(cli: string): string {
+  return AGENT_CLI_CATALOG.find((item) => item.id === cli)?.name ?? cli;
 }
 
 export function classifyAgentCLIUnavailable(err: unknown): AgentCLIInstallUnavailable | null {
@@ -73,4 +120,50 @@ export async function fetchAgentCLIInstallStatus(
 
 export function agentCLIErrorText(err: unknown): string {
   return errorText(err);
+}
+
+/**
+ * After installing a non-Claude CLI that can host Persona's main chat (such as `codex` or `opencode`),
+ * refresh the machine's launcher list and point `model-config/purposes/assistant` at `launcher.<cli>`
+ * when Main chat is still on the uninstalled built-in default (`""` or `"launcher.claude"`).
+ * Best-effort: returns `true` if Main chat was switched, `false` if left unchanged or unsupported.
+ */
+export async function switchMainChatToInstalledCLI(mid: string, cli: string): Promise<boolean> {
+  const item = AGENT_CLI_CATALOG.find((x) => x.id === cli);
+  if (!mid || !item || !item.hostsMainChat || cli === "claude") return false;
+  const targetProvider = `launcher.${cli}`;
+  try {
+    await api(`/machines/${enc(mid)}/launchers?purpose=assistant&refresh=1`, {
+      timeout: pastHub(AGENT_CLI_TIMEOUT_MS),
+      dedupe: false,
+    }).catch(() => undefined);
+    const body = await api<{
+      purpose?: {
+        revision?: number;
+        override?: { provider?: string };
+        effective?: { provider?: string };
+        provider_ids?: string[];
+      };
+    }>("/model-config/purposes/assistant", {
+      timeout: pastHub(AGENT_CLI_TIMEOUT_MS),
+      dedupe: false,
+    });
+    const purpose = body.purpose;
+    if (!purpose || typeof purpose.revision !== "number") return false;
+    const currentProvider = purpose.override?.provider || purpose.effective?.provider || "";
+    if (currentProvider === targetProvider) return true;
+    if (currentProvider && currentProvider !== "launcher.claude") return false;
+    if (Array.isArray(purpose.provider_ids) && purpose.provider_ids.length > 0 && !purpose.provider_ids.includes(targetProvider)) {
+      return false;
+    }
+    await api("/model-config/purposes/assistant", {
+      method: "PATCH",
+      json: { revision: purpose.revision, provider: targetProvider },
+      timeout: pastHub(AGENT_CLI_TIMEOUT_MS),
+      dedupe: false,
+    });
+    return true;
+  } catch {
+    return false;
+  }
 }

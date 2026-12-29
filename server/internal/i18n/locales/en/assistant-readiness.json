@@ -11,7 +11,7 @@
   "node_outdated_title": "Persona on {machine} is out of date",
   "node_outdated_detail": "Update Persona Link on {machine} so the main conversation can run there.",
   "claude_missing_title": "Claude Code isn't installed",
-  "claude_missing_detail": "Claude Code isn't installed on {machine} yet. Install it, or use an API key instead.",
+  "claude_missing_detail": "No Agent CLI is installed on {machine} yet. Install Claude Code, Codex, or another supported CLI on this computer first.",
   "launcher_missing_title": "Model entry not found",
   "launcher_missing_detail": "Can't find the model entry “{launcher}” on {machine}. It may have been removed.",
   "not_logged_in_title": "Claude Code CLI isn't signed in",

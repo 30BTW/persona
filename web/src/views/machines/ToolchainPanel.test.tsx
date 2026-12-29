@@ -284,7 +284,7 @@ describe("ToolchainPanel", () => {
     expect(refreshBtn().disabled).toBe(false);
   });
 
-  it("installs missing supported agent CLIs (claude, codex) and refreshes toolchain on completion", async () => {
+  it("installs missing supported agent CLIs (claude, codex, opencode, pi) and refreshes toolchain on completion", async () => {
     const calls: string[] = [];
     let codexInstalled = false;
     vi.stubGlobal(
@@ -301,6 +301,8 @@ describe("ToolchainPanel", () => {
                 codexInstalled
                   ? { id: "codex", category: "agent", found: true, version: "0.120.0", path: "/home/dev/.local/bin/codex", status: "ready" }
                   : { id: "codex", category: "agent", found: false, status: "missing" },
+                { id: "opencode", category: "agent", found: false, status: "missing" },
+                { id: "pi", category: "agent", found: false, status: "missing" },
                 { id: "agy", category: "agent", found: false, status: "missing" },
               ],
             }),
@@ -318,10 +320,12 @@ describe("ToolchainPanel", () => {
     act(() => root.render(<ToolchainPanel machines={machines} />));
     await flush();
 
-    // Supported missing CLIs (claude, codex) show Install; unsupported (agy) does not.
+    // Supported missing CLIs (claude, codex, opencode, pi) show Install; unsupported (agy) does not.
     expect(host.querySelector('[data-testid="toolchain-install-claude"]')).toBeTruthy();
     const codexBtn = host.querySelector<HTMLButtonElement>('[data-testid="toolchain-install-codex"]');
     expect(codexBtn).toBeTruthy();
+    expect(host.querySelector('[data-testid="toolchain-install-opencode"]')).toBeTruthy();
+    expect(host.querySelector('[data-testid="toolchain-install-pi"]')).toBeTruthy();
     expect(host.querySelector('[data-testid="toolchain-install-agy"]')).toBeNull();
 
     await act(async () => {

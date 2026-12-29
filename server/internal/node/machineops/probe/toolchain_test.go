@@ -55,7 +55,8 @@ func TestMachineToolchainProbeCoreAgentsDockerGHHardwareAndRedaction(t *testing.
 		"/usr/local/bin":                     true,
 		customGoBin:                          true,
 		nvmNodeBin:                           true,
-		filepath.Join(home, ".local", "bin"): true,
+		filepath.Join(home, ".local", "bin"):                   true,
+		filepath.Join(home, ".opencode", "bin"):                true,
 		filepath.Join(home, ".local", "share", "mise", "shims"): true,
 	}
 	bins := map[string]string{
@@ -71,6 +72,8 @@ func TestMachineToolchainProbeCoreAgentsDockerGHHardwareAndRedaction(t *testing.
 		"psql":       "/usr/bin/psql",
 		"claude":     filepath.Join(home, ".local", "bin", "claude"),
 		"codex":      filepath.Join(nvmNodeBin, "codex"),
+		"opencode":   filepath.Join(home, ".opencode", "bin", "opencode"),
+		"pi":         filepath.Join(nvmNodeBin, "pi"),
 		"agy":        filepath.Join(home, ".local", "bin", "agy"),
 		"nvidia-smi": "/usr/bin/nvidia-smi",
 	}
@@ -190,6 +193,10 @@ func TestMachineToolchainProbeCoreAgentsDockerGHHardwareAndRedaction(t *testing.
 				return []byte("2.1.45 (Claude Code)\n"), nil
 			case "codex":
 				return []byte("codex-cli 0.118.0\n"), nil
+			case "opencode":
+				return []byte("opencode v2.5.1\n"), nil
+			case "pi":
+				return []byte("pi 1.12.0\n"), nil
 			case "agy":
 				return []byte("agy 0.9.3\n"), nil
 			case "nvidia-smi":
@@ -260,6 +267,8 @@ func TestMachineToolchainProbeCoreAgentsDockerGHHardwareAndRedaction(t *testing.
 		t.Errorf("claude capabilities = %v, want symlink", claudeEntry.Capabilities)
 	}
 	assertTool(rep.AgentCLIs, "codex", "0.118.0", filepath.Join(nvmNodeBin, "codex"), "ready")
+	assertTool(rep.AgentCLIs, "opencode", "2.5.1", filepath.Join(home, ".opencode", "bin", "opencode"), "ready")
+	assertTool(rep.AgentCLIs, "pi", "1.12.0", filepath.Join(nvmNodeBin, "pi"), "ready")
 	assertTool(rep.AgentCLIs, "agy", "0.9.3", filepath.Join(home, ".local", "bin", "agy"), "ready")
 	assertTool(rep.AgentCLIs, "omp", "", "", "missing")
 

@@ -20,13 +20,8 @@
         "action": {
           "id": "install_claude"
         },
-        "alt_actions": [
-          {
-            "id": "connect_model"
-          }
-        ],
         "code": "claude_missing",
-        "detail": "Claude Code isn't installed on 小林的 MacBook yet. Install it, or use an API key instead.",
+        "detail": "No Agent CLI is installed on 小林的 MacBook yet. Install Claude Code, Codex, or another supported CLI on this computer first.",
         "id": "claude",
         "launcher": "claude",
         "machine": "mbp",
@@ -88,13 +83,8 @@
         "action": {
           "id": "install_claude"
         },
-        "alt_actions": [
-          {
-            "id": "connect_model"
-          }
-        ],
         "code": "claude_missing",
-        "detail": "小林的 MacBook にはまだ Claude Code がインストールされていません。インストールするか、API キーを使ってください。",
+        "detail": "小林的 MacBook にはまだ Agent CLI がインストールされていません。まず Claude Code や Codex など対応する CLI をこのコンピューターにインストールしてください。",
         "id": "claude",
         "launcher": "claude",
         "machine": "mbp",
@@ -143,7 +133,8 @@
       "detail": "claude 没有启动起来（1.2s 后退出），消息没有送达：zsh:1: command not found: claude",
       "error": "小林的 MacBook 上还没装 Claude Code。",
       "launcher": "claude",
-      "machine_name": "小林的 MacBook"
+      "machine_name": "小林的 MacBook",
+      "retryable": false
     },
     "status": 409
   },
@@ -155,7 +146,8 @@
       "detail": "claude 没有启动起来（1.2s 后退出），消息没有送达：zsh:1: command not found: claude",
       "error": "Claude Code isn't installed on 小林的 MacBook yet.",
       "launcher": "claude",
-      "machine_name": "小林的 MacBook"
+      "machine_name": "小林的 MacBook",
+      "retryable": false
     },
     "status": 409
   },
@@ -180,13 +172,8 @@
         "action": {
           "id": "install_claude"
         },
-        "alt_actions": [
-          {
-            "id": "connect_model"
-          }
-        ],
         "code": "claude_missing",
-        "detail": "小林的 MacBook 上还没装 Claude Code。装好它，或者改用 API Key。",
+        "detail": "小林的 MacBook 上还没装 Agent CLI，请先安装 Claude Code、Codex 等支持的命令行工具。",
         "id": "claude",
         "launcher": "claude",
         "machine": "mbp",

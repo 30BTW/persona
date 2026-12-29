@@ -1325,7 +1325,7 @@ function DoneStep({ added, readiness }: { added: Added; readiness: Readiness | n
       )}
       {noClaude && help && (
         <div className="w-full max-w-[460px] text-left">
-          <InstallClaudeHelp machine={machine} />
+          <InstallClaudeHelp machine={machine} singleCliOnly />
         </div>
       )}
     </div>

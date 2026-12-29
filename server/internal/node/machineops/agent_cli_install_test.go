@@ -114,7 +114,7 @@ func TestAgentCLIInstallSingleFlightAndCacheRefresh(t *testing.T) {
 	if err != nil {
 		t.Fatalf("status while installing: %v", err)
 	}
-	if len(rep.Supported) != 2 || rep.Supported[0] != "claude" || rep.Supported[1] != "codex" {
+	if len(rep.Supported) != 4 || rep.Supported[0] != "claude" || rep.Supported[1] != "codex" || rep.Supported[2] != "opencode" || rep.Supported[3] != "pi" {
 		t.Fatalf("supported = %v", rep.Supported)
 	}
 	if rep.CLIs[0].CLI != "claude" || rep.CLIs[0].State != proto.AgentCLIStateInstalling {
@@ -122,6 +122,12 @@ func TestAgentCLIInstallSingleFlightAndCacheRefresh(t *testing.T) {
 	}
 	if rep.CLIs[1].CLI != "codex" || rep.CLIs[1].State != proto.AgentCLIStateIdle {
 		t.Fatalf("codex state = %+v", rep.CLIs[1])
+	}
+	if rep.CLIs[2].CLI != "opencode" || rep.CLIs[2].State != proto.AgentCLIStateIdle {
+		t.Fatalf("opencode state = %+v", rep.CLIs[2])
+	}
+	if rep.CLIs[3].CLI != "pi" || rep.CLIs[3].State != proto.AgentCLIStateIdle {
+		t.Fatalf("pi state = %+v", rep.CLIs[3])
 	}
 
 	close(release)

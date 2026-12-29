@@ -11,7 +11,7 @@
   "node_outdated_title": "{machine} 上的 Persona 版本太旧",
   "node_outdated_detail": "更新 {machine} 上的 Persona Link 后，主对话才能在上面运行。",
   "claude_missing_title": "还没装 Claude Code",
-  "claude_missing_detail": "{machine} 上还没装 Claude Code。装好它，或者改用 API Key。",
+  "claude_missing_detail": "{machine} 上还没装 Agent CLI，请先安装 Claude Code、Codex 等支持的命令行工具。",
   "launcher_missing_title": "找不到模型入口",
   "launcher_missing_detail": "在 {machine} 上找不到「{launcher}」这个模型入口，可能被删了。",
   "not_logged_in_title": "Claude Code 命令行还没登录",
