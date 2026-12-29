@@ -29,6 +29,7 @@ nonisolated enum RecordingDayContract {
     // Messages, user info and `transferFile` metadata. Every value is JSON `Data`.
     /// `transferFile` metadata, watch → phone: the chunk's `RecordingDayHeader`.
     static let chunkKey = "personaDayChunk"
+    static let fileAttemptKey = "personaDayFileAttempt"
     /// Watch → phone: a `RecordingDayEventEnvelope`.
     static let eventKey = "personaDayEvent"
     /// Phone → watch: a `RecordingDayAck`. (A live chunk's acknowledgement is the bare JSON of the
@@ -772,10 +773,16 @@ nonisolated struct RecordingDayWatchState: Sendable, Equatable {
     var next: Int?
     /// Chunks the phone has not acknowledged yet.
     var pending: Int?
+    nonisolated enum TransferError: String, Codable, Sendable, CaseIterable {
+        case stalled, transfer, message, ackTimeout, unconfirmed, unknown, none
+    }
+    var build: Int?
+    var transferError: TransferError = .unknown
+    var stopSource: String = "unknown"
 }
 
 nonisolated extension RecordingDayWatchState: Codable {
-    private nonisolated enum CodingKeys: String, CodingKey { case recording, day, state, since, next, pending }
+    private nonisolated enum CodingKeys: String, CodingKey { case recording, day, state, since, next, pending, build, transferError, stopSource }
 
     /// Tolerant of a newer watch: a state this build does not know reads as `stopped` (not recording, needs a look).
     init(from decoder: Decoder) throws {
@@ -786,7 +793,10 @@ nonisolated extension RecordingDayWatchState: Codable {
                   state: State(rawValue: state) ?? .stopped,
                   since: try? c.decodeIfPresent(Date.self, forKey: .since),
                   next: try? c.decodeIfPresent(Int.self, forKey: .next),
-                  pending: try? c.decodeIfPresent(Int.self, forKey: .pending))
+                  pending: try? c.decodeIfPresent(Int.self, forKey: .pending),
+                  build: try? c.decodeIfPresent(Int.self, forKey: .build),
+                  transferError: (try? c.decode(TransferError.self, forKey: .transferError)) ?? .unknown,
+                  stopSource: (try? c.decode(String.self, forKey: .stopSource)) ?? "unknown")
     }
 
     func encode(to encoder: Encoder) throws {
@@ -797,6 +807,9 @@ nonisolated extension RecordingDayWatchState: Codable {
         try c.encodeIfPresent(since, forKey: .since)
         try c.encodeIfPresent(next, forKey: .next)
         try c.encodeIfPresent(pending, forKey: .pending)
+        try c.encodeIfPresent(build, forKey: .build)
+        try c.encode(transferError, forKey: .transferError)
+        try c.encode(stopSource, forKey: .stopSource)
     }
 }
 

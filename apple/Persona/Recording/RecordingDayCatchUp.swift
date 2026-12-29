@@ -56,8 +56,8 @@ enum RecordingDayCatchUp {
         return entries.contains { $0.isDay && $0.createdAt >= since }
     }
 
-    /// The task's work: transcription first (the upload sends its text), then text upload, then reconcile remote
-    /// staging/upload flags and drain opt-in audio upload, then retention. True when work is left for another run.
+    /// Run recognition alongside part creation and opt-in staging. A short grant can deliver audio
+    /// even when the recognizer is still busy. Flush any newly placed text before retention.
     /// Also the DEBUG `-openDayCatchUp YES` launch, where the simulator never runs the task.
     ///
     /// A background launch has no live hello: the held work goes on with the grant this hub last gave
@@ -67,13 +67,18 @@ enum RecordingDayCatchUp {
         var run = Run(grant: RecordingModule.backlog)
         defer { report(run) }
         if run.grant.offersCatchUp {
-            await RecordingDayTranscriber.shared.drain()
+            async let transcription: Void = RecordingDayTranscriber.shared.drain()
             guard !Task.isCancelled else { return run.cancel() }
             run.textLeft = await RecordingDaySync.shared.drain()
             guard !Task.isCancelled else { return run.cancel() }
             await RecordingSync.shared.reconcileNow(allowRemembered: true)
             guard !Task.isCancelled else { return run.cancel() }
             run.audioLeft = await RecordingDayAudioSync.shared.drain()
+            await transcription
+            guard !Task.isCancelled else { return run.cancel() }
+            if !run.textLeft { run.textLeft = await RecordingDaySync.shared.drain() }
+            guard !Task.isCancelled else { return run.cancel() }
+            if !run.audioLeft { run.audioLeft = await RecordingDayAudioSync.shared.drain() }
             guard !Task.isCancelled else { return run.cancel() }
         }
         // Retention needs no grant: audio past its deadline goes either way.

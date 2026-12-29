@@ -38,6 +38,37 @@ type (
 // finite reports whether f is a real number (not NaN or +/-Inf).
 func finite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
 
+// Only known diagnostic categories reach persisted metadata. A newer watch can
+// add a cause without breaking upload or recording arbitrary strings.
+func watchSnapshot(in *matwire.DayWatch) *matwire.DayWatch {
+	if in == nil {
+		return nil
+	}
+	w := *in
+	if w.Build != nil && *w.Build <= 0 {
+		w.Build = nil
+	}
+	if w.Pending != nil && *w.Pending < 0 {
+		w.Pending = nil
+	}
+	switch w.State {
+	case "off", "recording", "paused", "interrupted", "stopped":
+	default:
+		w.State = "unknown"
+	}
+	switch w.TransferError {
+	case "none", "stalled", "transfer", "message", "ackTimeout", "unconfirmed":
+	default:
+		w.TransferError = "unknown"
+	}
+	switch w.StopSource {
+	case "user", "interrupted", "resumeFailed", "microphoneChanged", "audioReset", "lowBattery", "lowStorage", "writeFailed", "moduleOff":
+	default:
+		w.StopSource = "unknown"
+	}
+	return &w
+}
+
 // MendCoverage is c as the hub keeps it, mended rather than refused: to and the
 // gaps clamped to 0 and above, a gap's ends put in order, empty gaps dropped,
 // the rest sorted; overlapping gaps (and touching ones) of the same reason are
@@ -54,7 +85,7 @@ func MendCoverage(c *Coverage) (*Coverage, error) {
 	if !finite(c.To) {
 		return nil, badUpload("coverage.to must be a number")
 	}
-	out := &Coverage{To: max(0, c.To)}
+	out := &Coverage{To: max(0, c.To), Watch: watchSnapshot(c.Watch)}
 	gaps := make([]Gap, 0, len(c.Gaps))
 	for _, g := range c.Gaps {
 		if !finite(g.From) || !finite(g.To) {

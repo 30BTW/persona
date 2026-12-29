@@ -841,7 +841,8 @@ final class WatchSync: NSObject, WCSessionDelegate {
         #if os(watchOS)
         let failed = error != nil
         if let header = RecordingDayHeader(userInfo: fileTransfer.file.metadata) {
-            Task { @MainActor in WatchDayTransfer.shared.finished(header, failed: failed) }
+            let attempt = fileTransfer.file.metadata?[RecordingDayContract.fileAttemptKey] as? Double ?? 0
+            Task { @MainActor in WatchDayTransfer.shared.finished(header, failed: failed, attempt: attempt) }
             return
         }
         guard let transfer = RecordingTransfer(dictionary: fileTransfer.file.metadata) else { return }

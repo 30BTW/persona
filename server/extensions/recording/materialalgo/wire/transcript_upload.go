@@ -41,8 +41,9 @@ type TranscriptInput struct {
 // the seconds since started_at up to which everything it holds is transcribed
 // and appended, Gaps the time with no text and why.
 type Coverage struct {
-	To   float64
-	Gaps []Gap
+	Watch *DayWatch `json:"watch,omitempty"`
+	To    float64
+	Gaps  []Gap
 }
 
 // Gap is a stretch of the day with no text: seconds since started_at, and why.

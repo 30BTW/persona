@@ -263,7 +263,8 @@ nonisolated enum RecordingDayUpload {
     /// stored append; `sentMeta`: what its last stored request said. `force`: no throttle (the catch-up, a day or part
     /// that ended). `limit`: segments per append (fewer after `413 too_large`).
     static func step(_ record: RecordingDayRecord, partIndex index: Int, isLast: Bool, now: Date, lastAppend: LastAppend?,
-                     sentMeta: RecordingDayMeta?, force: Bool, limit: Int = RecordingDayContract.maxAppendSegments) -> Step {
+                     sentMeta: RecordingDayMeta?, force: Bool, limit: Int = RecordingDayContract.maxAppendSegments,
+                     watch: RecordingDayWatchState? = nil) -> Step {
         let part = record.parts[index]
         guard part.created, part.pendingPut == nil, !part.needsRepair else { return .put }
         let layout = layout(record, part: part.part)
@@ -283,7 +284,7 @@ nonisolated enum RecordingDayUpload {
         }
         if isLast, record.chunks.values.contains(where: \.hasUnplacedText) { return .assign }
         if part.complete { return .done }
-        guard meta(record, partIndex: index, sent: part.next, now: now) != sentMeta else { return .done }
+        guard meta(record, partIndex: index, sent: part.next, now: now, watch: watch) != sentMeta else { return .done }
         return throttled ? .wait(due) : .meta
     }
 
@@ -502,9 +503,11 @@ nonisolated enum RecordingDayUpload {
 
     /// What a request for `record.parts[index]` says beside its segments, the hub holding its positions below `sent`
     /// after it. Every part carries the day's duration and bookmarks: parts are storage, not stretches of the day.
-    static func meta(_ record: RecordingDayRecord, partIndex index: Int, sent: Int, now: Date) -> RecordingDayMeta {
+    static func meta(_ record: RecordingDayRecord, partIndex index: Int, sent: Int, now: Date,
+                     watch: RecordingDayWatchState? = nil) -> RecordingDayMeta {
         let part = record.parts[index]
-        let coverage = RecordingDayCoverage.compute(record: record, part: part, sentToPositionBelow: sent, now: now)
+        var coverage = RecordingDayCoverage.compute(record: record, part: part, sentToPositionBelow: sent, now: now)
+        coverage.watch = RecordingDayCoverage.Watch(watch, for: record)
         let complete = RecordingDayCoverage.isComplete(record: record, part: part, sentToPositionBelow: sent, coverage: coverage)
         let duration = record.chunks.values.reduce(0.0) { sum, chunk in
             chunk.duration > 0 && !chunk.isErasedOrLost ? sum + chunk.duration : sum
@@ -588,6 +591,7 @@ nonisolated enum RecordingDayUpload {
     /// after `413 too_large`, and the highest revision the hub was seen to hold.
     @ObservationIgnored private var lastAppend: [UUID: RecordingDayUpload.LastAppend] = [:]
     @ObservationIgnored private var lastStored: [UUID: Date] = [:]
+    @ObservationIgnored private var watch: RecordingDayWatchState?
     @ObservationIgnored private var sentMeta: [UUID: RecordingDayMeta] = [:]
     @ObservationIgnored private var batch: [UUID: Int] = [:]
     @ObservationIgnored private var hubRevision: [UUID: Int64] = [:]
@@ -657,6 +661,13 @@ nonisolated enum RecordingDayUpload {
     }
 
     /// A day changed (a chunk, its text, an event, an erase, its library row): visited soon.
+    /// Even when no new file arrives, a backlog or a halt can change the next metadata append.
+    func receive(watch state: RecordingDayWatchState) {
+        guard state != watch else { return }
+        watch = state
+        if let id = state.recording { changed(id) }
+    }
+
     func changed(_ id: UUID) {
         settled.remove(id)
         dirty.insert(id)
@@ -1006,7 +1017,7 @@ nonisolated enum RecordingDayUpload {
             let isLast = RecordingDayUpload.takingIndex(record) == index
             let limit = batch[part.hubID] ?? RecordingDayContract.maxAppendSegments
             let step = RecordingDayUpload.step(record, partIndex: index, isLast: isLast, now: now(), lastAppend: lastAppend[part.hubID],
-                                               sentMeta: sentMeta[part.hubID], force: force || record.closedAt != nil, limit: limit)
+                                               sentMeta: sentMeta[part.hubID], force: force || record.closedAt != nil, limit: limit, watch: watch)
             let flow: Flow
             switch step {
             case .done: return .done
@@ -1069,7 +1080,7 @@ nonisolated enum RecordingDayUpload {
         guard let segments = RecordingDayUpload.segments(record, placed: layout.placed, from: 0, to: carried) else {
             return .stop(.failed)
         }
-        let meta = RecordingDayUpload.meta(record, partIndex: index, sent: carried, now: now())
+        let meta = RecordingDayUpload.meta(record, partIndex: index, sent: carried, now: now(), watch: watch)
         let language = library.entry(id)?.locale ?? RecordingDefaults.locale
         let body = RecordingDayPutBody(revision: revision, day: record.day, tz: record.timeZone, part: number,
                                        startedAt: record.startedAt, language: language, meta: meta, segments: segments)
@@ -1137,7 +1148,7 @@ nonisolated enum RecordingDayUpload {
             record.parts[i].maxSentRevision = max(record.parts[i].maxSentRevision, revision)
         }
         guard await store.flushSyncState(id) else { return .stop(.failed) }
-        let meta = RecordingDayUpload.meta(record, partIndex: index, sent: to, now: now())
+        let meta = RecordingDayUpload.meta(record, partIndex: index, sent: to, now: now(), watch: watch)
         let body = RecordingDayAppendBody(base: base, revision: revision, from: from, segments: segments, tz: record.timeZone, meta: meta)
         let data: Data
         do {

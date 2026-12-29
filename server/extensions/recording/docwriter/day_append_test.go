@@ -51,6 +51,46 @@ func seedDayCanonical(t *testing.T, ctx context.Context, svc *docwriter.Service)
 	}
 }
 
+func TestWatchCoverageBeforeTextAndOnLateAppend(t *testing.T) {
+	ctx := context.Background()
+	st, svc := newMemService(t, docwriter.WithZone(shanghai(t)))
+	var coverage materialalgo.Coverage
+	if err := json.Unmarshal([]byte(`{"to":0,"watch":{"state":"recording","build":42,"pending":7,"transfer_error":"stalled"}}`), &coverage); err != nil {
+		t.Fatal(err)
+	}
+	u := materialalgo.Upload{Revision: 1, StartedAt: dayStart(), Device: "watch", Kind: materialalgo.KindDay, Day: "2026-11-11", TZ: "Asia/Shanghai", Coverage: &coverage}
+	out, err := svc.PutRecording(ctx, docwriter.PutRecordingRequest{ID: dayID, Upload: u})
+	if err != nil || out.Next != 0 || out.Complete {
+		t.Fatalf("empty day: %+v %v", out, err)
+	}
+	w := metaOf(t, st, dayID).Coverage.Watch
+	if w == nil || w.Build == nil || *w.Build != 42 || w.Pending == nil || *w.Pending != 7 || w.State != "recording" || w.TransferError != "stalled" || w.StopSource != "unknown" {
+		t.Fatalf("queued: %+v", w)
+	}
+
+	from := 0
+	coverage.Watch.State = "stopped"
+	coverage.Watch.StopSource = "lowBattery"
+	coverage.Watch.TransferError = "future"
+	*coverage.Watch.Pending = 0
+	req := docwriter.AppendDayRequest{ID: dayID, Append: materialalgo.Append{
+		Base: out.Base, Revision: 2, From: &from, Coverage: &coverage,
+		Segments: []materialalgo.Segment{{Start: 8, End: 10, Text: "Late sentence"}},
+	}}
+	for range 2 {
+		if _, err := svc.AppendDay(ctx, req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w = metaOf(t, st, dayID).Coverage.Watch
+	if w == nil || w.Pending == nil || *w.Pending != 0 || w.State != "stopped" || w.StopSource != "lowBattery" || w.TransferError != "unknown" {
+		t.Fatalf("stopped: %+v", w)
+	}
+	if got := segmentsOf(t, st, dayID); len(got) != 1 || got[0].Start != 8 {
+		t.Fatalf("late text: %+v", got)
+	}
+}
+
 func TestDayAppendCanonicalOrderAndGoldens(t *testing.T) {
 	ctx := context.Background()
 	st, svc := newMemService(t, docwriter.WithZone(shanghai(t)))

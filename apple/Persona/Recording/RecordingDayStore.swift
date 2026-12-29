@@ -76,6 +76,8 @@ nonisolated struct RecordingDayChunk: Sendable, Equatable {
     /// Part numbers whose audio for this chunk has been confirmed held by the hub (a boundary chunk can span two parts);
     /// nil before any audio upload.
     var audioUploadedParts: [Int]? = nil
+    /// A full, untrimmed upload already owns every sample even if late text moves to another part.
+    var wholeAudioHubID: UUID? = nil
 }
 
 /// One hub recording of a day: the first part has the watch's id, a day too long for one recording continues in more
@@ -168,6 +170,7 @@ nonisolated struct RecordingDaySyncOverlay: Codable, Sendable, Equatable {
     var problem: String?
     var unsupportedUntilHello: Bool
     var audioUploadedParts: [Int: [Int]]
+    var wholeAudioHubIDs: [Int: UUID]? = nil
 }
 
 /// One append-only transcript/position delta line in `transcripts.jsonl`.
@@ -567,7 +570,7 @@ nonisolated extension RecordingDayRecord {
 nonisolated extension RecordingDayChunk: Codable {
     private nonisolated enum CodingKeys: String, CodingKey {
         case seq, startedAt, duration, level, receivedAt, state, attempts, sentences, hasAudio, positions, erased, lost
-        case audioUploadedParts
+        case audioUploadedParts, wholeAudioHubID
     }
 
     init(from decoder: Decoder) throws {
@@ -584,7 +587,8 @@ nonisolated extension RecordingDayChunk: Codable {
                   positions: try? c.decodeIfPresent([RecordingDayPosition].self, forKey: .positions),
                   erased: (try? c.decodeIfPresent(Bool.self, forKey: .erased)) ?? false,
                   lost: (try? c.decodeIfPresent(Bool.self, forKey: .lost)) ?? false,
-                  audioUploadedParts: try? c.decodeIfPresent([Int].self, forKey: .audioUploadedParts))
+                  audioUploadedParts: try? c.decodeIfPresent([Int].self, forKey: .audioUploadedParts),
+                  wholeAudioHubID: try? c.decodeIfPresent(UUID.self, forKey: .wholeAudioHubID))
     }
 
     func encode(to encoder: Encoder) throws {
@@ -602,6 +606,7 @@ nonisolated extension RecordingDayChunk: Codable {
         try c.encode(erased, forKey: .erased)
         try c.encode(lost, forKey: .lost)
         try c.encodeIfPresent(audioUploadedParts, forKey: .audioUploadedParts)
+        try c.encodeIfPresent(wholeAudioHubID, forKey: .wholeAudioHubID)
     }
 }
 
@@ -2286,7 +2291,8 @@ nonisolated final class RecordingDayStore: @unchecked Sendable {
         for (seq, newChunk) in new.chunks {
             guard var oldChunk = projected.chunks[seq] else { return nil }
             if oldChunk == newChunk { continue }
-            if oldChunk.audioUploadedParts != newChunk.audioUploadedParts {
+            if oldChunk.audioUploadedParts != newChunk.audioUploadedParts || oldChunk.wholeAudioHubID != newChunk.wholeAudioHubID {
+                oldChunk.wholeAudioHubID = newChunk.wholeAudioHubID
                 oldChunk.audioUploadedParts = newChunk.audioUploadedParts
                 syncChanged = true
             }
@@ -2314,15 +2320,17 @@ nonisolated final class RecordingDayStore: @unchecked Sendable {
 
     private static func makeSyncState(from record: RecordingDayRecord, baseHash: UInt64) -> RecordingDaySyncOverlay {
         var uploaded: [Int: [Int]] = [:]
+        var whole: [Int: UUID] = [:]
         for (seq, chunk) in record.chunks {
             if let parts = chunk.audioUploadedParts { uploaded[seq] = parts }
+            if let id = chunk.wholeAudioHubID { whole[seq] = id }
         }
         return RecordingDaySyncOverlay(
             baseHash: baseHash,
             parts: record.parts,
             problem: record.problem,
             unsupportedUntilHello: record.unsupportedUntilHello,
-            audioUploadedParts: uploaded
+            audioUploadedParts: uploaded, wholeAudioHubIDs: whole.isEmpty ? nil : whole
         )
     }
 
@@ -2376,6 +2384,11 @@ nonisolated final class RecordingDayStore: @unchecked Sendable {
         record.unsupportedUntilHello = state.unsupportedUntilHello
         for seq in Array(record.chunks.keys) {
             let parts = state.audioUploadedParts[seq]
+            if let whole = state.wholeAudioHubIDs?[seq], parts != nil {
+                record.chunks[seq]?.wholeAudioHubID = whole
+            } else if parts == nil {
+                record.chunks[seq]?.wholeAudioHubID = nil
+            }
             if record.chunks[seq]?.audioUploadedParts != parts {
                 record.chunks[seq]?.audioUploadedParts = parts
             }

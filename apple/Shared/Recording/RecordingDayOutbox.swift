@@ -13,7 +13,7 @@ import PersonaWire
 ///   events as user info, messages still awaiting their reply included, since a message dies with the app and a queued
 ///   transfer doesn't. Nothing is taken back from the system then. The phone drops what it already holds.
 /// - Becoming reachable: outstanding files of chunks that fit a message are cancelled and the chunks go live, oldest
-///   first; bigger ones (the minute-long chunks recorded out of reach) stay with the system.
+///   first. Bigger ones stay queued while making progress and get a bounded retry after a stall.
 /// - Reachable: events and every chunk that fits a message (an envelope under `maxMessageBytes`) go by message, oldest
 ///   first, at most `maxInFlightMessages` of each at once; a bigger chunk goes as a file. In Low Power Mode chunk
 ///   messages wait until the oldest of them ended `lowPowerHoldSeconds` ago, then all go together. A chunk whose
@@ -22,7 +22,7 @@ import PersonaWire
 /// - Not reachable: chunks go as files as soon as they are finished, every one of them (a backlog left in the app would
 ///   wait for its next run if it ended without a hand-off), and events as user info.
 /// - Retries: a message without its acknowledgement after `ackTimeout`, or with an error, goes again after a backoff
-///   (`backoffFirst` doubling to `backoffMax`). A queued transfer goes again only after the system reports it failed,
+///   (`backoffFirst` doubling to `backoffMax`). A queued transfer goes again after failure or a stalled file cancellation,
 ///   or when no acknowledgement came `fileAckTimeout` after it was delivered or was found gone from the system's
 ///   queue; at most one is with the system per chunk or event. A failed message's backoff doesn't hold back the
 ///   queued way: such a chunk may still go as a file at once. Becoming reachable retries at once.
@@ -60,7 +60,7 @@ nonisolated struct RecordingDayOutbox {
         case file(Key)
         /// An event: `transferUserInfo`.
         case userInfo(Key)
-        /// A chunk: cancel its outstanding `transferFile`; it goes live instead.
+        /// A chunk: cancel its outstanding `transferFile` to go live or recover a stalled queue.
         case cancel(Key)
 
         var key: Key {
@@ -94,7 +94,7 @@ nonisolated struct RecordingDayOutbox {
     private nonisolated enum Progress: Sendable, Equatable { case awaiting, delivered(Date), failed }
     private nonisolated struct Send: Sendable, Equatable {
         var route: Route
-        /// When it went; for a transfer the system holds, when it was last seen in the system's queue.
+        /// When it went; for a transfer the system holds, the last progress on a file or observation of an event.
         var at: Date
         var progress: Progress
     }
@@ -122,6 +122,21 @@ nonisolated struct RecordingDayOutbox {
     /// tell.
     private var held: Set<Key> = []
 
+    /// A reachable phone gets five minutes without progress before we rotate a file. Subsequent
+    /// attempts get up to an hour each. Limit rotations across the whole backlog, including reconnects.
+    static let fileStallSeconds: TimeInterval = 300
+    static let rotationInterval: TimeInterval = 60
+    private var nextRotation = Date.distantPast
+    private var rotations: [Key: Int] = [:]
+    private var fileProgress: [Key: Int64] = [:]
+    private var attempts: [Key: Double] = [:]
+    private var errors: [Key: RecordingDayWatchState.TransferError] = [:]
+
+    var transferError: RecordingDayWatchState.TransferError {
+        // Stable precedence prevents unrelated queue mutations from alternating the reported error.
+        RecordingDayWatchState.TransferError.allCases.first { errors.values.contains($0) } ?? .none
+    }
+
     // MARK: - Planning
 
     /// What to send now. `items`: everything the phone has not acknowledged, in any order. `inFlight`: chunks whose
@@ -129,9 +144,10 @@ nonisolated struct RecordingDayOutbox {
     /// user info transfer (it keeps them across launches, this doesn't). Actions come oldest first, cancellations before
     /// the messages that replace them.
     mutating func plan(_ items: [Item], now: Date, reachable: Bool, lowPower: Bool, suspending: Bool,
-                       inFlight: Set<Key>, withSystem: Set<Key>) -> [Action] {
+                       inFlight: Set<Key>, withSystem: Set<Key>,
+                       fileStatus: [Key: FileStatus] = [:]) -> [Action] {
         let offered = Set(items.map(\.key))
-        for key in sends.keys where !offered.contains(key) { sends[key] = nil }
+        for key in sends.keys where !offered.contains(key) { forget(key) }
         backoffTracker.prune(keeping: offered)
         cancelled.formIntersection(offered)
         heldUntil = nil
@@ -149,11 +165,14 @@ nonisolated struct RecordingDayOutbox {
         }
         leftTheSystem(held.subtracting(system), at: now)
         held = system
-        for key in system { heldBySystem(key, at: now) }
+        for key in system { heldBySystem(key, at: now, status: fileStatus[key]) }
+        if reachable, !suspending {
+            recoverStalls(ordered, system: system, now: now, lowPower: lowPower, actions: &actions)
+        }
         expire(now: now, withSystem: system)
         // Queued and not failed: with the system, or delivered and waiting for the phone's acknowledgement. Never sent
         // again until that fails, so at most one transfer is out per chunk or event.
-        let queued = Set(sends.filter { $0.value.route == .queued && $0.value.progress != .failed }.keys)
+        let queued = Set(sends.filter { $0.value.route == .queued && $0.value.progress != .failed }.keys).union(system)
         if suspending {
             let handed = ordered.filter { !queued.contains($0.key) }
             return actions + handed.map { $0.key.isEvent ? .userInfo($0.key) : .file($0.key) }
@@ -288,25 +307,30 @@ nonisolated struct RecordingDayOutbox {
         sends[action.key] = Send(route: route, at: time, progress: .awaiting)
         backoffTracker.clearRetry(for: action.key)
         // A new file for the chunk: the next report is taken as this transfer's.
-        if case .file = action { cancelled.remove(action.key) }
+        if case .file = action {
+            cancelled.remove(action.key)
+            attempts[action.key] = time.timeIntervalSince1970
+            fileProgress[action.key] = nil
+        }
     }
 
     /// The system finished a queued transfer: a chunk's file, or an event's user info. Delivered, it now waits
     /// `fileAckTimeout` for its acknowledgement; a failure backs off, also after a pass found it gone from the queue
     /// first. The report of a transfer that no longer speaks for the chunk (cancelled to go live) is ignored once the
     /// chunk went another way.
-    mutating func transferFinished(_ key: Key, failed: Bool, at time: Date) {
+    mutating func transferFinished(_ key: Key, failed: Bool, at time: Date, attempt: Double? = nil) {
+        if let attempt, let current = attempts[key], attempt != current { return }
         // A cancelled transfer's failure, or its delivery once the chunk went by message: the message is what counts.
         if cancelled.remove(key) != nil, failed || sends[key] != nil { return }
         guard let send = sends[key] else {
             // A transfer queued before the app last ended: the system remembers it, this doesn't.
             sends[key] = Send(route: .queued, at: time, progress: failed ? .failed : .delivered(time))
-            if failed { fail(key, at: time) }
+            if failed { fail(key, at: time, error: .transfer) }
             return
         }
         guard send.route == .queued, send.progress != .failed else { return }
         if failed {
-            fail(key, at: time)
+            fail(key, at: time, error: .transfer)
         } else if send.progress == .awaiting {
             sends[key]?.progress = .delivered(time)
         }
@@ -316,7 +340,7 @@ nonisolated struct RecordingDayOutbox {
     /// live path itself works). One that went overdue before this came is not counted twice.
     mutating func messageFailed(_ key: Key, at time: Date, answered: Bool = false) {
         guard let send = sends[key], send.route == .message, send.progress == .awaiting else { return }
-        fail(key, at: time)
+        fail(key, at: time, error: answered ? .unconfirmed : .message)
         if !answered, !key.isEvent { chunkMessageFailed(at: time) }
     }
 
@@ -364,7 +388,8 @@ nonisolated struct RecordingDayOutbox {
         liveDownAt = nil
         reclaiming = reachable
         guard reachable else { return }
-        backoffTracker.resetAll()
+        // A reconnect must not bypass the backoff for a stalled file being replaced.
+        backoffTracker.prune(keeping: Set(rotations.keys))
         for (key, send) in sends where send.route == .message && send.progress == .awaiting {
             sends[key]?.progress = .failed
         }
@@ -373,9 +398,9 @@ nonisolated struct RecordingDayOutbox {
     /// When a plan could next do something without a new event (a backoff ends, a reply or an acknowledgement is
     /// overdue, a hold ends, a queued event is due a look, the live path is due another try); nil when only an event
     /// can change anything (a chunk or an event to send, an acknowledgement, a reachability change, a file transfer
-    /// finishing). A file the system holds wakes nothing: it may wait hours for the phone, and its end comes as
-    /// `transferFinished`. An event's user info wakes a pass every `userInfoCheckSeconds`, since nothing reports its end
-    /// yet.
+    /// finishing). Held files use the next stall deadline while in reach. Away, the system can wait hours for
+    /// the phone. An event's user info wakes a pass every `userInfoCheckSeconds` even if a callback never comes
+    /// through.
     func nextWake(after now: Date) -> Date? {
         var times = Array(backoffTracker.retryDates)
         if let heldUntil { times.append(heldUntil) }
@@ -407,10 +432,50 @@ nonisolated struct RecordingDayOutbox {
         ).delay(forFailureCount: failures)
     }
 
+    nonisolated struct FileStatus {
+        var attempt: Double?
+        var completed: Int64
+    }
+
+    /// Never race a replacement against an outstanding file. Wait for disappearance and backoff
+    /// after cancellation. A delayed cancellation stays in the queue and gets another bounded check.
+    private mutating func recoverStalls(_ items: [Item], system: Set<Key>, now: Date, lowPower: Bool,
+                                        actions: inout [Action]) {
+        var budget = lowPower ? 1 : RecordingDayContract.maxInFlightMessages
+        let allowed = nextRotation
+        for item in items where !item.key.isEvent && system.contains(item.key) {
+            let key = item.key
+            guard let send = sends[key], send.progress == .awaiting else { continue }
+            let scale = pow(2.0, Double(min(rotations[key] ?? 0, 4)))
+            let deadline = send.at.addingTimeInterval(min(3600, Self.fileStallSeconds * scale))
+            let due = max(deadline, budget > 0 ? allowed : nextRotation)
+            guard due <= now else { hold(until: due); continue }
+            actions.append(.cancel(key))
+            rotations[key, default: 0] += 1
+            fail(key, at: now, error: .stalled)
+            budget -= 1
+            nextRotation = now.addingTimeInterval(lowPower ? Self.fileStallSeconds : Self.rotationInterval)
+        }
+    }
+
     /// Something the system holds counts as one queued send, last seen there now: a message the session turned into
     /// user info (it does for an event whose message failed) included, so it is not sent again while it waits.
-    private mutating func heldBySystem(_ key: Key, at now: Date) {
-        sends[key] = Send(route: .queued, at: now, progress: .awaiting)
+    private mutating func heldBySystem(_ key: Key, at now: Date, status: FileStatus?) {
+        var since = now
+        if !key.isEvent {
+            if let send = sends[key], send.route == .queued {
+                if send.progress == .awaiting { since = min(now, send.at) }
+                if send.progress == .failed, !backoffTracker.isDue(key, at: now) { return }
+            } else if let stamp = status?.attempt, stamp.isFinite {
+                since = min(now, Date(timeIntervalSince1970: stamp))
+            }
+            if let status {
+                attempts[key] = status.attempt
+                if status.completed > (fileProgress[key] ?? 0) { since = now }
+                fileProgress[key] = status.completed
+            }
+        }
+        sends[key] = Send(route: .queued, at: since, progress: .awaiting)
         backoffTracker.clearRetry(for: key)
     }
 
@@ -427,7 +492,7 @@ nonisolated struct RecordingDayOutbox {
 
     /// Sends whose acknowledgement is overdue count as failed: a message `ackTimeout` after it went, a delivered
     /// transfer `fileAckTimeout` after the system said so or a pass found it gone, and a queued one never seen with the
-    /// system `fileAckTimeout` after it went. One the system still holds is never overdue.
+    /// system `fileAckTimeout` after it went. A held file uses the separate progress deadline.
     private mutating func expire(now: Date, withSystem: Set<Key>) {
         for (key, send) in sends {
             let deadline: Date? = switch (send.route, send.progress) {
@@ -438,18 +503,23 @@ nonisolated struct RecordingDayOutbox {
             default: nil
             }
             guard let deadline, now >= deadline else { continue }
-            fail(key, at: deadline)
+            fail(key, at: deadline, error: .ackTimeout)
             if send.route == .message, !key.isEvent { chunkMessageFailed(at: deadline) }
         }
     }
 
-    private mutating func fail(_ key: Key, at time: Date) {
+    private mutating func fail(_ key: Key, at time: Date, error: RecordingDayWatchState.TransferError) {
+        errors[key] = error
         backoffTracker.recordFailure(for: key, at: time)
         sends[key]?.progress = .failed
     }
 
     private mutating func forget(_ key: Key) {
         sends[key] = nil
+        attempts[key] = nil
+        rotations[key] = nil
+        fileProgress[key] = nil
+        errors[key] = nil
         backoffTracker.forget(key)
     }
 }

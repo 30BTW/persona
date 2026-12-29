@@ -359,6 +359,36 @@ struct RecordingDayStoreTests {
             == [RecordingDayGap(from: 0, to: 10, reason: Reason.lost)])
     }
 
+    @Test func uploadGraceProtectsExistingSpeechButDoesNotExtendIntake() async throws {
+        let f = Fixture()
+        defer { f.cleanUp() }
+        let recap = shanghaiMidnight.addingTimeInterval(3600)
+        let cutoff = recap.addingTimeInterval(3 * day)
+        let clock = OSAllocatedUnfairLock(initialState: cutoff.addingTimeInterval(-1))
+        let store = f.store(clock: clock)
+        store.useAudioDays(7)
+        let part = RecordingDayPart(hubID: f.id, part: 1, startedAt: anchor, created: true, recapFinalAt: recap)
+        #expect(try store.store(event: f.envelope(.started(0, at: anchor))) == .applied)
+        await store.update(f.id) { $0.parts = [part] }
+        #expect(try store.store(header: f.header(0), audio: f.audio(0)) == .stored)
+
+        clock.withLock { $0 = cutoff }
+        #expect(try store.store(header: f.header(1, at: 10), audio: f.audio(1)) == .settled)
+        let midGrace = cutoff.addingTimeInterval(12 * 3600)
+        clock.withLock { $0 = midGrace }
+        #expect(try store.store(header: f.header(2, at: 20), audio: f.audio(2)) == .settled)
+        let held = try #require(await store.record(f.id))
+        #expect(held.chunks[0]?.needsTranscription == true)
+        #expect(try f.sidecar(1).settled == .lost)
+        #expect(try f.sidecar(2).settled == .lost)
+        #expect(!f.exists("seg-001.m4a") && !f.exists("seg-002.m4a"))
+        #expect(RecordingDayAudioPlan.partPlans(for: held).first?.pendingSlices.map(\.seq) == [0])
+        #expect(RecordingDayRetention.audioDue(held, now: midGrace, audioDays: 7, audioUploadEnabled: false) == [0])
+        #expect(RecordingDayRetention.audioDue(held, now: midGrace, audioDays: 7, audioUploadEnabled: true).isEmpty)
+        let end = cutoff.addingTimeInterval(RecordingDayRetention.audioUploadGrace)
+        #expect(RecordingDayRetention.audioDue(held, now: end, audioDays: 7, audioUploadEnabled: true) == [0])
+    }
+
     @Test func aChunkAfterTheDaysAudioDeadlineIsSettledAsLost() async throws {
         let f = Fixture()
         defer { f.cleanUp() }

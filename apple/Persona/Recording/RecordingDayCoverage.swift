@@ -9,6 +9,32 @@ import Foundation
 nonisolated struct RecordingDayCoverage: Codable, Sendable, Equatable {
     var to: Double
     var gaps: [RecordingDayGap]
+    var watch: Watch?
+
+    /// A content-free snapshot. Never copy the recording identifier or arbitrary Watch strings into coverage.
+    nonisolated struct Watch: Codable, Sendable, Equatable {
+        var state: RecordingDayWatchState.State
+        var build: Int?
+        var pending: Int?
+        var transferError: RecordingDayWatchState.TransferError
+        var stopSource: String
+
+        private nonisolated enum CodingKeys: String, CodingKey {
+            case state, build, pending
+            case transferError = "transfer_error"
+            case stopSource = "stop_source"
+        }
+
+        init?(_ snapshot: RecordingDayWatchState?, for record: RecordingDayRecord) {
+            guard let snapshot, snapshot.recording == record.id, snapshot.day == record.day else { return nil }
+            state = snapshot.state
+            build = snapshot.build.flatMap { $0 > 0 ? $0 : nil }
+            pending = snapshot.pending.flatMap { $0 >= 0 ? $0 : nil }
+            transferError = snapshot.transferError
+            let source = snapshot.stopSource
+            stopSource = source == "user" || RecordingDayHalt(rawValue: source) != nil ? source : "unknown"
+        }
+    }
 }
 
 /// What the hub holds of a day's text once a request for one of its parts is stored: that part's positions below what

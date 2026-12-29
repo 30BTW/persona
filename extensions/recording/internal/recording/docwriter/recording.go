@@ -357,7 +357,7 @@ func mapCoverage(in *materialalgo.Coverage) *Coverage {
 	if in == nil {
 		return nil
 	}
-	c := &Coverage{To: in.To}
+	c := &Coverage{To: in.To, Watch: in.Watch}
 	if len(in.Gaps) > 0 {
 		c.Gaps = make([]Gap, len(in.Gaps))
 		for i, g := range in.Gaps {

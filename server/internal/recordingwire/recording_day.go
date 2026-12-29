@@ -91,11 +91,26 @@ func (e DayFullError) As(target any) bool {
 	return false
 }
 
+// DayWatch is the last content-free watch status reported for this day.
+// Missing counts and builds are distinct from a known empty queue.
+type DayWatch struct {
+	State         DayCaptureState  `json:"state"`
+	Build         *int             `json:"build,omitempty"`
+	Pending       *int             `json:"pending,omitempty"`
+	TransferError DayTransferError `json:"transfer_error"`
+	StopSource    DayStopSource    `json:"stop_source"`
+}
+
+type DayCaptureState string
+type DayTransferError string
+type DayStopSource string
+
 // RecordingCoverage is the phone's view of a day recording, sent whole every time: To is the seconds since started_at
 // up to which everything it holds is transcribed and appended, Gaps the time with no text and why.
 type RecordingCoverage struct {
-	To   float64       `json:"to"`
-	Gaps []CoverageGap `json:"gaps,omitempty"`
+	Watch *DayWatch     `json:"watch,omitempty"`
+	To    float64       `json:"to"`
+	Gaps  []CoverageGap `json:"gaps,omitempty"`
 }
 
 // CoverageGap is a stretch of the day with no text: seconds since started_at, and why (Gap*).

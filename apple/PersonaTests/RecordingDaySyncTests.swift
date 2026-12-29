@@ -282,6 +282,46 @@ private extension DayHub.Request {
 /// grown by appends on the day's wall clock, every contract error handled by its code, parts on `day_full`, repairs
 /// that keep every other position, crash-safe, and revisions only going up.
 @MainActor struct RecordingDaySyncTests {
+    @Test func watchDiagnosticsTravelWithCreateAndStandaloneMetadataAppends() async throws {
+        let f = Fixture()
+        defer { f.cleanUp() }
+        try await f.event { .started($0, at: f.at(0)) }
+        let sync = f.sync()
+        var state = RecordingDayWatchState(recording: f.id, day: "2027-01-15", state: .recording,
+                                           pending: 12, build: 42, transferError: .none)
+        let decoded = try #require(RecordingDayWatchState(data: state.data))
+        #expect(decoded == state)
+        sync.receive(watch: decoded)
+        await sync.whenIdle()
+        let put = try #require(f.hub.calls("PUT").first?.coverage["watch"] as? [String: Any])
+        #expect(put["build"] as? Int == 42)
+        #expect(put["pending"] as? Int == 12)
+        #expect(put["state"] as? String == "recording")
+        #expect(put["transfer_error"] as? String == "none")
+
+        state.transferError = .stalled
+        sync.receive(watch: state)
+        await sync.whenIdle()
+        let error = try #require(f.hub.calls("POST").last?.coverage["watch"] as? [String: Any])
+        #expect(error["transfer_error"] as? String == "stalled")
+        f.clock.advance(30)
+        state.state = .stopped
+        state.stopSource = RecordingDayHalt.lowStorage.rawValue
+        sync.receive(watch: state)
+        await sync.whenIdle()
+        let stopped = try #require(f.hub.calls("POST").last?.coverage["watch"] as? [String: Any])
+        #expect(stopped["state"] as? String == "stopped")
+        #expect(stopped["stop_source"] as? String == "lowStorage")
+        #expect(f.hub.calls("POST").count == 2)
+        let record = try await f.record()
+        state.stopSource = "unrecognized"
+        #expect(RecordingDayCoverage.Watch(state, for: record)?.stopSource == "unknown")
+        state.recording = UUID()
+        #expect(RecordingDayCoverage.Watch(state, for: record) == nil)
+        let old = try #require(RecordingDayWatchState(data: Data(#"{"state":"stopped"}"#.utf8)))
+        #expect(old.transferError == .unknown && old.stopSource == "unknown" && old.build == nil)
+    }
+
     @Test func daySupportAloneDoesNotUploadOrDropQueuedText() async throws {
         let f = Fixture()
         defer { f.cleanUp() }

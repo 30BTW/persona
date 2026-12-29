@@ -335,7 +335,7 @@ final class WatchAllDay {
         case .recording, .paused, .interrupted:
             stopping = true
             defer { stopping = false }
-            capture.stop(reason: .system)
+            capture.stop(reason: .system, halt: .moduleOff)
             refreshWish()
             handle(.halted(.moduleOff, now: state))
             let library = RecordingLibrary.shared

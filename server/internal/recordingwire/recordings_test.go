@@ -29,6 +29,28 @@ var (
 	_ *ItemID             = &meetingRefFieldTypeCheck.ID
 )
 
+func TestDayCoverageKeepsWatchDiagnosticsAcrossStorage(t *testing.T) {
+	for _, raw := range []string{
+		`{"to":3}`,
+		`{"watch":{"state":"stopped","build":42,"pending":0,"transfer_error":"none","stop_source":"unknown"},"to":3}`,
+	} {
+		var coverage RecordingCoverage
+		if err := json.Unmarshal([]byte(raw), &coverage); err != nil {
+			t.Fatal(err)
+		}
+		encoded, err := json.Marshal(coverage)
+		if err != nil || string(encoded) != raw {
+			t.Fatalf("round trip: %s %v", encoded, err)
+		}
+		var old struct {
+			To float64 `json:"to"`
+		}
+		if err := json.Unmarshal(encoded, &old); err != nil || old.To != 3 {
+			t.Fatalf("old reader: %+v %v", old, err)
+		}
+	}
+}
+
 func TestRecordingTypedFieldsJSONRoundTrip(t *testing.T) {
 	at := time.Date(2026, 11, 10, 14, 30, 0, 0, time.UTC)
 	rec := Recording{

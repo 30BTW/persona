@@ -68,9 +68,8 @@ nonisolated enum RecordingDayRetention {
         }
         let hasUncreated = activeParts.contains { !$0.created || $0.needsRepair || $0.pendingPut != nil }
         for chunk in record.chunks.values where !chunk.isErasedOrLost && chunk.hasAudio {
-            if chunk.state == .waiting {
-                seqs.insert(chunk.seq)
-            } else if hasUncreated, RecordingDayAudioPlan.isEligible(chunk) {
+            if chunk.state == .waiting || hasUncreated,
+               chunk.wholeAudioHubID == nil, RecordingDayAudioPlan.isEligible(chunk) {
                 seqs.insert(chunk.seq)
             }
         }

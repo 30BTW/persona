@@ -684,6 +684,144 @@ private final class FakeDayAudioHub: Sendable {
         #expect(h.hub.completeCalls.isEmpty)
     }
 
+    @Test func waitingSpeechRequiresAnOpenCreatedPartAndBlocksCompletion() throws {
+        let id = UUID()
+        let chunk = RecordingDayChunk(seq: 0, startedAt: audioAnchor, duration: 60, level: -25,
+                                      receivedAt: audioAnchor, state: .waiting, hasAudio: true)
+        let ready = RecordingDayPart(hubID: id, part: 1, startedAt: audioAnchor, created: true, audioStartedAt: audioAnchor)
+        var record = RecordingDayRecord(id: id, day: "2027-01-15", timeZone: "UTC", startedAt: audioAnchor,
+                                         chunks: [0: chunk], closedAt: audioAnchor.addingTimeInterval(60), seqCount: 1,
+                                         parts: [ready])
+        let blockers: [(inout RecordingDayPart) -> Void] = [
+            { $0.created = false }, { $0.needsRepair = true }, { $0.pendingPut = 1 },
+            { $0.audioSealed = true }, { $0.audioClosed = true }, { $0.expired = true },
+            { $0.deleted = true }, { $0.problem = "rejected" }
+        ]
+        for block in blockers {
+            var part = ready
+            block(&part)
+            record.parts = [part]
+            #expect(RecordingDayAudioPlan.partPlans(for: record).isEmpty)
+        }
+        record.parts = [ready]
+        let plan = try #require(RecordingDayAudioPlan.partPlans(for: record).first)
+        #expect(plan.pendingSlices.map(\.seq) == [0])
+        #expect(!plan.shouldSeal)
+        record.chunks[0]?.audioUploadedParts = [1]
+        record.chunks[0]?.wholeAudioHubID = id
+        let confirmed = try #require(RecordingDayAudioPlan.partPlans(for: record).first)
+        #expect(confirmed.pendingSlices.isEmpty && !confirmed.shouldSeal)
+        record.chunks[0]?.hasAudio = false
+        #expect(RecordingDayAudioPlan.partPlans(for: record).first?.shouldSeal == false)
+    }
+
+    @Test func pendingAudioKeepsItsPlacementThroughRestartAndLateTextInAnotherPart() async throws {
+        let h = DayAudioHarness()
+        let first = h.dayID, second = UUID()
+        try await h.addChunk(seq: 0, offsetSeconds: 12, duration: 60, state: .waiting)
+        await h.store.update(first) { record in
+            record.parts = [RecordingDayPart(hubID: first, part: 1, startedAt: audioAnchor, created: true)]
+        }
+        #expect(await h.store.flush(first))
+        let sync = h.makeSync()
+        #expect(await sync.syncNow(first) == .done)
+        let put = try #require(h.hub.putCalls.first)
+        #expect(put.hubID == first.uuidString.lowercased())
+        #expect(put.fromSample == 192_000 && put.byteCount == 1_920_000)
+        #expect(h.hub.completeCalls.isEmpty)
+        let saved = try #require(RecordingDayStore.readDurableOnDisk(root: h.root, id: first))
+        #expect(saved.chunks[0]?.wholeAudioHubID == first)
+        #expect(saved.chunks[0]?.needsTranscription == true)
+
+        await h.store.update(first) { record in
+            record.parts[0].endedAt = audioAnchor.addingTimeInterval(72)
+            record.parts.append(RecordingDayPart(hubID: second, part: 2, startedAt: audioAnchor, created: true))
+            record.closedAt = audioAnchor.addingTimeInterval(90)
+            record.seqCount = 1
+        }
+        #expect(await sync.syncNow(first) == .done)
+        #expect(h.hub.completeCalls.isEmpty, "the original owner still has waiting speech")
+        let transcriber = RecordingDayTranscriber(
+            store: h.store, library: h.library,
+            engine: { _, _, _, _, _ in [(0, RecordingSentence(start: 1, end: 2, text: "Late sentence"))] },
+            clipsIdle: {}, now: { [clock = h.clock] in clock.now },
+            appState: RecordingDayForeground(), defaults: h.defaults
+        )
+        await transcriber.drain()
+        let updated = try #require(await h.store.record(first))
+        #expect(updated.chunks[0]?.positions == [RecordingDayPosition(part: 2, pos: 0)])
+        #expect(updated.chunks[0]?.audioUploadedParts == [1])
+        #expect(updated.chunks[0]?.wholeAudioHubID == first)
+        #expect(RecordingDayAudioPlan.partPlans(for: updated).allSatisfy { $0.pendingSlices.isEmpty })
+        #expect(await sync.syncNow(first) == .done)
+        #expect(h.hub.completeCalls.isEmpty, "the late sentence has no hub acknowledgement yet")
+        await h.store.update(first) { $0.parts[1].next = 1 }
+        #expect(await sync.syncNow(first) == .done)
+        #expect(h.hub.putCalls.count == 1)
+        #expect(h.hub.completeCalls.map(\.hubID) == [first.uuidString.lowercased()])
+    }
+
+    @Test func pendingSpeechRespectsConsentNetworkSilenceAndRetention() async throws {
+        let h = DayAudioHarness()
+        let id = h.dayID
+        try await h.addChunk(seq: 0, offsetSeconds: 0, level: -65, state: .waiting)
+        try await h.addChunk(seq: 1, offsetSeconds: 10, level: RecordingDayContract.silenceDBFS, state: .waiting)
+        try await h.addChunk(seq: 2, offsetSeconds: 20, state: .waiting, erased: true)
+        try await h.addChunk(seq: 3, offsetSeconds: 30, state: .waiting, lost: true)
+        await h.store.update(id) { record in
+            record.parts = [RecordingDayPart(hubID: id, part: 1, startedAt: audioAnchor, created: true)]
+        }
+        let consent = RecordingDayConsent(defaults: h.defaults)
+        let sync = h.makeSync(allowsRecording: { consent.agreedVersion != nil })
+        #expect(await sync.syncNow(id) == .waitingForWiFi)
+        consent.agree()
+        h.networkKind = .metered
+        #expect(await sync.syncNow(id) == .waitingForWiFi)
+        h.networkKind = .unmetered
+        #expect(await h.makeSync(uploadEnabled: false).syncNow(id) == .blocked)
+        #expect(await h.makeSync(staging: false).syncNow(id) == .blocked)
+        #expect(h.hub.putCalls.isEmpty)
+        #expect(await sync.syncNow(id) == .done)
+        #expect(h.hub.putCalls.map(\.fromSample) == [160_000])
+        try await h.addChunk(seq: 4, offsetSeconds: 40, state: .waiting)
+        h.clock.advance(8 * RecordingDayRecord.secondsPerDay)
+        #expect(await sync.syncNow(id) == .done)
+        #expect(h.hub.putCalls.count == 1)
+    }
+
+    @Test func pendingAudioAcknowledgedBeforeALaterBatchFailsIsNotSentAgain() async throws {
+        let h = DayAudioHarness()
+        let id = h.dayID
+        try await h.addChunk(seq: 0, offsetSeconds: 0, duration: 10, state: .waiting)
+        try await h.addChunk(seq: 1, offsetSeconds: 10, duration: 60, state: .waiting)
+        await h.store.update(id) { record in
+            record.parts = [RecordingDayPart(hubID: id, part: 1, startedAt: audioAnchor, created: true)]
+        }
+        h.hub.queuePutResults([nil, audioRefusal(503)])
+        let sync = h.makeSync()
+        #expect(await sync.syncNow(id) == .failed)
+        let disk = try #require(RecordingDayStore.readDurableOnDisk(root: h.root, id: id))
+        #expect(disk.chunks[0]?.wholeAudioHubID == id)
+        #expect(disk.chunks[1]?.wholeAudioHubID == nil)
+        #expect(await sync.syncNow(id) == .done)
+        #expect(h.hub.putCalls.map(\.fromSample) == [0, 160_000])
+        #expect(h.hub.completeCalls.isEmpty)
+    }
+
+    @Test func pendingAudioErasedDuringDecodeNeverLeavesThePhone() async throws {
+        let h = DayAudioHarness()
+        let id = h.dayID, store = h.store
+        try await h.addChunk(seq: 0, offsetSeconds: 0, state: .waiting)
+        await store.update(id) { record in
+            record.parts = [RecordingDayPart(hubID: id, part: 1, startedAt: audioAnchor, created: true)]
+        }
+        h.onDecode = { _, _ in
+            _ = await store.requestErase(id, from: audioAnchor, to: audioAnchor.addingTimeInterval(10))
+        }
+        #expect(await h.makeSync().syncNow(id) == .done)
+        #expect(h.hub.putCalls.isEmpty && h.hub.completeCalls.isEmpty)
+    }
+
     @Test func sealsOnceOnlyWhenDayClosedAndAllSeqsSettledAndNeverSealsSilentOnlyDay() async throws {
         let h = DayAudioHarness()
         try await h.addChunk(seq: 0, offsetSeconds: 0, state: .transcribed)
@@ -694,8 +832,9 @@ private final class FakeDayAudioHub: Sendable {
 
         let sync = h.makeSync()
         _ = await sync.syncNow(h.dayID)
-        // Seq 0 uploaded, but day not closed, seq 1 missing, seq 2 waiting -> must NOT seal.
-        #expect(h.hub.putCalls.count == 1)
+        // Both intact chunks upload. The missing seq and pending text still prevent sealing.
+        #expect(h.hub.putCalls.count == 2)
+        #expect(h.hub.putCalls.map(\.fromSample) == [0, 320_000])
         #expect(h.hub.completeCalls.isEmpty)
 
         // Close day with seqCount = 3, still missing seq 1 -> must NOT seal.
@@ -706,8 +845,11 @@ private final class FakeDayAudioHub: Sendable {
         _ = await sync.syncNow(h.dayID)
         #expect(h.hub.completeCalls.isEmpty)
 
-        // Settle seq 1 as skipped silence and finish seq 2 transcription -> uploads seq 2 and seals exactly once.
+        // Settle the missing seq first. Pending text alone still prevents sealing.
         try await h.addChunk(seq: 1, offsetSeconds: 10, level: -60, state: .skipped)
+        _ = await sync.syncNow(h.dayID)
+        #expect(h.hub.completeCalls.isEmpty)
+        #expect(h.hub.putCalls.count == 2)
         await h.store.update(h.dayID) { record in
             record.chunks[2]?.state = .transcribed
         }

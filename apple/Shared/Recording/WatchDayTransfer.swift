@@ -150,7 +150,8 @@ final class WatchDayTransfer {
         let state = currentState(now: now)
         if let last = published {
             let sameState = last.state == state.state && last.recording == state.recording && last.day == state.day
-                && last.since == state.since
+                && last.since == state.since && last.stopSource == state.stopSource
+                && last.transferError == state.transferError && (last.pending == 0) == (state.pending == 0)
             if sameState, last == state || now.timeIntervalSince(publishedAt) < Self.progressInterval { return }
         }
         published = state
@@ -159,11 +160,11 @@ final class WatchDayTransfer {
     }
 
     /// The system finished a chunk's file transfer (`WatchSync`).
-    func finished(_ header: RecordingDayHeader, failed: Bool) {
+    func finished(_ header: RecordingDayHeader, failed: Bool, attempt: Double) {
         let key = Key.chunk(header.recording, seq: header.seq)
         // Acknowledged, erased or lost since: nothing waits for it.
         guard isHeld(key) else { return }
-        outbox.transferFinished(key, failed: failed, at: .now)
+        outbox.transferFinished(key, failed: failed, at: .now, attempt: attempt)
         // Looked up again: audio that is gone makes the chunk lost.
         if failed { measureAgain(key) }
         // A failure goes again after its backoff; a delivery waits for the phone's acknowledgement.
@@ -218,7 +219,11 @@ final class WatchDayTransfer {
         let actions = outbox.plan(work.values.map(\.item), now: now, reachable: reachable,
                                   lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
                                   suspending: suspending, inFlight: Set(inFlight.keys),
-                                  withSystem: Set(files.keys).union(queued))
+                                  withSystem: Set(files.keys).union(queued),
+                                  fileStatus: files.mapValues { transfer in
+                                      .init(attempt: transfer.file.metadata?[RecordingDayContract.fileAttemptKey] as? Double,
+                                            completed: transfer.progress.completedUnitCount)
+                                  })
         for action in actions {
             guard let item = work[action.key] else { continue }
             perform(action, item, transfer: files[action.key], session: session, now: now)
@@ -366,7 +371,9 @@ final class WatchDayTransfer {
             inFlight[key] = nil
             outbox.sent(action, at: now)
             if case .message = action { sendMessage(key, header: header, audio: url) } else {
-                session.transferFile(url, metadata: header.userInfo)
+                var metadata = header.userInfo
+                metadata[RecordingDayContract.fileAttemptKey] = now.timeIntervalSince1970
+                session.transferFile(url, metadata: metadata)
             }
         case (.message, .event(let envelope)):
             guard WatchSync.shared.sendDayEvent(envelope) else { return }
@@ -565,8 +572,11 @@ final class WatchDayTransfer {
                                                   interrupted: capture.interrupted, dayOpen: entry?.closedAt == nil && entry != nil,
                                                   intent: UserDefaults.standard.bool(forKey: RecordingCapture.allDayIntentKey))
         if stateSince?.state != state { stateSince = (state, now) }
+        let source = capture.dayStopSource.flatMap { $0.id == entry?.id ? $0.source : nil }
         return RecordingDayWatchState(recording: entry?.id, day: entry?.day, state: state,
-                                      since: state == .off ? nil : stateSince?.since, next: entry?.nextIndex, pending: pending)
+                                      since: state == .off ? nil : stateSince?.since, next: entry?.nextIndex, pending: pending,
+                                      build: RequestClientMetadata.current.appBuild, transferError: outbox.transferError,
+                                      stopSource: source ?? "unknown")
     }
 
     // MARK: - Wakes
