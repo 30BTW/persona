@@ -339,10 +339,40 @@ func (d *historyDriver) paceStateOf(pc *historyPacer) *historyPaceState {
 	return &ps
 }
 
+// applySlowPending adopts a live kb_history_resume(slow: true) request written to status.json
+// while the import is already running, so the slowest pace applies before the very next call.
+func (d *historyDriver) applySlowPending(st sourceStatus) {
+	if !st.SlowPending {
+		return
+	}
+	for _, pc := range []*historyPacer{d.remotePacer, d.localPacer} {
+		if pc == nil || pc.slowPending {
+			continue
+		}
+		pc.slowPending = true
+		pc.slowUntil = time.Time{}
+		pc.mult = max(pc.mult, pc.maxMult())
+		pc.nextCall = time.Time{}
+	}
+}
+
+// syncSlowPending checks status.json for a live slow-start request before drawing the next call interval.
+func (d *historyDriver) syncSlowPending() {
+	if d.source == "" {
+		return
+	}
+	all, err := readStatusErr(d.data)
+	if err != nil {
+		return
+	}
+	d.applySlowPending(all[d.source])
+}
+
 // savePaceStates copies the active remote and local pacer snapshots onto st and reports whether a newer
 // backoff reset was observed.
 func (d *historyDriver) savePaceStates(st *sourceStatus) bool {
 	reset := d.observeBackoffReset(st)
+	d.applySlowPending(*st)
 	if d.remotePacer != nil {
 		st.Pace = d.paceStateOf(d.remotePacer)
 	}
