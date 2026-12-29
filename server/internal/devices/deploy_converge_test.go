@@ -1454,7 +1454,7 @@ func rapidDrawOptionalInt(t *rapid.T, label string) *int {
 
 func rapidDrawHandover(t *rapid.T) *sessionhost.Report {
 	kind := rapid.IntRange(0, 7).Draw(t, "handover_kind")
-	validDigest := strings.Repeat("a", 64)
+	validDigest := sessionhost.DigestPrefix + strings.Repeat("a", 64)
 	switch kind {
 	case 0:
 		return nil
@@ -1544,6 +1544,16 @@ func rapidDrawCapabilities(t *rapid.T) []string {
 }
 
 func TestConvergencePredicateInvariantsRapid(t *testing.T) {
+	if !outOfBandSessionHostHandoverHealthy(&sessionhost.Report{
+		Generation:   2,
+		Before:       2,
+		Reattached:   2,
+		DigestBefore: sessionhost.DigestPrefix + strings.Repeat("a", 64),
+		DigestAfter:  sessionhost.DigestPrefix + strings.Repeat("a", 64),
+		Outcome:      sessionhost.OutcomeCommitted,
+	}) {
+		t.Fatal("valid committed non-transaction handover fixture must be healthy")
+	}
 	rapid.Check(t, func(t *rapid.T) {
 		phase := rapid.SampledFrom([]string{
 			"", "waiting_idle", "transferring", "draining", "switching", "restarting", "confirming",
